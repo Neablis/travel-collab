@@ -23,6 +23,11 @@
 //                                           build from Chrome for Testing into
 //                                           PLAYWRIGHT_BROWSERS_PATH
 //
+// The session hook runs it once, at start. `test:e2e:ci-like` runs it again
+// before every run (`--install --quiet`), because the pin moves mid-session: a
+// merged Playwright bump or a worktree on a Dependabot branch asked for a
+// revision the hook never saw, and ci-like failed to launch (KI-2026-11-28-a).
+//
 // Chrome for Testing (storage.googleapis.com) is reachable through the cloud
 // proxy; Playwright's own CDN (cdn.playwright.dev) answers 403, which is why
 // `playwright install` cannot do this itself. The headless shell is ~120 MB
@@ -174,19 +179,22 @@ function install(check, arch) {
 }
 
 function main() {
+  // `--quiet` keeps every informational line to itself, so `test:e2e:ci-like`
+  // can run this in front of each run on any machine; a mismatch is still loud.
+  const quiet = process.argv.includes("--quiet");
   // Linux layouts only (SHELL_REL), and Chrome for Testing builds only linux64.
   if (process.platform !== "linux") {
-    console.log("e2e-browser: the version check runs on Linux only; `playwright install` keeps other platforms current.");
+    if (!quiet) console.log("e2e-browser: the version check runs on Linux only; `playwright install` keeps other platforms current.");
     return;
   }
   const arch = process.arch;
   let check = checkShell({ arch });
   if (check.state === "unknown") {
-    console.log(`e2e-browser: cannot check the e2e browser — ${check.reason}.`);
+    if (!quiet) console.log(`e2e-browser: cannot check the e2e browser — ${check.reason}.`);
     return;
   }
   if (check.state === "match") {
-    if (!process.argv.includes("--quiet")) console.log(`e2e-browser: headless shell ${check.actual} matches what CI installs.`);
+    if (!quiet) console.log(`e2e-browser: headless shell ${check.actual} matches what CI installs.`);
     return;
   }
   if (process.argv.includes("--install")) {

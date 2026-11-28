@@ -85,8 +85,12 @@ every time and passed here every time (KI-2026-09-25-i). The hook now runs
 with the exact pinned build from Chrome for Testing, which the proxy allows
 (`cdn.playwright.dev` is 403 here), and `pnpm lanes` reports `browser` BLOCKED
 whenever the version on disk is not `browsers.json`'s `browserVersion`. If that
-line is red, run the script before trusting any e2e verdict. After a Playwright
-bump, run it again: the session hook only runs at startup.
+line is red, run the script before trusting any e2e verdict. `test:e2e:ci-like`
+runs it too (`--install --quiet`) before every run, so a Playwright bump that
+lands mid-session, or a worktree on a branch that pins another revision, gets
+its own build instead of a launch failure or a symlink at the wrong chrome
+(KI-2026-11-28-a). Never link one revision's directory at another's to get past
+a missing executable: that is the defect KI-2026-09-25-i was.
 
 **There IS a browser here. Do not report otherwise.** Two agents on
 2026-08-28 independently concluded "this container has no browser" and
