@@ -375,7 +375,7 @@ jobs:
       # diagnose a remote failure. `if: failure()` keeps green runs from
       # uploading an empty artifact.
       - if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report-${{ matrix.shard }}
           path: |

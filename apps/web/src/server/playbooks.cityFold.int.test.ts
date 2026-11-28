@@ -11,17 +11,23 @@ import { newSavedDayRow } from "./savedDays";
 // by "São Paulo". Cities are minted per run because the library is global.
 const OWNER = `fold-owner-${randomUUID().slice(0, 8)}`;
 const ids: string[] = [];
+// `newest` orders by `published_at`, and two `new Date()`s in one millisecond
+// tie, leaving the order to the random ids (failed CI on PR 802). Each day
+// gets its own instant, a second after the last, in insert order.
+const FROM = Date.now();
+const nextInstant = () => new Date(FROM + ids.length * 1000);
 
 async function day(name: string, cities: string[]): Promise<string> {
+  const at = nextInstant();
   const row = newSavedDayRow({
     ownerId: OWNER,
     name,
     stops: [],
     sourceTripId: randomUUID(),
     sourceTripName: "Source",
-    createdAt: new Date(),
+    createdAt: at,
   });
-  await db.insert(savedDays).values({ ...row, cities, visibility: "public", publishedAt: new Date() });
+  await db.insert(savedDays).values({ ...row, cities, visibility: "public", publishedAt: at });
   ids.push(row.id);
   return row.id;
 }
