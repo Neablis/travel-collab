@@ -13,7 +13,7 @@ import { starFills } from "./reviewDisplay";
  */
 export function Stars({ value, label, className }: { value: number; label: string; className?: string }) {
   return (
-    <span role="img" aria-label={label} className={cn("inline-flex gap-0.5 leading-none", className)}>
+    <span role="img" aria-label={label} className={cn("inline-flex gap-0.5", className)}>
       {starFills(value).map((fill, i) => (
         <span key={i} aria-hidden className="relative inline-block text-border-input">
           ★
