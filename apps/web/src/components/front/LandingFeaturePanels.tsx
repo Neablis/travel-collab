@@ -479,10 +479,15 @@ export function CrewPanel(): React.ReactElement {
 
 const PAGE = "flex flex-col gap-3 rounded-md border border-hairline bg-paper px-3.75 py-3.5";
 
-/** One of the page's paragraphs: the author's words with the widgets' values in them. */
+/**
+ * One of the page's paragraphs: the author's words with the widgets' values in them.
+ * Its line height is the size's own (`--text-md--line-height`). A `leading-relaxed`
+ * here was dropped by tailwind-merge before 3.7.1 and applied from it, so it is gone
+ * rather than letting a patch bump change the approved front door.
+ */
 function Paragraph({ segs, className = "text-sm" }: { segs: (typeof LANDING_FEATURES.memory)[number]; className?: string }): React.ReactElement {
   return (
-    <Text as="p" className={cn("leading-relaxed text-pretty", className)}>
+    <Text as="p" className={cn("text-pretty", className)}>
       <Segs segs={segs} accents={LANDING_ACCENTS} />
     </Text>
   );
