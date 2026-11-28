@@ -3,9 +3,11 @@
 How Caesura runs on its one box: the server, Coolify, Postgres and its backups,
 the SSH tunnel, Umami, the two applications (production and the one preview),
 the crons, the costs and how to roll back. M59 built the first box
-(`docs/plans/2026-11-06-M59-self-host-on-coolify-vps.md`); M64 moved the
+(`docs/plans/2026-11-06-M59-self-host-on-coolify-vps.md`, deleted at M59's close on
+2026-11-24; `docs/plans/README.md`, *Retrieving a deleted plan*); M64 moved the
 database onto it, off Neon, and replaced the box
-(`docs/plans/2026-11-24-M64-one-cheap-box-own-postgres.md`, ADR-093).
+(`docs/milestones/M64-one-cheap-box-own-postgres.md`, ADR-093; its plan was deleted at the
+close, 2026-11-27).
 **Names only. A value never goes in this file**, a PR or a log; values move from
 tool to tool. Tokens and passwords live in Coolify and the operator's password
 manager, not here.
@@ -224,7 +226,7 @@ per-PR URL exists.
   preview: `STRIPE_*` (test keys only), `FLAG_AI_LIVE`, `CRON_SECRET` if a preview
   should not run the sweeps.
 - **`version` in `GET /api/health`** is the commit baked into the image as
-  `SOURCE_COMMIT`. `phase-verifier` and `preview-link-check` wait for it to equal
+  `IMAGE_COMMIT`. `phase-verifier` and `preview-link-check` wait for it to equal
   the PR head sha.
 - **The preview is public** and carries `X-Robots-Tag: noindex, nofollow` on every
   response. The app sends it itself (`next.config.ts`) when `APP_ENV` is
@@ -325,17 +327,20 @@ M64 (D6 and D8). `deploy-production.yml` and `coolify-preview.yml` build the
 Dockerfile on a runner, push `ghcr.io/<repo>/web:<tag>` (`<sha>` for production,
 `pr-<n>-<sha>` for a preview, so each push is a new tag; GHCR keeps them all, prune by hand), and call Coolify, which only pulls and runs the tag
 (`scripts/coolify-deploy.mjs` and `scripts/coolify-preview.mjs` set
-`docker_registry_image_tag` on the application, then deploy). The plan is
-`docs/plans/2026-11-24-M64-one-cheap-box-own-postgres.md`.
+`docker_registry_image_tag` on the application, then deploy). The milestone is
+`docs/milestones/M64-one-cheap-box-own-postgres.md`.
 
 - **Two applications**, both "Docker image" applications with no git source:
   `caesura-web` (production) and `caesura-preview` at
   `https://preview.caesura.today`. Each names `ghcr.io/<repo>/web` as its image.
   Coolify must be able to pull from GHCR: a private package needs a registry
   login on the box (a read-only token).
-- **`SOURCE_COMMIT`** is baked into the image by the build (a build argument), so
-  `/api/health`'s `version` works with no git source and no *Include Source
-  Commit in Build*.
+- **`IMAGE_COMMIT`** is baked into the image by the build (from the
+  `SOURCE_COMMIT` build argument), so `/api/health`'s `version` works with no git
+  source and no *Include Source Commit in Build*. It is not baked as
+  `SOURCE_COMMIT`: Coolify sets `SOURCE_COMMIT=HEAD` in every Docker-image
+  application's container, over the image's value, and health then reported
+  `HEAD`.
 - **Actions variables**, per image: the public build variables with a
   `PRODUCTION_` or `PREVIEW_` prefix (`PRODUCTION_PUBLIC_ORIGIN`,
   `PRODUCTION_NEXT_PUBLIC_UMAMI_*`, `PRODUCTION_NEXT_PUBLIC_SENTRY_*`, and the

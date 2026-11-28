@@ -144,6 +144,8 @@ for collaboration later landing on a product people already want to join.
 | M61 | Discover ranks what's worth borrowing now | **Minted 2026-11-09 by Mitchell, placed directly after M60 (scoped in PR 712), ahead of M53. Scoped 2026-11-11 with every decision as recommended (ADR-090); five parts as one stack, plan `docs/plans/2026-11-11-M61-discover-ranks.md`.** See *2026-11-09 — minted: M61, a ranked Discover*. One stored score per public day from decayed adds and comments, Bayesian stars and a new-day lift, recomputed hourly by a Coolify cron into `saved_day_ranks` and cached under its own tag; a `top` sort as Discover's default. Decisions and gate: `M61-discover-ranks-what-is-worth-borrowing.md` |
 | M62 | An account can ask for a second factor, and you control every one | **Proposed 2026-11-20 by Mitchell and scoped the same day, every decision as recommended; placed next after M59, ahead of M53, the same day.** See *2026-11-20 — minted: M62 and M63*. A second step after Google sign-in: passkeys (Face ID, Touch ID, Windows Hello) and authenticator apps, recovery codes, adding and removing factors, turning it off, a `security_epoch` that signs out other sessions when anything changes, and an opt-in biometric lock on the installed app. Eleven decisions: `M62-a-second-factor-you-control.md` |
 | M63 | Two pages say Caesura is AI first, and safe to hand to your AI | **Proposed 2026-11-20 by Mitchell and scoped the same day, every decision as recommended, with no development details on the page; placed after M62, ahead of M53, the same day.** See *2026-11-20 — minted: M62 and M63*. Split three ways (decision 8): a short, indexable `/ai` page that makes the case, one prompt per tool; a *Connect your AI* section on `/developers` with setup for Claude, MCP clients, ChatGPT, Gemini, Poppy agents and a script, each seen working on production first, plus each MCP tool's scope; and generated code samples per endpoint in the API reference. Also a new site-level `/agents.md`. **Amended 2026-11-21:** a second page, `/security`, in plain words and with no build details: sign-in and M62's second factor, what an AI or token can do, taking access back, and reporting a vulnerability, linked both ways with `security.txt`. `/ai`'s safety answer links to it. Fourteen decisions: `M63-caesura-works-with-your-ai.md`. **Started 2026-11-21 beside M59**, on Mitchell's ask (*"go ahead and start on the next milestone"*), as M62 was: five parts as one stack, plan `docs/plans/2026-11-21-M63-caesura-works-with-your-ai.md`, part 0 on `ccr-8a6d904d-vhaiet`. |
+| M64 | Caesura runs on one cheap box, with its own Postgres | **Closed 2026-11-27, gate 14 of 14 (PR previews amended out).** Minted, scoped and placed ahead of M53 2026-11-24 by Mitchell, every decision answered the same day; M59 folded in (its three open boxes move here). Leave Neon for Postgres 17 + pgvector on the box, reached from outside only through an SSH tunnel (ADR-093, amending ADR-091); move the box to OVHcloud VPS-2 in Vint Hill, VA (~$8.50–10, read the checkout total); Umami in the same Postgres replaces Plausible; nightly dumps to R2 with a restore drill; images built in GitHub Actions and pulled from GHCR; one shared preview database; a maintenance page for the cutover. Two stacks around one cutover. Fourteen decisions: `M64-one-cheap-box-own-postgres.md`; plan `docs/plans/2026-11-24-M64-one-cheap-box-own-postgres.md`. |
+| M65 | Umami knows who a visitor became, and what they paid | **Proposed 2026-11-28 by Mitchell, not scoped; placed next, ahead of M53, and current.** See *2026-11-28 — minted and placed: M65*. Umami (self-hosted, M64) learns who a visitor is through an HMAC distinct id, receives server-sent events for signups, trips, Playbooks and live Stripe payments and refunds, and gets four Boards embedded in a new console *Analytics* tab. *Signups by channel* moves to Umami after a parity week; MRR, tiers and underwater payers stay in the console, since Umami cannot hold subscription state. Fifteen recommended decisions: `M65-umami-knows-who-a-visitor-became.md` |
 
 *A closed milestone's row is its gate, one line and its file. The longer rows
 they carried until 2026-11-01 are verbatim in `decisions-archive.md`, under
@@ -213,7 +215,7 @@ Placement notes (decided 2026-07-07):
   questions stay open — start-only trip dates, first-run vs. the four-step
   wizard, and whether the landing copy may sell M11/M12 — see the review's §8.
 
-Current milestone: M59 — Self-host Caesura on a Coolify VPS
+Current milestone: M65 — Umami knows who a visitor became, and what they paid
 
 ### Archived decision notes
 
@@ -256,6 +258,22 @@ of this file.
 - **2026-08-08, 2026-08-14, 2026-08-25, 2026-08-26** — the superseded reorders and M10's reopened gate, and the placement paragraphs for M26 to M28: *Moved out of README.md on 2026-09-30*, at the end
 - **Current-milestone placements, M14 to M34**: *Moved out of README.md on 2026-10-11*, at the end
 - **Table rows for closed milestones**, as they stood before the 2026-11-01 pass: *Moved out of README.md on 2026-11-01*, at the end
+
+### 2026-11-28 — minted and placed: M65, analytics on Umami
+
+**Asked 2026-11-28.** Mitchell first asked whether the operator console's analytics could move to
+Umami, then, told that Umami holds no financial state: *"I saw a arr (and other financial data)
+sections in umami, so maybe read over umami documentation and features more closely before
+answering."* Umami's docs, release notes and its 3.5.0 source were read. Self-hosted Umami has a
+revenue report built from payment events, identity and session stitching, cohorts, funnels and
+Boards, but no MRR, ARR or subscription model, and its Stripe importer is Umami Cloud only (M65,
+*What Umami can and cannot do*). Then: *"Can you make a new milestone to more deeply integrate the
+analytics with umami, move what we can into it, custom dashboards, connecting the IDs to our
+system, stripe webhooks, etc"*, and *"It can be the next milestone."*
+
+**Minted, not scoped, and placed next.** M53 was not started (0 of 12, not scoped), so **M65
+moves ahead of it and is current. Order: M65 → M53**, with M48 parked. Fifteen decisions carry a
+recommendation and wait on Mitchell.
 
 ### 2026-11-20 — minted: M62 and M63
 
