@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 export interface CapturedEvent {
   name: string;
@@ -12,8 +12,9 @@ export interface CapturedEvent {
  * leaves the process (the network guard would refuse it). `flush()` lets a
  * send already started finish; `restore()` puts back only what this call
  * changed (the two env names and `fetch`), so a test's own stubs survive it.
- * Call `restore()` from `afterEach`, not as a test's last line: a failing
- * assertion skips the last line and the stubs leak into the next test.
+ * `restore()` is also registered to run when the test ends, pass or fail: a
+ * call on a test's last line is skipped by a failing assertion, and the stubs
+ * would leak into the next test. Calling it again is harmless.
  *
  * Outside a request `after()` throws and the sender posts at once, so no
  * `next/server` mock is needed; a test that mocks `after` runs its queued task
@@ -35,18 +36,20 @@ export function captureAnalytics() {
     events.push({ name: payload.name, data: payload.data, distinctId: payload.id });
     return new Response(null, { status: 200 });
   }) as typeof fetch;
+  const restore = () => {
+    names.forEach((name, i) => {
+      const prior = before[i];
+      if (prior === undefined) delete process.env[name];
+      else process.env[name] = prior;
+    });
+    globalThis.fetch = realFetch;
+  };
+  onTestFinished(restore);
   return {
     events,
     flush: async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
-    restore: () => {
-      names.forEach((name, i) => {
-        const prior = before[i];
-        if (prior === undefined) delete process.env[name];
-        else process.env[name] = prior;
-      });
-      globalThis.fetch = realFetch;
-    },
+    restore,
   };
 }

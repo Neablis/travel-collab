@@ -13,8 +13,8 @@ type NoData = Record<never, never>;
 
 /** Events the server sends for what the database records. */
 interface ServerPayloads {
-  // The first-touch channel (ADR-079); absent when the signup had none.
-  signup: { ref?: string };
+  // The first-touch channel (ADR-079); `direct` when the signup had none.
+  signup: { ref: string };
   "trip-created": {
     source: "blank" | "picker" | "playbook" | "import" | "api" | "assistant";
   };

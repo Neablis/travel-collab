@@ -665,13 +665,14 @@ describe("invite timestamps have one shape", () => {
 // Re-opening a spent link, a refusal and a second taker of a single-use link
 // are not acceptances.
 describe("accepting an invite sends invite-accepted (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   async function accepting(token: string, userId: string) {
     vi.stubEnv("UMAMI_ID_SECRET", "invites-secret");
     const capture = captureAnalytics();
     const result = await acceptInvite(token, userId);
     await capture.flush();
     const expectedId = distinctIdFor(userId);
-    capture.restore();
     return { result, events: capture.events, expectedId };
   }
 
