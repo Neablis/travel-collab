@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EVENT_PAYLOAD_KEYS } from "@/lib/analyticsEvents";
 import type { VerifiedStripeEvent } from "@/server/billing/signature";
-import { analyticsForStripeEvent, majorUnits } from "./stripe";
+import { analyticsForStripeEvent, majorUnits, planChangedEvent } from "./stripe";
 
 function stripeEvent(type: string, object: Record<string, unknown>): VerifiedStripeEvent {
   return { id: "evt_1", type, created: 1, livemode: true, data: { object }, mode: "live" };
@@ -14,6 +14,7 @@ describe("majorUnits", () => {
     expect(majorUnits(900, "usd")).toBe(9);
     expect(majorUnits(1999, "EUR")).toBe(19.99);
     expect(majorUnits(900, "jpy")).toBe(900);
+    expect(majorUnits(1500, "KWD")).toBe(1.5);
   });
 });
 
@@ -37,13 +38,17 @@ describe("analyticsForStripeEvent", () => {
     expect(analyticsForStripeEvent(second, null)).toEqual({ name: "refund", data: { revenue: -5, currency: "USD" } });
   });
 
-  it("reports a plan change only when the plan differs, and a cancellation always", () => {
-    const updated = stripeEvent("customer.subscription.updated", {});
-    expect(analyticsForStripeEvent(updated, account)).toBeNull();
-    expect(analyticsForStripeEvent(updated, { plan: "premium", previousPlan: "plus" })).toEqual({
-      name: "plan-changed",
-      data: { plan: "premium" },
-    });
+  it("reports a plan change only when the plan differs, from an update or an invoice, never a purchase", () => {
+    const upgraded = { plan: "premium", previousPlan: "plus" };
+    for (const type of ["customer.subscription.updated", "invoice.payment_succeeded"]) {
+      expect(planChangedEvent(stripeEvent(type, {}), account)).toBeNull();
+      expect(planChangedEvent(stripeEvent(type, {}), upgraded)).toEqual({ name: "plan-changed", data: { plan: "premium" } });
+    }
+    expect(planChangedEvent(stripeEvent("customer.subscription.updated", {}), { plan: "plus", previousPlan: null })).toBeNull();
+    expect(planChangedEvent(stripeEvent("checkout.session.completed", {}), upgraded)).toBeNull();
+  });
+
+  it("reports a cancellation always", () => {
     expect(analyticsForStripeEvent(stripeEvent("customer.subscription.deleted", {}), account)).toEqual({
       name: "subscription-canceled",
       data: { plan: "plus" },
