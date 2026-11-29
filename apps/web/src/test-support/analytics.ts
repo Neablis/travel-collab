@@ -10,34 +10,43 @@ export interface CapturedEvent {
  * Record what `sendEvent` would post to Umami, for a test of a call site.
  * Points the send at a fake internal URL and replaces `fetch`, so nothing
  * leaves the process (the network guard would refuse it). `flush()` lets a
- * send already started finish; `restore()` undoes the env and the stub.
+ * send already started finish; `restore()` puts back only what this call
+ * changed (the two env names and `fetch`), so a test's own stubs survive it.
+ * Call `restore()` from `afterEach`, not as a test's last line: a failing
+ * assertion skips the last line and the stubs leak into the next test.
  *
  * Outside a request `after()` throws and the sender posts at once, so no
  * `next/server` mock is needed; a test that mocks `after` runs its queued task
  * before `flush()`.
  */
 export function captureAnalytics() {
-  vi.stubEnv("UMAMI_INTERNAL_URL", "http://umami.test");
-  vi.stubEnv("UMAMI_WEBSITE_ID", "test-website");
+  const names = ["UMAMI_INTERNAL_URL", "UMAMI_WEBSITE_ID"] as const;
+  const before = names.map((name) => process.env[name]);
+  const realFetch = globalThis.fetch;
+  process.env.UMAMI_INTERNAL_URL = "http://umami.test";
+  process.env.UMAMI_WEBSITE_ID = "test-website";
   const events: CapturedEvent[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit) => {
-      if (String(url) === "http://umami.test/api/send") {
-        const { payload } = JSON.parse(init.body as string);
-        events.push({ name: payload.name, data: payload.data, distinctId: payload.id });
-      }
-      return new Response(null, { status: 200 });
-    }),
-  );
+  globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    // Only Umami's send URL is faked: any other fetch is a call site this
+    // helper does not know, and a silent empty 200 would hide it.
+    if (url !== "http://umami.test/api/send") throw new Error(`captureAnalytics: unexpected fetch ${url}`);
+    const { payload } = JSON.parse(init?.body as string);
+    events.push({ name: payload.name, data: payload.data, distinctId: payload.id });
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
   return {
     events,
     flush: async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
     restore: () => {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
+      names.forEach((name, i) => {
+        const prior = before[i];
+        if (prior === undefined) delete process.env[name];
+        else process.env[name] = prior;
+      });
+      globalThis.fetch = realFetch;
     },
   };
 }

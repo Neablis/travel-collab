@@ -94,8 +94,10 @@ export const EVENT_PAYLOAD_KEYS: Readonly<Record<AnalyticsEvent["name"], readonl
 
 // Words that make a property key look like personal data (ADR-094 decision 2).
 // Matched on whole words of the key, split on case, `_` and `-`, so `slug` and
-// `signup_week` pass and `userEmail` does not. By key name only: what a value
-// holds stays the call site's responsibility.
+// `signup_week` pass and `userEmail` does not. Lowercase compounds (`username`,
+// `phonenumber`) have no word break, so `PERSONAL_STEMS` also match as
+// substrings. By key name only: what a value holds stays the call site's
+// responsibility.
 const PERSONAL_WORDS = new Set([
   "email",
   "mail",
@@ -109,8 +111,11 @@ const PERSONAL_WORDS = new Set([
   "userid",
 ]);
 
+const PERSONAL_STEMS = ["email", "phone", "password", "token", "username", "firstname", "lastname", "fullname", "ipaddress"];
+
 /** True when a property key reads as personal data. */
 export function looksLikePersonalData(key: string): boolean {
+  if (PERSONAL_STEMS.some((stem) => key.toLowerCase().includes(stem))) return true;
   return key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .split(/[\s_-]+/)
