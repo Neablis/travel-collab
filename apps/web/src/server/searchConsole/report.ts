@@ -13,7 +13,9 @@ import { pageKindOf, PAGE_KINDS, PAGE_KIND_LABEL, type PageKind } from "./pageKi
 //
 // **A failure is never cached.** Any error, a missing key included, answers
 // `{ unavailable: true }` so the tab renders without the section; caching that
-// would keep it dark for six hours after the cause was fixed.
+// would keep it dark for six hours after the cause was fixed. The same goes for
+// release markers that could not be read: the report is shown without them, but
+// not kept.
 
 /** How long a report is served before Google is asked again. */
 export const REPORT_TTL_SECONDS = 6 * 60 * 60;
@@ -30,7 +32,7 @@ const KIND_ROW_LIMIT = 1000;
 export type ReportDeps = {
   cache?: CachePort;
   query?: typeof querySearchAnalytics;
-  markers?: () => Promise<ReleaseMarker[]>;
+  markers?: () => Promise<ReleaseMarker[] | null>;
   now?: () => number;
 };
 
@@ -44,7 +46,12 @@ const totalsOf = (row: SearchAnalyticsRow | undefined): Totals => ({
   position: row?.position ?? 0,
 });
 
-function weekly(rows: SearchAnalyticsRow[]): WeekPoint[] {
+/**
+ * One point per week that is whole inside `[from, to]`. The first and last weeks
+ * of the window are usually partial (Google's newest day is mid-week), and drawn
+ * they read as a rise from nothing or a dip that never happened.
+ */
+function weekly(rows: SearchAnalyticsRow[], from: string, to: string): WeekPoint[] {
   const weeks = new Map<string, WeekPoint>();
   for (const row of rows) {
     const day = row.keys?.[0];
@@ -55,7 +62,9 @@ function weekly(rows: SearchAnalyticsRow[]): WeekPoint[] {
     point.impressions += row.impressions;
     weeks.set(week, point);
   }
-  return [...weeks.values()].sort((a, b) => a.week.localeCompare(b.week));
+  return [...weeks.values()]
+    .filter((point) => point.week >= from && isoDay(Date.parse(point.week) + 6 * DAY_MS) <= to)
+    .sort((a, b) => a.week.localeCompare(b.week));
 }
 
 /** Pages summed by kind; a kind's position is weighted by impressions, as Google's own totals are. */
@@ -89,7 +98,7 @@ function byKind(rows: SearchAnalyticsRow[]): KindRow[] {
   });
 }
 
-async function build(query: typeof querySearchAnalytics, markers: () => Promise<ReleaseMarker[]>, now: number) {
+async function build(query: typeof querySearchAnalytics, markers: () => Promise<ReleaseMarker[] | null>, now: number) {
   const end = now - LAG_DAYS * DAY_MS;
   const currentStart = end - (WINDOW_DAYS - 1) * DAY_MS;
   const previousEnd = currentStart - DAY_MS;
@@ -108,16 +117,18 @@ async function build(query: typeof querySearchAnalytics, markers: () => Promise<
     markers(),
   ]);
 
-  return {
-    unavailable: false as const,
+  const report: SearchPerformance = {
+    unavailable: false,
     current: { start: current.startDate, end: current.endDate, totals: totalsOf(currentRows[0]) },
     previous: { start: previous.startDate, end: previous.endDate, totals: totalsOf(previousRows[0]) },
-    weekly: weekly(series),
-    markers: marks,
+    weekly: weekly(series, isoDay(historyStart.getTime()), current.endDate),
+    markers: marks ?? [],
     queries: queryRows.map((row) => ({ query: row.keys?.[0] ?? "", ...totalsOf(row) })),
     pages: pageRows.slice(0, TOP_ROWS).map((row) => ({ page: row.keys?.[0] ?? "", ...totalsOf(row) })),
     kinds: byKind(pageRows),
+    kindsTruncated: pageRows.length >= KIND_ROW_LIMIT,
   };
+  return { report, complete: marks !== null };
 }
 
 /**
@@ -134,11 +145,11 @@ export async function searchPerformance({
   const hit = await cache.get<SearchPerformance>(key);
   if (hit !== null) return hit;
   try {
-    const report = await build(query, markers, now());
-    await cache.set(key, report, REPORT_TTL_SECONDS);
+    const { report, complete } = await build(query, markers, now());
+    if (complete) await cache.set(key, report, REPORT_TTL_SECONDS);
     return report;
   } catch (error) {
-    console.warn("[search-console] unavailable:", error instanceof Error ? error.message : error);
+    console.warn("[search-console] unavailable:", error instanceof Error ? error.message : "unknown error");
     return { unavailable: true };
   }
 }

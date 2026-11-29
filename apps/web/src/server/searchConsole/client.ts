@@ -44,7 +44,14 @@ type Deps = { fetch?: typeof fetch; now?: () => number };
 function serviceAccount(): ServiceAccount {
   const raw = serverConfig.gscServiceAccountJson;
   if (raw === "") throw new Error("GSC_SERVICE_ACCOUNT_JSON is not set");
-  const parsed = JSON.parse(raw) as Partial<ServiceAccount>;
+  let parsed: Partial<ServiceAccount>;
+  try {
+    parsed = JSON.parse(raw) as Partial<ServiceAccount>;
+  } catch {
+    // Not the parser's own message: it quotes the text around the fault, and this
+    // text is a private key that `report.ts` writes to the log.
+    throw new Error("GSC_SERVICE_ACCOUNT_JSON is not valid JSON");
+  }
   if (typeof parsed.client_email !== "string" || typeof parsed.private_key !== "string") {
     throw new Error("GSC_SERVICE_ACCOUNT_JSON has no client_email and private_key");
   }
@@ -64,11 +71,20 @@ export function signAssertion(account: ServiceAccount, nowMs: number): string {
 
 // One token serves the section's several queries and the next report an hour
 // on; per instance, and expendable like every cache here: losing it costs one
-// more exchange.
+// more exchange. A report's queries start together, so the exchange in flight is
+// kept too, or each of them would find the cache empty and make its own.
 let token: { value: string; expiresAt: number } | null = null;
+let exchanging: Promise<string> | null = null;
 
-async function accessToken(doFetch: typeof fetch, now: () => number): Promise<string> {
-  if (token !== null && token.expiresAt > now()) return token.value;
+function accessToken(doFetch: typeof fetch, now: () => number): Promise<string> {
+  if (token !== null && token.expiresAt > now()) return Promise.resolve(token.value);
+  exchanging ??= exchange(doFetch, now).finally(() => {
+    exchanging = null;
+  });
+  return exchanging;
+}
+
+async function exchange(doFetch: typeof fetch, now: () => number): Promise<string> {
   const body = new URLSearchParams({
     grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
     assertion: signAssertion(serviceAccount(), now()),

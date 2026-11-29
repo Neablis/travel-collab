@@ -55,4 +55,35 @@ describe("querySearchAnalytics", () => {
       querySearchAnalytics({ startDate: "2026-01-01", endDate: "2026-01-02" }, { fetch: vi.fn() as unknown as typeof fetch }),
     ).rejects.toThrow(/GSC_SERVICE_ACCOUNT_JSON is not set/);
   });
+
+  // Five queries run at once per report; each used to find the token cache empty
+  // and exchange its own. `now` is past the first test's token, so the cache starts cold.
+  it("makes one token exchange for queries that start together, and bounds every call", async () => {
+    vi.stubEnv("GSC_SERVICE_ACCOUNT_JSON", KEY);
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fake = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return String(url).includes("oauth2") ? json({ access_token: "tok-2", expires_in: 3600 }) : json({ rows: [] });
+    });
+    const deps = { fetch: fake as unknown as typeof fetch, now: () => Date.UTC(2027, 1, 1) };
+
+    await Promise.all(
+      Array.from({ length: 5 }, () => querySearchAnalytics({ startDate: "2026-01-01", endDate: "2026-01-28" }, deps)),
+    );
+
+    expect(calls.filter((call) => call.url.includes("oauth2"))).toHaveLength(1);
+    expect(calls).toHaveLength(6);
+    // A hung Google must not hold the console's page: every call carries a timeout.
+    expect(calls.every((call) => call.init.signal instanceof AbortSignal)).toBe(true);
+  });
+
+  it("never quotes the key's text in the error for one that is not JSON", async () => {
+    vi.stubEnv("GSC_SERVICE_ACCOUNT_JSON", '{"private_key":"SECRET-KEY-TEXT');
+    const failure = querySearchAnalytics(
+      { startDate: "2026-01-01", endDate: "2026-01-02" },
+      { fetch: vi.fn() as unknown as typeof fetch, now: () => Date.UTC(2028, 1, 1) },
+    );
+    await expect(failure).rejects.toThrow(/not valid JSON/);
+    await expect(failure).rejects.not.toThrow(/SECRET-KEY-TEXT/);
+  });
 });

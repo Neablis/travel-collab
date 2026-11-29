@@ -50,10 +50,9 @@ describe("searchPerformance", () => {
     const { deps } = setup();
     const report = await searchPerformance(deps);
     if (report.unavailable) throw new Error("expected a report");
-    expect(report.weekly).toEqual([
-      { week: "2026-11-16", clicks: 3, impressions: 30 },
-      { week: "2026-11-23", clicks: 4, impressions: 40 },
-    ]);
+    // Newest data is Thursday 26 Nov: the week of the 23rd is not over, and drawn
+    // it would read as a dip.
+    expect(report.weekly).toEqual([{ week: "2026-11-16", clicks: 3, impressions: 30 }]);
     expect(report.kinds.map(({ kind, clicks }) => [kind, clicks])).toEqual([
       ["country", 3],
       ["city", 6],
@@ -69,5 +68,40 @@ describe("searchPerformance", () => {
     await expect(searchPerformance(deps)).resolves.toEqual({ unavailable: true });
     const report = await searchPerformance(deps);
     expect(report.unavailable).toBe(false);
+  });
+
+  it("does not cache a report whose release markers could not be read", async () => {
+    const { deps, query } = setup();
+    const markers = vi.fn<() => Promise<{ date: string; note: string }[] | null>>().mockResolvedValueOnce(null);
+    markers.mockResolvedValue([{ date: "2026-11-20", note: "seo change" }]);
+    const first = await searchPerformance({ ...deps, markers });
+    if (first.unavailable) throw new Error("expected a report");
+    expect(first.markers).toEqual([]);
+    const asked = query.mock.calls.length;
+
+    const second = await searchPerformance({ ...deps, markers });
+    expect(query.mock.calls.length).toBe(asked * 2);
+    if (second.unavailable) throw new Error("expected a report");
+    expect(second.markers).toHaveLength(1);
+  });
+
+  it("says when the page list hit Google's row cap, so the kind totals are known to be partial", async () => {
+    const { deps, query } = setup();
+    const full = Array.from({ length: 1000 }, (_, i) => ({
+      keys: [`https://caesura.today/playbooks/city/c${i}`],
+      clicks: 1,
+      impressions: 10,
+      ctr: 0.1,
+      position: 5,
+    }));
+    query.mockImplementation(async (request: { dimensions?: string[] }) => (request.dimensions?.[0] === "page" ? full : []));
+    const capped = await searchPerformance(deps);
+    if (capped.unavailable) throw new Error("expected a report");
+    expect(capped.kindsTruncated).toBe(true);
+
+    const { deps: other } = setup();
+    const uncapped = await searchPerformance(other);
+    if (uncapped.unavailable) throw new Error("expected a report");
+    expect(uncapped.kindsTruncated).toBe(false);
   });
 });

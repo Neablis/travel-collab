@@ -37,12 +37,15 @@ describe("seoReleaseMarkers", () => {
     expect(doFetch).not.toHaveBeenCalled();
   });
 
-  it("is empty when Umami errors or throws, never a rejection", async () => {
+  // `null` and not `[]`, so the report can tell "no releases" from "could not ask"
+  // and avoid caching the second for six hours.
+  it("is null when Umami errors, throws or answers in no known shape, never a rejection", async () => {
     configured();
-    await expect(seoReleaseMarkers(answering({}, 500))).resolves.toEqual([]);
+    await expect(seoReleaseMarkers(answering({}, 500))).resolves.toBeNull();
+    await expect(seoReleaseMarkers(answering({ nothing: 1 }))).resolves.toBeNull();
     const boom = vi.fn(async () => {
       throw new Error("down");
     }) as unknown as typeof fetch;
-    await expect(seoReleaseMarkers(boom)).resolves.toEqual([]);
+    await expect(seoReleaseMarkers(boom)).resolves.toBeNull();
   });
 });

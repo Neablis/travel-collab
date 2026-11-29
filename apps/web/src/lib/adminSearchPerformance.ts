@@ -18,12 +18,14 @@ export type SearchPerformance =
       /** The two 28-day windows, `YYYY-MM-DD`, inclusive. */
       current: { start: string; end: string; totals: Totals };
       previous: { start: string; end: string; totals: Totals };
-      /** One point per week, the week's Monday, over the 16 months. */
+      /** One point per complete week, the week's Monday, over the 16 months. */
       weekly: WeekPoint[];
       markers: ReleaseMarker[];
       queries: QueryRow[];
       pages: PageRow[];
       kinds: KindRow[];
+      /** The page list hit Google's row cap, so `kinds` counts only the top pages by clicks. */
+      kindsTruncated: boolean;
     };
 
 /** The Monday of `day`'s week (`YYYY-MM-DD`, UTC, as Google dates are): how the weekly series and its markers are keyed. */
