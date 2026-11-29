@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeTripCommand } from "@/server/commands";
 import { db } from "@/server/db/client";
 import { savedDayAdds, savedDays } from "@/server/db/schema";
@@ -370,13 +370,14 @@ describe("a body naming where the day lands", () => {
 // number of days it brought, for whoever took it. Unlike the ledger, it is sent
 // for the author's own add too: it measures use, not credit.
 describe("an add sends playbook-added (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   async function capturedInsert(tripId: string, savedDayId: string) {
     vi.stubEnv("UMAMI_ID_SECRET", "adds-secret");
     const capture = captureAnalytics();
     const response = await insert(tripId, savedDayId);
     await capture.flush();
     const expectedId = distinctIdFor(currentUserId);
-    capture.restore();
     return { response, events: capture.events, expectedId };
   }
 

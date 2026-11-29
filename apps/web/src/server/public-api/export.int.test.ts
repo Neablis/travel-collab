@@ -15,7 +15,7 @@
 //   - a malformed file writes NOTHING;
 //   - the gates M22 built still apply — scope, role, trip confinement.
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { upsertUser } from "@/server/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
@@ -556,13 +556,14 @@ describe("POST /v1/trips/import", () => {
 // M65 decision 7: a trip made through the public API is `trip-created` with the
 // source `api`, and an upload with `import`, each for the token's owner.
 describe("v1 trip creation sends trip-created (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   async function capturing<T>(owner: string, run: () => Promise<T>) {
     vi.stubEnv("UMAMI_ID_SECRET", "v1-secret");
     const capture = captureAnalytics();
     const result = await run();
     await capture.flush();
     const expectedId = distinctIdFor(owner);
-    capture.restore();
     return { result, events: capture.events.filter((event) => event.name === "trip-created"), expectedId };
   }
 

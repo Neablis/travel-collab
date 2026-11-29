@@ -246,4 +246,20 @@ describe("LandingScreen calls to action", () => {
       "landing-closing",
     ]);
   });
+
+  // The phone front door is its own tree; its links report too, under their
+  // own `phone-` names so the Growth board can split device (review of PR 809).
+  it("reports the phone front door's links, apart from the desktop's", () => {
+    render(<LandingScreen />);
+    const phone = within(screen.getByTestId("phone-front-door"));
+    for (const name of ["Start a trip", "Look around a real trip", "Find a day to start with"]) {
+      for (const link of phone.getAllByRole("link", { name })) fireEvent.click(link);
+    }
+    expect(trackMock.mock.calls.map(([, data]) => data.where)).toEqual([
+      "phone-landing-hero",
+      "phone-landing-closing",
+      "phone-landing-demo",
+      "phone-landing-closing-playbooks",
+    ]);
+  });
 });

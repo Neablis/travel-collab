@@ -41,6 +41,7 @@ import { addCounts, recordAdd } from "@/server/savedDayAdds";
 import { resolveBatch, type RawToolIntent } from "@/server/assistant/batchResolver";
 import { executeTripCommandBatch } from "@/server/commands";
 import { invalidateDayRead } from "@/server/libraryCache";
+import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 import {
   enrichCommandLocations,
   hasCityLevelLocations,
@@ -686,6 +687,12 @@ export async function commitProposal(
   );
   // Committed: the cached day shows the add, as `insertSavedDay`'s does (ADR-063).
   if (batch.ok) for (const day of counted) await invalidateDayRead(day.savedDayId, day.ownerId);
+  // The second door that adds a playbook day to a trip, so it is counted as the
+  // dialog's is (`insertSavedDay`): use, not credit, so for every inserted day
+  // and not only the `counted` ones.
+  if (batch.ok) {
+    for (const day of days) sendEventForAccount({ name: "playbook-added", data: { days: day.dayCount } }, actorId);
+  }
   // **The report reaches the user on BOTH paths, not just the happy one.**
   // It used to be read only after a successful commit, so an approval that the
   // enrichment step had quietly hollowed out answered with the domain's bare

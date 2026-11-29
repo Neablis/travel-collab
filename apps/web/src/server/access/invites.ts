@@ -293,10 +293,12 @@ export async function acceptInvite(
   try {
     const result = await acceptInviteTransaction(token, userId, now, detail);
     if (result.ok) {
-      await forgetInviteCard(token);
       // The one place an acceptance commits: the spent-link revisit returned
-      // above, and every refusal, never get here (M65 decision 7).
+      // above, and every refusal, never get here (M65 decision 7). Before the
+      // cache forget: the commit is the fact, and a throw from the forget must
+      // not lose the event.
       sendEventForAccount({ name: "invite-accepted" }, userId);
+      await forgetInviteCard(token);
     }
     return result;
   } catch (error) {

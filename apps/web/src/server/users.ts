@@ -499,10 +499,11 @@ export async function recordSignIn(
   await upsertUser({ ...identity, signupRef });
   if (!returning) await signupRefJar.clear();
   // The copy Umami holds of the first touch (ADR-094 decision 6): the value just
-  // stored, so `users.signup_ref` stays the record and a direct signup sends no
-  // `ref`. After the row exists, so a failed insert sends nothing.
+  // stored, so `users.signup_ref` stays the record (null when direct) and the
+  // event says `direct`, as identity does, so Umami's breakdown by ref has a
+  // bucket for it. After the row exists, so a failed insert sends nothing.
   if (!returning) {
-    sendEventForAccount({ name: "signup", data: signupRef === null ? {} : { ref: signupRef } }, identity.id);
+    sendEventForAccount({ name: "signup", data: { ref: signupRef ?? "direct" } }, identity.id);
   }
   // **The one-week `plus` trial, offered exactly once ever** (M20 link 2,
   // Mitchell 2026-09-13). Only for an account that had no row before this

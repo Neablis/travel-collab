@@ -215,14 +215,16 @@ export default [
     // they cannot be moved under src/app/api to inherit its exemption. Scoped
     // to `route.ts` files only (not the whole `.well-known/**` tree) so a
     // future non-route file placed under `.well-known` doesn't inherit the
-    // exemption for free.
+    // exemption for free. `src/app/m/**/route.ts` joins on the same terms
+    // (M65 decision 11): the first-party analytics proxy answers at paths a
+    // blocklist must not recognise, so it cannot live under `/api`.
     // `src/proxy.ts` (named `src/middleware.ts` before the Next 16 rename) is
     // NOT in this list (ADR-024, superseding ADR-023): it builds its own
     // Auth.js instance from `@/lib/authConfig` instead of importing
     // `@/server/auth`, so it needs no exemption from this rule — it's held to
     // the same standard as any other UI file.
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/server/**", "src/app/api/**", "src/app/.well-known/**/route.ts"],
+    ignores: ["src/server/**", "src/app/api/**", "src/app/.well-known/**/route.ts", "src/app/m/**/route.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -472,6 +474,7 @@ export default [
       "src/lib/authConfig.ts",
       "src/app/api/**",
       "src/app/.well-known/**/route.ts",
+      "src/app/m/**/route.ts",
     ],
     rules: {
       "no-restricted-imports": [

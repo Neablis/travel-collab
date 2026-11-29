@@ -3,30 +3,17 @@
 import { useEffect, useState } from "react";
 import Script from "next/script";
 import { doNotTrackIsSet } from "@/lib/analytics";
+import { readAnalyticsIdentity, type AnalyticsIdentity } from "@/lib/apiClient";
 import { hasSignedInHint } from "@/lib/sessionHint";
-
-interface Identity {
-  distinctId: string;
-  identity: Record<string, string>;
-}
 
 // `null` while it is not yet known whether to mount; `"blocked"` under Do Not
 // Track or Global Privacy Control; otherwise the identity, or `{}` for anonymous.
-type Mount = null | "blocked" | { identity?: Identity };
+type Mount = null | "blocked" | { identity?: AnalyticsIdentity };
 
-async function readIdentity(): Promise<Identity | undefined> {
-  try {
-    // A bare fetch on purpose: this is not an API call whose failure a screen
-    // reports; the one answer to any failure is "anonymous", which the apiClient
-    // helpers' result type would only wrap.
-    // eslint-disable-next-line no-restricted-globals -- see above
-    const response = await fetch("/api/analytics/identity", { credentials: "same-origin" });
-    if (response.status !== 200) return undefined;
-    return (await response.json()) as Identity;
-  } catch {
-    // An unreachable identity route costs the visit its name, never its count.
-    return undefined;
-  }
+// An unreachable identity route costs the visit its name, never its count.
+async function identityOrUndefined(): Promise<AnalyticsIdentity | undefined> {
+  const result = await readAnalyticsIdentity();
+  return result.ok ? (result.value ?? undefined) : undefined;
 }
 
 /**
@@ -39,9 +26,11 @@ async function readIdentity(): Promise<Identity | undefined> {
  * It is a client component, and decides after mount, because the pages around
  * it are static (ADR-078) and cannot read the session or the browser. A browser
  * with the signed-in hint asks `/api/analytics/identity` first, so the first
- * pageview already carries its distinct id; the first load after sign-in has no
- * hint yet (the app shell sets it after hydration) and counts anonymously, which
- * Umami claims on the next load.
+ * pageview already carries its distinct id. **Not verified, and not relied on:**
+ * whether the first load after sign-in has the hint yet. The app shell sets it
+ * in an effect, and whether that runs before this mount depends on hydration
+ * order. Either way a tab that mounted anonymous stays anonymous until its next
+ * full load: nothing re-identifies it.
  */
 export default function AnalyticsScript({ src, websiteId }: { src: string; websiteId: string }) {
   const [mount, setMount] = useState<Mount>(null);
@@ -52,7 +41,7 @@ export default function AnalyticsScript({ src, websiteId }: { src: string; websi
       const decided: Mount = doNotTrackIsSet()
         ? "blocked"
         : hasSignedInHint(document.cookie)
-          ? { identity: await readIdentity() }
+          ? { identity: await identityOrUndefined() }
           : {};
       if (current) setMount(decided);
     })();

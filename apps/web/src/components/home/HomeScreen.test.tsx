@@ -311,9 +311,9 @@ describe("Home trip actions", () => {
     expect(screen.getByRole("dialog", { name: /new trip/i })).toBeTruthy();
   });
 
-  // M65 decision 7: the New-trip funnel, as far as Home sees it. The pages
-  // inside the sheet belong to the wizard; Home sees the sheet open and a trip made.
-  it("reports new-trip-step opened, then created, as the sheet opens and a trip is made", async () => {
+  // M65 decision 7: the New-trip funnel through the sheet. The steps are the
+  // pages' own (`NewTripWizard`), so the first-run card reports the same ones.
+  it("reports the new-trip steps as the sheet opens, a way is chosen and a trip is made", async () => {
     trackMock.mockReset();
     fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
@@ -326,13 +326,12 @@ describe("Home trip actions", () => {
 
     render(<HomeScreen />);
     await userEvent.click(await screen.findByRole("button", { name: /^new trip$/i }));
-    expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]);
-
     const dialog = await screen.findByRole("dialog", { name: /new trip/i });
+    expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]);
     await userEvent.type(within(dialog).getByLabelText("Where are you going?"), "Iceland");
     await userEvent.click(within(dialog).getByRole("button", { name: /^create an empty one$/i }));
     await waitFor(() => expect(trackMock).toHaveBeenLastCalledWith("new-trip-step", { step: "created" }));
-    expect(trackMock).toHaveBeenCalledTimes(2);
+    expect(trackMock.mock.calls.map(([, data]) => data.step)).toEqual(["opened", "chose-empty", "created"]);
   });
 
   // Regression (CI, PR #32): an earlier draft had "Create empty" navigate
@@ -375,6 +374,28 @@ describe("Home trip actions", () => {
 
     expect(await screen.findByRole("heading", { name: "Reykjavik", level: 2 })).toBeTruthy();
     expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  // M65 decision 7, review of PR 809: a new account has no trips, so its New
+  // trip is the inline first-run card, not the sheet. The funnel is about those
+  // visitors above all, so the card reports the same steps.
+  it("reports the new-trip steps from the first-run card, where every new signup starts", async () => {
+    trackMock.mockReset();
+    fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/auth/session")) return jsonResponse(await getSessionMock());
+      if (url.endsWith("/api/trips") && init?.method === "POST") return jsonResponse({ tripId: "1a2b3c4d-5e6f-4789-9abc-def012345678" }, 201);
+      if (url.endsWith("/api/trips")) return jsonResponse({ trips: [] });
+      return jsonResponse({ error: "unexpected" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<HomeScreen />);
+    const firstRun = await screen.findByTestId("first-trip-start");
+    expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]);
+    await userEvent.click(within(firstRun).getByRole("button", { name: /^create an empty one$/i }));
+    await waitFor(() => expect(trackMock).toHaveBeenLastCalledWith("new-trip-step", { step: "created" }));
+    expect(trackMock.mock.calls.map(([, data]) => data.step)).toEqual(["opened", "chose-empty", "created"]);
   });
 
   // Task 18: "Start from a Playbook" — on the empty state since §35.2 took it

@@ -34,7 +34,7 @@ describe("analytics event contract", () => {
   });
 
   it("recognises personal-data keys by whole word, in any casing", () => {
-    for (const key of ["email", "Email", "userEmail", "user_email", "name", "phone", "token", "ip", "user-id"]) {
+    for (const key of ["email", "Email", "userEmail", "user_email", "name", "phone", "token", "ip", "user-id", "username", "firstname", "fullname", "phonenumber", "ipaddress", "userpassword"]) {
       expect(looksLikePersonalData(key), key).toBe(true);
     }
     for (const key of ["ref", "slug", "revenue", "signup_week", "plan", "where", "source"]) {
