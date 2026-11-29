@@ -4,7 +4,7 @@
 (see `docs/milestones/README.md`, *2026-11-28 — minted and placed: M65*). **Scoped 2026-11-29:**
 Mitchell answered all seventeen decisions that day, every one as recommended, and approved the
 interaction sketch below. Plan: `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`
-(six parts as one stack, then a seventh after merge). Part 0 is `claude/m65-plan`. ADR-094.
+(seven parts as one stack, part 7 on top, then part 0 last). Part 0 is `claude/m65-plan`. ADR-094.
 
 Mitchell, 2026-11-28: *"Can you make a new milestone to more deeply integrate the analytics with
 umami, move what we can into it, custom dashboards, connecting the IDs to our system, stripe
@@ -170,12 +170,18 @@ and decision 9 embeds the boards view-only. The plan is
    only, which the distinct id keeps anonymous (decision 1). *Alternative:* links out to Umami,
    which needs an Umami login and no new CSP.
    *Answered (Mitchell, 2026-11-29): accepted.*
-10. **Signups by channel moves only after parity.** *Recommendation:* both run through the gate.
-    The gate compares 7 days of the console table with Umami's `signup` events by `ref`. When they
-    match (allowing for signups during an Umami outage, counted from the server log), the table
-    and `scripts/signups-by-ref.mjs` are deleted in the gate's last part. `users.signup_ref`
-    stays: ADR-079's first touch is still the record, and the event is a copy of it.
-    *Answered (Mitchell, 2026-11-29): accepted.*
+10. **Signups by channel moves, proved by test and walk.** *Recommendation:* an integration test
+    proves the server `signup` event's `ref` equals the stored `users.signup_ref` for each
+    channel (a direct signup and a ref'd signup). On the walk, Mitchell signs up 2-3 throwaway
+    accounts through different `?ref=` links and sees each in Umami with the right ref. The
+    deletion of *Signups by channel*, `SignupsByRefTable`, `signupsByRef` and
+    `scripts/signups-by-ref.mjs` is part 7, **inside the stack**, with no waiting window.
+    `users.signup_ref` stays: ADR-079's first touch is still the record, and the event is a copy
+    of it.
+    *Answered (Mitchell, 2026-11-29): accepted as first written (a 7-day production comparison
+    before deleting). Revised 2026-11-29 after he saw the cost: "We really get almost no traffic
+    so I don't know what 7 days of production data will prove". He then chose to prove parity by
+    test and walk, with the deletion in the stack.*
 11. **Ad blockers.** *Recommendation:* serve the script and its collect endpoint from Caesura's
     own origin, through a rewrite in `next.config.ts` to the internal Umami, with
     `TRACKER_SCRIPT_NAME` and `COLLECT_API_ENDPOINT` set to neutral paths. The CSP then needs
@@ -254,8 +260,8 @@ and decision 9 embeds the boards view-only. The plan is
 
 ## Scope
 
-Settled in the plan (`docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`), six
-parts as one stack, then one part after merge:
+Settled in the plan (`docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`), seven
+parts as one stack:
 
 1. **The send path and the event contract** (decisions 3, 7): `server/analytics/`, the typed
    union, the PII test, `isbot` as a dev dependency for the User-Agent test.
@@ -271,9 +277,9 @@ parts as one stack, then one part after merge:
    replay notes.
 6. **Search performance** (decisions 16, 17): the service-account client, the page-kind
    grouping, the 6-hour cache, the section, and the deploy step that posts an annotation.
-7. **The move** (decision 10), **after merge**: it needs 7 days of production events, so it
-   cannot be in the pre-merge stack. The parity check, then deleting *Signups by channel* and
-   its script.
+7. **The move** (decision 10), **in the stack**: it needs no production window, since the
+   parity test sits in part 3. Deleting *Signups by channel*, its table, `signupsByRef` and its
+   script.
 0. **The gate**: ADR-094, the evidence, the retro.
 
 ## Out of scope
@@ -290,6 +296,14 @@ parts as one stack, then one part after merge:
 - Search Console history past Google's 16 months (decision 16's alternative, a candidate).
 - Scripting Boards through the API (decision 8).
 - Assistant analytics in Umami. The ledger (M31) stays the record and the console reads it.
+
+## Needs Mitchell
+
+- Subscribe the live Stripe webhook endpoint to `charge.refunded` (a dashboard step; part 4
+  names it in its PR body).
+- Umami's `data-do-not-track` honours Do Not Track only, not Global Privacy Control. This is
+  unverified, and the plan handles it in part 2 (a small client component mounts the script
+  only when neither is set).
 
 ## Exit gate
 
@@ -313,8 +327,9 @@ parts as one stack, then one part after merge:
 - [ ] **Boards:** the four boards exist in Umami with the contents `docs/ops/analytics.md`
   describes, and the console's *Analytics* tab shows them only to an operator (integration test
   for the 404 to a non-admin; the boards checked by hand on production).
-- [ ] **Parity:** 7 days of *Signups by channel* and Umami's `signup` events by `ref` agree, with
-  any gap explained from the server log. Then the table and `pnpm signups-by-ref` are deleted.
+- [ ] **Parity:** an integration test shows the server `signup` event's `ref` equals the stored
+  `users.signup_ref` for a direct signup and a ref'd signup (seen red first). Then the table,
+  `signupsByRef` and `pnpm signups-by-ref` are deleted in part 7, with `users.signup_ref` kept.
 - [ ] **Search performance:** the page-kind grouping puts a known URL of each kind in its group
   (unit test), the section 404s to a non-admin and renders *Search Console unavailable* without
   breaking the tab when Google errors (integration tests), and a deploy of an `seo`-labelled PR
@@ -323,4 +338,6 @@ parts as one stack, then one part after merge:
   opens it from *View in Umami* on his account page, takes a live payment and a refund (or a
   real customer's, if one lands first) and sees both on the Revenue board, asks Claude a
   question through Umami's MCP server, and reads the last 28 days of Google search by page kind
-  in the console's *Search* section, with a marker for the last SEO release.
+  in the console's *Search* section, with a marker for the last SEO release, and signs up 2-3
+  throwaway accounts through different `?ref=` links and sees each in Umami's `signup` events
+  with the right ref.

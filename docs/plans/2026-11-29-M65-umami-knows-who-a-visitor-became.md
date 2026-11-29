@@ -1,7 +1,7 @@
 # M65 plan — Umami knows who a visitor became, and what they paid
 
 Milestone: `docs/milestones/M65-umami-knows-who-a-visitor-became.md` (decisions 1–17, answered 2026-11-29, every one as recommended). ADR: `docs/architecture/ADR-094-analytics-identity-is-an-hmac-and-sends-never-fail-a-request.md`.
-Part 0 is the prose-only tracking PR on `claude/m65-plan`; it merges last, after part 7.
+Part 0 is the prose-only tracking PR on `claude/m65-plan`; it merges last, after the stack (part 7 is the top part).
 Deleted at gate close (`docs/plans/README.md`).
 
 Paths are relative to `apps/web/src/` unless they start with `packages/`, `apps/`, `docs/`,
@@ -19,19 +19,18 @@ Line numbers are from `main` at `a705d17`, so treat them as a starting point, no
 | 4 Stripe sends and refunds | `claude/m65-part4-stripe` | 1, 2 | — |
 | 5 Analytics tab and boards | `claude/m65-part5-analytics-tab` | 2 | — |
 | 6 Search performance | `claude/m65-part6-search-performance` | 5 | — |
-| 7 Signups by channel moves (**after merge**) | `claude/m65-part7-signups-move` | 1–6 merged, then 7 days on production | — |
+| 7 Signups by channel moves | `claude/m65-part7-signups-move` | 3, 6 (branches from part 6) | — |
 
-Parts 1–6 are one stack (`building-a-milestone.md` §1): part 1 branches from `main` and its PR
+Parts 1–7 are one stack (`building-a-milestone.md` §1): part 1 branches from `main` and its PR
 targets `main`; part K+1 branches from part K's head and its PR targets part K's branch. Every PR
-is a draft; the top part's PR (part 6), retargeted to `main` and marked ready, carries the one
-full CI run and lands parts 1–6.
+is a draft; the top part's PR (part 7), retargeted to `main` and marked ready, carries the one
+full CI run and lands parts 1–7.
 
-**Part 7 is outside the stack, after merge.** Decision 10 deletes *Signups by channel* only once
-7 days of production `signup` events match the console table, and production has no events until
-parts 1–6 are deployed. So part 7 branches from `main` after the stack has merged and the parity
-window has passed, targets `main` directly, and is its own small PR with its own CI. The gate
-closes after it, and part 0 merges after it. This is the one deviation from "part 0 merges right
-after the top part".
+**Part 7 is the top of the stack.** Decision 10 was revised 2026-11-29: Mitchell, *"We really get
+almost no traffic so I don't know what 7 days of production data will prove"*. Parity is proved
+by an integration test (in part 3, beside the signup event) and by the walk, so there is no
+production window. Part 7 branches from part 6's head and its PR targets part 6's branch. Part 0
+still merges last, right after the stack lands.
 
 Files two parts touch, and who goes first:
 - `app/layout.tsx` and `next.config.ts`: part 2 (the tag, rewrite, CSP), then part 5 adds a
@@ -138,7 +137,7 @@ down. `trip-created` takes its `source` from an optional, validated body field o
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
-| `server/users.ts` | `recordSignIn` `:497-499` | `signup {ref}` for a new row only | `server/users.signupRef.int.test.ts` (and Umami down → sign-in still succeeds) |
+| `server/users.ts` | `recordSignIn` `:497-499` | `signup {ref}` for a new row only | `server/users.signupRef.int.test.ts` (and Umami down → sign-in still succeeds; **parity, written red first:** the captured `signup` event's `ref` equals the stored `users.signup_ref` for a direct signup and a ref'd signup) |
 | `app/api/trips/route.ts` | `CreateTripBody` `:30`, `POST` `:35` | Optional `source` (`blank`, `picker`, `playbook`, `assistant`); `trip-created` | `app/api/trips/route.int.test.ts` |
 | `lib/apiClient.ts` | `createTrip` `:160` | Passes `source` | — |
 | `components/home/newTripSubmit.ts`, `lib/addDayToNewTrip.ts`, `components/assistant/BeyondTripAssistant.tsx` | `createTrip` calls | Name their source | `components/home/HomeScreen.test.tsx` |
@@ -149,7 +148,7 @@ down. `trip-created` takes its `source` from an optional, validated body field o
 | `server/access/invites.ts` | `acceptInvite` `:262` | `invite-accepted` | `server/access/invites.int.test.ts` |
 | `docs/contracts/CHANGELOG.md` | — | `POST /api/trips` optional `source` | — |
 
-Gate box: the signup half of **Server send never fails a request** (integration).
+Gate boxes: the signup half of **Server send never fails a request** and the test half of **Parity** (integration).
 
 **Preview walk:** nothing on screen. Create a trip from the picker and from a Playbook, add a
 Playbook day, publish one, make a notebook public, accept an invite; each appears in the
@@ -244,13 +243,14 @@ Gate box: **Search performance** (unit and integration; the annotation by hand).
 pages by kind. With the key unset on the preview it reads *Search Console unavailable* and the
 boards above still render.
 
-## Part 7 — Signups by channel moves to Umami (after merge, ~8 files)
+## Part 7 — Signups by channel moves to Umami (top of the stack, ~6 files)
 
-**Theme.** Decision 10. **Not in the stack:** it needs 7 days of production `signup` events,
-which exist only after parts 1–6 are deployed. When the stack has merged and 7 days have passed,
-compare the console table with Umami's `signup` events by `ref` for the same 7 days, explaining
-any gap from the server log, and record the comparison in the milestone file. Then delete the
-table and the script. `users.signup_ref` stays (ADR-079). Branches from `main`, targets `main`.
+**Theme.** Decision 10. Delete the table and the script. No production window: parity is the
+integration test in part 3 (see its table) plus the walk. `users.signup_ref` stays (ADR-079).
+Branches from part 6's head; its PR targets part 6's branch. The parity test lives in part 3
+because that part adds the `signup` event and already owns `server/users.signupRef.int.test.ts`;
+part 7 then only removes that file's `signupsByRef` block, so the two parts do not both write
+the same new test.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
@@ -258,9 +258,8 @@ table and the script. `users.signup_ref` stays (ADR-079). Branches from `main`, 
 | `app/admin/page.tsx` | `:11`, `:217` | Import and render removed | `app/admin/admin.console.test.ts` |
 | `server/entitlements/admin.ts` | `:787-806`, `:906` | `signups` field and `signupsByRef` removed | `server/users.signupRef.int.test.ts` (its `signupsByRef` block `:63` removed; the `signup_ref` tests stay) |
 | `scripts/signups-by-ref.mjs`, root `package.json:18` | — | Deleted | — |
-| `docs/milestones/M65-umami-knows-who-a-visitor-became.md` | Parity box | The 7-day comparison | — |
 
-Gate box: **Parity**.
+Gate box: **Parity** (the deletion half; the test is part 3's).
 
 **Preview walk:** as an operator, *Users* no longer shows *Signups by channel*; the Growth board
 in *Analytics* shows signups by channel instead.
@@ -268,9 +267,9 @@ in *Analytics* shows signups by channel instead.
 ## Gate
 
 The exit gate is the milestone file's. Unit and integration boxes read CI on the top part's
-(part 6's) head once it is ready against `main`; **Do Not Track** reads `e2e/m65-do-not-track.spec.ts`
+(part 7's) head once it is ready against `main`; **Do Not Track** reads `e2e/m65-do-not-track.spec.ts`
 in that run. **First-party script**, **Boards** and the annotation are checked by hand on
-production after merge. **Parity** reads part 7's comparison. The **[walk]** is on production,
-after part 7: two devices as one visitor, *View in Umami*, a live payment and a refund on the
+production after merge. **Parity** reads part 3's integration test and part 7's deletion. The **[walk]** is on production,
+after the stack merges: two devices as one visitor, *View in Umami*, a live payment and a refund on the
 Revenue board, a question through Umami's MCP server, and *Search performance* by page kind with
-a marker for the last SEO release.
+a marker for the last SEO release, then 2-3 throwaway signups through different `?ref=` links, each seen in Umami with the right ref.

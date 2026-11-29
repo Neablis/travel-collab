@@ -72,8 +72,8 @@ for Mitchell to merge.
    its `preview-link-check` after PR 803; delete Neon from about 2026-12-10 on Mitchell's OK. M59's
    deferred KIs stay open: KI-20261109-a, KI-20261109-b, KI-20261110-b, KI-20261110, KI-20261114-d.
    **M65 is current and scoped 2026-11-29** (all seventeen decisions as recommended, ADR-094):
-   plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`, six parts as one stack
-   then part 7 after a 7-day parity window on production; part 0 on `claude/m65-plan`. M53
+   plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`, seven parts as one stack
+   (part 7 on top; parity proved by test and walk, no production window); part 0 on `claude/m65-plan`. M53
    follows it.
 1. Mitchell merges PR 679 (M44's part 0, prose only). Parts 1 to 5 are merged, so close no lower
    drafts. `migrate-production` is not needed: M44 added no migration.
