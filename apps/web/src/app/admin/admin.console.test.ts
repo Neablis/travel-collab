@@ -222,7 +222,10 @@ describe("signups by channel moved to the Growth board (M65 decision 10)", () =>
     expect(ADMIN_COMPONENTS.map((file) => path.basename(file))).not.toContain("SignupsByRefTable.tsx");
     const pagePath = path.join(HERE, "page.tsx");
     expect(codeOf(pagePath)).not.toMatch(/SignupsByRef|users\.signups/);
-    expect(readFileSync(pagePath, "utf8")).toContain("Signups by channel now live on the Growth board in Analytics.");
+    // The read itself, which could come back without the page naming it.
+    expect(codeOf(path.join(WEB, "src/server/entitlements/admin.ts"))).not.toMatch(/signupsByRef/i);
+    // The pointer, not its exact wording: a rephrase is not a regression, a missing pointer is.
+    expect(readFileSync(pagePath, "utf8")).toMatch(/signups by channel[^.]*growth board/i);
   });
 });
 
