@@ -5,7 +5,7 @@
 // one-account read goes wrong without looking wrong: someone else's turns, a
 // window that leaks, and a day counted twice.
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { events, mfaResets, savedNotebooks, subscriptions, tripMemberships, userFactors, users } from "@/server/db/schema";
@@ -15,6 +15,7 @@ import type { TurnLedger } from "@/server/assistant/ledger";
 import { recordTurnLedger } from "@/server/entitlements/usage";
 import { issueGrant, revokeGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
+import { distinctIdFor } from "@/server/analytics/distinctId";
 import { adminAccountDetail } from "./accountDetail";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -359,5 +360,26 @@ describe("two-step sign-in on the account page", () => {
     ]);
 
     expect((await detailOf(other)).mfa).toMatchObject({ enabled: false, factors: 0 });
+  });
+});
+
+// **M65 decision 4: the way from an account to its visits.** The id in the URL
+// is the HMAC, so the page never puts an account id in a link or in Umami.
+describe("the account page's Umami link", () => {
+  it("is the sessions URL for this account's distinct id, and null when Umami is not configured", async () => {
+    const id = await account();
+    vi.stubEnv("UMAMI_PUBLIC_URL", "https://stats.example.test");
+    vi.stubEnv("UMAMI_WEBSITE_ID", "site-1");
+    vi.stubEnv("UMAMI_ID_SECRET", "s3cret");
+    try {
+      const { umamiUrl } = await detailOf(id);
+      expect(umamiUrl).toBe(`https://stats.example.test/websites/site-1/sessions?distinctId=${distinctIdFor(id)}`);
+      expect(umamiUrl).not.toContain(id);
+
+      vi.stubEnv("UMAMI_ID_SECRET", "");
+      expect((await detailOf(id)).umamiUrl).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

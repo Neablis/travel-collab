@@ -92,6 +92,7 @@ export interface AdminAccountDetail {
     factors: number;
     resets: AdminMfaReset[];
   };
+  umamiUrl: string | null;
 }
 
 /** Mirrors `AdminMfaReset`. */

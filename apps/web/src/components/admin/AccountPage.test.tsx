@@ -17,6 +17,8 @@ const NOW = "2026-10-06T12:00:00.000Z";
 const DAY = 24 * 60 * 60 * 1000;
 const daysBefore = (days: number) => new Date(Date.parse(NOW) - days * DAY).toISOString();
 
+const UMAMI_URL = "https://stats.example.com/websites/site-1/sessions?distinctId=0123456789abcdef0123456789abcdef";
+
 const GRANT: AdminAccountGrantRecord = {
   id: "grant-1",
   source: "trial",
@@ -101,6 +103,7 @@ function detail(over: { assistant?: Partial<AdminAccountDetail["assistant"]>; gr
       recent: [{ at: daysBefore(0.1), what: "Moved a stop in Japan" }],
     },
     mfa: { enabled: true, factors: 2, resets: [] },
+    umamiUrl: UMAMI_URL,
   };
 }
 
@@ -171,6 +174,21 @@ describe("AccountPage", () => {
     expect(within(twoStep).getByText("On · 2 factors")).toBeTruthy();
     await user.click(within(twoStep).getByRole("button", { name: "Reset two-step sign-in" }));
     expect(screen.getByRole("dialog", { name: "Reset two-step sign-in" }).textContent).toContain("mei@example.test");
+  });
+
+  // M65 decision 4: the way from an account to its visits. The URL is the
+  // server's; the page opens it in a new tab and computes nothing.
+  it("opens the account's Umami sessions in a new tab", () => {
+    render(page());
+    const link = screen.getByRole("link", { name: "View in Umami" });
+    expect(link.getAttribute("href")).toBe(UMAMI_URL);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("offers no Umami link when the server has none to give", () => {
+    render(page({ ...detail(), umamiUrl: null }));
+    expect(screen.queryByRole("link", { name: "View in Umami" })).toBeNull();
   });
 
   // D7: the page grows no "view question" affordance. The assistant panel

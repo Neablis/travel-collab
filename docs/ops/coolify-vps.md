@@ -109,6 +109,7 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The tag is absent when either is unset. Since M65 the browser loads the script from our own origin (`/m/s.js`) and posts events to `/m/e`; `next.config.ts` rewrites both to the **origin** of `NEXT_PUBLIC_UMAMI_SRC`, fixed at build, so a change to it needs a rebuild |
 | `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-094 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
 | `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
+| `UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL` | runtime | runtime | The console's *Analytics* tab and the account page's *View in Umami* (M65 decisions 4, 8, 9; `docs/ops/analytics.md`). `UMAMI_BOARD_SHARE_URLS` is one JSON object of the four boards' view-only share links; `UMAMI_PUBLIC_URL` is Umami as an operator's browser reaches it. Both server-only, read behind the admin gate; unset, the tab says *Not configured* and the button is absent |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE` | build | build | Sentry, browser side |
 | `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE` | runtime | runtime | Sentry, server side |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | runtime | runtime | Google sign-in |
@@ -403,6 +404,22 @@ and `ref`. Do Not Track and Global Privacy Control each stop the script and ever
 event (decision 13).
 
 It counts pageviews and the app's custom events (M65).
+
+**Pinned (M65 decision 14).** The Coolify service pins `umami-software/umami` to a
+3.5 tag (e.g. `v3.5.0`), never `latest`: the identity, boards and MCP work relies on
+3.3 to 3.5 features. An upgrade is a choice, made by changing the tag here and in the
+service, and checked against `docs/ops/analytics.md`.
+
+**Boards in the console (M65 decisions 8 and 9).** `docs/ops/analytics.md` describes the
+four boards and the three app variables that show them in `/admin?tab=analytics`
+(`UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL`, `UMAMI_WEBSITE_ID`). On the **Umami
+service** set `ALLOWED_FRAME_URLS=https://caesura.today`, or the embeds are refused.
+`next.config.ts` gives `/admin` alone a `frame-src` for the origin of
+`NEXT_PUBLIC_UMAMI_SRC`, a build variable, so changing Umami's host needs a rebuild.
+
+**Left off (M65 decision 12).** Session replay off; Umami's error tracking off (Sentry
+has it). The MCP server is on and **read-only**, behind an Umami API key that lives in
+Mitchell's connector settings, not in this repo or in Coolify.
 
 **Stripe's live endpoint must subscribe to `charge.refunded` (M65 decision 6).** A
 dashboard step, since nothing in the repo can do it: Stripe → Developers →

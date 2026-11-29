@@ -27,4 +27,11 @@ describe("the console's tab strip", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Discover rank" }));
     expect(push).toHaveBeenCalledWith("/admin?tab=discover-rank");
   });
+
+  it("offers Analytics last (M65 part 5)", async () => {
+    render(<ConsoleTabs value="users" />);
+    expect(screen.getAllByRole("tab").at(-1)?.textContent).toBe("Analytics");
+    await userEvent.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(push).toHaveBeenCalledWith("/admin?tab=analytics");
+  });
 });

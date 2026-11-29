@@ -24,6 +24,7 @@ import {
   userFactors,
   users,
 } from "@/server/db/schema";
+import { umamiSessionsUrl } from "@/server/analytics/boards";
 import { TRAILING_WINDOW_DAYS, trailingWindowStart } from "@/server/entitlements/admin";
 import { mfaStateFor } from "@/server/mfa/state";
 import {
@@ -61,6 +62,12 @@ export interface AdminAccountDetail {
     factors: number;
     resets: AdminMfaReset[];
   };
+  /**
+   * Umami's sessions for this account, filtered by its distinct id (M65
+   * decision 4); `null` when Umami is not configured. Computed here, behind
+   * the gate, because the id is an HMAC of the account id and the secret.
+   */
+  umamiUrl: string | null;
 }
 
 /** One operator reset, the operator named by address while they have one. */
@@ -168,6 +175,7 @@ export async function adminAccountDetail(
         what: describeEvent(event.type, event.payload, names.get(event.streamId) ?? null),
       })),
     },
+    umamiUrl: umamiSessionsUrl(userId),
     mfa: {
       enabled: mfaState.enabled,
       factors: factors[0]?.count ?? 0,

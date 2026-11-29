@@ -104,6 +104,19 @@ export const serverConfig = {
   get umamiIdSecret(): string {
     return (process.env.UMAMI_ID_SECRET ?? "").trim();
   },
+  // The four Umami board share links as one JSON object, `{"growth": "…",
+  // "revenue": "…", "library": "…", "search": "…"}` (`server/analytics/boards.ts`
+  // parses it). A share link is readable by anyone who holds it, so it is
+  // server-only and reaches a page only behind `requireAdmin` (M65 decision 9).
+  get umamiBoardShareUrls(): string {
+    return (process.env.UMAMI_BOARD_SHARE_URLS ?? "").trim();
+  },
+  // Umami's address as an operator's browser reaches it, for the account
+  // page's *View in Umami* link. Not `UMAMI_INTERNAL_URL`, which is the private
+  // address the server posts to and means nothing outside the box.
+  get umamiPublicUrl(): string {
+    return (process.env.UMAMI_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+  },
   // **The tier map: three named slots, each an INPUT** (ADR-043 decision 4,
   // spec §5b). Mitchell, 2026-09-10: *"that cost is not forever, and the model
   // we use might change, so that needs to be a variable input in the system."*

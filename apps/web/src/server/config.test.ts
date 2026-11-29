@@ -39,3 +39,19 @@ describe("serverConfig, Umami send settings", () => {
     expect(serverConfig.umamiWebsiteId).toBe("server-id");
   });
 });
+
+describe("serverConfig, Umami boards and links", () => {
+  it("are empty when unset", () => {
+    vi.stubEnv("UMAMI_BOARD_SHARE_URLS", "");
+    vi.stubEnv("UMAMI_PUBLIC_URL", "");
+    expect(serverConfig.umamiBoardShareUrls).toBe("");
+    expect(serverConfig.umamiPublicUrl).toBe("");
+  });
+
+  it("trim both, and the public URL loses its trailing slashes", () => {
+    vi.stubEnv("UMAMI_BOARD_SHARE_URLS", ' {"growth":"x"}\n');
+    vi.stubEnv("UMAMI_PUBLIC_URL", " https://stats.example.com//\n");
+    expect(serverConfig.umamiBoardShareUrls).toBe('{"growth":"x"}');
+    expect(serverConfig.umamiPublicUrl).toBe("https://stats.example.com");
+  });
+});

@@ -17,6 +17,8 @@ import { AiModelsTab } from "@/components/admin/AiModelsTab";
 import { AgentsTab } from "@/components/admin/AgentsTab";
 import { PersonasTab } from "@/components/admin/PersonasTab";
 import { DiscoverRankTab } from "@/components/admin/DiscoverRankTab";
+import { AnalyticsTab } from "@/components/admin/AnalyticsTab";
+import { boardShareUrls } from "@/server/analytics/boards";
 import { RANK_CONSTANTS, topDiscoverRanks } from "@/server/discoverRank";
 import { Panel } from "@/components/ui/panel";
 import { Text } from "@/components/ui/text";
@@ -171,6 +173,16 @@ export default async function AdminPage({
     return (
       <ConsoleShell tab={tab}>
         <DiscoverRankTab rows={rows} constants={RANK_CONSTANTS} />
+      </ConsoleShell>
+    );
+  }
+
+  if (tab === "analytics") {
+    // **Umami's four boards** (M65 part 5): the share links are read here, after
+    // the gate, and handed down as a prop, so no component can reach the variable.
+    return (
+      <ConsoleShell tab={tab}>
+        <AnalyticsTab urls={boardShareUrls()} />
       </ConsoleShell>
     );
   }

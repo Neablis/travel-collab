@@ -112,7 +112,46 @@ describe("Umami's origin", () => {
   });
 });
 
-type RewriteList = Array<{ source: string; destination: string }>;
+// M65 decision 9: the console embeds Umami's boards, so `/admin` (and only
+// `/admin`) may frame Umami's origin. Next applies every matching entry and a
+// later one wins per header key, so the entry must come after the global one.
+describe("the console's frame-src", () => {
+  async function adminPolicy(src: string | undefined) {
+    vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
+    const routes = await headersFor(undefined, "production");
+    const indexOfSource = (source: string) => routes.findIndex((r) => r.source === source);
+    const global = routes[indexOfSource("/:path*")]!;
+    const admin = routes[indexOfSource("/admin/:path*")];
+    return {
+      globalCsp: global.headers.find((h) => h.key === "Content-Security-Policy")!.value,
+      adminCsp: admin?.headers.find((h) => h.key === "Content-Security-Policy")?.value,
+      orderOk: indexOfSource("/admin/:path*") > indexOfSource("/:path*"),
+      adminKeys: admin?.headers.map((h) => h.key),
+    };
+  }
+
+  it("names Umami's origin on /admin, and the rest of the policy is the global one", async () => {
+    const { globalCsp, adminCsp, orderOk, adminKeys } = await adminPolicy("https://stats.example.com/script.js");
+    expect(orderOk).toBe(true);
+    expect(adminKeys).toEqual(["Content-Security-Policy"]);
+    expect(directive(adminCsp!, "frame-src")).toBe("frame-src https://stats.example.com");
+    expect(adminCsp).toBe(globalCsp.replace("frame-src 'none'", "frame-src https://stats.example.com"));
+    // Nothing else is loosened: the console still may not be framed.
+    expect(directive(adminCsp!, "frame-ancestors")).toBe("frame-ancestors 'none'");
+  });
+
+  it("keeps every other route at frame-src 'none'", async () => {
+    const { globalCsp } = await adminPolicy("https://stats.example.com/script.js");
+    expect(directive(globalCsp, "frame-src")).toBe("frame-src 'none'");
+  });
+
+  it("allows nothing on /admin when Umami is not configured", async () => {
+    const { globalCsp, adminCsp } = await adminPolicy(undefined);
+    expect(adminCsp === undefined || adminCsp === globalCsp).toBe(true);
+  });
+});
+
+type RewriteList =Array<{ source: string; destination: string }>;
 
 describe("the first-party analytics rewrites", () => {
   async function rewritesFor(src: string | undefined) {

@@ -151,7 +151,22 @@ export function AccountPage({
             {plan.underwater && <Badge variant="danger">Costs more than it pays</Badge>}
           </div>
         </div>
-        <GrantDialog userId={account.userId} plans={plans} />
+        <div className="flex flex-wrap items-center gap-2">
+          {/* M65 decision 4: this account's visits in Umami, in a new tab so the
+              console stays where it is. The URL is the server's: the id in it is
+              an HMAC, which this component could not compute. */}
+          {detail.umamiUrl !== null && (
+            <a
+              href={detail.umamiUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
+            >
+              View in Umami
+            </a>
+          )}
+          <GrantDialog userId={account.userId} plans={plans} />
+        </div>
       </div>
 
       <dl

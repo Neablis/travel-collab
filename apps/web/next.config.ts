@@ -12,8 +12,10 @@ const isDev = process.env.NODE_ENV !== "production";
 
 // Umami's origin (M64, replacing Plausible). Since M65 decision 11 the browser
 // never talks to it: the script and its collect endpoint are served from our
-// own origin by the rewrites below, so it is in no CSP directive, and a
-// blocklist that names Umami's host or `script.js` stops matching.
+// own origin by the rewrites below, so it is in no CSP directive for visitors, and a
+// blocklist that names Umami's host or `script.js` stops matching. The one
+// exception is the operator console, which frames Umami's boards (`/admin`'s
+// own `frame-src`, in `headers()`; M65 decision 9).
 // `NEXT_PUBLIC_UMAMI_SRC` is the script's URL; only its origin is used, and
 // anything that does not parse as a URL gives no rewrite, so a typo cannot
 // point the proxy at a path or a keyword.
@@ -224,6 +226,25 @@ const nextConfig: NextConfig = {
       : [],
   headers: async () => [
     { source: "/:path*", headers: securityHeaders },
+    // The console embeds Umami's boards (M65 decision 9), so `/admin` alone may
+    // frame Umami's origin; every other route keeps `frame-src 'none'`. Next
+    // applies each matching entry and a later one wins per header key, so this
+    // follows the global entry and replaces only the policy. Without Umami
+    // configured there is nothing to frame and no entry. `:path*` also matches
+    // `/admin` itself.
+    ...(umamiOrigin
+      ? [
+          {
+            source: "/admin/:path*",
+            headers: [
+              {
+                key: "Content-Security-Policy",
+                value: contentSecurityPolicy.replace("frame-src 'none'", `frame-src ${umamiOrigin}`),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       // Share and invite links carry their bearer token in the URL path, so
       // the token IS the URL (ADR-026/ADR-027). `/s/**` renders no external

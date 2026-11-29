@@ -246,3 +246,26 @@ describe("the Discover rank tab is read behind the gate", () => {
     expect(page).toMatch(/constants=\{RANK_CONSTANTS\}/);
   });
 });
+
+describe("the Analytics tab is read behind the gate", () => {
+  // M65 part 5. The tab carries Umami's share links, readable by anyone who
+  // holds them; a non-operator must reach `notFound()` before `boardShareUrls`
+  // runs, and the tab must be registered or `?tab=analytics` would fall back to
+  // Financial for the operator too.
+  it("registers the tab and calls boardShareUrls only after the admin check", () => {
+    const page = codeOf(path.join(HERE, "page.tsx"));
+    const gate = page.indexOf("notFound()");
+    const read = page.indexOf("boardShareUrls(");
+    expect(read, "page.tsx no longer reads the board share urls").toBeGreaterThan(-1);
+    expect(page.indexOf("adminUserId()")).toBeLessThan(gate);
+    expect(gate).toBeLessThan(read);
+    expect(page).toMatch(/tab === "analytics"/);
+  });
+
+  it("is read by the page alone: no component names the share urls, so none can carry them to a client bundle", () => {
+    expect(ADMIN_COMPONENTS.length).toBeGreaterThanOrEqual(4);
+    for (const file of ADMIN_COMPONENTS) {
+      expect(codeOf(file), file).not.toMatch(/boardShareUrls|UMAMI_BOARD_SHARE_URLS/);
+    }
+  });
+});
