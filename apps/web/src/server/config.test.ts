@@ -55,3 +55,19 @@ describe("serverConfig, Umami boards and links", () => {
     expect(serverConfig.umamiPublicUrl).toBe("https://stats.example.com");
   });
 });
+
+describe("serverConfig, Search performance keys", () => {
+  it("are empty when unset, which reads as Search Console unavailable and no markers", () => {
+    vi.stubEnv("GSC_SERVICE_ACCOUNT_JSON", "");
+    vi.stubEnv("UMAMI_API_KEY", "");
+    expect(serverConfig.gscServiceAccountJson).toBe("");
+    expect(serverConfig.umamiApiKey).toBe("");
+  });
+
+  it("trims a pasted newline off each", () => {
+    vi.stubEnv("GSC_SERVICE_ACCOUNT_JSON", ' {"a":1}\n');
+    vi.stubEnv("UMAMI_API_KEY", " key\n");
+    expect(serverConfig.gscServiceAccountJson).toBe('{"a":1}');
+    expect(serverConfig.umamiApiKey).toBe("key");
+  });
+});

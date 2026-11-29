@@ -262,6 +262,15 @@ describe("the Analytics tab is read behind the gate", () => {
     expect(page).toMatch(/tab === "analytics"/);
   });
 
+  it("asks Google for the Search performance section only after the admin check", () => {
+    const page = codeOf(path.join(HERE, "page.tsx"));
+    const gate = page.indexOf("notFound()");
+    const read = page.indexOf("searchPerformance(");
+    expect(read, "page.tsx no longer reads the search report").toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(read);
+    expect(page).toMatch(/searchSlot=\{<SearchPerformance/);
+  });
+
   it("is read by the page alone: no component names the share urls, so none can carry them to a client bundle", () => {
     expect(ADMIN_COMPONENTS.length).toBeGreaterThanOrEqual(4);
     for (const file of ADMIN_COMPONENTS) {

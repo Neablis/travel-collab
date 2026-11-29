@@ -111,6 +111,20 @@ export const serverConfig = {
   get umamiBoardShareUrls(): string {
     return (process.env.UMAMI_BOARD_SHARE_URLS ?? "").trim();
   },
+  // A Google service account's key file as one JSON string, the identity the
+  // console's *Search performance* section reads Search Console with
+  // (`server/searchConsole/client.ts`, M65 decision 16). The account is a
+  // restricted (read-only) user on the property. Server-only; unset, the
+  // section reads *Search Console unavailable*. A getter, read per call.
+  get gscServiceAccountJson(): string {
+    return (process.env.GSC_SERVICE_ACCOUNT_JSON ?? "").trim();
+  },
+  // The key the server reads Umami's annotations with, the release markers on
+  // the Search line (`server/analytics/annotations.ts`, M65 decision 17). The
+  // deploy workflow holds the same key as a GitHub secret to post them.
+  get umamiApiKey(): string {
+    return (process.env.UMAMI_API_KEY ?? "").trim();
+  },
   // Umami's address as an operator's browser reaches it, for the account
   // page's *View in Umami* link. Not `UMAMI_INTERNAL_URL`, which is the private
   // address the server posts to and means nothing outside the box.

@@ -33,6 +33,8 @@ on:
 
 permissions:
   contents: read
+  # read: to find the merged PR for the deployed commit (the SEO release marker).
+  pull-requests: read
   # write: to push the image to GHCR with the job's own token.
   packages: write
 
@@ -173,3 +175,35 @@ jobs:
           if [ "$live" != "$GITHUB_SHA" ]; then
             echo "::warning::caesura.today reports version ${live}, not ${GITHUB_SHA}."
           fi
+
+      # A release marker for the Search charts (M65 decision 17): a deploy whose
+      # PR carries the `seo` label leaves an annotation in Umami, titled with the
+      # PR's title. continue-on-error, so a missing label, a missing key or an
+      # Umami outage can never fail a deploy that has already shipped. The title
+      # travels in the environment, never interpolated into the script.
+      - name: Mark an SEO release in Umami
+        if: steps.head.outputs.current == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          UMAMI_API_KEY: ${{ secrets.UMAMI_API_KEY }}
+          UMAMI_SRC: ${{ vars.PRODUCTION_NEXT_PUBLIC_UMAMI_SRC }}
+          UMAMI_WEBSITE_ID: ${{ vars.PRODUCTION_NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
+        run: |
+          if [ -z "$UMAMI_API_KEY" ] || [ -z "$UMAMI_SRC" ] || [ -z "$UMAMI_WEBSITE_ID" ]; then
+            echo "UMAMI_API_KEY, the Umami script URL or the website id is unset: no marker." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and any(.labels[]; .name == "seo"))][0].title // empty')
+          if [ -z "$title" ]; then
+            echo "No merged PR with the seo label for ${GITHUB_SHA:0:7}: no marker." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          origin=$(printf '%s' "$UMAMI_SRC" | sed -E 's#^(https?://[^/]+).*#\1#')
+          body=$(jq -n --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg note "$title" '{date: $date, note: $note}')
+          curl -fsS --max-time 20 -X POST "$origin/api/websites/$UMAMI_WEBSITE_ID/annotations" \
+            -H "Authorization: Bearer $UMAMI_API_KEY" -H "x-umami-api-key: $UMAMI_API_KEY" \
+            -H "Content-Type: application/json" -d "$body"
+          echo "Marked an SEO release in Umami: ${title}" | tee -a "$GITHUB_STEP_SUMMARY"

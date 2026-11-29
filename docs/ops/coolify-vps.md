@@ -110,6 +110,7 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-094 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
 | `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
 | `UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL` | runtime | runtime | The console's *Analytics* tab and the account page's *View in Umami* (M65 decisions 4, 8, 9; `docs/ops/analytics.md`). `UMAMI_BOARD_SHARE_URLS` is one JSON object of the four boards' view-only share links; `UMAMI_PUBLIC_URL` is Umami as an operator's browser reaches it. Both server-only, read behind the admin gate; unset, the tab says *Not configured* and the button is absent |
+| `GSC_SERVICE_ACCOUNT_JSON`, `UMAMI_API_KEY` | runtime | runtime | The console's *Search performance* section (M65 decisions 16 and 17; `docs/ops/analytics.md`). `GSC_SERVICE_ACCOUNT_JSON` is a Google service account's key file as one JSON string, read-only on the `sc-domain:caesura.today` property. `UMAMI_API_KEY` is an Umami API key the server reads annotations with, for the release markers. Both server-only; unset, the section reads *Search Console unavailable* and the boards above it still render |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE` | build | build | Sentry, browser side |
 | `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE` | runtime | runtime | Sentry, server side |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | runtime | runtime | Google sign-in |
@@ -416,6 +417,11 @@ four boards and the three app variables that show them in `/admin?tab=analytics`
 service** set `ALLOWED_FRAME_URLS=https://caesura.today`, or the embeds are refused.
 `next.config.ts` gives `/admin` alone a `frame-src` for the origin of
 `NEXT_PUBLIC_UMAMI_SRC`, a build variable, so changing Umami's host needs a rebuild.
+
+**Search performance (M65 decisions 16 and 17).** `docs/ops/analytics.md` has the steps:
+a Google service account added to Search Console as a restricted user, its key set as
+`GSC_SERVICE_ACCOUNT_JSON`, and a second Umami API key set as `UMAMI_API_KEY`, here and as a
+GitHub secret. Unset, the section reads *Search Console unavailable* and the tab renders.
 
 **Left off (M65 decision 12).** Session replay off; Umami's error tracking off (Sentry
 has it). The MCP server is on and **read-only**, behind an Umami API key that lives in

@@ -80,6 +80,15 @@ export function poppyDelegationKey(clientId: string, jti: string): string {
   return `${deployEnv() ?? "dev"}:poppy:delegation:${digest(`${clientId}\n${jti}`)}`;
 }
 
+/**
+ * The console's Search performance report (M65 decision 16): one entry, no
+ * per-caller part, since it is the property's numbers and only an operator
+ * reads it. Fresh for `REPORT_TTL_SECONDS` in `server/searchConsole/report.ts`.
+ */
+export function searchPerformanceKey(): string {
+  return `${deployEnv() ?? "dev"}:admin:search-performance`;
+}
+
 /** An hour: a pending invite's card, which is also deleted on revoke and accept. */
 export const INVITE_CARD_TTL_SECONDS = 3600;
 

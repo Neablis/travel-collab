@@ -119,6 +119,38 @@ id, and nothing in Umami leads back to one. Confirm on the preview that Umami's 
 honours `distinctId` in its query string: that parameter was taken from Umami's filter
 fields, not exercised against 3.5 from the build environment.
 
+## Search performance
+
+Under the Search board, *Search performance* reads Google's Search Console live (28 days
+against the 28 before, a weekly line over 16 months, top queries and pages, pages by kind)
+and caches the report on the server for six hours. It needs three setup steps, none of which
+the repo can do:
+
+1. **A service account.** In Google Cloud, create a service account and a JSON key for it; no
+   roles are needed. Enable the *Google Search Console API* on the project.
+2. **Add it to the property.** In Search Console, *Settings → Users and permissions* on
+   `sc-domain:caesura.today`, add the service account's email as a **restricted** user
+   (read-only).
+3. **Set `GSC_SERVICE_ACCOUNT_JSON`** on the Coolify app to the key file's contents as one
+   line. Unset or refused by Google, the section reads *Search Console unavailable* and the
+   boards above it render; a failure is not cached, so a fix shows on the next load.
+
+**Release markers.** A deploy whose PR carries the `seo` label posts an Umami annotation
+(`POST /api/websites/:id/annotations`, `{date, note: <PR title>}`) from
+`deploy-production.yml`, and the section's weekly line draws every annotation as a dashed
+marker. Both use one Umami API key, created in Umami's settings:
+
+- `UMAMI_API_KEY` on the Coolify app (the server reads annotations with it) and as a GitHub
+  **Actions secret** of the same name (the deploy posts with it).
+- Create the label once: `gh label create seo --description "Ships an SEO change; marks a release in Umami" --color 0e8a16`.
+  None exists. Put it on a PR before it merges.
+- The step is `continue-on-error`: a missing key, a missing label or an Umami outage never
+  fails a deploy. Read its line in the run's summary to see why a marker did not appear.
+- The annotation endpoint and its auth were taken from the plan, not exercised against Umami
+  3.5 from the build environment. Confirm by hand: label a PR `seo`, merge it, and look for the
+  marker in Umami and on the console's line. The server offers the key as both a bearer token
+  and an `x-umami-api-key` header; keep whichever your Umami accepts.
+
 ## What stays off
 
 Session replay is **off** (notebooks, chat and booking codes are private, and masking can

@@ -18,7 +18,9 @@ import { AgentsTab } from "@/components/admin/AgentsTab";
 import { PersonasTab } from "@/components/admin/PersonasTab";
 import { DiscoverRankTab } from "@/components/admin/DiscoverRankTab";
 import { AnalyticsTab } from "@/components/admin/AnalyticsTab";
+import SearchPerformance from "@/components/admin/SearchPerformance";
 import { boardShareUrls } from "@/server/analytics/boards";
+import { searchPerformance } from "@/server/searchConsole/report";
 import { RANK_CONSTANTS, topDiscoverRanks } from "@/server/discoverRank";
 import { Panel } from "@/components/ui/panel";
 import { Text } from "@/components/ui/text";
@@ -180,9 +182,12 @@ export default async function AdminPage({
   if (tab === "analytics") {
     // **Umami's four boards** (M65 part 5): the share links are read here, after
     // the gate, and handed down as a prop, so no component can reach the variable.
+    // Google's side (part 6) is read here too: it never rejects, so an error or a
+    // missing key is `{ unavailable: true }` and the boards still render.
+    const search = await searchPerformance();
     return (
       <ConsoleShell tab={tab}>
-        <AnalyticsTab urls={boardShareUrls()} />
+        <AnalyticsTab urls={boardShareUrls()} searchSlot={<SearchPerformance report={search} />} />
       </ConsoleShell>
     );
   }
