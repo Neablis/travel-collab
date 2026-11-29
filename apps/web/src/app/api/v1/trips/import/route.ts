@@ -4,6 +4,7 @@ import { bundleTripCommandGroups, TripImportBundle, type BundleTrip } from "@tc/
 import { TripDetail } from "@tc/contracts";
 import { orThrow, PublicApiError, runCreation } from "@/server/public-api/commands";
 import { route } from "@/server/public-api/route";
+import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 
 // **A file becomes a trip** (M25 link 3) — `parseBundle` as a user surface
 // rather than a script.
@@ -189,7 +190,9 @@ export const { POST } = route({
       // upload is one action by one person, so one entry is the honest shape.
       // An empty trip is a real thing to export and therefore a real thing to
       // import: an empty `commands` is simply the trip as created.
-      return orThrow(await runCreation(actor, { type: "CreateTrip", tripId, name: trip.name }, commands));
+      const created = orThrow(await runCreation(actor, { type: "CreateTrip", tripId, name: trip.name }, commands));
+      sendEventForAccount({ name: "trip-created", data: { source: "import" } }, actor.userId);
+      return created;
     },
   },
 });

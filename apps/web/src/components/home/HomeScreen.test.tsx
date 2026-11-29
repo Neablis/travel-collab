@@ -1107,8 +1107,10 @@ describe("Home first-run experience", () => {
       );
     await waitFor(() => expect(createCall()).toBeDefined());
     const init = createCall()![1]!;
-    expect(JSON.parse(String(init.body)) as { name: string; tripId: string }).toEqual({
+    expect(JSON.parse(String(init.body)) as { name: string; tripId: string; source: string }).toEqual({
       name: "Japan",
+      // M65: "create an empty one" is the blank start, named on the wire.
+      source: "blank",
       tripId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown as string,
     });
 

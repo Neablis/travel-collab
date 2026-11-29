@@ -128,7 +128,7 @@ export async function createTripWithSetup({
   applySetup: boolean;
   /** What a previous attempt got through, or `null` on the first. */
   latch: SetupLatch | null;
-  createTrip: (input: { name: string; tripId?: string }) => Promise<ApiResult<{ tripId: string }>>;
+  createTrip: (input: { name: string; tripId?: string; source?: "blank" | "picker" }) => Promise<ApiResult<{ tripId: string }>>;
   /**
    * Awaited, not fire-and-forget (CodeRabbit, PR #32): each command confirms —
    * or reports a real failure — before the next is sent, rather than racing an
@@ -158,7 +158,8 @@ export async function createTripWithSetup({
     // returned `ok: false`, the latch never got the tripId, and retrying minted
     // a second trip. Sending the id makes the retry the same command.
     const tripId = newTripId();
-    const result = await createTrip({ name, tripId });
+    // "Create empty" is a blank start; applying the wizard's answers is the picker (M65).
+    const result = await createTrip({ name, tripId, source: applySetup ? "picker" : "blank" });
     if (!result || !result.ok) {
       // **`trip-already-exists` means the first attempt LANDED.** The domain
       // answers it from `decideCreateTrip`, and it is the one "failure" that is

@@ -13,6 +13,12 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-11-29 — `POST /api/trips` takes an optional `source` (M65 part 3)
+- The app's own `POST /api/trips` body (`CreateTripBody`, `apps/web/src/app/api/trips/route.ts`) gains an optional `source`: `blank`, `picker`, `playbook` or `assistant`. It names where the trip was started, for the `trip-created` analytics event, and nothing else reads it. Absent reads as `blank`; any other value (including the `/api/v1` sources `api` and `import`) is a 400. Not part of `packages/contracts` and not in `openapi.json`: `/api/trips` is the browser's route, not the public API.
+- Why: M65 decision 7.
+- Consumers updated: `apps/web` (`lib/apiClient.ts` `createTrip`, `components/home/newTripSubmit.ts`, `NewTripWizard.tsx`, `lib/addDayToNewTrip.ts`, `components/assistant/BeyondTripAssistant.tsx`).
+- Breaking? no: optional.
+
 ## 2026-11-21 — Scope descriptions say only what the routes grant, and `current:read` reads one Playbook (public API 2.11.0)
 - `GET /v1/playbooks/{playbookId}`, `GET /v1/playbooks/{playbookId}/export` and `GET /v1/library/{savedDayId}` gain `orScope: "current:read"` (`apps/web/src/server/public-api/playbooks.ts`, `server/public-api/library.ts`), so a `current:read`-only token reads a single Playbook, its file and its saved day, not only the lists. The `current:read` copy already promised "your saved-days library, Playbooks and account", and the lists, the cover and Discover already accepted it.
 - `SCOPE_CATALOGUE` (`packages/contracts/src/publicApi.ts`), prose only: `trips:read`, `trips:write`, `notebook:read`, `library:read` and `account:read` name their `current:` twin where an endpoint accepts it; `current:write` no longer says it changes "a current trip" in general. It covers days, stops and undo, redo or revert, and editing or deleting the trip itself still needs `trips:write`. `places:read` says a trip's own place search (`GET /v1/trips/{tripId}/geocode`) takes `trips:write` instead.

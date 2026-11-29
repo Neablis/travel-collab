@@ -7,6 +7,7 @@ import type {
   InviteStatus,
   TripInvite,
 } from "@tc/contracts";
+import { sendEventForAccount } from "../analytics/sendForAccount";
 import { inviteCardKey } from "../cache/keys";
 import { getCache } from "../cache/redis";
 import { db, type Queryable } from "../db/client";
@@ -291,7 +292,12 @@ export async function acceptInvite(
   }
   try {
     const result = await acceptInviteTransaction(token, userId, now, detail);
-    if (result.ok) await forgetInviteCard(token);
+    if (result.ok) {
+      await forgetInviteCard(token);
+      // The one place an acceptance commits: the spent-link revisit returned
+      // above, and every refusal, never get here (M65 decision 7).
+      sendEventForAccount({ name: "invite-accepted" }, userId);
+    }
     return result;
   } catch (error) {
     if (error instanceof AlreadyAMemberError) {

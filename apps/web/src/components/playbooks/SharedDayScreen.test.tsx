@@ -1489,7 +1489,7 @@ describe("back from signing in to add", () => {
     renderDay();
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith(`/trips/${NEW_TRIP_ID}`));
-    expect(createTripMock).toHaveBeenCalledWith({ name: savedDay().name });
+    expect(createTripMock).toHaveBeenCalledWith({ name: savedDay().name, source: "playbook" });
     expect(sendTripCommandBatchMock).not.toHaveBeenCalled();
     expect(insertSavedDayMock).toHaveBeenCalledWith(NEW_TRIP_ID, DAY_ID);
     expect(screen.queryByRole("dialog")).toBeNull();

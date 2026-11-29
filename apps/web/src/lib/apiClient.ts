@@ -162,6 +162,8 @@ export async function createTrip(input: {
   /** Supplied by the caller so a lost response can be retried safely — see
    *  `CreateTripBody` in the route, and KI-2026-09-12-e. */
   tripId?: string;
+  /** Where the trip was started, for the `trip-created` analytics event (M65). */
+  source?: "blank" | "picker" | "playbook" | "assistant";
 }): Promise<ApiResult<{ tripId: string }>> {
   // The first helper here to carry the guard (CodeRabbit, PR #32): its only
   // caller (the wizard's submit()) has no try/catch of its own, so a rejected

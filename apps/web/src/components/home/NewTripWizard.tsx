@@ -71,7 +71,7 @@ export type NewTripWizardProps = {
    * typing cannot make a caller read it; HomeScreen.test.tsx's "creates a first
    * trip from a picked place alone" is what holds it.
    */
-  createTrip: (input: { name: string; tripId?: string }) => Promise<ApiResult<{ tripId: string }>>;
+  createTrip: (input: { name: string; tripId?: string; source?: "blank" | "picker" }) => Promise<ApiResult<{ tripId: string }>>;
   // Awaited, not fire-and-forget (CodeRabbit, PR 32): the setup waits for each
   // command to confirm before navigating. The sequence is `newTripSubmit.ts`'s.
   dispatch: (command: BoardCommand) => Promise<ApiResult<CommandOutcome>>;

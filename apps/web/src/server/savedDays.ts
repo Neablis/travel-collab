@@ -15,6 +15,7 @@ import {
 import { citiesOfSequence, countriesOfStops, foldEnvelopes } from "@tc/domain";
 import { forgetCitySearches } from "./cities";
 import { forgetCountrySearches } from "./places";
+import { sendEventForAccount } from "./analytics/sendForAccount";
 import { db } from "./db/client";
 import { savedDays } from "./db/schema";
 import { enqueueDayChunksForEmbedding } from "./ai/queue";
@@ -721,6 +722,15 @@ export async function setSavedDayVisibility(
   // and the publish route turns it into a 404 (KI-2026-09-05-x).
   if (!isUuid(savedDayId)) return null;
   const at = new Date(now);
+  // For `playbook-published`, which is once per going public: a retry or a
+  // double-click on an already-public day is not a second publish.
+  const [before] =
+    visibility === SavedDayVisibility.enum.public
+      ? await db
+          .select({ visibility: savedDays.visibility })
+          .from(savedDays)
+          .where(and(eq(savedDays.id, savedDayId), eq(savedDays.ownerId, ownerId)))
+      : [];
   const updated = await db
     .update(savedDays)
     .set({
@@ -778,6 +788,9 @@ export async function setSavedDayVisibility(
     // Failing loudly keeps the reported state and the stored state agreeing.
     // Raised in review on pull request 101.
     throw new Error(`saved day ${savedDayId} is unreadable after a committed visibility change`);
+  }
+  if (visibility === SavedDayVisibility.enum.public && before?.visibility !== SavedDayVisibility.enum.public) {
+    sendEventForAccount({ name: "playbook-published", data: { days: day.dayCount } }, ownerId);
   }
   // Embed-on-write (RAG Part 2), `updatePlaybookContent`'s reason: the sweep
   // stores visibility fresh at embed time, so re-queueing is what refreshes
@@ -1386,6 +1399,8 @@ export async function insertSavedDay(
   if (!result.ok) return result;
   // Committed: whoever just added it sees the count move (ADR-063).
   if (counted) await invalidateDayRead(saved.savedDayId, saved.ownerId);
+  // Use, not credit: sent for the author's own add too, which the ledger skips.
+  sendEventForAccount({ name: "playbook-added", data: { days: saved.dayCount } }, actorId);
   // Read back out of the batch rather than minted a second time, so these are
   // by construction the ids that landed. `insertCommands` emits every AddDay
   // in sequence order and then one AddActivity per stop in `stops[]` order;

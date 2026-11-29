@@ -28,6 +28,8 @@ import { createShare } from "@/server/access/shares";
 import { postMessage } from "@/server/chat/messages";
 import { addGuest } from "@/server/access/guests";
 import { tripSpend } from "@/lib/cost";
+import { captureAnalytics } from "@/test-support/analytics";
+import { distinctIdFor } from "@/server/analytics/distinctId";
 
 // Every id here is fresh per run, so the grid these tests read is only ever
 // this file's own rows — no truncation, same convention as the sibling route
@@ -56,7 +58,7 @@ vi.mock("@/server/access/guests", async (importOriginal) => {
 const { listGuestsByTrip } = await import("@/server/access/guests");
 
 // Import after the mocks so the route picks up the mocked `auth`.
-const { GET } = await import("./route");
+const { GET, POST } = await import("./route");
 const { GET: GET_TRIP } = await import("./[tripId]/route");
 
 type Summary = {
@@ -482,5 +484,67 @@ describe("GET /api/trips spend", () => {
     const trips = await grid();
     logged.mockRestore();
     expect(trips.find((t) => t.tripId === tripId)?.spend).toBeNull();
+  });
+});
+
+// M65 decision 7: `trip-created` is sent for a trip made from the browser, with
+// the `source` the client names, stitched to the owner's distinct id.
+describe("POST /api/trips sends trip-created (M65 decision 7)", () => {
+  const post = (body: unknown) =>
+    POST(
+      new Request("http://localhost/api/trips", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  async function created(body: Record<string, unknown>) {
+    vi.stubEnv("UMAMI_ID_SECRET", "trips-secret");
+    const capture = captureAnalytics();
+    const response = await post({ name: "Lisbon", ...body });
+    await capture.flush();
+    const expectedId = distinctIdFor(OWNER);
+    capture.restore();
+    return { response, events: capture.events, expectedId };
+  }
+
+  it.each(["blank", "picker", "playbook", "assistant"])("sends source %s as the client named it", async (source) => {
+    const { response, events, expectedId } = await created({ source });
+    expect(response.status).toBe(201);
+    expect(events).toEqual([{ name: "trip-created", data: { source }, distinctId: expectedId }]);
+  });
+
+  it("reads a bare create as blank", async () => {
+    const { events } = await created({});
+    expect(events.map((event) => event.data)).toEqual([{ source: "blank" }]);
+  });
+
+  it("refuses a source the browser may not claim (import and api are the server's own)", async () => {
+    const { response, events } = await created({ source: "import" });
+    expect(response.status).toBe(400);
+    expect(events).toEqual([]);
+  });
+
+  it("sends nothing when the create is refused as already existing", async () => {
+    const tripId = randomUUID();
+    await created({ tripId });
+    const { response, events } = await created({ tripId });
+    expect(response.status).toBe(400);
+    expect(events).toEqual([]);
+  });
+
+  it("still creates the trip when Umami is unreachable", async () => {
+    vi.stubEnv("UMAMI_INTERNAL_URL", "http://umami.test");
+    vi.stubEnv("UMAMI_WEBSITE_ID", "test-website");
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("connect ECONNREFUSED"))));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const response = await post({ name: "Porto", source: "picker" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(response.status).toBe(201);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("trip-created not sent"));
+    warn.mockRestore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 });

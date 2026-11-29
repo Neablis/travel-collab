@@ -5,6 +5,8 @@ import { executeTripCommand } from "@/server/commands";
 import { db } from "@/server/db/client";
 import { savedDayAdds, savedDays } from "@/server/db/schema";
 import { insertSavedDay } from "@/server/savedDays";
+import { captureAnalytics } from "@/test-support/analytics";
+import { distinctIdFor } from "@/server/analytics/distinctId";
 
 // The adds ledger (M11b link 4). The rule: *an add only counts once per trip;
 // copying your own day into your own trip does not count.* The design's copy had
@@ -361,5 +363,44 @@ describe("a body naming where the day lands", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: "unknown-day" });
     expect(await ledgerRows(savedDayId)).toHaveLength(0);
+  });
+});
+
+// M65 decision 7: taking a playbook into a trip is `playbook-added` with the
+// number of days it brought, for whoever took it. Unlike the ledger, it is sent
+// for the author's own add too: it measures use, not credit.
+describe("an add sends playbook-added (M65 decision 7)", () => {
+  async function capturedInsert(tripId: string, savedDayId: string) {
+    vi.stubEnv("UMAMI_ID_SECRET", "adds-secret");
+    const capture = captureAnalytics();
+    const response = await insert(tripId, savedDayId);
+    await capture.flush();
+    const expectedId = distinctIdFor(currentUserId);
+    capture.restore();
+    return { response, events: capture.events, expectedId };
+  }
+
+  it("sends the day count for the taker", async () => {
+    const savedDayId = await publishedDay();
+    currentUserId = TAKER;
+    const tripId = await datedTrip();
+    const { response, events, expectedId } = await capturedInsert(tripId, savedDayId);
+    expect(response.status).toBe(200);
+    expect(events).toEqual([{ name: "playbook-added", data: { days: 1 }, distinctId: expectedId }]);
+  });
+
+  it("sends it for the author's own add as well", async () => {
+    const savedDayId = await publishedDay();
+    const tripId = await datedTrip();
+    const { events } = await capturedInsert(tripId, savedDayId);
+    expect(events.map((event) => event.name)).toEqual(["playbook-added"]);
+  });
+
+  it("sends nothing when the day cannot be read", async () => {
+    currentUserId = TAKER;
+    const tripId = await datedTrip();
+    const { response, events } = await capturedInsert(tripId, randomUUID());
+    expect(response.status).not.toBe(200);
+    expect(events).toEqual([]);
   });
 });

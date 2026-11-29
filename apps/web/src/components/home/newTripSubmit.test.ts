@@ -60,10 +60,17 @@ describe("createTripWithSetup", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(createTrip).toHaveBeenCalledWith(expect.objectContaining({ name: "Prague" }));
+    // M65: "Create empty" is a blank start, for the `trip-created` event.
+    expect(createTrip).toHaveBeenCalledWith(expect.objectContaining({ name: "Prague", source: "blank" }));
     // "Create empty" is the escape hatch, and it dispatches nothing at all —
     // not even the dates the wizard happens to be holding.
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("names the picker as the source when the wizard's answers are applied", async () => {
+    const { createTrip, dispatch, newTripId } = stubs("trip-picker");
+    await createTripWithSetup({ setup: SETUP, applySetup: true, latch: null, createTrip, dispatch, newTripId });
+    expect(createTrip).toHaveBeenCalledWith(expect.objectContaining({ source: "picker" }));
   });
 
   it("trims the name, and refuses a blank one without creating anything", async () => {
@@ -480,7 +487,7 @@ describe("createTripWithSetup", () => {
         dispatch,
         newTripId: () => "mine-1",
       });
-      expect(createTrip).toHaveBeenCalledWith({ name: "Prague", tripId: "mine-1" });
+      expect(createTrip).toHaveBeenCalledWith({ name: "Prague", tripId: "mine-1", source: "blank" });
     });
 
     it("uses the id it minted, not the one the server echoed", async () => {

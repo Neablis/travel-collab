@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { captureAnalytics } from "@/test-support/analytics";
+import { distinctIdFor } from "../analytics/distinctId";
 import { resolveTripColors } from "@tc/domain";
 import { db } from "../db/client";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -656,5 +658,54 @@ describe("invite timestamps have one shape", () => {
     const listed = (await listInvites(tripId))[0]!;
     expect(listed.acceptedAt).toBe("2026-02-03T04:05:06.007Z");
     expect(listed.createdAt).toMatch(ISO);
+  });
+});
+
+// M65 decision 7: `invite-accepted` is sent once, for the person who accepted.
+// Re-opening a spent link, a refusal and a second taker of a single-use link
+// are not acceptances.
+describe("accepting an invite sends invite-accepted (M65 decision 7)", () => {
+  async function accepting(token: string, userId: string) {
+    vi.stubEnv("UMAMI_ID_SECRET", "invites-secret");
+    const capture = captureAnalytics();
+    const result = await acceptInvite(token, userId);
+    await capture.flush();
+    const expectedId = distinctIdFor(userId);
+    capture.restore();
+    return { result, events: capture.events, expectedId };
+  }
+
+  it("sends one event, stitched to the guest and not the owner", async () => {
+    const tripId = await seedTrip();
+    const invite = await createInvite(tripId, OWNER, { email: null, role: "editor" });
+    const { result, events, expectedId } = await accepting(invite.token, GUEST);
+    expect(result.ok).toBe(true);
+    expect(events).toEqual([{ name: "invite-accepted", data: undefined, distinctId: expectedId }]);
+  });
+
+  it("sends nothing when the same guest opens the spent link again", async () => {
+    const tripId = await seedTrip();
+    const invite = await createInvite(tripId, OWNER, { email: null, role: "editor" });
+    await acceptInvite(invite.token, GUEST);
+    const { result, events } = await accepting(invite.token, GUEST);
+    expect(result.ok).toBe(true);
+    expect(events).toEqual([]);
+  });
+
+  it("sends nothing for a refused accept (the owner's own link)", async () => {
+    const tripId = await seedTrip();
+    const invite = await createInvite(tripId, OWNER, { email: null, role: "editor" });
+    const { result, events } = await accepting(invite.token, OWNER);
+    expect(result.ok).toBe(false);
+    expect(events).toEqual([]);
+  });
+
+  it("sends nothing for a second taker of a spent single-use link", async () => {
+    const tripId = await seedTrip();
+    const invite = await createInvite(tripId, OWNER, { email: null, role: "editor" });
+    await acceptInvite(invite.token, GUEST);
+    const { result, events } = await accepting(invite.token, CARA);
+    expect(result.ok).toBe(false);
+    expect(events).toEqual([]);
   });
 });
