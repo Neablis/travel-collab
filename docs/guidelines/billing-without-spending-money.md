@@ -291,9 +291,11 @@ real user would see if the endpoint were down, and worth seeing once on purpose.
    and read *The one rule* again before you paste) and `STRIPE_WEBHOOK_SECRET`.
 2. **Point Stripe at whichever route you chose.** With `stripe listen` there is
    nothing to register; otherwise it is a dashboard endpoint.
-   Subscribe to the five types `HANDLED` lists in `webhook.ts`:
+   Subscribe to the types `HANDLED` lists in `webhook.ts`:
    `checkout.session.completed`, `customer.subscription.created|updated|deleted`,
-   `invoice.payment_failed`, `invoice.payment_succeeded`.
+   `invoice.payment_failed`, `invoice.payment_succeeded`, and `charge.refunded`,
+   which is optional on a non-live endpoint: it only feeds Umami's revenue, and
+   test mode sends nothing.
 3. **Take the signing secret from whichever one you used.** `stripe listen`
    prints its own `whsec_` per session; a dashboard endpoint has a different one.
    They are not interchangeable, and the wrong one verifies nothing — a failure

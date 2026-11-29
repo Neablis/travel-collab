@@ -151,10 +151,14 @@ describe("the console's frame-src", () => {
   });
 });
 
-type RewriteList =Array<{ source: string; destination: string }>;
+type RewriteList = Array<{ source: string; destination: string }>;
 
-describe("the first-party analytics rewrites", () => {
-  async function rewritesFor(src: string | undefined) {
+// Review of PR 809: a rewrite's destination is fixed at build, so it had to be
+// Umami's public origin, which hairpinned through the box's proxy (every visitor
+// filed under the box's address) and carried the session cookie. The two paths
+// are route handlers now (`app/m/**`, `server/analytics/proxy.ts`).
+describe("the first-party analytics paths", () => {
+  async function analyticsRewrites(src: string | undefined) {
     vi.resetModules();
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
     const { default: config } = await import("./next.config");
@@ -165,15 +169,8 @@ describe("the first-party analytics rewrites", () => {
     );
   }
 
-  it("serve the script and the collect endpoint from our paths, to Umami's origin at the same paths", async () => {
-    expect(await rewritesFor("https://stats.example.com/script.js")).toEqual([
-      { source: ANALYTICS_SCRIPT_PATH, destination: `https://stats.example.com${ANALYTICS_SCRIPT_PATH}` },
-      { source: ANALYTICS_COLLECT_PATH, destination: `https://stats.example.com${ANALYTICS_COLLECT_PATH}` },
-    ]);
-  });
-
-  it.each([undefined, "", "not a url"])("add nothing when SRC is %o, so a build without Umami proxies nowhere", async (src) => {
-    expect(await rewritesFor(src)).toEqual([]);
+  it.each(["https://stats.example.com/script.js", undefined])("are never rewrites, with SRC %o", async (src) => {
+    expect(await analyticsRewrites(src)).toEqual([]);
   });
 });
 

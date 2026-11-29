@@ -74,7 +74,6 @@ describe("recordSignIn sends a signup event that matches the stored ref (M65 dec
     const id = `ref-${randomUUID()}`;
     await recordSignIn(signInAs(id), noAdmission(), refJar(ref));
     await capture.flush();
-    capture.restore();
     return { id, events: capture.events.filter((event) => event.name === "signup") };
   }
 
@@ -84,9 +83,10 @@ describe("recordSignIn sends a signup event that matches the stored ref (M65 dec
   ])("%s: the event's ref is the stored signup_ref", async (_label, ref) => {
     const { id, events } = await signUp(ref);
     expect(events).toHaveLength(1);
-    // Absent on the wire is how a direct signup (stored null) reads in the event.
-    expect(events[0]?.data?.ref ?? null).toBe(await signupRefOf(id));
-    expect(events[0]?.data?.ref ?? null).toBe(ref);
+    // A direct signup is stored null but sent as "direct", as identity sends it,
+    // so Umami's breakdown by ref has a bucket for it.
+    expect(events[0]?.data?.ref).toBe((await signupRefOf(id)) ?? "direct");
+    expect(events[0]?.data?.ref).toBe(ref ?? "direct");
   });
 
   it("is stitched to the account's distinct id, never its raw id", async () => {
@@ -96,7 +96,6 @@ describe("recordSignIn sends a signup event that matches the stored ref (M65 dec
     await recordSignIn(signInAs(id), noAdmission(), refJar(null));
     await capture.flush();
     const expected = distinctIdFor(id);
-    capture.restore();
     expect(expected).toMatch(/^[0-9a-f]{32}$/);
     expect(capture.events[0]?.distinctId).toBe(expected);
     expect(JSON.stringify(capture.events)).not.toContain(id);
@@ -108,7 +107,6 @@ describe("recordSignIn sends a signup event that matches the stored ref (M65 dec
     const capture = captureAnalytics();
     await recordSignIn(signInAs(id), noAdmission(), refJar(null));
     await capture.flush();
-    capture.restore();
     expect(capture.events).toEqual([]);
   });
 

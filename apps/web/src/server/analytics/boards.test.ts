@@ -63,6 +63,15 @@ describe("umamiSessionsUrl", () => {
     expect(url).not.toContain("user-42");
   });
 
+  it.each(["javascript:alert(1)//", "not a url", "ftp://stats.example.com"])(
+    "is null for a public URL that is not http(s): %s",
+    (base) => {
+      configure();
+      vi.stubEnv("UMAMI_PUBLIC_URL", base);
+      expect(umamiSessionsUrl("user-42")).toBeNull();
+    },
+  );
+
   it.each(["UMAMI_PUBLIC_URL", "UMAMI_WEBSITE_ID", "UMAMI_ID_SECRET"])("is null without %s", (name) => {
     configure();
     vi.stubEnv(name, "");

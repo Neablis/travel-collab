@@ -113,6 +113,12 @@ Three more pieces make the embed work, and each is a place it fails:
   build time.
 - The share links render only behind `requireAdmin`.
 
+**A blank board with a working *Open in Umami* link is this mismatch.** The app's CSP blocks a
+frame whose origin is not the `frame-src` one (or when `NEXT_PUBLIC_UMAMI_SRC` was unset at
+build), and the panel shows an empty box with no message. A preview host is the usual case:
+Umami's `ALLOWED_FRAME_URLS` names only `https://caesura.today`, so previews show blank
+embeds by design. Verify the boards on production.
+
 *View in Umami* opens `<UMAMI_PUBLIC_URL>/websites/<website id>/sessions?distinctId=<id>` in a
 new tab. The id is computed on the server behind `requireAdmin`; Umami never learns an account
 id, and nothing in Umami leads back to one. Confirm on the preview that Umami's sessions page

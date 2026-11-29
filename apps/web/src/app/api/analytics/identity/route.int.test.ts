@@ -41,16 +41,21 @@ describe("GET /api/analytics/identity", () => {
     currentUserId = null;
     const response = await GET();
     expect(response.status).toBe(204);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(await response.text()).toBe("");
   });
 
   it("answers 204 when there is no secret, so nobody is identified", async () => {
     vi.stubEnv("UMAMI_ID_SECRET", "");
-    expect((await GET()).status).toBe(204);
+    const response = await GET();
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
   it("answers 204 for a session whose account row has gone", async () => {
     currentUserId = `analytics-${randomUUID()}`;
-    expect((await GET()).status).toBe(204);
+    const response = await GET();
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   });
 });

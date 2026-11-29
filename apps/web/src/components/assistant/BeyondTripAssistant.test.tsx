@@ -66,6 +66,39 @@ describe("a playbook page's assistant", () => {
     expect((JSON.parse(String(init.body)) as { scope: unknown }).scope).toEqual({ kind: "playbook", page: DAY });
   });
 
+  // M65 decision 7: the server only learns a trip came from the assistant if
+  // the approve call says so; left out, the route reads it as a blank trip.
+  it("names the assistant as the source when Approve starts a new trip", async () => {
+    const proposal = {
+      proposalId: "p1",
+      changes: [],
+      commands: [],
+      inserts: [{ savedDayId: DAY.savedDayId, name: "Kyoto on foot" }],
+      target: { kind: "new-trip", name: "Kyoto on foot" },
+    };
+    const finish = `data: ${JSON.stringify({ type: "finish", messageMetadata: { proposal } })}\n\n`;
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = new URL(String(url), "http://test").pathname;
+      if (path === "/api/ask") return new Response(finish, { status: 200 });
+      // The insert after it is not under test: refusing it keeps the card put.
+      if (path === "/api/trips") return Response.json({ tripId: "6e9a2c9e-3f7a-4b6e-9d3f-2b1a5c8d7e70" }, { status: 201 });
+      return Response.json({ error: "stop here" }, { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    page();
+
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await userEvent.type(screen.getByPlaceholderText("Ask about this page…"), "start a trip with this{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Make the change" }));
+
+    const created = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => new URL(String(url), "http://test").pathname === "/api/trips");
+      if (call === undefined) throw new Error("createTrip was not called");
+      return call as unknown as [string, RequestInit];
+    });
+    expect(JSON.parse(String(created[1].body))).toMatchObject({ name: "Kyoto on foot", source: "assistant" });
+  });
+
   it("offers no Ask and no assistant to a reader who is signed out", () => {
     session.user = null;
     served.value = null;
