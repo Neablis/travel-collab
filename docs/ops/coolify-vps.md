@@ -107,6 +107,7 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `PUBLIC_ORIGIN` | `https://caesura.today`, build and runtime | build and runtime | `lib/deployment/env.ts`. **Build too**: prerendered pages bake `metadataBase` from it, and without it they name `http://localhost:3001` as their canonical (found 2026-11-09). `scripts/check-public-origin.mjs` fails a production build that lacks it |
 | `APP_VERSION` | runtime | runtime | `lib/deployment/env.ts` |
 | `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The script is absent when either is unset |
+| `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE` | build | build | Sentry, browser side |
 | `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE` | runtime | runtime | Sentry, server side |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | runtime | runtime | Google sign-in |

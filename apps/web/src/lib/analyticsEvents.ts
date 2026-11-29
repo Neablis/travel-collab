@@ -1,0 +1,118 @@
+// The closed list of every analytics event and its payload (ADR-094 decision 2,
+// M65 decision 7). An event that is not here does not compile, so a call site
+// cannot invent a name or hang a free-form property on one. It lives in `lib/`
+// because the client half (`track()`, a later part) imports it too; nothing
+// here touches the network or the environment.
+
+/** Property values Umami stores as event data. Numbers stay numbers so `revenue` sums. */
+type DataValue = string | number;
+
+// An event with no payload: its `keyof` is `never`, which `EventOf` reads as
+// "no `data`".
+type NoData = Record<never, never>;
+
+/** Events the server sends for what the database records. */
+interface ServerPayloads {
+  // The first-touch channel (ADR-079); absent when the signup had none.
+  signup: { ref?: string };
+  "trip-created": {
+    source: "blank" | "picker" | "playbook" | "import" | "api" | "assistant";
+  };
+  "playbook-added": { days: number };
+  "playbook-published": { days: number };
+  // A notebook made public (M58).
+  "notebook-shared": NoData;
+  "invite-accepted": NoData;
+  // `revenue` is the amount in major units: positive for a payment, negative
+  // for a refund, so Umami's revenue report is net (M65 decision 6).
+  payment: { revenue: number; currency: string; plan: string };
+  "subscription-started": { plan: string };
+  "plan-changed": { plan: string };
+  "subscription-canceled": { plan: string };
+  refund: { revenue: number; currency: string };
+}
+
+/** Events only the browser sees. */
+interface ClientPayloads {
+  "new-trip-step": { step: string };
+  "cta-click": { where: string };
+  "demo-opened": { slug: string };
+  // No payload: the query is the visitor's own words and stays out of Umami.
+  "discover-search": NoData;
+  "install-prompt": { outcome: string };
+}
+
+type EventOf<P> = {
+  [N in keyof P & string]: [keyof P[N]] extends [never]
+    ? { name: N; data?: undefined }
+    : { name: N; data: { [K in keyof P[N]]: P[N][K] & DataValue } };
+}[keyof P & string];
+
+export type ServerEvent = EventOf<ServerPayloads>;
+export type ClientEvent = EventOf<ClientPayloads>;
+export type AnalyticsEvent = ServerEvent | ClientEvent;
+
+// The same shapes as data, because a type cannot be walked at run time and the
+// PII test has to. A list that misses one of its payload's keys, or names one
+// it does not have, fails to compile (`Exact` is `never` for it).
+type KeysOf<P> = { [N in keyof P]: readonly (keyof P[N] & string)[] };
+type Exact<P, K extends KeysOf<P>> = {
+  [N in keyof P]: [Exclude<keyof P[N], K[N][number]>] extends [never] ? K[N] : never;
+};
+const keysOf =
+  <P>() =>
+  <const K extends KeysOf<P>>(keys: K & Exact<P, K>): K =>
+    keys;
+
+const SERVER_KEYS = keysOf<ServerPayloads>()({
+  signup: ["ref"],
+  "trip-created": ["source"],
+  "playbook-added": ["days"],
+  "playbook-published": ["days"],
+  "notebook-shared": [],
+  "invite-accepted": [],
+  payment: ["revenue", "currency", "plan"],
+  "subscription-started": ["plan"],
+  "plan-changed": ["plan"],
+  "subscription-canceled": ["plan"],
+  refund: ["revenue", "currency"],
+});
+
+const CLIENT_KEYS = keysOf<ClientPayloads>()({
+  "new-trip-step": ["step"],
+  "cta-click": ["where"],
+  "demo-opened": ["slug"],
+  "discover-search": [],
+  "install-prompt": ["outcome"],
+});
+
+/** Every event name with the property keys its payload may carry. */
+export const EVENT_PAYLOAD_KEYS: Readonly<Record<AnalyticsEvent["name"], readonly string[]>> = {
+  ...SERVER_KEYS,
+  ...CLIENT_KEYS,
+};
+
+// Words that make a property key look like personal data (ADR-094 decision 2).
+// Matched on whole words of the key, split on case, `_` and `-`, so `slug` and
+// `signup_week` pass and `userEmail` does not. By key name only: what a value
+// holds stays the call site's responsibility.
+const PERSONAL_WORDS = new Set([
+  "email",
+  "mail",
+  "name",
+  "phone",
+  "token",
+  "password",
+  "address",
+  "ip",
+  "user",
+  "userid",
+]);
+
+/** True when a property key reads as personal data. */
+export function looksLikePersonalData(key: string): boolean {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[\s_-]+/)
+    .some((word) => PERSONAL_WORDS.has(word.toLowerCase()));
+}

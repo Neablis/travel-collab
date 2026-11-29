@@ -80,6 +80,21 @@ export const serverConfig = {
   // the Coolify application (Preview too if a cron should run there); unset,
   // every cron route answers 401 — fail closed, never open.
   cronSecret: process.env.CRON_SECRET ?? "",
+  // Where `server/analytics/send.ts` posts events: Umami's address on Coolify's
+  // private network, never public (M65 decision 3). Unset, every send is a
+  // no-op, as the browser script is when its own vars are unset (local, CI,
+  // forks). Trimmed: a pasted value can carry a newline or trailing slash.
+  // **Getters, read per call**, as `coverProxySecret` is, so the test helper
+  // `captureAnalytics` can set them without reloading this module.
+  get umamiInternalUrl(): string {
+    return (process.env.UMAMI_INTERNAL_URL ?? "").trim().replace(/\/+$/, "");
+  },
+  // The website id a server send is filed under. Its own variable rather than
+  // `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, which is a build-time value; falls back to
+  // it so one deployment names the website once.
+  get umamiWebsiteId(): string {
+    return (process.env.UMAMI_WEBSITE_ID?.trim() || process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID?.trim()) ?? "";
+  },
   // **The tier map: three named slots, each an INPUT** (ADR-043 decision 4,
   // spec §5b). Mitchell, 2026-09-10: *"that cost is not forever, and the model
   // we use might change, so that needs to be a variable input in the system."*
