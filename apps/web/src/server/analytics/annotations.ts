@@ -8,8 +8,9 @@ import type { ReleaseMarker } from "@/lib/adminSearchPerformance";
 //
 // Read server-side with `UMAMI_API_KEY`, and **never throws**: a marker is
 // decoration on a chart, so an unset key, an Umami outage or an answer in a shape
-// this does not know is an empty list, as an analytics send never fails a request
-// (ADR-094 decision 4).
+// this does not know gives no markers, as an analytics send never fails a request
+// (ADR-094 decision 4). "No markers" is `[]` when nothing is configured and `null`
+// when it could not be asked, so the report does not cache the second for hours.
 
 const TIMEOUT_MS = 5_000;
 
@@ -27,8 +28,8 @@ function toMarker(item: unknown): ReleaseMarker | null {
   return Number.isNaN(at.getTime()) ? null : { date: at.toISOString().slice(0, 10), note };
 }
 
-/** The markers, oldest first; empty on any failure. */
-export async function seoReleaseMarkers(doFetch: typeof fetch = fetch): Promise<ReleaseMarker[]> {
+/** The markers, oldest first; `[]` when unconfigured, `null` on any failure. */
+export async function seoReleaseMarkers(doFetch: typeof fetch = fetch): Promise<ReleaseMarker[] | null> {
   const base = serverConfig.umamiInternalUrl;
   const websiteId = serverConfig.umamiWebsiteId;
   const key = serverConfig.umamiApiKey;
@@ -40,15 +41,15 @@ export async function seoReleaseMarkers(doFetch: typeof fetch = fetch): Promise<
       headers: { authorization: `Bearer ${key}`, "x-umami-api-key": key },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const body = (await res.json()) as unknown;
     const list = Array.isArray(body) ? body : (body as { data?: unknown } | null)?.data;
-    if (!Array.isArray(list)) return [];
+    if (!Array.isArray(list)) return null;
     return list
       .map(toMarker)
       .filter((marker): marker is ReleaseMarker => marker !== null)
       .sort((a, b) => a.date.localeCompare(b.date));
   } catch {
-    return [];
+    return null;
   }
 }

@@ -19,6 +19,7 @@ const READY: Report = {
   queries: [{ query: "kyoto food", ...totals(40) }],
   pages: [{ page: "https://caesura.today/playbooks/city/kyoto", ...totals(60) }],
   kinds: [{ kind: "city", label: "City", pages: 12, ...totals(60) }],
+  kindsTruncated: false,
 };
 
 describe("SearchPerformance", () => {
@@ -43,5 +44,20 @@ describe("SearchPerformance", () => {
   it("lists the SEO release markers that fall inside the drawn weeks", () => {
     render(<SearchPerformance report={READY} />);
     expect(within(screen.getByRole("list", { name: "SEO releases" })).getByText("12 Nov · Add Kyoto tag pages")).toBeTruthy();
+  });
+
+  // A truncated cell hides the rest of a long query or path; the title is how an operator reads it.
+  it("titles each name cell with its full text", () => {
+    render(<SearchPerformance report={READY} />);
+    expect(within(screen.getByRole("region", { name: "Top queries" })).getByTitle("kyoto food")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Top pages" })).getByTitle("/playbooks/city/kyoto")).toBeTruthy();
+  });
+
+  it("says the kind totals cover only the top pages when Google's row cap was hit", () => {
+    render(<SearchPerformance report={{ ...READY, kindsTruncated: true }} />);
+    expect(within(screen.getByRole("region", { name: "Pages by kind" })).getByText(/top 1,000 pages/)).toBeTruthy();
+    cleanup();
+    render(<SearchPerformance report={READY} />);
+    expect(within(screen.getByRole("region", { name: "Pages by kind" })).queryByText(/top 1,000 pages/)).toBeNull();
   });
 });

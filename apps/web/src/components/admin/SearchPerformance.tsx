@@ -141,7 +141,15 @@ function WeeklyLine({ weekly, markers }: Pick<Ready, "weekly" | "markers">) {
   );
 }
 
-function Rows({ label, rows }: { label: string; rows: { name: string; totals: Totals; extra?: string }[] }) {
+function Rows({
+  label,
+  rows,
+  note,
+}: {
+  label: string;
+  rows: { name: string; totals: Totals; extra?: string }[];
+  note?: string;
+}) {
   return (
     <section aria-label={label} className="flex flex-col gap-1">
       <Text as="span" className="text-sm font-semibold text-ink">
@@ -165,7 +173,7 @@ function Rows({ label, rows }: { label: string; rows: { name: string; totals: To
           <TBody>
             {rows.map(({ name, totals, extra }) => (
               <TR key={name}>
-                <TD className="max-w-80 truncate">
+                <TD className="max-w-80 truncate" title={name}>
                   {name}
                   {extra ? ` (${extra})` : ""}
                 </TD>
@@ -177,6 +185,11 @@ function Rows({ label, rows }: { label: string; rows: { name: string; totals: To
             ))}
           </TBody>
         </Table>
+      )}
+      {note && (
+        <Text variant="secondary" className="text-xs">
+          {note}
+        </Text>
       )}
     </section>
   );
@@ -212,6 +225,7 @@ export default function SearchPerformance({ report }: { report: Report }) {
           <Rows
             label="Pages by kind"
             rows={report.kinds.map((row) => ({ name: row.label, totals: row, extra: `${count(row.pages)} pages` }))}
+            note={report.kindsTruncated ? "Counts only the top 1,000 pages by clicks; Google returns no more in one query." : undefined}
           />
         </>
       )}

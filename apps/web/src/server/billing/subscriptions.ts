@@ -12,7 +12,7 @@
 // cycle. What crosses that seam is a `planId` + `planVersion` pin and a status
 // — references, never resolved terms, which is ADR-045 rule 1 pointed the
 // other way.
-import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { CONFERRING_STATUSES, type PlanId, type SubscriptionStatus } from "@tc/contracts";
 import { db, type Queryable } from "@/server/db/client";
 import { subscriptions } from "@/server/db/schema";
@@ -133,13 +133,14 @@ export interface SubscriptionFacts {
  * by a write, so two deliveries landing on two serverless instances at the same
  * moment cannot both pass a check and then both write.
  *
- * Returns whether anything was written, which is what the webhook reports.
+ * Returns whether anything was written, which is what the webhook reports, and
+ * the plan the row held when it was (null for a new row or a stale event).
  */
 export async function applySubscriptionFacts(
   facts: SubscriptionFacts,
   now: Date = new Date(),
   tx: Queryable = db,
-): Promise<{ applied: boolean; reason: "written" | "stale" }> {
+): Promise<{ applied: boolean; reason: "written" | "stale"; previousPlanId: PlanId | null }> {
   const existing = await subscriptionByStripeId(facts.stripeSubscriptionId, tx);
   if (existing === null) {
     await tx.insert(subscriptions).values({
@@ -158,7 +159,7 @@ export async function applySubscriptionFacts(
       createdAt: now,
       updatedAt: now,
     });
-    return { applied: true, reason: "written" };
+    return { applied: true, reason: "written", previousPlanId: null };
   }
 
   // **The comparison is in the UPDATE and nowhere else**, which is not merely
@@ -170,33 +171,43 @@ export async function applySubscriptionFacts(
   // SURVIVED mutation — defeating the in-memory check changed no test outcome,
   // because the WHERE clause below was doing the work either way. Two guards
   // where one is load-bearing is one guard plus a thing that can drift.
-  const updated = await tx
-    .update(subscriptions)
-    .set({
-      status: facts.status,
-      planId: facts.planId,
-      planVersion: facts.planVersion,
-      currentPeriodEnd: facts.currentPeriodEnd,
-      cancelAtPeriodEnd: facts.cancelAtPeriodEnd,
-      pastDueSince: facts.pastDueSince,
-      stripeCustomerId: facts.stripeCustomerId,
-      lastEventAt: facts.eventAt,
-      updatedAt: now,
-    })
-    // **`<=` and not `<`.** Two Stripe events can share a second, and dropping
-    // the second would lose a real transition — a payment that failed and was
-    // retried inside the same second is exactly the sequence this milestone
-    // cares about. The cost is that two same-second events apply in arrival
-    // order; the cost of the tighter comparison is losing one of them.
-    .where(
-      and(
-        eq(subscriptions.stripeSubscriptionId, facts.stripeSubscriptionId),
-        lte(subscriptions.lastEventAt, facts.eventAt),
-      ),
+  //
+  // **Raw SQL because it must also say what the plan WAS**, which `RETURNING`
+  // cannot (it returns the new row). The CTE locks the row (`FOR UPDATE`) and
+  // reads `plan_id` under that lock, so of two concurrent writes exactly one
+  // sees the old plan and the other sees the plan the first wrote. A plan
+  // change's two events (`.updated` and the always_invoice invoice) can land in
+  // either order, and whichever really moves the plan is the one that must
+  // report it (M65 decision 5).
+  //
+  // **`<=` and not `<`.** Two Stripe events can share a second, and dropping
+  // the second would lose a real transition — a payment that failed and was
+  // retried inside the same second is exactly the sequence this milestone
+  // cares about. The cost is that two same-second events apply in arrival
+  // order; the cost of the tighter comparison is losing one of them.
+  const result = await tx.execute<{ previous_plan_id: PlanId }>(sql`
+    WITH prior AS (
+      SELECT id, plan_id FROM subscriptions
+      WHERE stripe_subscription_id = ${facts.stripeSubscriptionId}
+      FOR UPDATE
     )
-    .returning({ id: subscriptions.id });
+    UPDATE subscriptions s SET
+      status = ${facts.status},
+      plan_id = ${facts.planId},
+      plan_version = ${facts.planVersion},
+      current_period_end = ${facts.currentPeriodEnd?.toISOString() ?? null}::timestamptz,
+      cancel_at_period_end = ${facts.cancelAtPeriodEnd},
+      past_due_since = ${facts.pastDueSince?.toISOString() ?? null}::timestamptz,
+      stripe_customer_id = ${facts.stripeCustomerId},
+      last_event_at = ${facts.eventAt.toISOString()}::timestamptz,
+      updated_at = ${now.toISOString()}::timestamptz
+    FROM prior
+    WHERE s.id = prior.id AND s.last_event_at <= ${facts.eventAt.toISOString()}::timestamptz
+    RETURNING prior.plan_id AS previous_plan_id
+  `);
 
-  return updated.length > 0
-    ? { applied: true, reason: "written" }
-    : { applied: false, reason: "stale" };
+  const row = result.rows[0];
+  return row !== undefined
+    ? { applied: true, reason: "written", previousPlanId: row.previous_plan_id }
+    : { applied: false, reason: "stale", previousPlanId: null };
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newPageDoc } from "@tc/contracts";
 import { executeTripCommand } from "@/server/commands";
 import { executePageCommand } from "@/server/pageCommands";
@@ -142,13 +142,14 @@ describe("DELETE /api/trips/:id/pages/:pageId/shares/:shareId", () => {
 // minted. Answering a page that already has a live link mints nothing, so it
 // sends nothing; and a refusal sends nothing.
 describe("making a notebook public sends notebook-shared (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   async function capturing(tripId: string, pageId: string) {
     vi.stubEnv("UMAMI_ID_SECRET", "pshares-secret");
     const capture = captureAnalytics();
     const res = await POST(req("POST"), params(tripId, pageId));
     await capture.flush();
     const expectedId = distinctIdFor(currentUserId);
-    capture.restore();
     return { res, events: capture.events, expectedId };
   }
 

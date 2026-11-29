@@ -27,7 +27,7 @@ import { db } from "@/server/db/client";
 import { billingEvents, stripeCustomers, subscriptions, users } from "@/server/db/schema";
 import { isPublishedRef, livePlanVersion } from "@/server/entitlements/planVersions";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
-import { analyticsForStripeEvent, type StripeAccountContext } from "@/server/analytics/stripe";
+import { analyticsForStripeEvent, planChangedEvent, type StripeAccountContext } from "@/server/analytics/stripe";
 import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 import { ORIGIN_METADATA_KEY, parseCheckoutReference } from "./config";
 import type { VerifiedStripeEvent } from "./signature";
@@ -319,10 +319,6 @@ async function writeFrom(
       userId: null, context: null,
     };
   }
-  // What the analytics send reports: the plan this subscription pins, against
-  // the one the row held before this event.
-  const held = { plan: who.planId, previousPlan: existing?.planId ?? null };
-
   const status = statusOf(subscription);
   if (status === null) {
     // Unlike the other `ignored` exits this one loses state: the row keeps
@@ -330,7 +326,7 @@ async function writeFrom(
     if (event.mode === "live") {
       alertDropped(event, subscription, `has status ${subscription.status}, which this build does not know`);
     }
-    return { outcome: { applied: false, note: "ignored" }, userId: who.userId, context: held };
+    return { outcome: { applied: false, note: "ignored" }, userId: who.userId, context: { plan: who.planId, previousPlan: null } };
   }
 
   const eventAt = new Date(event.created * 1000);
@@ -353,6 +349,10 @@ async function writeFrom(
   };
 
   const written = await applySubscriptionFacts(facts, now);
+  // What the analytics send reports: the plan this subscription pins, and the
+  // plan the row held at the moment this write replaced it (not the one read
+  // earlier, which a concurrent or reordered delivery may already have moved).
+  const held = { plan: who.planId, previousPlan: written.previousPlanId };
   if (!written.applied) return { outcome: { applied: false, note: "stale" }, userId: who.userId, context: held };
 
   await syncHeldPlan(who.userId);
@@ -571,9 +571,18 @@ function notifyAnalytics(event: VerifiedStripeEvent, written: Written): void {
   try {
     const analytics = analyticsForStripeEvent(event, written.context);
     if (analytics !== null) sendEventForAccount(analytics, written.userId);
+    // **From whichever write moved `plan_id`, not from the event type**: a plan
+    // change's `.updated` and its invoice arrive in either order, and the
+    // context's `previousPlan` is the plan the write itself replaced.
+    const changed = planChangedEvent(event, written.context);
+    if (changed !== null) sendEventForAccount(changed, written.userId);
   } catch (error) {
+    // A constant prefix, and the message as its own argument with line breaks
+    // removed (CodeQL only counts removal, not a space, as a barrier). The event
+    // type is left out: the send's own error already names what it was sending.
     console.warn(
-      `[analytics] ${event.type} not sent: ${error instanceof Error ? error.message : String(error)}`,
+      "[analytics] Stripe event not sent:",
+      (error instanceof Error ? error.message : String(error)).replace(/[\r\n]/g, ""),
     );
   }
 }

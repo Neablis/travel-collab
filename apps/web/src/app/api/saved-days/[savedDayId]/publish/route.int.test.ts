@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeTripCommand } from "@/server/commands";
 import { db } from "@/server/db/client";
 import { savedDayRanks, savedDays } from "@/server/db/schema";
@@ -265,13 +265,14 @@ describe("published_at", () => {
 // per going public: a retry or double-click is not a second publish, and
 // withdrawing sends nothing.
 describe("publishing sends playbook-published (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   async function capturing(run: () => Promise<unknown>) {
     vi.stubEnv("UMAMI_ID_SECRET", "publish-secret");
     const capture = captureAnalytics();
     await run();
     await capture.flush();
     const expectedId = distinctIdFor(AUTHOR);
-    capture.restore();
     return { events: capture.events, expectedId };
   }
 

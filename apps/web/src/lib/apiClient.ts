@@ -2305,3 +2305,26 @@ export async function applyAssistantProposal(
     endWrite(scope);
   }
 }
+
+// ── Analytics identity (M65, ADR-094 decision 1) ─────────────────────────────
+
+/** What the Umami script should call this browser; the id is the server's HMAC, never the account id. */
+export interface AnalyticsIdentity {
+  distinctId: string;
+  identity: Record<string, string>;
+}
+
+/**
+ * Ask who the analytics script should call this browser. `value` is `null` for
+ * the route's 204: signed out, or nothing to identify by. Resolves like every
+ * helper here; the caller treats any failure as "anonymous".
+ */
+export async function readAnalyticsIdentity(): Promise<ApiResult<AnalyticsIdentity | null>> {
+  try {
+    const res = await fetch(apiUrl("/api/analytics/identity"), { credentials: "same-origin" });
+    if (res.status === 204) return { ok: true, value: null };
+    return await readJson(res, (data) => data as AnalyticsIdentity);
+  } catch (err) {
+    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  }
+}
