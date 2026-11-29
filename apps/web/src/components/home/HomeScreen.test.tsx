@@ -33,6 +33,9 @@ vi.mock("@/components/install/InstallNudge", () => ({
   InstallNudge: () => <div data-testid="install-nudge-slot" />,
 }));
 
+const trackMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ track: trackMock }));
+
 import { HomeScreen } from "./HomeScreen";
 import { setViewportMatches } from "../../../vitest.setup";
 import { usePhoneAsk } from "@/components/nav/phoneAsk";
@@ -306,6 +309,30 @@ describe("Home trip actions", () => {
     expect(within(dialog).getByRole("alert").textContent).toMatch(/name already taken/i);
     // The sheet must still be open — createTrip does not close it on failure.
     expect(screen.getByRole("dialog", { name: /new trip/i })).toBeTruthy();
+  });
+
+  // M65 decision 7: the New-trip funnel, as far as Home sees it. The pages
+  // inside the sheet belong to the wizard; Home sees the sheet open and a trip made.
+  it("reports new-trip-step opened, then created, as the sheet opens and a trip is made", async () => {
+    trackMock.mockReset();
+    fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/auth/session")) return jsonResponse(await getSessionMock());
+      if (url.endsWith("/api/trips") && init?.method === "POST") return jsonResponse({ tripId: "1a2b3c4d-5e6f-4789-9abc-def012345678" }, 201);
+      if (url.endsWith("/api/trips")) return jsonResponse({ trips: [tripSummaryFixture()] });
+      return jsonResponse({ error: "unexpected" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<HomeScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /^new trip$/i }));
+    expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]);
+
+    const dialog = await screen.findByRole("dialog", { name: /new trip/i });
+    await userEvent.type(within(dialog).getByLabelText("Where are you going?"), "Iceland");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^create an empty one$/i }));
+    await waitFor(() => expect(trackMock).toHaveBeenLastCalledWith("new-trip-step", { step: "created" }));
+    expect(trackMock).toHaveBeenCalledTimes(2);
   });
 
   // Regression (CI, PR #32): an earlier draft had "Create empty" navigate

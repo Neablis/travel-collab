@@ -1,10 +1,16 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountPlanChoice } from "@/lib/accountPlan";
 import { LANDING_PLANS } from "@/lib/landingPlans";
+const trackMock = vi.fn();
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
+
 import { LandingPricing, ladder } from "./LandingPricing";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  trackMock.mockReset();
+});
 
 const plan = (planId: string) => LANDING_PLANS.find((choice) => choice.planId === planId)!;
 const steps = (plans: readonly AccountPlanChoice[]) =>
@@ -40,5 +46,16 @@ describe("the pricing ladder", () => {
     const adds = summary.getAllByTestId("plan-adds").map((line) => line.textContent);
     expect(adds).toEqual(["Your personal AI trip assistant.", "Bring the whole crew in. Only you need it."]);
     expect(screen.getByRole("region", { name: "Pricing" }).textContent).not.toMatch(/!/);
+  });
+});
+
+// M65 decision 7: the pricing's one call to action reports where it was pressed.
+describe("the pricing's call to action", () => {
+  it("reports a cta-click for Compare plans, and still links to it", () => {
+    render(<LandingPricing />);
+    const link = screen.getByRole("link", { name: "Compare plans" });
+    fireEvent.click(link);
+    expect(trackMock).toHaveBeenCalledWith("cta-click", { where: "pricing-compare" });
+    expect(link.getAttribute("href")).toBe("/signin?callbackUrl=%2Fplans");
   });
 });

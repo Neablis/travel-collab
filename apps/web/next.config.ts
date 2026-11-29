@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
+import { ANALYTICS_COLLECT_PATH, ANALYTICS_SCRIPT_PATH } from "./src/lib/analytics";
 import { deployEnv } from "./src/lib/deployment/env";
 
 // `next build` sets NODE_ENV=production; `next dev --turbopack` sets
@@ -9,11 +10,18 @@ import { deployEnv } from "./src/lib/deployment/env";
 // console unreadable without protecting anything that ships.
 const isDev = process.env.NODE_ENV !== "production";
 
-// Umami's origin (M64, replacing Plausible), for the two directives its script
-// needs: loading, and posting events back. `NEXT_PUBLIC_UMAMI_SRC` is the
-// script's URL; only its origin goes in the policy. Anything that does not
-// parse as a URL adds nothing, so a typo cannot widen the policy to a path
-// or a keyword.
+// Umami's origin (M64, replacing Plausible). Since M65 decision 11 the browser
+// never talks to it: the script and its collect endpoint are served from our
+// own origin by the rewrites below, so it is in no CSP directive, and a
+// blocklist that names Umami's host or `script.js` stops matching.
+// `NEXT_PUBLIC_UMAMI_SRC` is the script's URL; only its origin is used, and
+// anything that does not parse as a URL gives no rewrite, so a typo cannot
+// point the proxy at a path or a keyword.
+//
+// Read at BUILD time, because Next fixes a rewrite's destination when it builds.
+// `UMAMI_INTERNAL_URL` (the server sender's address on Coolify's network) is a
+// runtime variable and would arrive too late; this one is already a build
+// variable (`scripts/build-secrets.mjs`).
 const umamiOrigin = (() => {
   try {
     return process.env.NEXT_PUBLIC_UMAMI_SRC ? new URL(process.env.NEXT_PUBLIC_UMAMI_SRC).origin : "";
@@ -21,7 +29,6 @@ const umamiOrigin = (() => {
     return "";
   }
 })();
-const umami = umamiOrigin ? ` ${umamiOrigin}` : "";
 
 // Project review M2: the app shipped with no security headers at all — no
 // CSP, no frame-ancestors, no Referrer-Policy, no nosniff.
@@ -38,8 +45,8 @@ const umami = umamiOrigin ? ` ${umamiOrigin}` : "";
 // editor the first pass could only reason about.
 //
 // What that walk could not see, and a preview walk now can (KI-66): the
-// deployed environment's own additions. The only one left is Umami's
-// origin above; the Vercel Toolbar's origins went with Vercel (M59).
+// deployed environment's own additions. None is left: Umami's origin went when
+// its script moved to ours (M65), and the Vercel Toolbar's with Vercel (M59).
 const contentSecurityPolicy = [
   "default-src 'self'",
 
@@ -53,9 +60,9 @@ const contentSecurityPolicy = [
   // revisiting, not worth blocking this fix on.
   //
   // No third-party script is loaded: the fonts are committed files served by
-  // next/font/local (app/typefaces.ts), and the one analytics script is our own
-  // Umami. React Refresh needs 'unsafe-eval' in dev.
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${umami}`,
+  // next/font/local (app/typefaces.ts), and the one analytics script is served
+  // from our own origin (M65). React Refresh needs 'unsafe-eval' in dev.
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
 
   // Tailwind ships a linked stylesheet, but inline styles are unavoidable
   // here: Radix positions popovers and dialogs with style attributes,
@@ -87,8 +94,8 @@ const contentSecurityPolicy = [
   // Vector tiles, glyphs and the style JSON, all fetched by maplibre. The
   // geocode and AI calls go through our own /api routes, not the vendor.
   // ws: in dev is the HMR socket.
-  // Umami receives its events by POST from the browser.
-  `connect-src 'self' https://tiles.openfreemap.org${isDev ? " ws:" : ""}${umami}`,
+  // Umami's events are posted to our own origin and proxied (M65).
+  `connect-src 'self' https://tiles.openfreemap.org${isDev ? " ws:" : ""}`,
 
   // maplibre spawns its tile-decoding workers from a blob: URL.
   "worker-src 'self' blob:",
@@ -205,6 +212,16 @@ const nextConfig: NextConfig = {
       permanent: true,
     },
   ],
+  // The Umami script and its collect endpoint, from our origin to Umami's, at
+  // the same paths: Umami's `TRACKER_SCRIPT_NAME` and `COLLECT_API_ENDPOINT` are
+  // set to them (docs/ops/coolify-vps.md). Nothing without Umami configured.
+  rewrites: async () =>
+    umamiOrigin
+      ? [ANALYTICS_SCRIPT_PATH, ANALYTICS_COLLECT_PATH].map((path) => ({
+          source: path,
+          destination: `${umamiOrigin}${path}`,
+        }))
+      : [],
   headers: async () => [
     { source: "/:path*", headers: securityHeaders },
     {

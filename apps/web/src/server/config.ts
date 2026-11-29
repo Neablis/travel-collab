@@ -95,6 +95,15 @@ export const serverConfig = {
   get umamiWebsiteId(): string {
     return (process.env.UMAMI_WEBSITE_ID?.trim() || process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID?.trim()) ?? "";
   },
+  // The key of the HMAC that turns an account id into the distinct id Umami
+  // holds (`server/analytics/distinctId.ts`, ADR-094 decision 1). Unset, nobody
+  // is identified. Trimmed, because a pasted newline would be a different key
+  // and so a different id for every visitor. Rotating it splits every
+  // identified visitor in two; only on a leak. A getter, read per call, like
+  // the two above.
+  get umamiIdSecret(): string {
+    return (process.env.UMAMI_ID_SECRET ?? "").trim();
+  },
   // **The tier map: three named slots, each an INPUT** (ADR-043 decision 4,
   // spec §5b). Mitchell, 2026-09-10: *"that cost is not forever, and the model
   // we use might change, so that needs to be a variable input in the system."*

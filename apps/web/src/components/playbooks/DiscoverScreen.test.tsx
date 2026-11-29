@@ -11,6 +11,8 @@ vi.mock("@/lib/apiClient", () => ({
   searchPlaybooks: (...args: unknown[]) => searchPlaybooksMock(...args),
   searchPlaces: (...args: unknown[]) => searchPlacesMock(...args),
 }));
+const trackMock = vi.fn();
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
 // Who is reading. `undefined` (not known yet) unless a test says otherwise —
 // the state in which the screen renders as it did before ADR-061.
 let session: { id: string } | null | undefined = undefined;
@@ -112,6 +114,19 @@ async function typeCity(text: string): Promise<void> {
   await user.type(screen.getByLabelText("Search cities and countries"), text);
   await vi.advanceTimersByTimeAsync(300);
 }
+
+// M65 decision 7: a search the reader makes is counted, never what they typed.
+describe("Discover reporting", () => {
+  it("reports discover-search, with no payload, when the reader changes the search, and not on arrival", async () => {
+    trackMock.mockReset();
+    render(<DiscoverScreen />);
+    await waitFor(() => expect(searchPlaybooksMock).toHaveBeenCalled());
+    expect(trackMock).not.toHaveBeenCalled();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("tab", { name: "Yours" }));
+    await waitFor(() => expect(trackMock).toHaveBeenCalledTimes(1));
+    expect(trackMock).toHaveBeenCalledWith("discover-search");
+  });
+});
 
 describe("Discover", () => {
   it("asks the endpoint once the page mounts, and shows the cards", async () => {

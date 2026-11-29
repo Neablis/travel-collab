@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TrackedLink } from "@/components/analytics/TrackedLink";
 import { PhoneFrontDoor } from "@/components/front/PhoneFrontDoor";
 import { buttonVariants } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
@@ -70,9 +71,13 @@ export function LandingScreen() {
             <Link href="/signin" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
               Sign in
             </Link>
-            <Link href="/signup" className={cn(buttonVariants({ variant: "primary", size: "sm" }), "no-underline")}>
+            <TrackedLink
+              where="landing-header"
+              href="/signup"
+              className={cn(buttonVariants({ variant: "primary", size: "sm" }), "no-underline")}
+            >
               Start a trip
-            </Link>
+            </TrackedLink>
           </>
         }
       />
@@ -104,17 +109,25 @@ export function LandingScreen() {
               </Text>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-                <Link href="/signup" className={cn(buttonVariants({ variant: "primary" }), "no-underline")}>
+                <TrackedLink
+                  where="landing-hero"
+                  href="/signup"
+                  className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
+                >
                   Start a trip
-                </Link>
+                </TrackedLink>
                 {/* A plain link, not a fetch: `/demo` picks a demo, and each
                     `/demo/<slug>` is the real trip board, read-only, folded in
                     memory (ADR-031), so it works on every deploy and a fresh
                     clone, and a data-model change still cannot break the
                     front door. */}
-                <Link href={DEMO_PATH} className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}>
+                <TrackedLink
+                  where="landing-demo"
+                  href={DEMO_PATH}
+                  className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
+                >
                   Look around a real trip
-                </Link>
+                </TrackedLink>
               </div>
 
               <Text as="p" variant="muted">
@@ -137,12 +150,20 @@ export function LandingScreen() {
               </Heading>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <Link href="/signup" className={cn(buttonVariants({ variant: "primary" }), "no-underline")}>
+                <TrackedLink
+                  where="landing-closing"
+                  href="/signup"
+                  className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
+                >
                   Start a trip
-                </Link>
-                <Link href="/playbooks" className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}>
+                </TrackedLink>
+                <TrackedLink
+                  where="landing-closing-playbooks"
+                  href="/playbooks"
+                  className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
+                >
                   Find a day to start with
-                </Link>
+                </TrackedLink>
               </div>
             </section>
           }

@@ -1,7 +1,10 @@
 import { UNBUILT_SOCIAL } from "@/test-support/unbuiltSocial";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LANDING_FEATURES } from "@/lib/landingDemo";
+const trackMock = vi.fn();
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
+
 import { LandingScreen } from "./LandingScreen";
 
 // **The real panels are loaded before any test runs.** The sea's moments and
@@ -31,6 +34,7 @@ async function realPanels() {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  trackMock.mockReset();
 });
 
 // SPEC §28 gives the phone its own front door, and both trees are rendered with
@@ -217,5 +221,29 @@ describe("LandingScreen", () => {
     await realPanels();
     expect(screen.queryAllByText(UNBUILT_SOCIAL).map((el) => el.textContent)).toEqual([]);
     expect(screen.queryAllByRole("img", { name: UNBUILT_SOCIAL })).toEqual([]);
+  });
+});
+
+// M65 decision 7: each way in reports where it was pressed.
+describe("LandingScreen calls to action", () => {
+  it.each([
+    ["Look around a real trip", "landing-demo"],
+    ["Find a day to start with", "landing-closing-playbooks"],
+  ])("reports a cta-click for %s", (name, where) => {
+    render(<LandingScreen />);
+    fireEvent.click(within(screen.getByTestId("desktop-landing")).getByRole("link", { name }));
+    expect(trackMock).toHaveBeenCalledWith("cta-click", { where });
+  });
+
+  it("tells the three Start a trip links apart", () => {
+    render(<LandingScreen />);
+    for (const link of within(screen.getByTestId("desktop-landing")).getAllByRole("link", { name: "Start a trip" })) {
+      fireEvent.click(link);
+    }
+    expect(trackMock.mock.calls.map(([, data]) => data.where)).toEqual([
+      "landing-header",
+      "landing-hero",
+      "landing-closing",
+    ]);
   });
 });

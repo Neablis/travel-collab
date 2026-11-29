@@ -2,6 +2,9 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountPlanView } from "@/lib/accountPlan";
+const trackMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ track: trackMock }));
+
 import { PlansScreen } from "./PlansScreen";
 
 // **The route SPEC §29 makes of the chooser**, and the three things it is most
@@ -367,6 +370,14 @@ describe("the chooser", () => {
 });
 
 describe("the confirm step", () => {
+  // M65 decision 7: choosing a plan is the plans screen's call to action.
+  it("reports a cta-click for the plan chosen", async () => {
+    render(<PlansScreen />);
+    await screen.findByTestId("plan-cards");
+    await userEvent.click(screen.getByTestId("plan-choose-plus"));
+    expect(trackMock).toHaveBeenCalledWith("cta-click", { where: "plans-choose-plus" });
+  });
+
   it("shows Stripe's lines and puts the amount in the button", async () => {
     render(<PlansScreen />);
     await screen.findByTestId("plan-cards");

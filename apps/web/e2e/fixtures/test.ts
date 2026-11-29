@@ -1,5 +1,6 @@
 import { test as base, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { WELCOME_COOKIE } from "../../src/lib/welcomeCue";
+import { serveInertAnalytics } from "./analyticsStub";
 import { serveMapTiles, watchOffHostRequests } from "./mapTiles";
 
 export { expect } from "@playwright/test";
@@ -97,6 +98,7 @@ export const test = base.extend<
       const withMapTiles: Browser["newContext"] = async (options) => {
         const context = await newContext(options);
         await serveMapTiles(context);
+        await serveInertAnalytics(context);
         if (!keepWelcomeCueOnNewContexts) await spendTheWelcomeCue(context);
         waitOutTheWelcomeSplash(context);
         return context;

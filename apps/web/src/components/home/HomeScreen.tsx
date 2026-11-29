@@ -33,6 +33,7 @@ import { viewerOwnsTrip } from "@/lib/tripRole";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { takeDemoClone } from "@/lib/pendingDemoClone";
 import { pendingPlaybookAddDay } from "@/lib/pendingPlaybookAdd";
+import { track } from "@/lib/analytics";
 import { takeNewTripHandOff } from "@/lib/pendingCarriedAsks";
 import { plannedOfBudgetLine } from "@/lib/cost";
 import { orderHomeTrips } from "@/lib/homeTripOrder";
@@ -251,6 +252,8 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
    * So here the button moves the cursor into the conversation that exists.
    */
   function startNewTrip() {
+    // The funnel's first step (M65 decision 7); the pages inside the sheet are the wizard's.
+    track("new-trip-step", { step: "opened" });
     // A waiting hand-off is taken by whichever New trip this opens, the sheet
     // or the inline first run, so none is left to fire later (PR 643 review).
     const handOff = takeNewTripHandOff();
@@ -750,6 +753,7 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
           // page (it lands as the hero: the list is newest-first) rather than
           // having already been navigated away from it (CI, PR 32).
           onCreated={(tripId, { navigate }) => {
+            track("new-trip-step", { step: "created" });
             if (navigate) {
               router.push(newTripHref(tripId));
             } else {

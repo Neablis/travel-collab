@@ -5,6 +5,18 @@ import { serverConfig } from "./config";
 // each case stubs the env and reads again with no module reload.
 afterEach(() => vi.unstubAllEnvs());
 
+describe("serverConfig, Umami identity secret", () => {
+  it("is empty when unset, which leaves every visitor anonymous", () => {
+    vi.stubEnv("UMAMI_ID_SECRET", "");
+    expect(serverConfig.umamiIdSecret).toBe("");
+  });
+
+  it("trims a pasted newline, since a different secret is a different id for everyone", () => {
+    vi.stubEnv("UMAMI_ID_SECRET", " s3cret\n");
+    expect(serverConfig.umamiIdSecret).toBe("s3cret");
+  });
+});
+
 describe("serverConfig, Umami send settings", () => {
   it("is empty when nothing is set, which makes every send a no-op", () => {
     vi.stubEnv("UMAMI_INTERNAL_URL", "");

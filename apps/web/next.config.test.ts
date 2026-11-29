@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { resolve } from "node:path";
+import { ANALYTICS_COLLECT_PATH, ANALYTICS_SCRIPT_PATH } from "./src/lib/analytics";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 
 /**
@@ -86,16 +87,20 @@ describe("the CSP names no Vercel origin", () => {
   });
 });
 
+// M65 decision 11: the script and its collect endpoint are served from our own
+// origin, so the policy needs `'self'` for both and Umami's origin leaves it.
 describe("Umami's origin", () => {
   async function withUmami(src: string | undefined, nodeEnv: "production" | "development" = "production") {
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
     return cspFor(undefined, nodeEnv);
   }
 
-  it("is allowed to load its script and receive events, by origin only, when configured", async () => {
+  it("is in neither script-src nor connect-src, configured or not", async () => {
     const csp = await withUmami("https://stats.example.com/script.js");
-    expect(directive(csp, "script-src")).toBe("script-src 'self' 'unsafe-inline' https://stats.example.com");
-    expect(directive(csp, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org https://stats.example.com");
+    expect(csp).not.toContain("stats.example.com");
+    expect(directive(csp, "script-src")).toBe("script-src 'self' 'unsafe-inline'");
+    expect(directive(csp, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org");
+    expect(csp).toBe(await withUmami(undefined));
   });
 
   it("ignores a leftover Plausible variable: its origin is never allowed", async () => {
@@ -105,9 +110,31 @@ describe("Umami's origin", () => {
     // whether or not the code still read it; the origin itself is what must be absent.
     expect(csp).not.toContain("plausible.example.com");
   });
+});
 
-  it.each([undefined, "", "not a url"])("adds nothing when SRC is %o", async (src) => {
-    expect(await withUmami(src)).toBe(await cspFor(undefined, "production"));
+type RewriteList = Array<{ source: string; destination: string }>;
+
+describe("the first-party analytics rewrites", () => {
+  async function rewritesFor(src: string | undefined) {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
+    const { default: config } = await import("./next.config");
+    // Sentry's wrapper adds its own tunnel rewrite, as a list or by phase.
+    const all = (await config.rewrites!()) as RewriteList | Record<string, RewriteList>;
+    return (Array.isArray(all) ? all : Object.values(all).flat()).filter(
+      ({ source }) => source === ANALYTICS_SCRIPT_PATH || source === ANALYTICS_COLLECT_PATH,
+    );
+  }
+
+  it("serve the script and the collect endpoint from our paths, to Umami's origin at the same paths", async () => {
+    expect(await rewritesFor("https://stats.example.com/script.js")).toEqual([
+      { source: ANALYTICS_SCRIPT_PATH, destination: `https://stats.example.com${ANALYTICS_SCRIPT_PATH}` },
+      { source: ANALYTICS_COLLECT_PATH, destination: `https://stats.example.com${ANALYTICS_COLLECT_PATH}` },
+    ]);
+  });
+
+  it.each([undefined, "", "not a url"])("add nothing when SRC is %o, so a build without Umami proxies nowhere", async (src) => {
+    expect(await rewritesFor(src)).toEqual([]);
   });
 });
 
