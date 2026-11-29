@@ -404,6 +404,14 @@ event (decision 13).
 
 It counts pageviews and the app's custom events (M65).
 
+**Stripe's live endpoint must subscribe to `charge.refunded` (M65 decision 6).** A
+dashboard step, since nothing in the repo can do it: Stripe → Developers →
+Webhooks → the live endpoint at `/api/stripe/webhook` → add `charge.refunded`.
+Until it is added no refund reaches Umami and its revenue reads as gross. The
+other sends (`payment`, `subscription-started`, `plan-changed`,
+`subscription-canceled`) ride on events the endpoint already receives. The
+sandbox endpoint (test mode) needs nothing: test mode sends nothing to Umami.
+
 Plausible's history starts 2026-11-09 and Umami cannot import it. A CSV export of
 Plausible's data was put in the backup bucket before Plausible was switched off.
 

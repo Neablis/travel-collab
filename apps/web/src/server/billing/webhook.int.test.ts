@@ -17,9 +17,10 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { billingEvents, subscriptions, users } from "@/server/db/schema";
+import { billingEvents, stripeCustomers, subscriptions, users } from "@/server/db/schema";
 import { upsertUser } from "@/server/users";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
+import { captureAnalytics } from "@/test-support/analytics";
 import { fakeStripeKey, otherFakeStripeKey, signStripePayload } from "@/test-support/stripeSignature";
 import type { StripeMode } from "./config";
 import type { StripeSubscription } from "./stripeApi";
@@ -795,5 +796,236 @@ describe("an event this endpoint does not handle", () => {
     const evt = event("customer.created", { id: "cus_x" }, T0);
     expect(await applyStripeEvent(evt, T0)).toEqual({ applied: false, note: "ignored" });
     expect(await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id))).toEqual([]);
+  });
+});
+
+// **What Umami hears of a delivery** (M65 decisions 5 and 6, ADR-094 §5). A send
+// follows an applied, newly claimed, live event and nothing else: a replay
+// would double revenue, and test mode is never the business's to see (ADR-076).
+describe("the analytics a delivery sends", () => {
+  // `invoice.payment_succeeded` with $9.00 paid.
+  function paidInvoice(subId: string) {
+    return { id: `in_${randomUUID()}`, subscription: subId, amount_paid: 900, currency: "usd" };
+  }
+
+  function subscribed(userId: string): string {
+    const subId = `sub_${randomUUID()}`;
+    retrieveSubscription.mockResolvedValue(subscription({ id: subId, userId }));
+    return subId;
+  }
+
+  it("sends exactly one payment, in major units with the currency, for a live payment", async () => {
+    const userId = await makeAccount();
+    const subId = subscribed(userId);
+    vi.stubEnv("UMAMI_ID_SECRET", "stripe-secret");
+    const capture = captureAnalytics();
+
+    const outcome = await applyStripeEvent(event("invoice.payment_succeeded", paidInvoice(subId), T0), T0);
+    await capture.flush();
+    capture.restore();
+
+    expect(outcome).toEqual({ applied: true, note: "written" });
+    expect(capture.events).toEqual([
+      {
+        name: "payment",
+        data: { revenue: 9, currency: "USD", plan: "plus" },
+        distinctId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      },
+    ]);
+    expect(JSON.stringify(capture.events)).not.toContain(userId);
+  });
+
+  it("sends nothing for a replay", async () => {
+    const userId = await makeAccount();
+    const subId = subscribed(userId);
+    const capture = captureAnalytics();
+    const evt = event("invoice.payment_succeeded", paidInvoice(subId), T0);
+
+    await applyStripeEvent(evt, T0);
+    const replay = await applyStripeEvent(evt, new Date(T0.getTime() + 60_000));
+    await capture.flush();
+    capture.restore();
+
+    expect(replay).toEqual({ applied: false, note: "replay" });
+    // The first delivery's one send, and none from the replay.
+    expect(capture.events.map((sent) => sent.name)).toEqual(["payment"]);
+  });
+
+  it("sends nothing for a test-mode event, though it is applied", async () => {
+    const userId = await makeAccount();
+    const subId = `sub_${randomUUID()}`;
+    retrieveSubscription.mockResolvedValue(fromHere({ id: subId, userId }));
+    const capture = captureAnalytics();
+
+    const outcome = await applyStripeEvent(
+      { ...event("invoice.payment_succeeded", paidInvoice(subId), T0), livemode: false, mode: "test" },
+      T0,
+    );
+    await capture.flush();
+    capture.restore();
+
+    expect(outcome).toEqual({ applied: true, note: "written" });
+    expect(capture.events).toEqual([]);
+  });
+
+  describe("a refund", () => {
+    async function withCustomer(): Promise<{ userId: string; customer: string }> {
+      const userId = await makeAccount();
+      const customer = `cus_${randomUUID()}`;
+      await db.insert(stripeCustomers).values({ userId, livemode: true, customerId: customer });
+      return { userId, customer };
+    }
+
+    const charge = (customer: string, refunded = 900) => ({
+      id: `ch_${randomUUID()}`,
+      customer,
+      currency: "usd",
+      amount_refunded: refunded,
+    });
+
+    it("sends a negative refund and changes no subscription state, but is recorded", async () => {
+      const { userId, customer } = await withCustomer();
+      await applySubscriptionFacts(
+        {
+          userId,
+          stripeCustomerId: customer,
+          stripeSubscriptionId: `sub_${randomUUID()}`,
+          livemode: true,
+          planId: "plus",
+          planVersion: 1,
+          status: "active",
+          currentPeriodEnd: new Date(T0.getTime() + 30 * DAY),
+          cancelAtPeriodEnd: false,
+          pastDueSince: null,
+          eventAt: T0,
+        },
+        T0,
+      );
+      const before = await db.select().from(subscriptions).where(eq(subscriptions.userId, userId));
+      const capture = captureAnalytics();
+      const evt = event("charge.refunded", charge(customer), T0);
+
+      const outcome = await applyStripeEvent(evt, T0);
+      await capture.flush();
+      capture.restore();
+
+      expect(outcome).toEqual({ applied: false, note: "recorded" });
+      expect(capture.events.map((sent) => [sent.name, sent.data])).toEqual([
+        ["refund", { revenue: -9, currency: "USD" }],
+      ]);
+      expect(await db.select().from(subscriptions).where(eq(subscriptions.userId, userId))).toEqual(before);
+      const [claim] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
+      expect(claim).toMatchObject({ type: "charge.refunded", livemode: true });
+      expect(claim!.appliedAt).not.toBeNull();
+    });
+
+    // `amount_refunded` is the charge's running total, so a second partial
+    // refund would otherwise report the first one again.
+    it("sends only the new part of a charge refunded in two steps", async () => {
+      const { customer } = await withCustomer();
+      const capture = captureAnalytics();
+      const evt = event("charge.refunded", charge(customer, 900), T0);
+      const withPrevious = { ...evt, data: { ...evt.data, previous_attributes: { amount_refunded: 400 } } };
+
+      await applyStripeEvent(withPrevious, T0);
+      await capture.flush();
+      capture.restore();
+
+      expect(capture.events.map((sent) => sent.data)).toEqual([{ revenue: -5, currency: "USD" }]);
+    });
+
+    it("sends nothing for a replay, and nothing in test mode", async () => {
+      const { customer } = await withCustomer();
+      const capture = captureAnalytics();
+      const evt = event("charge.refunded", charge(customer), T0);
+      await applyStripeEvent(evt, T0);
+      await applyStripeEvent(evt, new Date(T0.getTime() + 60_000));
+      await applyStripeEvent(
+        { ...event("charge.refunded", charge(customer), T0), livemode: false, mode: "test" },
+        T0,
+      );
+      await capture.flush();
+      capture.restore();
+      expect(capture.events).toHaveLength(1);
+    });
+  });
+
+  it("sends subscription-started, plan-changed (only for a new plan) and subscription-canceled", async () => {
+    const userId = await makeAccount();
+    const subId = subscribed(userId);
+    const capture = captureAnalytics();
+    const at = (days: number) => new Date(T0.getTime() + days * DAY);
+
+    await applyStripeEvent(
+      event(
+        "checkout.session.completed",
+        { id: "cs_a", subscription: subId, client_reference_id: `${userId}|plus@v1` },
+        T0,
+      ),
+      T0,
+    );
+    // A renewal changes no plan.
+    await applyStripeEvent(event("customer.subscription.updated", subscription({ id: subId, userId }), at(1)), at(1));
+    const upgraded = subscription({ id: subId, userId, metadata: { userId, planVersionRef: "premium@v1" } });
+    await applyStripeEvent(event("customer.subscription.updated", upgraded, at(2)), at(2));
+    await applyStripeEvent(
+      event("customer.subscription.deleted", { ...upgraded, status: "canceled" }, at(3)),
+      at(3),
+    );
+    await capture.flush();
+    capture.restore();
+
+    expect(capture.events.map((sent) => [sent.name, sent.data])).toEqual([
+      ["subscription-started", { plan: "plus" }],
+      ["plan-changed", { plan: "premium" }],
+      ["subscription-canceled", { plan: "premium" }],
+    ]);
+  });
+
+  // ADR-094 §4: Umami being down loses events, never a delivery. Through the
+  // route, because the status Stripe sees is the claim.
+  describe("with Umami unreachable", () => {
+    beforeEach(() => {
+      vi.stubEnv("STRIPE_SECRET_KEY", fakeStripeKey("sk_live"));
+      vi.stubEnv("STRIPE_WEBHOOK_SECRET", fakeStripeKey("whsec"));
+      return () => vi.unstubAllEnvs();
+    });
+
+    it("still answers 200 and applies the event", async () => {
+      const userId = await makeAccount();
+      const subId = subscribed(userId);
+      const capture = captureAnalytics();
+      const attempts: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          attempts.push(String(url));
+          throw new TypeError("fetch failed: ECONNREFUSED");
+        }),
+      );
+      const rawBody = JSON.stringify({
+        id: `evt_${randomUUID()}`,
+        type: "invoice.payment_succeeded",
+        created: Math.floor(Date.now() / 1000),
+        livemode: true,
+        data: { object: paidInvoice(subId) },
+      });
+
+      const response = await POST(
+        new Request("http://localhost/api/stripe/webhook", {
+          method: "POST",
+          headers: { "stripe-signature": signStripePayload(rawBody, fakeStripeKey("whsec"), new Date()) },
+          body: rawBody,
+        }),
+      );
+      await capture.flush();
+      capture.restore();
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, applied: true });
+      // The send was tried, which is what makes the 200 mean something.
+      expect(attempts).toEqual(["http://umami.test/api/send"]);
+      expect((await subscriptionFor(userId))!.stripeSubscriptionId).toBe(subId);
+    });
   });
 });

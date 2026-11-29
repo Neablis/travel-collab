@@ -24,9 +24,11 @@ import * as Sentry from "@sentry/nextjs";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import { PlanId, SubscriptionStatus } from "@tc/contracts";
 import { db } from "@/server/db/client";
-import { billingEvents, subscriptions, users } from "@/server/db/schema";
+import { billingEvents, stripeCustomers, subscriptions, users } from "@/server/db/schema";
 import { isPublishedRef, livePlanVersion } from "@/server/entitlements/planVersions";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
+import { analyticsForStripeEvent, type StripeAccountContext } from "@/server/analytics/stripe";
+import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 import { ORIGIN_METADATA_KEY, parseCheckoutReference } from "./config";
 import type { VerifiedStripeEvent } from "./signature";
 import { retrieveSubscription, type StripeSubscription } from "./stripeApi";
@@ -40,14 +42,27 @@ import {
 /** What one delivery did, in the words the endpoint answers with. */
 export type WebhookOutcome =
   | { applied: true; note: "written" }
-  | { applied: false; note: "replay" | "stale" | "ignored" | "unattributable" };
+  // `recorded`: claimed and stamped with no state change (`charge.refunded`).
+  | { applied: false; note: "replay" | "stale" | "ignored" | "unattributable" | "recorded" };
+
+/**
+ * A subscription write's outcome, with the account it resolved to when it got
+ * that far: what the analytics send needs, and `WebhookOutcome` (the endpoint's
+ * answer) does not carry.
+ */
+interface Written {
+  outcome: WebhookOutcome;
+  userId: string | null;
+  context: StripeAccountContext | null;
+}
 
 /**
  * The event types this endpoint acts on.
  *
  * **A short list on purpose.** Stripe sends dozens of types and an endpoint
  * subscribed to all of them is an endpoint whose behaviour nobody can state.
- * These five are the ones that change what an account holds:
+ * These five are the ones that change what an account holds (a sixth,
+ * `charge.refunded`, is handled for the analytics send alone and changes none):
  *
  *   * `checkout.session.completed` — the purchase. The only event carrying the
  *     `client_reference_id` that names the account, which is why it is handled
@@ -72,6 +87,9 @@ const HANDLED = new Set([
   "customer.subscription.deleted",
   "invoice.payment_failed",
   "invoice.payment_succeeded",
+  // For the analytics send only (M65 decision 6): claimed and recorded like the
+  // rest, and changes no state.
+  "charge.refunded",
 ]);
 
 /**
@@ -277,27 +295,33 @@ async function writeFrom(
   subscription: StripeSubscription,
   event: VerifiedStripeEvent,
   now: Date,
-): Promise<WebhookOutcome> {
+): Promise<Written> {
   const existing = await subscriptionByStripeId(subscription.id);
   if (existing !== null && existing.livemode !== (event.mode === "live")) {
     alertDropped(event, subscription, "is held in the other mode");
-    return { applied: false, note: "unattributable" };
+    return { outcome: { applied: false, note: "unattributable" }, userId: null, context: null };
   }
   if (
     event.mode === "test" &&
     existing === null &&
     subscription.metadata?.[ORIGIN_METADATA_KEY] !== deploymentOrigin()
   ) {
-    return { applied: false, note: "unattributable" };
+    return { outcome: { applied: false, note: "unattributable" }, userId: null, context: null };
   }
   const who = attribute(subscription, existing);
-  if (who === null) return unattributable(event, subscription, "names no account");
+  if (who === null) return { outcome: unattributable(event, subscription, "names no account"), userId: null, context: null };
   // `subscriptions.user_id` has no foreign key, so an id from another
   // database would otherwise land as an orphan row.
   const [account] = await db.select({ id: users.id }).from(users).where(eq(users.id, who.userId)).limit(1);
   if (account === undefined) {
-    return unattributable(event, subscription, `names account ${who.userId}, which does not exist`);
+    return {
+      outcome: unattributable(event, subscription, `names account ${who.userId}, which does not exist`),
+      userId: null, context: null,
+    };
   }
+  // What the analytics send reports: the plan this subscription pins, against
+  // the one the row held before this event.
+  const held = { plan: who.planId, previousPlan: existing?.planId ?? null };
 
   const status = statusOf(subscription);
   if (status === null) {
@@ -306,7 +330,7 @@ async function writeFrom(
     if (event.mode === "live") {
       alertDropped(event, subscription, `has status ${subscription.status}, which this build does not know`);
     }
-    return { applied: false, note: "ignored" };
+    return { outcome: { applied: false, note: "ignored" }, userId: who.userId, context: held };
   }
 
   const eventAt = new Date(event.created * 1000);
@@ -329,10 +353,10 @@ async function writeFrom(
   };
 
   const written = await applySubscriptionFacts(facts, now);
-  if (!written.applied) return { applied: false, note: "stale" };
+  if (!written.applied) return { outcome: { applied: false, note: "stale" }, userId: who.userId, context: held };
 
   await syncHeldPlan(who.userId);
-  return { applied: true, note: "written" };
+  return { outcome: { applied: true, note: "written" }, userId: who.userId, context: held };
 }
 
 /**
@@ -442,8 +466,13 @@ export async function applyStripeEvent(
   // **Every path below that RETURNS must stamp the claim**, or the next
   // delivery of this event is re-claimed and redone. `finish` is the one exit,
   // so that is a property of the function rather than of each branch.
-  const finish = async (outcome: WebhookOutcome): Promise<WebhookOutcome> => {
+  //
+  // **The analytics send rides on it, after the stamp**: only an event that is
+  // claimed, applied and finished tells Umami anything, so a replay (refused
+  // above) and a throw (which never reaches here) send nothing.
+  const finish = async (outcome: WebhookOutcome, written?: Written): Promise<WebhookOutcome> => {
     await completeEvent(event.id, now);
+    if (written !== undefined) notifyAnalytics(event, written);
     return outcome;
   };
 
@@ -477,18 +506,30 @@ export async function applyStripeEvent(
         planVersionRef: `${reference.planId}@v${reference.version}`,
       };
     }
-    return finish(await writeFrom(subscription, event, now));
+    const written = await writeFrom(subscription, event, now);
+    return finish(written.outcome, written);
   }
 
   if (event.type.startsWith("customer.subscription.")) {
-    return finish(await writeFrom(object as unknown as StripeSubscription, event, now));
+    const written = await writeFrom(object as unknown as StripeSubscription, event, now);
+    return finish(written.outcome, written);
+  }
+
+  // **A refund changes no state** (M65 decision 6): it is claimed and stamped,
+  // so a redelivery is a replay, and it exists only to tell Umami's revenue
+  // report. Nothing here touches `subscriptions` or `users`.
+  if (event.type === "charge.refunded") {
+    const outcome: WebhookOutcome = { applied: false, note: "recorded" };
+    const userId = event.mode === "live" ? await accountOfCustomer(object.customer) : null;
+    return finish(outcome, { outcome, userId, context: null });
   }
 
   // Both invoice events: find the subscription they are about and reconcile it.
   const subscriptionId = subscriptionIdOnInvoice(object);
   if (subscriptionId === null) return finish({ applied: false, note: "ignored" });
   const subscription = await retrieveSubscription(subscriptionId, event.mode);
-  const outcome = await writeFrom(subscription, event, now);
+  const written = await writeFrom(subscription, event, now);
+  const outcome = written.outcome;
 
   // **The decline's date, which only this event knows** (M21 link 6). The
   // subscription says `past_due`; it does not say when, and the window is
@@ -497,7 +538,44 @@ export async function applyStripeEvent(
   if (event.type === "invoice.payment_failed" && outcome.applied) {
     await anchorDecline(subscription.id, new Date(event.created * 1000));
   }
-  return finish(outcome);
+  return finish(outcome, written);
+}
+
+/** The account a Stripe customer id belongs to in live mode, if this database has it. */
+async function accountOfCustomer(customer: unknown): Promise<string | null> {
+  if (typeof customer !== "string" || customer === "") return null;
+  const [row] = await db
+    .select({ userId: stripeCustomers.userId })
+    .from(stripeCustomers)
+    .where(and(eq(stripeCustomers.customerId, customer), eq(stripeCustomers.livemode, true)))
+    .limit(1);
+  return row?.userId ?? null;
+}
+
+/**
+ * Tell Umami what a finished delivery did (M65 decisions 5 and 6, ADR-094 §5).
+ *
+ * **Live only**: the verifying secret decides, and the business sees nothing
+ * of test mode (ADR-076). **A state change must have applied**: a `stale`
+ * subscription event moved nothing, so it is no plan change. A payment is the
+ * exception, since an invoice that lost the ordering race was still paid, so
+ * it needs only an account. Never throws: the row is stamped, and a throw here
+ * would answer 500 for a delivery whose retry is now a replay, losing nothing
+ * but turning a delivered event into an alert.
+ */
+function notifyAnalytics(event: VerifiedStripeEvent, written: Written): void {
+  if (event.mode !== "live" || written.userId === null) return;
+  if (event.type !== "invoice.payment_succeeded" && event.type !== "charge.refunded" && !written.outcome.applied) {
+    return;
+  }
+  try {
+    const analytics = analyticsForStripeEvent(event, written.context);
+    if (analytics !== null) sendEventForAccount(analytics, written.userId);
+  } catch (error) {
+    console.warn(
+      `[analytics] ${event.type} not sent: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /**
