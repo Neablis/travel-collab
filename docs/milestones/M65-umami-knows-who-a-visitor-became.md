@@ -12,6 +12,12 @@ asked that Umami's own documentation and source be read before answering. They w
 (the source at `umami-software/umami` 3.5.0, commit of 2026-11-23); what they say is under
 *What Umami can and cannot do*.
 
+Mitchell, 2026-11-29: *"Is there any means to pull in the Google SEO metrics into umami also? It
+would be nice to have one place to see how well the SEO work is going"*. Self-hosted Umami cannot
+(below), so the console's *Analytics* tab becomes that place. Then: *"Yes, modify the milestone to
+add the search SEO analytics into our application as you suggested"*. That added decisions 16 and
+17 and part 7.
+
 ## Why this exists
 
 M64 put Umami on the box (decision 4), but it counts **pageviews only**: the app sends no custom
@@ -56,6 +62,12 @@ Read from the 3.5.0 source and the docs, 2026-11-28. This shapes every decision 
   Stripe, Paddle and other importers that write `stripe:payment` events are **Umami Cloud only**:
   self-hosted Umami contains the code that reads those events, not the importer. A self-hosted
   instance gets payment events only if the app sends them.
+- **Search Console is Cloud only too.** The *Searches* page (clicks, impressions, CTR and average
+  position by query, page, country and device) and the Google Ads page are in the open source,
+  but the menu shows them only when `cloudMode` is set (`useWebsiteNavItems.tsx`), and the route
+  they read, `/api/integrations/google-search-console/query`, is not in the repo: it lives in the
+  Cloud app. Importing Search Console rows as events would not work either, since Umami counts
+  every event as a visit.
 
 ## What moves, what stays
 
@@ -67,6 +79,7 @@ Read from the 3.5.0 source and the docs, 2026-11-28. This shapes every decision 
 | Users: *Signups by channel* (`signupsByRef`, `admin.ts:804`) and `pnpm signups-by-ref` | **Moves**, after parity (decision 10) | A server-sent `signup` event carries the same `signup_ref`, and Umami adds the visits before it |
 | Library: the D21 tiles and weekly cards never drawn | **Built in Umami, not the console** | Events for share, save-by-someone-else and trip-from-playbook replace the missing ledger |
 | Library: notebook table, reports queue | **Stays** | Rows and a work queue |
+| Search performance from Google (new) | **Built in the console**, beside Umami's Search board (decision 16) | Umami's own Search Console page is Cloud only |
 | AI models, Personas, Agents, Discover rank | **Stays** | The assistant ledger, agent sessions and ranking constants never reach a browser |
 
 New questions (funnels, retention by signup cohort, revenue by channel, Playbook and SEO page
@@ -129,7 +142,8 @@ traffic) go to Umami from the start, not into new console panels.
      campaign, split by `plan`.
    - **Library:** Playbook and public-notebook views, adds, publishes, shares, trips started
      from a Playbook (the D21 tiles).
-   - **Search:** traffic to country, city, tag and Playbook pages, entry pages, referrers.
+   - **Search:** traffic to country, city, tag and Playbook pages, entry pages, referrers. The
+     console shows Google's side of search beside it (decision 16).
    Scripting boards through Umami's API is a candidate, not this milestone: the board schema is
    not documented, and four boards do not need code.
 9. **Where the operator sees them.** *Recommendation:* a new console tab, *Analytics*, that
@@ -164,6 +178,30 @@ traffic) go to Umami from the start, not into new console panels.
     then a choice, written in `docs/ops/coolify-vps.md`.
 15. **Placement.** *Recommendation:* M65 is current from now, ahead of M53, which is not started
     and not scoped. Mitchell: *"It can be the next milestone."*
+16. **Search performance in the console** (added 2026-11-29). *Recommendation:* the *Analytics*
+    tab gains a *Search* section next to the Search board, read from Search Console's
+    `searchanalytics.query` for the `sc-domain:caesura.today` property.
+    - **Access:** a Google service account that Mitchell adds to the property as a *restricted*
+      (read-only) user. Its key lives in a server-only env var (`GSC_SERVICE_ACCOUNT_JSON`), and the
+      section renders only behind `requireAdmin`.
+    - **What it shows:** clicks, impressions, CTR and average position, for the last 28 days
+      against the 28 before, and as a weekly line over Google's 16 months. Top queries and top
+      pages. And **pages grouped by kind** (country, city, tag, Playbook, trip length, home,
+      other), matched by URL pattern in one tested function, so the SEO strategy's targets read
+      as groups rather than a list of URLs.
+    - **No storage:** read live, cached on the server for 6 hours. Google's data lags two to three
+      days, and the API has a daily quota. No table, no migration.
+    - **Failure:** when Google errors or the key is missing, the section says *Search Console
+      unavailable* and the rest of the tab renders.
+    - *Alternative:* a nightly copy into a `search_daily` table, to keep history past 16 months
+      and join it with our own page counts. Not now; a candidate if 16 months proves too short.
+17. **Release markers** (added 2026-11-29). *Recommendation:* the production deploy workflow
+    posts an Umami annotation (`POST /api/websites/:id/annotations`, `{date, note}`) for each
+    deploy whose PR carries an `seo` label, with the PR title as the note. The API key is a
+    GitHub secret (`UMAMI_API_KEY`). The Search board's charts then show when each SEO change
+    shipped, and the console's Search line draws the same markers, read server-side from Umami's
+    annotations with the same key. A failed post never fails a deploy. *Alternative:* annotations
+    by hand in Umami.
 
 ## Scope
 
@@ -181,6 +219,9 @@ A first cut of the parts, for the plan to settle:
    boards, the tab, Umami's env (`ALLOWED_FRAME_URLS`, the pin, MCP on, replay off).
 6. **The move** (decision 10): the parity check, then deleting *Signups by channel* and its
    script.
+7. **Search performance** (decisions 16, 17): the service-account client, the page-kind
+   grouping, the 6-hour cache, the *Search* section, the `seo` label and the deploy step that
+   posts an annotation.
 0. **The gate**: an ADR (identity and server-side analytics), the evidence, the retro.
 
 ## Out of scope
@@ -190,7 +231,11 @@ A first cut of the parts, for the plan to settle:
 - Umami Cloud and its Stripe importer. Self-hosted stays (M64).
 - Back-filling past signups, trips or payments into Umami. Umami starts counting at deploy, as
   it did at M64.
-- Search Console and Google Ads (Cloud only).
+- Umami's own Search Console and Google Ads pages (Cloud only). Decision 16 reads Search
+  Console in the console instead. Google Ads stays out: Caesura buys no ads.
+- Index coverage and URL inspection. Search Console's API reports neither in bulk (URL
+  Inspection is per URL, on a daily quota), so coverage is read in Search Console itself.
+- Search Console history past Google's 16 months (decision 16's alternative, a candidate).
 - Scripting Boards through the API (decision 8).
 - Assistant analytics in Umami. The ledger (M31) stays the record and the console reads it.
 
@@ -216,7 +261,12 @@ A first cut of the parts, for the plan to settle:
   for the 404 to a non-admin; the boards checked by hand on production).
 - [ ] **Parity:** 7 days of *Signups by channel* and Umami's `signup` events by `ref` agree, with
   any gap explained from the server log. Then the table and `pnpm signups-by-ref` are deleted.
+- [ ] **Search performance:** the page-kind grouping puts a known URL of each kind in its group
+  (unit test), the section 404s to a non-admin and renders *Search Console unavailable* without
+  breaking the tab when Google errors (integration tests), and a deploy of an `seo`-labelled PR
+  leaves an annotation in Umami (checked by hand).
 - [ ] **[walk]** On production Mitchell signs in on two devices and sees one visitor in Umami,
   opens it from *View in Umami* on his account page, takes a live payment and a refund (or a
-  real customer's, if one lands first) and sees both on the Revenue board, and asks Claude a
-  question through Umami's MCP server.
+  real customer's, if one lands first) and sees both on the Revenue board, asks Claude a
+  question through Umami's MCP server, and reads the last 28 days of Google search by page kind
+  in the console's *Search* section, with a marker for the last SEO release.
