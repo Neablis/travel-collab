@@ -1,5 +1,9 @@
 import { ActivityTag, ActivityTagModifier, type ActivityTagCategory } from "@tc/contracts";
-import { TAG_LABEL } from "@tc/pages";
+// The label table directly, not the `@tc/pages` barrel: the barrel also
+// re-exports the macro registry, which would pull zod and every macro
+// definition into any bundle that imports this module — including the
+// homepage's first load, where only this table is used.
+import { TAG_LABEL } from "@tc/pages/enumLabels";
 
 /**
  * The stop editor's tag picker, in ADR-070's two groups: what a stop IS, then

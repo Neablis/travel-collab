@@ -324,11 +324,13 @@ export function Cell({
       <span aria-hidden className="landing-sea-label">
         {region.label}
       </span>
-      {/* h3: a lit day sits after its moment's h2, and a background one is read by nobody. */}
+      {/* h2 when lit: on the phone a lit day precedes its moment's h2 in DOM
+          order, so an h3 there would skip a level after the hero's h2-as-h1;
+          a background cell is aria-hidden, so its h3 is read by nobody. */}
       <DiscoverCard
         day={cell.day}
         origin={{ from: "sea", href: cell.href, background }}
-        headingLevel={3}
+        headingLevel={litFor !== undefined ? 2 : 3}
         compact={compact}
         className={cn("mx-1.5 mb-1.5 min-h-0 flex-1", compact && "gap-2 p-3")}
       />
