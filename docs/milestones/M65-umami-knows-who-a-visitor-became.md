@@ -1,8 +1,10 @@
 # M65 — Umami knows who a visitor became, and what they paid
 
-**Status (2026-11-28): proposed, not scoped.** Minted by Mitchell 2026-11-28 and placed **next,
-ahead of M53** (see `docs/milestones/README.md`, *2026-11-28 — minted and placed: M65*). Every
-decision below carries a recommendation and waits for his answer.
+**Status (2026-11-29): scoped.** Minted by Mitchell 2026-11-28 and placed **next, ahead of M53**
+(see `docs/milestones/README.md`, *2026-11-28 — minted and placed: M65*). **Scoped 2026-11-29:**
+Mitchell answered all seventeen decisions that day, every one as recommended, and approved the
+interaction sketch below. Plan: `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`
+(six parts as one stack, then a seventh after merge). Part 0 is `claude/m65-plan`. ADR-094.
 
 Mitchell, 2026-11-28: *"Can you make a new milestone to more deeply integrate the analytics with
 umami, move what we can into it, custom dashboards, connecting the IDs to our system, stripe
@@ -22,7 +24,7 @@ add the search SEO analytics into our application as you suggested"*. That added
 
 M64 put Umami on the box (decision 4), but it counts **pageviews only**: the app sends no custom
 events, identifies nobody, and tells Umami nothing about payments
-(`docs/ops/coolify-vps.md`, *Umami*). The script is one tag in `app/layout.tsx:171-172`.
+(`docs/ops/coolify-vps.md`, *Umami*). The script is one tag in `app/layout.tsx:167-172` (its comment and the tag).
 
 So three questions have no answer anywhere today:
 
@@ -85,7 +87,13 @@ Read from the 3.5.0 source and the docs, 2026-11-28. This shapes every decision 
 New questions (funnels, retention by signup cohort, revenue by channel, Playbook and SEO page
 traffic) go to Umami from the start, not into new console panels.
 
-## Decisions (proposed 2026-11-28, waiting on Mitchell)
+## Decisions (proposed 2026-11-28, answered 2026-11-29)
+
+**Answered 2026-11-29 by Mitchell: every recommendation accepted.** In particular, decision 5 is
+live mode only (no test-mode Umami website), decision 6 is net revenue with `refund` events sent,
+and decision 9 embeds the boards view-only. The plan is
+`docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`; the ADR is
+`docs/architecture/ADR-094-analytics-identity-is-an-hmac-and-sends-never-fail-a-request.md`.
 
 1. **Who is identified, and by what.** *Recommendation:* signed-in visitors only, by an opaque
    **distinct id**, `HMAC-SHA256(UMAMI_ID_SECRET, users.id)`, truncated to 32 hex characters.
@@ -93,11 +101,13 @@ traffic) go to Umami from the start, not into new console panels.
    secret. No email, name or raw account id ever reaches Umami. Signed-out visitors stay
    anonymous; their session is claimed when they sign in (Umami's anonymous-session claim).
    The id is derived, never stored, so there is no migration.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 2. **What the identity carries.** *Recommendation:* three session properties, refreshed on each
    identify: `plan` (`free`, `plus` or `premium`; held plan, live mode only, else `free`),
    `signup_week` (ISO week, for cohorts), and `ref` (the stored first-touch channel or
    `direct`). Nothing else. A property is a column every report can split by, so the list is
    closed and a test bars anything outside it.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 3. **Server-side events for what the database records; client events for what only the browser
    sees.** *Recommendation:* a server module, `server/analytics/`, posts to Umami's internal URL
    on Coolify's network (`UMAMI_INTERNAL_URL`, server-only) inside `after()`, with a 2-second
@@ -105,11 +115,13 @@ traffic) go to Umami from the start, not into new console panels.
    signup or a webhook delivery. It sends a fixed User-Agent that passes `isbot`, proven by a
    test. Client events go through one `track()` in `lib/analytics.ts`, a no-op when the script is
    absent (local, CI, forks), as the script already is.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 4. **Connecting the ids to our system.** *Recommendation:* the account page in the console shows
    *View in Umami*, a link to Umami's sessions filtered by that account's distinct id, computed
    on the server behind `requireAdmin`. Nothing goes the other way: Umami never learns an account
    id. Support and debugging get the path from an account to its visits without storing a
    mapping.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 5. **Stripe webhook events.** *Recommendation:* after `applyStripeEvent` applies an event, and
    **only for live mode** (the verifying secret decides, ADR-076), the webhook sends:
    `payment` on `invoice.payment_succeeded` with `revenue` (amount paid, in major units) and
@@ -120,11 +132,13 @@ traffic) go to Umami from the start, not into new console panels.
    are never sent. *Alternative:* a second Umami website for test mode, so a test checkout can be
    seen end to end. Not recommended; ADR-076's rule is that the business sees nothing of test
    mode.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 6. **Refunds.** *Recommendation:* add `charge.refunded` to the webhook's handled set **for the
    analytics send only** (no state change, nothing in `subscriptions`), sending `refund` with
    negative `revenue`, so Umami's revenue is net, as Cloud's importer makes it. It still records
    in `billing_events` like every handled event. *Alternative:* no refunds, and Umami's revenue
    reads as gross. Then the board says so in its title.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 7. **The first event list.** *Recommendation*, for the plan to settle the names and payloads:
    - Server: `signup` {ref}, `trip-created` {source: blank, picker, playbook, import, api,
      assistant}, `playbook-added` {days}, `playbook-published` {days}, `notebook-shared` (made
@@ -134,6 +148,7 @@ traffic) go to Umami from the start, not into new console panels.
    One typed union lists every name and its payload, so an event that is not in it does not
    compile, and a test bars property keys that look like personal data (`email`, `name`,
    `phone`, `token`).
+   *Answered (Mitchell, 2026-11-29): accepted.*
 8. **Boards.** *Recommendation:* four, built by hand in Umami, each described line by line in a
    new `docs/ops/analytics.md` so they can be rebuilt:
    - **Growth:** visitors, signups and conversion; the funnel landing → signup → first trip →
@@ -146,6 +161,7 @@ traffic) go to Umami from the start, not into new console panels.
      console shows Google's side of search beside it (decision 16).
    Scripting boards through Umami's API is a candidate, not this milestone: the board schema is
    not documented, and four boards do not need code.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 9. **Where the operator sees them.** *Recommendation:* a new console tab, *Analytics*, that
    embeds each board through its Umami share link, view-only. The share URLs live in a server env
    var (`UMAMI_BOARD_SHARE_URLS`) and render only behind `requireAdmin`. Umami's
@@ -153,31 +169,38 @@ traffic) go to Umami from the start, not into new console panels.
    origin in `frame-src`. A share link is readable by anyone who has it, so it shows aggregates
    only, which the distinct id keeps anonymous (decision 1). *Alternative:* links out to Umami,
    which needs an Umami login and no new CSP.
+   *Answered (Mitchell, 2026-11-29): accepted.*
 10. **Signups by channel moves only after parity.** *Recommendation:* both run through the gate.
     The gate compares 7 days of the console table with Umami's `signup` events by `ref`. When they
     match (allowing for signups during an Umami outage, counted from the server log), the table
     and `scripts/signups-by-ref.mjs` are deleted in the gate's last part. `users.signup_ref`
     stays: ADR-079's first touch is still the record, and the event is a copy of it.
+    *Answered (Mitchell, 2026-11-29): accepted.*
 11. **Ad blockers.** *Recommendation:* serve the script and its collect endpoint from Caesura's
     own origin, through a rewrite in `next.config.ts` to the internal Umami, with
     `TRACKER_SCRIPT_NAME` and `COLLECT_API_ENDPOINT` set to neutral paths. The CSP then needs
     `'self'` for both, and Umami's origin leaves `script-src` and `connect-src`. Lists that block
     `umami.caesura.today/script.js` by name stop matching, and the counts get closer to the
     truth. Server events are not blockable either way.
+    *Answered (Mitchell, 2026-11-29): accepted.*
 12. **What stays off.** *Recommendation:* session replay **off**: notebooks, chat and booking
     codes are private, and masking can miss one. Umami's error tracking **off**: Sentry has it.
     The MCP server **on**, read-only, behind an Umami API key, so Claude can answer analytics
     questions in a chat; the key lives in Mitchell's connector settings, not the repo.
+    *Answered (Mitchell, 2026-11-29): accepted.*
 13. **Do Not Track and the public pages.** *Recommendation:* the script respects Do Not Track
     and Global Privacy Control (`data-do-not-track`), for both the anonymous and the identified
     visitor. `/security` gains one plain sentence on what Caesura measures and that it never
     sends a name or email to its analytics. It does not name Umami: M64 decision 10's barred
     lists stay.
+    *Answered (Mitchell, 2026-11-29): accepted.*
 14. **Pin Umami.** *Recommendation:* the Coolify service pins `umami-software/umami` to a 3.5
     tag rather than `latest`, since decisions 1, 8 and 12 rely on 3.3–3.5 features. An upgrade is
     then a choice, written in `docs/ops/coolify-vps.md`.
+    *Answered (Mitchell, 2026-11-29): accepted.*
 15. **Placement.** *Recommendation:* M65 is current from now, ahead of M53, which is not started
     and not scoped. Mitchell: *"It can be the next milestone."*
+    *Answered (Mitchell, 2026-11-29): accepted.*
 16. **Search performance in the console** (added 2026-11-29). *Recommendation:* the *Analytics*
     tab gains a *Search* section next to the Search board, read from Search Console's
     `searchanalytics.query` for the `sc-domain:caesura.today` property.
@@ -195,6 +218,7 @@ traffic) go to Umami from the start, not into new console panels.
       unavailable* and the rest of the tab renders.
     - *Alternative:* a nightly copy into a `search_daily` table, to keep history past 16 months
       and join it with our own page counts. Not now; a candidate if 16 months proves too short.
+    *Answered (Mitchell, 2026-11-29): accepted.*
 17. **Release markers** (added 2026-11-29). *Recommendation:* the production deploy workflow
     posts an Umami annotation (`POST /api/websites/:id/annotations`, `{date, note}`) for each
     deploy whose PR carries an `seo` label, with the PR title as the note. The API key is a
@@ -202,27 +226,55 @@ traffic) go to Umami from the start, not into new console panels.
     shipped, and the console's Search line draws the same markers, read server-side from Umami's
     annotations with the same key. A failed post never fails a deploy. *Alternative:* annotations
     by hand in Umami.
+    *Answered (Mitchell, 2026-11-29): accepted.*
+
+## Interaction sketch (approved by Mitchell, 2026-11-29)
+
+- **Console, new 8th tab *Analytics*,** after *Discover rank* (`/admin?tab=analytics`). It holds
+  four stacked sections, in order **Growth, Revenue, Library, Search**. Each one is the Umami
+  board embedded view-only (an iframe of its share link, decision 9) with an *Open in Umami*
+  link beside its heading that opens the board in Umami in a new tab. Nothing in an embed edits
+  anything.
+- **Under Search, a *Search performance* section** (decision 16), read from Google. Top to
+  bottom:
+  1. Four figures for the last 28 days against the 28 before: clicks, impressions, CTR and
+     average position, each with its change.
+  2. A weekly line over Google's 16 months, with a marker on each SEO release (decision 17).
+  3. Top queries.
+  4. Top pages.
+  5. Pages by kind (country, city, tag, Playbook, trip length, home, other).
+  When Google errors or the key is missing, the section reads **"Search Console unavailable"**
+  and the rest of the tab renders.
+- **Account page** in the console: a **View in Umami** button that opens that account's Umami
+  sessions in a new tab (decision 4).
+- **`/security`** gains one sentence on what Caesura measures and that no name or email reaches
+  its analytics (decision 13).
+- **Nothing changes on screen for signed-in users.** Identity, events and the first-party script
+  are invisible; Do Not Track and Global Privacy Control send nothing.
 
 ## Scope
 
-A first cut of the parts, for the plan to settle:
+Settled in the plan (`docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`), six
+parts as one stack, then one part after merge:
 
-1. **Identity** (decisions 1, 2, 4, 13): the distinct id, `data-distinct-id` and `identify` data
-   from the layout, Do Not Track, and *View in Umami* on the account page.
-2. **The send path and the event contract** (decisions 3, 7): `server/analytics/`,
-   `lib/analytics.ts`, the typed union, the PII test, and the server events at their call sites.
-3. **Stripe** (decisions 5, 6): the webhook's sends, `charge.refunded`, live mode only, no send
+1. **The send path and the event contract** (decisions 3, 7): `server/analytics/`, the typed
+   union, the PII test, `isbot` as a dev dependency for the User-Agent test.
+2. **Identity and the first-party script** (decisions 1, 2, 11, 13, client half of 7): the
+   distinct id and identify data on the layout's tag, the rewrite, the CSP, Do Not Track,
+   `lib/analytics.ts` `track()`, the client events, the `/security` sentence. One part because
+   they all change the layout's one tag.
+3. **Server events at their call sites** (decision 7, server half).
+4. **Stripe** (decisions 5, 6): the webhook's sends, `charge.refunded`, live mode only, no send
    on replay.
-4. **Client events and first-party script** (decisions 7, 11): the client events, the rewrite,
-   the CSP.
-5. **Boards and the Analytics tab** (decisions 8, 9, 12, 14): `docs/ops/analytics.md`, the four
-   boards, the tab, Umami's env (`ALLOWED_FRAME_URLS`, the pin, MCP on, replay off).
-6. **The move** (decision 10): the parity check, then deleting *Signups by channel* and its
-   script.
-7. **Search performance** (decisions 16, 17): the service-account client, the page-kind
-   grouping, the 6-hour cache, the *Search* section, the `seo` label and the deploy step that
-   posts an annotation.
-0. **The gate**: an ADR (identity and server-side analytics), the evidence, the retro.
+5. **Boards and the Analytics tab** (decisions 4, 8, 9, 12, 14): the tab with four embeds,
+   `frame-src` on `/admin`, *View in Umami*, `docs/ops/analytics.md`, Umami's env, pin, MCP and
+   replay notes.
+6. **Search performance** (decisions 16, 17): the service-account client, the page-kind
+   grouping, the 6-hour cache, the section, and the deploy step that posts an annotation.
+7. **The move** (decision 10), **after merge**: it needs 7 days of production events, so it
+   cannot be in the pre-merge stack. The parity check, then deleting *Signups by channel* and
+   its script.
+0. **The gate**: ADR-094, the evidence, the retro.
 
 ## Out of scope
 
@@ -241,6 +293,8 @@ A first cut of the parts, for the plan to settle:
 
 ## Exit gate
 
+- [x] **Decisions 1–17 are answered and recorded here**, with the interaction sketch approved.
+  (2026-11-29)
 - [ ] **Identity:** a signed-in page load carries the account's distinct id, the id is the HMAC
   of the account id and never the id itself, and the identify data has exactly `plan`,
   `signup_week` and `ref` (unit tests).

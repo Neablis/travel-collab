@@ -71,8 +71,10 @@ for Mitchell to merge.
    `tc-orchestrator` guard file. Follow-ups (the retro's *Leftovers*): label a PR `preview` and read
    its `preview-link-check` after PR 803; delete Neon from about 2026-12-10 on Mitchell's OK. M59's
    deferred KIs stay open: KI-20261109-a, KI-20261109-b, KI-20261110-b, KI-20261110, KI-20261114-d.
-   **M65 is next and current** (proposed 2026-11-28, not scoped: Mitchell answers its seventeen
-   decisions, then `plan-a-milestone`). M53 follows it.
+   **M65 is current and scoped 2026-11-29** (all seventeen decisions as recommended, ADR-094):
+   plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`, six parts as one stack
+   then part 7 after a 7-day parity window on production; part 0 on `claude/m65-plan`. M53
+   follows it.
 1. Mitchell merges PR 679 (M44's part 0, prose only). Parts 1 to 5 are merged, so close no lower
    drafts. `migrate-production` is not needed: M44 added no migration.
 2. **M58 closed 2026-11-06, gate 11 of 11**, and `0074` is applied. Follow-ups: KI-20261105-a
