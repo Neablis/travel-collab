@@ -577,10 +577,12 @@ function notifyAnalytics(event: VerifiedStripeEvent, written: Written): void {
     const changed = planChangedEvent(event, written.context);
     if (changed !== null) sendEventForAccount(changed, written.userId);
   } catch (error) {
-    // One line each, so nothing a payload carried can start a log line of its own.
-    const oneLine = (text: string) => text.replace(/[\r\n]+/g, " ");
+    // A constant prefix, and the message as its own argument with line breaks
+    // removed (CodeQL only counts removal, not a space, as a barrier). The event
+    // type is left out: the send's own error already names what it was sending.
     console.warn(
-      `[analytics] ${oneLine(event.type)} not sent: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+      "[analytics] Stripe event not sent:",
+      (error instanceof Error ? error.message : String(error)).replace(/[\r\n]/g, ""),
     );
   }
 }

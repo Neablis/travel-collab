@@ -15,7 +15,7 @@
 // strategy as the sibling suites.
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { billingEvents, stripeCustomers, subscriptions, users } from "@/server/db/schema";
 import { upsertUser } from "@/server/users";
@@ -1042,6 +1042,52 @@ describe("the analytics a delivery sends", () => {
       capture.restore();
 
       expect(sentNames(capture)).toEqual(["payment", "plan-changed"]);
+    });
+
+    // `FOR UPDATE` in `applySubscriptionFacts` is what makes the previous plan
+    // exact. Every other test applies events one after another, where a plain
+    // read would do; only two connections writing at once tell them apart.
+    it("reports the replaced plan to exactly one of two concurrent writers", async () => {
+      const userId = await makeAccount();
+      const subId = `sub_${randomUUID()}`;
+      await onPlus(userId, subId);
+      const facts = (at: Date) => ({
+        userId,
+        stripeCustomerId: `cus_${userId}`,
+        stripeSubscriptionId: subId,
+        livemode: true,
+        planId: "premium" as const,
+        planVersion: 1,
+        status: "active" as const,
+        currentPeriodEnd: day(30),
+        cancelAtPeriodEnd: false,
+        pastDueSince: null,
+        eventAt: at,
+      });
+
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let firstWritten!: () => void;
+      const firstDone = new Promise<void>((resolve) => (firstWritten = resolve));
+      const first = db.transaction(async (tx) => {
+        const result = await applySubscriptionFacts(facts(day(1)), day(1), tx);
+        firstWritten();
+        await held;
+        return result;
+      });
+      await firstDone;
+      const second = applySubscriptionFacts(facts(day(2)), day(2));
+      // Commit only once the second statement is queued behind the first's row
+      // lock; committing earlier would make them sequential and prove nothing.
+      for (let i = 0; i < 100; i++) {
+        const waiting = await db.execute(sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`);
+        if (waiting.rows.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      release();
+      const results = await Promise.all([first, second]);
+
+      expect(results.map((result) => result.previousPlanId).sort()).toEqual(["plus", "premium"]);
     });
 
     it("sends no plan-changed for a renewal invoice on the same plan", async () => {
