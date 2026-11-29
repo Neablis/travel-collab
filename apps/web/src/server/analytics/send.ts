@@ -39,6 +39,8 @@ async function post(event: ServerEvent, distinctId: string | undefined): Promise
       }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
+    // Never read: cancel it so undici frees the socket now, not at GC.
+    await response.body?.cancel();
     if (!response.ok) console.warn(`[analytics] ${event.name} not sent: Umami answered ${response.status}`);
   } catch (error) {
     console.warn(`[analytics] ${event.name} not sent: ${error instanceof Error ? error.message : String(error)}`);

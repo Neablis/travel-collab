@@ -23,7 +23,14 @@ beforeEach(() => {
   queued.throws = false;
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 });
+const captures: ReturnType<typeof captureAnalytics>[] = [];
+function capture() {
+  const analytics = captureAnalytics();
+  captures.push(analytics);
+  return analytics;
+}
 afterEach(() => {
+  captures.splice(0).forEach((analytics) => analytics.restore());
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -54,7 +61,7 @@ function firstWarning() {
 
 describe("sendEvent", () => {
   it("posts the event to Umami's internal URL with the distinct id", async () => {
-    const analytics = captureAnalytics();
+    const analytics = capture();
     sendEvent(signup, { distinctId: "abc123" });
     await runQueued();
     expect(analytics.events).toEqual([{ name: "signup", data: { ref: "friend" }, distinctId: "abc123" }]);
@@ -64,16 +71,14 @@ describe("sendEvent", () => {
       type: "event",
       payload: { website: "test-website", url: "/", name: "signup" },
     });
-    analytics.restore();
   });
 
   it("sends at once when after() is unavailable, as in a script", async () => {
-    const analytics = captureAnalytics();
+    const analytics = capture();
     queued.throws = true;
     expect(() => sendEvent({ name: "invite-accepted" })).not.toThrow();
     await analytics.flush();
     expect(analytics.events).toEqual([{ name: "invite-accepted", data: undefined, distinctId: undefined }]);
-    analytics.restore();
   });
 
   it("gives up after two seconds and swallows the abort", async () => {
@@ -139,15 +144,43 @@ describe("sendEvent", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("does nothing when the website id is empty", () => {
+    vi.stubEnv("UMAMI_INTERNAL_URL", "http://umami.test");
+    vi.stubEnv("UMAMI_WEBSITE_ID", "");
+    vi.stubEnv("NEXT_PUBLIC_UMAMI_WEBSITE_ID", "");
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    sendEvent(signup);
+    expect(queued.tasks).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("cancels the response body so the socket is freed", async () => {
+    vi.stubEnv("UMAMI_INTERNAL_URL", "http://umami.test");
+    vi.stubEnv("UMAMI_WEBSITE_ID", "test-website");
+    const cancel = vi.fn(async () => {});
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, body: { cancel } })));
+    sendEvent(signup);
+    await runQueued();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   // Umami drops a server send whose User-Agent isbot matches, with no error.
   it("sends a User-Agent that isbot does not match", async () => {
-    const analytics = captureAnalytics();
+    capture();
     sendEvent(signup);
     await runQueued();
     const init = firstFetchCall()[1];
     const sent = (init?.headers as Record<string, string>)["User-Agent"];
     expect(sent).toBe(SEND_USER_AGENT);
     expect(isbot(sent)).toBe(false);
+  });
+
+  it("leaves a test's own env stub alone on restore, and refuses other URLs", async () => {
+    vi.stubEnv("STRIPE_MODE", "test");
+    const analytics = capture();
+    await expect(fetch("https://example.invalid/x")).rejects.toThrow("unexpected fetch");
     analytics.restore();
+    expect(process.env.STRIPE_MODE).toBe("test");
   });
 });
