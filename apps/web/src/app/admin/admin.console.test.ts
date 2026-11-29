@@ -214,6 +214,18 @@ describe("the grant-cost panel stays deleted", () => {
   });
 });
 
+describe("signups by channel moved to the Growth board (M65 decision 10)", () => {
+  // The Users tab drew a table from `users.signup_ref`; Umami's Growth board
+  // answers the same question now, so the table and its read are gone and the
+  // tab points at the board instead.
+  it("draws no table, reads no signups, and says where they went", () => {
+    expect(ADMIN_COMPONENTS.map((file) => path.basename(file))).not.toContain("SignupsByRefTable.tsx");
+    const pagePath = path.join(HERE, "page.tsx");
+    expect(codeOf(pagePath)).not.toMatch(/SignupsByRef|users\.signups/);
+    expect(readFileSync(pagePath, "utf8")).toContain("Signups by channel now live on the Growth board in Analytics.");
+  });
+});
+
 describe("the Agents tab is read behind the gate", () => {
   // M60 part 4. The tab lists every Personal Agent that has opened a Session and
   // the operator's blocks; a non-operator must reach `notFound()` before

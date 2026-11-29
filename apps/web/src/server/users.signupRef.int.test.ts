@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "./db/client";
 import { users } from "./db/schema";
-import { signupsByRef } from "./entitlements/admin";
-import { recordSignIn, upsertUser, type SignupRefJar } from "./users";
+import { recordSignIn, type SignupRefJar } from "./users";
 import { distinctIdFor } from "./analytics/distinctId";
 import { captureAnalytics } from "@/test-support/analytics";
 
@@ -124,25 +123,5 @@ describe("recordSignIn sends a signup event that matches the stored ref (M65 dec
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("signup not sent"));
     warn.mockRestore();
     vi.unstubAllGlobals();
-  });
-});
-
-describe("signupsByRef (M50 decision 14)", () => {
-  const DAY = 24 * 60 * 60 * 1000;
-
-  // Other files share this database, so the channel is this run's own and the
-  // direct row is only checked for being there.
-  it("counts each channel's signups over 7 days, 30 days and all time, with direct as null", async () => {
-    const now = new Date("2026-10-19T12:00:00.000Z");
-    const ref = `t-${randomUUID().slice(0, 8)}`;
-    const ago = (days: number) => new Date(now.getTime() - days * DAY).toISOString();
-    for (const days of [1, 6, 20, 45]) {
-      await upsertUser({ id: `ref-${randomUUID()}`, email: null, name: null, image: null, signupRef: ref }, ago(days));
-    }
-    await upsertUser({ id: `ref-${randomUUID()}`, email: null, name: null, image: null }, ago(1));
-
-    const rows = await signupsByRef(now);
-    expect(rows.find((row) => row.ref === ref)).toEqual({ ref, last7Days: 2, last30Days: 3, allTime: 4 });
-    expect(rows.find((row) => row.ref === null)?.last7Days).toBeGreaterThanOrEqual(1);
   });
 });
