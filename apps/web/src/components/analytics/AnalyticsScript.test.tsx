@@ -63,7 +63,10 @@ describe("AnalyticsScript", () => {
     render(<AnalyticsScript src="/m/s.js" websiteId="site-1" />);
     await screen.findByTestId("umami-script");
     expect(scripts.at(-1)).toMatchObject({ "data-distinct-id": IDENTITY.distinctId });
-    expect(fetchMock).toHaveBeenCalledWith("/api/analytics/identity", expect.objectContaining({ credentials: "same-origin" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${window.location.origin}/api/analytics/identity`,
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
 
     act(() => (scripts.at(-1)!.onLoad as () => void)());
     expect(identify).toHaveBeenCalledWith(IDENTITY.distinctId, IDENTITY.identity);

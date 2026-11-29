@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { TripDetail, type ListedTripSummary, type TripSummaryMember } from "@tc/contracts";
 import { defaultPersonColor, resolveTripColors } from "@tc/domain";
@@ -499,13 +499,17 @@ describe("POST /api/trips sends trip-created (M65 decision 7)", () => {
       }),
     );
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
   async function created(body: Record<string, unknown>) {
     vi.stubEnv("UMAMI_ID_SECRET", "trips-secret");
     const capture = captureAnalytics();
     const response = await post({ name: "Lisbon", ...body });
     await capture.flush();
     const expectedId = distinctIdFor(OWNER);
-    capture.restore();
     return { response, events: capture.events, expectedId };
   }
 
@@ -544,7 +548,5 @@ describe("POST /api/trips sends trip-created (M65 decision 7)", () => {
     expect(response.status).toBe(201);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("trip-created not sent"));
     warn.mockRestore();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
   });
 });

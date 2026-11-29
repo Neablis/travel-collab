@@ -84,7 +84,7 @@ export const serverConfig = {
   // private network, never public (M65 decision 3). Unset, every send is a
   // no-op, as the browser script is when its own vars are unset (local, CI,
   // forks). Trimmed: a pasted value can carry a newline or trailing slash.
-  // **Getters, read per call**, as `coverProxySecret` is, so the test helper
+  // **Getters, read per call**, like `coverProxySecret()`, so the test helper
   // `captureAnalytics` can set them without reloading this module.
   get umamiInternalUrl(): string {
     return (process.env.UMAMI_INTERNAL_URL ?? "").trim().replace(/\/+$/, "");

@@ -14,12 +14,15 @@ export interface StripeAccountContext {
 }
 
 // Stripe amounts are in the currency's smallest unit. These carry no minor
-// unit; every other currency this product could sell in has two decimals.
+// unit, and the next set has three decimals; every other currency has two.
 const ZERO_DECIMAL = new Set(["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"]);
+const THREE_DECIMAL = new Set(["bhd", "jod", "kwd", "omr", "tnd"]);
 
 /** An amount Stripe sent in minor units, as major units. */
 export function majorUnits(minor: number, currency: string): number {
-  return ZERO_DECIMAL.has(currency.toLowerCase()) ? minor : minor / 100;
+  const code = currency.toLowerCase();
+  if (ZERO_DECIMAL.has(code)) return minor;
+  return THREE_DECIMAL.has(code) ? minor / 1000 : minor / 100;
 }
 
 function money(minor: unknown, currency: unknown): { revenue: number; currency: string } | null {
@@ -44,9 +47,23 @@ function refundedNow(event: VerifiedStripeEvent): number | null {
 }
 
 /**
- * The analytics event for a Stripe event, or null when it earns none (a
- * renewal that changed no plan, a $0 invoice, an event type Umami has no name
- * for). `account` is absent for `charge.refunded`, which names no plan.
+ * `plan-changed`, when the write behind this event replaced one plan with
+ * another. Separate from `analyticsForStripeEvent` because it is not a property
+ * of the event type: a plan change's `.updated` and its invoice arrive in either
+ * order, and the invoice may be the one that moves the plan, alongside its
+ * `payment`. A purchase and a cancellation are their own events, and a renewal
+ * (same plan) is no news.
+ */
+export function planChangedEvent(event: VerifiedStripeEvent, account: StripeAccountContext | null): ServerEvent | null {
+  if (event.type === "checkout.session.completed" || event.type === "customer.subscription.deleted") return null;
+  if (account === null || account.previousPlan === null || account.previousPlan === account.plan) return null;
+  return { name: "plan-changed", data: { plan: account.plan } };
+}
+
+/**
+ * The analytics event for a Stripe event, or null when it earns none (a $0
+ * invoice, an event type Umami has no name for). `account` is absent for
+ * `charge.refunded`, which names no plan.
  */
 export function analyticsForStripeEvent(
   event: VerifiedStripeEvent,
@@ -62,10 +79,6 @@ export function analyticsForStripeEvent(
     }
     case "checkout.session.completed":
       return account === null ? null : { name: "subscription-started", data: { plan: account.plan } };
-    case "customer.subscription.updated":
-      // Every renewal and status change is an `updated`; only a new plan is news.
-      if (account === null || account.previousPlan === null || account.previousPlan === account.plan) return null;
-      return { name: "plan-changed", data: { plan: account.plan } };
     case "customer.subscription.deleted":
       return account === null ? null : { name: "subscription-canceled", data: { plan: account.plan } };
     case "charge.refunded": {

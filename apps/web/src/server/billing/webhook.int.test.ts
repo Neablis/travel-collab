@@ -15,7 +15,7 @@
 // strategy as the sibling suites.
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { billingEvents, stripeCustomers, subscriptions, users } from "@/server/db/schema";
 import { upsertUser } from "@/server/users";
@@ -934,6 +934,20 @@ describe("the analytics a delivery sends", () => {
       expect(capture.events.map((sent) => sent.data)).toEqual([{ revenue: -5, currency: "USD" }]);
     });
 
+    it("is recorded, with nothing sent, for a customer this database does not hold", async () => {
+      const capture = captureAnalytics();
+      const evt = event("charge.refunded", charge(`cus_${randomUUID()}`), T0);
+
+      const outcome = await applyStripeEvent(evt, T0);
+      await capture.flush();
+      capture.restore();
+
+      expect(outcome).toEqual({ applied: false, note: "recorded" });
+      expect(capture.events).toEqual([]);
+      const [claim] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
+      expect(claim!.appliedAt).not.toBeNull();
+    });
+
     it("sends nothing for a replay, and nothing in test mode", async () => {
       const { customer } = await withCustomer();
       const capture = captureAnalytics();
@@ -980,6 +994,131 @@ describe("the analytics a delivery sends", () => {
       ["plan-changed", { plan: "premium" }],
       ["subscription-canceled", { plan: "premium" }],
     ]);
+  });
+
+  // A plan change bills with `always_invoice`, so Stripe sends the `.updated` and
+  // the invoice together with no order promised. Whichever write moves
+  // `plan_id` is the one that tells Umami, and only that one.
+  describe("a plan change whose two events arrive in either order", () => {
+    async function onPlus(userId: string, subId: string) {
+      retrieveSubscription.mockResolvedValue(subscription({ id: subId, userId }));
+      await applyStripeEvent(
+        event("checkout.session.completed", { id: "cs_a", subscription: subId, client_reference_id: `${userId}|plus@v1` }, T0),
+        T0,
+      );
+    }
+    const premium = (userId: string, subId: string) =>
+      subscription({ id: subId, userId, metadata: { userId, planVersionRef: "premium@v1" } });
+    const day = (n: number) => new Date(T0.getTime() + n * DAY);
+    const sentNames = (capture: ReturnType<typeof captureAnalytics>) => capture.events.map((sent) => sent.name).sort();
+
+    it("sends plan-changed from the invoice when it lands first, and nothing from the stale update", async () => {
+      const userId = await makeAccount();
+      const subId = `sub_${randomUUID()}`;
+      await onPlus(userId, subId);
+      const capture = captureAnalytics();
+
+      retrieveSubscription.mockResolvedValue(premium(userId, subId));
+      await applyStripeEvent(event("invoice.payment_succeeded", paidInvoice(subId), day(2)), day(2));
+      // Older than the invoice's event, so it is `stale` and moves nothing.
+      await applyStripeEvent(event("customer.subscription.updated", premium(userId, subId), day(1)), day(2));
+      await capture.flush();
+      capture.restore();
+
+      expect(sentNames(capture)).toEqual(["payment", "plan-changed"]);
+      expect(capture.events.find((sent) => sent.name === "plan-changed")!.data).toEqual({ plan: "premium" });
+    });
+
+    it("sends plan-changed once from the update when it lands first, and not again from the invoice", async () => {
+      const userId = await makeAccount();
+      const subId = `sub_${randomUUID()}`;
+      await onPlus(userId, subId);
+      const capture = captureAnalytics();
+
+      await applyStripeEvent(event("customer.subscription.updated", premium(userId, subId), day(1)), day(1));
+      retrieveSubscription.mockResolvedValue(premium(userId, subId));
+      await applyStripeEvent(event("invoice.payment_succeeded", paidInvoice(subId), day(2)), day(2));
+      await capture.flush();
+      capture.restore();
+
+      expect(sentNames(capture)).toEqual(["payment", "plan-changed"]);
+    });
+
+    // `FOR UPDATE` in `applySubscriptionFacts` is what makes the previous plan
+    // exact. Every other test applies events one after another, where a plain
+    // read would do; only two connections writing at once tell them apart.
+    it("reports the replaced plan to exactly one of two concurrent writers", async () => {
+      const userId = await makeAccount();
+      const subId = `sub_${randomUUID()}`;
+      await onPlus(userId, subId);
+      const facts = (at: Date) => ({
+        userId,
+        stripeCustomerId: `cus_${userId}`,
+        stripeSubscriptionId: subId,
+        livemode: true,
+        planId: "premium" as const,
+        planVersion: 1,
+        status: "active" as const,
+        currentPeriodEnd: day(30),
+        cancelAtPeriodEnd: false,
+        pastDueSince: null,
+        eventAt: at,
+      });
+
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let firstWritten!: () => void;
+      const firstDone = new Promise<void>((resolve) => (firstWritten = resolve));
+      const first = db.transaction(async (tx) => {
+        const result = await applySubscriptionFacts(facts(day(1)), day(1), tx);
+        firstWritten();
+        await held;
+        return result;
+      });
+      await firstDone;
+      const second = applySubscriptionFacts(facts(day(2)), day(2));
+      // Commit only once the second statement is queued behind the first's row
+      // lock; committing earlier would make them sequential and prove nothing.
+      for (let i = 0; i < 100; i++) {
+        const waiting = await db.execute(sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`);
+        if (waiting.rows.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      release();
+      const results = await Promise.all([first, second]);
+
+      expect(results.map((result) => result.previousPlanId).sort()).toEqual(["plus", "premium"]);
+    });
+
+    it("sends no plan-changed for a renewal invoice on the same plan", async () => {
+      const userId = await makeAccount();
+      const subId = `sub_${randomUUID()}`;
+      await onPlus(userId, subId);
+      const capture = captureAnalytics();
+
+      await applyStripeEvent(event("invoice.payment_succeeded", paidInvoice(subId), day(30)), day(30));
+      await capture.flush();
+      capture.restore();
+
+      expect(sentNames(capture)).toEqual(["payment"]);
+    });
+  });
+
+  it("sends a payment for an invoice that lost the ordering race, though it was not applied", async () => {
+    const userId = await makeAccount();
+    const subId = subscribed(userId);
+    await applyStripeEvent(
+      event("customer.subscription.updated", subscription({ id: subId, userId }), new Date(T0.getTime() + DAY)),
+      T0,
+    );
+    const capture = captureAnalytics();
+
+    const outcome = await applyStripeEvent(event("invoice.payment_succeeded", paidInvoice(subId), T0), T0);
+    await capture.flush();
+    capture.restore();
+
+    expect(outcome).toEqual({ applied: false, note: "stale" });
+    expect(capture.events.map((sent) => sent.name)).toEqual(["payment"]);
   });
 
   // ADR-094 §4: Umami being down loses events, never a delivery. Through the

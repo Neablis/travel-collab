@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BatchableCommand } from "@tc/contracts";
 import { executeTripCommand } from "@/server/commands";
 import { getTripDetail } from "@/server/projections";
@@ -12,6 +12,8 @@ import { entitleAccounts } from "@/server/test-support/entitledAccount";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 import type { Geocoder, GeocodeResult } from "@/server/geocoding";
 import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
+import { distinctIdFor } from "@/server/analytics/distinctId";
+import { captureAnalytics } from "@/test-support/analytics";
 
 const ACTOR_ID = "apply-owner";
 const VIEWER_ID = "apply-viewer";
@@ -474,6 +476,39 @@ describe("POST /api/trips/:id/ask/apply", () => {
       if (!undone.ok) return;
       expect(undone.detail.days).toHaveLength(2);
       expect(Object.keys(undone.detail.activities)).toHaveLength(0);
+    });
+
+    // M65 decision 7: this is the second door that adds a playbook day to a trip,
+    // so the Library board's adds count it, as it counts the dialog's. Sent
+    // once the batch has committed; a refused one is not an add.
+    describe("sends playbook-added (M65 decision 7)", () => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      async function approving(tripId: string, savedDayId: string) {
+        vi.stubEnv("UMAMI_ID_SECRET", "apply-secret");
+        const capture = captureAnalytics();
+        const res = await handleApplyProposalRequest(
+          req(tripId, { commands: [], inserts: [{ savedDayId }] }),
+          tripId,
+          undefined,
+          silent,
+        );
+        await capture.flush();
+        return { res, events: capture.events.filter((event) => event.name === "playbook-added") };
+      }
+
+      it("sends one event per day, stitched to the person who approved", async () => {
+        const savedDayId = await publishedDay(AUTHOR_ID);
+        const { res, events } = await approving(await seedTrip(), savedDayId);
+        expect(res.status).toBe(200);
+        expect(events).toEqual([{ name: "playbook-added", data: { days: 1 }, distinctId: distinctIdFor(ACTOR_ID) }]);
+      });
+
+      it("sends nothing when the day cannot be read", async () => {
+        const { res, events } = await approving(await seedTrip(), randomUUID());
+        expect(res.status).toBe(404);
+        expect(events).toEqual([]);
+      });
     });
 
     // KI-2026-10-23-a, M52 decision 17. `AddDay` has no position, so on a trip
