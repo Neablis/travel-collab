@@ -106,9 +106,9 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `PREVIEW_DB_IS_DISPOSABLE` | never set | set by `coolify-preview.yml` | Not a Coolify variable: the workflow sets it for the migrate step, which also refuses any database not named `caesura_preview` |
 | `PUBLIC_ORIGIN` | `https://caesura.today`, build and runtime | build and runtime | `lib/deployment/env.ts`. **Build too**: prerendered pages bake `metadataBase` from it, and without it they name `http://localhost:3001` as their canonical (found 2026-11-09). `scripts/check-public-origin.mjs` fails a production build that lacks it |
 | `APP_VERSION` | runtime | runtime | `lib/deployment/env.ts` |
-| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The tag is absent when either is unset. Since M65 the browser loads the script from our own origin (`/m/s.js`) and posts events to `/m/e`; `next.config.ts` rewrites both to the **origin** of `NEXT_PUBLIC_UMAMI_SRC`, fixed at build, so a change to it needs a rebuild |
+| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The tag is absent when either is unset. Since M65 the browser loads the script from our own origin (`/m/s.js`) and posts events to `/m/e`; the route handlers `app/m/s.js` and `app/m/e` proxy both to `UMAMI_INTERNAL_URL` (below), read at runtime |
 | `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-094 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
-| `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
+| `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op **and `/m/s.js` and `/m/e` answer 404**, so the tracker never loads. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE` | build | build | Sentry, browser side |
 | `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE` | runtime | runtime | Sentry, server side |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | runtime | runtime | Google sign-in |
@@ -388,8 +388,14 @@ its own database and role (`umami`) in the box's Postgres, answering at
 
 **First-party script (M65 decision 11).** The browser never talks to Umami's host:
 the page asks our own origin for `/m/s.js` and posts events to `/m/e`, and
-`next.config.ts` rewrites both to Umami at the same paths, so the CSP names no
-Umami origin. For that to work, set these on the **Umami service** in Coolify:
+the route handlers `app/m/s.js` and `app/m/e` (`server/analytics/proxy.ts`) proxy
+both to `UMAMI_INTERNAL_URL` at the same paths, so the CSP names no Umami origin.
+The proxy sends Umami only `User-Agent`, `Accept-Language`, `Content-Type`,
+`Referer` and the visitor's address from Cloudflare's `CF-Connecting-IP` as
+`X-Forwarded-For` and `X-Real-IP`; never a cookie or `Authorization`. It is
+container to container, so it does not re-enter the box's public proxy, which
+would replace the address with the box's own. Without `CF-Connecting-IP` (local,
+a host off Cloudflare) Umami sees the container. For that to work, set these on the **Umami service** in Coolify:
 `TRACKER_SCRIPT_NAME=/m/s.js` and `COLLECT_API_ENDPOINT=/m/e`. (The format of
 those two values was not checked against Umami's docs from the build
 environment: confirm on the preview that `/m/s.js` returns JavaScript and that

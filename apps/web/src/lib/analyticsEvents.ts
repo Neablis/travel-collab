@@ -32,9 +32,22 @@ interface ServerPayloads {
   refund: { revenue: number; currency: string };
 }
 
+/**
+ * Where a visitor is in the New-trip picker (M65 decision 7): it opened, which
+ * way they chose, and that a trip came of it. Closed, so a typo cannot start a
+ * step the board does not know.
+ */
+export type NewTripStep =
+  | "opened"
+  | "chose-conversation"
+  | "chose-empty"
+  | "chose-playbook"
+  | "chose-import"
+  | "created";
+
 /** Events only the browser sees. */
 interface ClientPayloads {
-  "new-trip-step": { step: string };
+  "new-trip-step": { step: NewTripStep };
   "cta-click": { where: string };
   "demo-opened": { slug: string };
   // No payload: the query is the visitor's own words and stays out of Umami.
@@ -94,8 +107,10 @@ export const EVENT_PAYLOAD_KEYS: Readonly<Record<AnalyticsEvent["name"], readonl
 
 // Words that make a property key look like personal data (ADR-094 decision 2).
 // Matched on whole words of the key, split on case, `_` and `-`, so `slug` and
-// `signup_week` pass and `userEmail` does not. By key name only: what a value
-// holds stays the call site's responsibility.
+// `signup_week` pass and `userEmail` does not. Lowercase compounds (`username`,
+// `phonenumber`) have no word break, so `PERSONAL_STEMS` also match as
+// substrings. By key name only: what a value holds stays the call site's
+// responsibility.
 const PERSONAL_WORDS = new Set([
   "email",
   "mail",
@@ -109,8 +124,11 @@ const PERSONAL_WORDS = new Set([
   "userid",
 ]);
 
+const PERSONAL_STEMS = ["email", "phone", "password", "token", "username", "firstname", "lastname", "fullname", "ipaddress"];
+
 /** True when a property key reads as personal data. */
 export function looksLikePersonalData(key: string): boolean {
+  if (PERSONAL_STEMS.some((stem) => key.toLowerCase().includes(stem))) return true;
   return key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .split(/[\s_-]+/)
