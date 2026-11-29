@@ -83,6 +83,16 @@ test.describe("analytics script", () => {
     await expect.poll(() => seen.calls).toContainEqual(["cta-click", { where: "landing-demo" }]);
   });
 
+  // The positive control for the negatives below: with nothing set, the script
+  // request must already have been made by the time `hydrated()` returns, or
+  // "no request seen" there proves nothing (review of PR 809). No polling here.
+  test("has asked for the script by the time the page counts as hydrated, when nothing is set", async ({ page }) => {
+    const seen = await watch(page);
+    await page.goto("/");
+    await hydrated(page, '[data-testid="desktop-landing"]');
+    expect(seen.requests).toContain(`GET ${ANALYTICS_SCRIPT_PATH}`);
+  });
+
   for (const [name, init] of Object.entries(signals)) {
     test(`sends nothing under ${name}: no script, no collect request, no track()`, async ({ page }) => {
       await page.addInitScript(init);

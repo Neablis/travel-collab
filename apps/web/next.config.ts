@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
-import { ANALYTICS_COLLECT_PATH, ANALYTICS_SCRIPT_PATH } from "./src/lib/analytics";
 import { deployEnv } from "./src/lib/deployment/env";
 
 // `next build` sets NODE_ENV=production; `next dev --turbopack` sets
@@ -10,25 +9,14 @@ import { deployEnv } from "./src/lib/deployment/env";
 // console unreadable without protecting anything that ships.
 const isDev = process.env.NODE_ENV !== "production";
 
-// Umami's origin (M64, replacing Plausible). Since M65 decision 11 the browser
-// never talks to it: the script and its collect endpoint are served from our
-// own origin by the rewrites below, so it is in no CSP directive, and a
-// blocklist that names Umami's host or `script.js` stops matching.
-// `NEXT_PUBLIC_UMAMI_SRC` is the script's URL; only its origin is used, and
-// anything that does not parse as a URL gives no rewrite, so a typo cannot
-// point the proxy at a path or a keyword.
-//
-// Read at BUILD time, because Next fixes a rewrite's destination when it builds.
-// `UMAMI_INTERNAL_URL` (the server sender's address on Coolify's network) is a
-// runtime variable and would arrive too late; this one is already a build
-// variable (`scripts/build-secrets.mjs`).
-const umamiOrigin = (() => {
-  try {
-    return process.env.NEXT_PUBLIC_UMAMI_SRC ? new URL(process.env.NEXT_PUBLIC_UMAMI_SRC).origin : "";
-  } catch {
-    return "";
-  }
-})();
+// Umami (M64, replacing Plausible). Since M65 decision 11 the browser never
+// talks to it: its script and collect endpoint are served from our own origin
+// by the route handlers `app/m/s.js` and `app/m/e`, which proxy to
+// `UMAMI_INTERNAL_URL` at runtime. So it is in no CSP directive, and a
+// blocklist that names Umami's host or `script.js` stops matching. (Not a
+// rewrite: a rewrite's destination is fixed at build and had to be the public
+// origin, which hairpinned through the box's proxy and forwarded cookies. See
+// `server/analytics/proxy.ts`.)
 
 // Project review M2: the app shipped with no security headers at all — no
 // CSP, no frame-ancestors, no Referrer-Policy, no nosniff.
@@ -212,16 +200,6 @@ const nextConfig: NextConfig = {
       permanent: true,
     },
   ],
-  // The Umami script and its collect endpoint, from our origin to Umami's, at
-  // the same paths: Umami's `TRACKER_SCRIPT_NAME` and `COLLECT_API_ENDPOINT` are
-  // set to them (docs/ops/coolify-vps.md). Nothing without Umami configured.
-  rewrites: async () =>
-    umamiOrigin
-      ? [ANALYTICS_SCRIPT_PATH, ANALYTICS_COLLECT_PATH].map((path) => ({
-          source: path,
-          destination: `${umamiOrigin}${path}`,
-        }))
-      : [],
   headers: async () => [
     { source: "/:path*", headers: securityHeaders },
     {

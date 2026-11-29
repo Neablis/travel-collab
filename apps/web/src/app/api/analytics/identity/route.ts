@@ -13,13 +13,17 @@ import { identityFor } from "@/server/analytics/identity";
 // 204 for everything that is not an identified visitor: signed out, no
 // `UMAMI_ID_SECRET`, or a session whose row is gone. The script then runs
 // anonymous.
+// `no-store` on the 204s too: a cached signed-out answer would leave a
+// signed-in browser anonymous if a CDN ever fronts the apex.
+const none = () => new Response(null, { status: 204, headers: { "Cache-Control": "private, no-store" } });
+
 export async function GET() {
   const session = await auth();
   const userId = session?.user?.id;
-  if (!userId) return new Response(null, { status: 204 });
+  if (!userId) return none();
   const distinctId = distinctIdFor(userId);
-  if (distinctId === null) return new Response(null, { status: 204 });
+  if (distinctId === null) return none();
   const identity = await identityFor(userId);
-  if (identity === null) return new Response(null, { status: 204 });
+  if (identity === null) return none();
   return Response.json({ distinctId, identity }, { headers: { "Cache-Control": "private, no-store" } });
 }

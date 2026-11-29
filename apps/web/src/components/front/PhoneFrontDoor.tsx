@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
+import { TrackedLink } from "@/components/analytics/TrackedLink";
 import { BrandMark } from "@/components/BrandMark";
 import { LandingPricing } from "@/components/front/LandingPricing";
 import {
@@ -228,12 +229,12 @@ export function PhoneFrontDoor() {
                 group, and relive it all when you&rsquo;re home.
               </Text>
               <div className="flex flex-col gap-2.5">
-                <Link href="/signup" className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}>
+                <TrackedLink where="phone-landing-hero" href="/signup" className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}>
                   Start a trip
-                </Link>
-                <Link href={DEMO_PATH} className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}>
+                </TrackedLink>
+                <TrackedLink where="phone-landing-demo" href={DEMO_PATH} className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}>
                   Look around a real trip
-                </Link>
+                </TrackedLink>
               </div>
               <Text as="p" variant="muted">
                 Invite the group with a link, nothing to install.
@@ -254,12 +255,12 @@ export function PhoneFrontDoor() {
                     Start the plan, then bring everyone.
                   </Heading>
                   <div className="flex flex-col gap-2.5">
-                    <Link href="/signup" className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}>
+                    <TrackedLink where="phone-landing-closing" href="/signup" className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}>
                       Start a trip
-                    </Link>
-                    <Link href="/playbooks" className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}>
+                    </TrackedLink>
+                    <TrackedLink where="phone-landing-closing-playbooks" href="/playbooks" className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}>
                       Find a day to start with
-                    </Link>
+                    </TrackedLink>
                   </div>
                 </section>
               }

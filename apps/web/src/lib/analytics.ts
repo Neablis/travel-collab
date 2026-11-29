@@ -2,16 +2,16 @@
 // `track()`, and the two paths the Umami script and its collect endpoint are
 // served from on our own origin.
 //
-// Nothing here may reach the network or the environment at import: `next.config.ts`
-// reads the two paths too.
+// Nothing here may reach the network or the environment at import.
 
 import type { ClientEvent } from "./analyticsEvents";
 
 /**
- * Where the tracker script is served from: ours, through a rewrite in
- * `next.config.ts`, so a blocklist that names Umami's host or its default
- * `script.js` stops matching (decision 11). Umami's `TRACKER_SCRIPT_NAME` is set
- * to this same path, which is why the rewrite maps it to itself.
+ * Where the tracker script is served from: ours, through the route handler
+ * `app/m/s.js` (`server/analytics/proxy.ts`), so a blocklist that names Umami's
+ * host or its default `script.js` stops matching (decision 11). Umami's
+ * `TRACKER_SCRIPT_NAME` is set to this same path, which is why the proxy asks
+ * Umami for the same path.
  */
 export const ANALYTICS_SCRIPT_PATH = "/m/s.js";
 

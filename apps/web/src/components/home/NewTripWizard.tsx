@@ -7,6 +7,7 @@ import { insertSavedDay, postTurnOutcome, searchPlacesWithWorld, searchPlaybooks
 import type { PlaceMatch } from "@/lib/cities";
 import { displayNameFor, firstNameOf } from "@/lib/displayName";
 import { TAG_LABEL } from "@/lib/activityTags";
+import { track } from "@/lib/analytics";
 import { usePreferences } from "@/components/account/PreferencesProvider";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { Sheet, type SheetSize } from "@/components/ui/sheet";
@@ -416,6 +417,11 @@ function Pages({
   carriedAsks = [],
   handOffTurnId,
 }: PagesProps & { firstName: string | null }) {
+  // The funnel's first step (M65 decision 7), here and not in Home so the
+  // sheet and the first-run card, which both render these pages, report alike.
+  useEffect(() => {
+    track("new-trip-step", { step: "opened" });
+  }, []);
   const [state, setState] = useState<NewTripState>(() => (prefill === undefined ? NEW_TRIP_START : prefilled(prefill)));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -544,8 +550,10 @@ function Pages({
    * which — navigating past the only place that says it would lose it.
    */
   async function create(planWithAi: boolean) {
+    track("new-trip-step", { step: "chose-conversation" });
     const result = await run(true);
     if (result === null) return;
+    track("new-trip-step", { step: "created" });
     const kickoff = planWithAi ? kickoffFor(answers) : null;
     void postTurnOutcome(handOffTurnId, "trip_created_from_hand_off");
     if (kickoff !== null || carriedAsks.length > 0) {
@@ -563,8 +571,10 @@ function Pages({
 
   /** No kickoff, but a hand-off's carried asks still become the trip's chips (M56 D5). */
   async function createEmpty() {
+    track("new-trip-step", { step: "chose-empty" });
     const result = await run(false);
     if (result === null) return;
+    track("new-trip-step", { step: "created" });
     void postTurnOutcome(handOffTurnId, "trip_created_from_hand_off");
     if (carriedAsks.length > 0) {
       rememberIntoTrip(result.latch.tripId, { kickoff: null, asks: [...carriedAsks], ...(handOffTurnId === undefined ? {} : { turnId: handOffTurnId }) });
@@ -671,7 +681,10 @@ function Pages({
               <>
                 <Link
                   href="/playbooks"
-                  onClick={otherStarts.onStartFromPlaybook}
+                  onClick={() => {
+                    track("new-trip-step", { step: "chose-playbook" });
+                    otherStarts.onStartFromPlaybook();
+                  }}
                   className={cn(buttonVariants({ variant: "ghost" }), QUIET_LINK, "text-ink")}
                 >
                   start from a Playbook
@@ -682,7 +695,10 @@ function Pages({
                     variant="ghost"
                     className={cn(QUIET_LINK, "text-ink")}
                     disabled={disabled || submitting}
-                    onClick={otherStarts.onImportFile}
+                    onClick={() => {
+                      track("new-trip-step", { step: "chose-import" });
+                      otherStarts.onImportFile?.();
+                    }}
                   >
                     import a trip file
                   </Button>

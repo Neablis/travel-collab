@@ -32,9 +32,22 @@ interface ServerPayloads {
   refund: { revenue: number; currency: string };
 }
 
+/**
+ * Where a visitor is in the New-trip picker (M65 decision 7): it opened, which
+ * way they chose, and that a trip came of it. Closed, so a typo cannot start a
+ * step the board does not know.
+ */
+export type NewTripStep =
+  | "opened"
+  | "chose-conversation"
+  | "chose-empty"
+  | "chose-playbook"
+  | "chose-import"
+  | "created";
+
 /** Events only the browser sees. */
 interface ClientPayloads {
-  "new-trip-step": { step: string };
+  "new-trip-step": { step: NewTripStep };
   "cta-click": { where: string };
   "demo-opened": { slug: string };
   // No payload: the query is the visitor's own words and stays out of Umami.
