@@ -33,7 +33,12 @@ describe("the Analytics tab", () => {
       ["search", "Search"],
     ] as const) {
       const section = within(screen.getByRole("complementary", { name: title }));
-      expect(section.getByTitle(`${title} board`).getAttribute("src"), id).toBe(URLS[id]);
+      const frame = section.getByTitle(`${title} board`);
+      expect(frame.getAttribute("src"), id).toBe(URLS[id]);
+      // The only containment of an embedded third-party page: scripts and its own
+      // origin, nothing that navigates or opens, and no Referer carrying the console URL.
+      expect(frame.getAttribute("sandbox"), id).toBe("allow-scripts allow-same-origin");
+      expect(frame.getAttribute("referrerpolicy"), id).toBe("no-referrer");
       const link = section.getByRole("link", { name: "Open in Umami" });
       expect(link.getAttribute("href"), id).toBe(URLS[id]);
       expect(link.getAttribute("target"), id).toBe("_blank");

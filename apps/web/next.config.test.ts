@@ -151,7 +151,7 @@ describe("the console's frame-src", () => {
   });
 });
 
-type RewriteList =Array<{ source: string; destination: string }>;
+type RewriteList = Array<{ source: string; destination: string }>;
 
 // Review of PR 809: a rewrite's destination is fixed at build, so it had to be
 // Umami's public origin, which hairpinned through the box's proxy (every visitor

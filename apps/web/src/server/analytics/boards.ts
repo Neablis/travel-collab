@@ -45,7 +45,8 @@ export function boardShareUrls(): Record<BoardId, string | null> {
  * the link would then point nowhere or at nobody.
  */
 export function umamiSessionsUrl(userId: string): string | null {
-  const base = serverConfig.umamiPublicUrl;
+  // The same http(s) rule as a board's share link: this too becomes an href.
+  const base = httpUrl(serverConfig.umamiPublicUrl);
   const websiteId = serverConfig.umamiWebsiteId;
   const distinctId = distinctIdFor(userId);
   if (!base || !websiteId || !distinctId) return null;
