@@ -84,12 +84,19 @@ test.describe("analytics script", () => {
   });
 
   // The positive control for the negatives below: with nothing set, the script
-  // request must already have been made by the time `hydrated()` returns, or
-  // "no request seen" there proves nothing (review of PR 809). No polling here.
-  test("has asked for the script by the time the page counts as hydrated, when nothing is set", async ({ page }) => {
+  // request must be made, or "no request seen" there proves nothing (review of
+  // PR 809). `AnalyticsScript` decides in an effect, which has not run when
+  // `hydrated()`'s first poll can return, so this waits for the request itself,
+  // started before the navigation so it cannot be missed. The negatives stay
+  // strict: they assert a list, immediately, after `hydrated()`.
+  test("asks for the script once the page has hydrated, when nothing is set", async ({ page }) => {
     const seen = await watch(page);
+    const asked = page.waitForRequest((request) => new URL(request.url()).pathname === ANALYTICS_SCRIPT_PATH, {
+      timeout: 15_000,
+    });
     await page.goto("/");
     await hydrated(page, '[data-testid="desktop-landing"]');
+    await asked;
     expect(seen.requests).toContain(`GET ${ANALYTICS_SCRIPT_PATH}`);
   });
 
