@@ -337,7 +337,17 @@
    (`app/typefaces.ts` has why they are separate calls). Non-latin first and
    the latin call last, since only the latin one carries the metric-matched
    fallback, which would otherwise catch latin-ext characters. Unlayered `:root`
-   (0,1,0), so a look's `html[data-look=…]` (0,1,1) still overrides it. */
+   (0,1,0), so a look's `html[data-look=…]` (0,1,1) still overrides it.
+   The mono latin 400 and 500 faces live in ONE `localFont` call
+   (`app/typefaces.ts`), so they are one family and weight matching sees both:
+   mono at 500/600 renders the real 500 face. They must not be split into
+   separate calls: a 500-only family listed after the 400 family (as #812 did)
+   breaks that — font matching stops at the first family covering the
+   character, so 500/600 text would render the 400 face with synthetic bold
+   instead (the ledger look routes every heading through this stack, which is
+   how PR #812 failed the sea screenshots); listed first, 400-weight text
+   would render at 500 instead. That split also cannot be rescued by sharing
+   the variable: next/font names a family per call, not per variable. */
 :root {
   --font-next-display: var(--font-next-display-latin-ext), var(--font-next-display-vietnamese),
     var(--font-next-display-latin);
