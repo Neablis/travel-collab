@@ -11,6 +11,7 @@ import { SpendByDayChart } from "../pages/blocks/SpendByDayChart";
 import { breakdownChartConfig } from "../pages/blocks/SpendBreakdownBlock";
 import { SpendBreakdownChart } from "../pages/blocks/SpendBreakdownChart";
 import { ContextByStepChart, TurnsADayChart } from "../admin/AiModelsCharts";
+import SearchPerformance from "../admin/SearchPerformance";
 import { TierGrowthCharts } from "../admin/TierGrowthCharts";
 import { tagBreakdownConfig } from "../pages/blocks/TagBreakdownBlock";
 import { tagsByDayConfig } from "../pages/blocks/TagsByDayBlock";
@@ -134,6 +135,32 @@ const CHARTS: Record<string, Record<string, () => ReactElement>> = {
       />
     ),
   },
+  // The operator console's Analytics tab (M65 part 6): the weekly clicks line
+  // under the Search board, with one release marker inside the drawn weeks.
+  "components/admin/SearchPerformance.tsx": {
+    "weekly clicks": () => {
+      const totals = (clicks: number) => ({ clicks, impressions: clicks * 20, ctr: 0.05, position: 4.2 });
+      return (
+        <SearchPerformance
+          report={{
+            unavailable: false,
+            current: { start: "2026-11-01", end: "2026-11-28", totals: totals(120) },
+            previous: { start: "2026-10-04", end: "2026-10-31", totals: totals(100) },
+            weekly: [
+              { week: "2026-11-02", clicks: 12, impressions: 240 },
+              { week: "2026-11-09", clicks: 20, impressions: 400 },
+              { week: "2026-11-16", clicks: 30, impressions: 600 },
+            ],
+            markers: [{ date: "2026-11-12", note: "Add Kyoto tag pages" }],
+            queries: [],
+            pages: [],
+            kinds: [],
+            kindsTruncated: false,
+          }}
+        />
+      );
+    },
+  },
 };
 
 // A chart that draws far fewer marks than the bars gets its own floor below.
@@ -148,6 +175,9 @@ const PAINTED_FLOOR: Record<string, number> = {
   // The area's fill and its stroke, and nothing else: both axes are hidden and
   // there is no grid. Measured at 2, so an area missing either half fails.
   "components/admin/TierGrowthCharts.tsx": 2,
+  // One line with its grid and axes: measured at 7, so a line that never drew
+  // (or lost its axes) falls below half of that.
+  "components/admin/SearchPerformance.tsx": 3,
 };
 
 // Every kind priced, and stops tagged as `spendTrip` tags them, so each split
