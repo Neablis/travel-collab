@@ -9,9 +9,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // reads (`variable`) is enough to get the tree.
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "font-var" }) }));
 
-import Script from "next/script";
+import AnalyticsScript from "@/components/analytics/AnalyticsScript";
 import { RouteViewTransition } from "@/components/RouteViewTransition";
 import { LaunchOverlay } from "@/components/welcome/WelcomeMoment";
+import { ANALYTICS_SCRIPT_PATH } from "@/lib/analytics";
 import { LAUNCH_SCRIPT } from "@/lib/welcomeCue";
 import RootLayout, { metadata, viewport } from "./layout";
 
@@ -53,32 +54,35 @@ function propsOf(component: unknown): Array<Record<string, unknown>> {
   return found;
 }
 
-// M59: analytics is Umami (hosted on the M64 box), loaded only when both of its
-// public variables name it. Nothing is mounted otherwise, so a build with no
+// M59, M65: analytics is Umami (hosted on the M64 box), mounted only when both of
+// its public variables name it. Nothing is mounted otherwise, so a build with no
 // Umami configured (local, CI, a fork) makes no request for a script that
-// would 404 on every page (KI-2026-09-05-y / F-G06).
+// would 404 on every page (KI-2026-09-05-y / F-G06). What is mounted is
+// `AnalyticsScript`, which loads the script from our own origin (decision 11)
+// and decides about Do Not Track and Global Privacy Control (decision 13).
 describe("root layout analytics", () => {
   it("mounts no analytics script when Umami is not configured, or only half of it is", () => {
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", "");
     vi.stubEnv("NEXT_PUBLIC_UMAMI_WEBSITE_ID", "");
-    expect(propsOf(Script)).toEqual([]);
+    expect(propsOf(AnalyticsScript)).toEqual([]);
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", "https://stats.example.com/script.js");
-    expect(propsOf(Script)).toEqual([]);
+    expect(propsOf(AnalyticsScript)).toEqual([]);
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", "");
     vi.stubEnv("NEXT_PUBLIC_UMAMI_WEBSITE_ID", "site-id-1");
-    expect(propsOf(Script)).toEqual([]);
+    expect(propsOf(AnalyticsScript)).toEqual([]);
   });
 
-  it("mounts the Umami script for the configured website id when both are set", () => {
+  it("mounts the analytics script for the configured website id, from our own path, never Umami's", () => {
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", "https://stats.example.com/script.js");
     vi.stubEnv("NEXT_PUBLIC_UMAMI_WEBSITE_ID", "site-id-1");
-    expect(propsOf(Script)).toEqual([
-      expect.objectContaining({
-        src: "https://stats.example.com/script.js",
-        "data-website-id": "site-id-1",
-        defer: true,
-      }),
-    ]);
+    expect(propsOf(AnalyticsScript)).toEqual([{ src: ANALYTICS_SCRIPT_PATH, websiteId: "site-id-1" }]);
+    expect(JSON.stringify(propsOf(AnalyticsScript))).not.toContain("stats.example.com");
+  });
+
+  // ADR-078: `/` and the pages around it are static. Reading the session here
+  // would make every one of them dynamic, so the layout must not.
+  it("reads no session, so the pages stay static", () => {
+    expect(readFileSync(join(process.cwd(), "src/app/layout.tsx"), "utf8")).not.toMatch(/server\/auth|headers\(\)|cookies\(\)/);
   });
 });
 

@@ -13,6 +13,28 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-11-29 — `POST /api/trips` takes an optional `source` (M65 part 3)
+- The app's own `POST /api/trips` body (`CreateTripBody`, `apps/web/src/app/api/trips/route.ts`) gains an optional `source`: `blank`, `picker`, `playbook` or `assistant`. It names where the trip was started, for the `trip-created` analytics event, and nothing else reads it. Absent reads as `blank`; any other value (including the `/api/v1` sources `api` and `import`) is a 400. Not part of `packages/contracts` and not in `openapi.json`: `/api/trips` is the browser's route, not the public API.
+- Why: M65 decision 7.
+- Consumers updated: `apps/web` (`lib/apiClient.ts` `createTrip`, `components/home/newTripSubmit.ts`, `NewTripWizard.tsx`, `lib/addDayToNewTrip.ts`, `components/assistant/BeyondTripAssistant.tsx`).
+- Breaking? no: optional.
+
+## 2026-11-29 — Described-tag values and cost helpers as zod-free consts, so the homepage's panels drop zod
+- `ACTIVITY_TAG_DESCRIBED` (`packages/contracts/src/activityTags.ts`): the tags a description can name as a plain const array, in contract order — every category except the modifier and Lodging. `ActivityTagDescribed` in `activity.ts` now derives from it (`z.enum(ACTIVITY_TAG_DESCRIBED)`) instead of `ActivityTagCategory.exclude(["lodging"])`; the value set and order are unchanged, and the web test pins the list to those twelve values.
+- New package subpath `@tc/contracts/costs`, so a client that only needs the cost helpers (`travellerIds`, `stopHeadcount`, `stopTotal`, `stopPeople`, `balances`, `isCommittedCost`) imports `packages/contracts/src/costs.ts` without the contracts barrel, and without zod. `costs.ts` imports only types, so nothing in it changes.
+- `TRIP_VIEWS` and `TripView` move from `assistant.ts` to `packages/contracts/src/tripViews.ts`, unchanged, with a new `@tc/contracts/tripViews` subpath and the same re-export from the barrel, so the lens router — reached from the homepage's panels through the palette — reads the four view names without the barrel. `assistant.ts` derives its view pattern from the moved list.
+- Why: the homepage's feature panels render the river and the tag picker, and both reached zod only through the contracts barrel — the picker for the described-tag list, the people provider for `travellerIds`. Server-side and API validation still use the same zod schemas, unchanged.
+- Consumers updated: `apps/web` (`components/ui/picker.tsx` reads the const array, `components/pages/people.tsx` reads the costs subpath, `components/trip/context/LensRouter.tsx` reads the `tripViews` subpath, `lib/dayChips.ts` reads `@tc/pages/dayCity`).
+- Breaking? no: additive subpath, same schema values, same re-exports.
+
+## 2026-11-29 — Tag and cover-credit values as zod-free consts, so the homepage's first load drops zod
+- `ACTIVITY_TAGS` and `ACTIVITY_TAG_MODIFIERS` (`packages/contracts/src/activityTags.ts`): the closed tag vocabulary as plain const arrays, the single source of truth the zod enums now derive from (`ActivityTag = z.enum(ACTIVITY_TAGS)`, `ActivityTagModifier = ActivityTag.extract(ACTIVITY_TAG_MODIFIERS)` in `activity.ts`). No schema values change.
+- `UNSPLASH_HOME` and `unsplashCreditHref` move from `cover.ts` to `coverCredit.ts`, unchanged; `cover.ts` re-exports them, so existing imports keep working.
+- New package subpaths `@tc/contracts/activityTags` and `@tc/contracts/coverCredit`, so a client bundle that only needs the value list (the homepage's tag picker and cover credit) imports those without the contracts barrel, and without zod.
+- Why: the homepage's first load carried zod (391,747 bytes uncompressed) only because the tag list and the credit links were reachable solely through zod-importing barrels. Server-side and API validation still use the same zod schemas, unchanged.
+- Consumers updated: `apps/web` (`lib/activityTags.ts` reads the const arrays, `components/cover/CoverCredit.tsx` reads the credit subpath).
+- Breaking? no: additive subpaths, same schema values, same re-exports.
+
 ## 2026-11-21 — Scope descriptions say only what the routes grant, and `current:read` reads one Playbook (public API 2.11.0)
 - `GET /v1/playbooks/{playbookId}`, `GET /v1/playbooks/{playbookId}/export` and `GET /v1/library/{savedDayId}` gain `orScope: "current:read"` (`apps/web/src/server/public-api/playbooks.ts`, `server/public-api/library.ts`), so a `current:read`-only token reads a single Playbook, its file and its saved day, not only the lists. The `current:read` copy already promised "your saved-days library, Playbooks and account", and the lists, the cover and Discover already accepted it.
 - `SCOPE_CATALOGUE` (`packages/contracts/src/publicApi.ts`), prose only: `trips:read`, `trips:write`, `notebook:read`, `library:read` and `account:read` name their `current:` twin where an endpoint accepts it; `current:write` no longer says it changes "a current trip" in general. It covers days, stops and undo, redo or revert, and editing or deleting the trip itself still needs `trips:write`. `places:read` says a trip's own place search (`GET /v1/trips/{tripId}/geocode`) takes `trips:write` instead.

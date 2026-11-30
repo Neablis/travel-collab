@@ -193,6 +193,12 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   },
   // M59: the container healthcheck's probe; an infrastructure signal, not data.
   health: { status: "never", why: "A liveness probe for the host, not data", reaches: [] },
+  // M65: the signed-in browser's analytics identity (ADR-094); session-only, private, no-store.
+  "analytics/identity": {
+    status: "never",
+    why: "A browser's own analytics identity for a signed-in session; a token has no browser to name",
+    reaches: [{ module: "@/server/analytics/identity" }],
+  },
   "health/ai-mode": {
     status: "never",
     why: "Operator diagnostics for the assistant",

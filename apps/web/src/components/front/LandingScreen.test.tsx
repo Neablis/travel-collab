@@ -1,8 +1,25 @@
 import { UNBUILT_SOCIAL } from "@/test-support/unbuiltSocial";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LANDING_FEATURES } from "@/lib/landingDemo";
+const trackMock = vi.fn();
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
+
 import { LandingScreen } from "./LandingScreen";
+
+/** Every set of props a `next/link` was rendered with; the real link still renders. */
+const linkProps = vi.hoisted(() => [] as { href?: unknown; prefetch?: unknown }[]);
+vi.mock("next/link", async (importOriginal) => {
+  const real = await importOriginal<typeof import("next/link")>();
+  return {
+    ...real,
+    default: (props: Parameters<typeof real.default>[0]) => {
+      linkProps.push(props);
+      return createElement(real.default, props);
+    },
+  };
+});
 
 // **The real panels are loaded before any test runs.** The sea's moments and
 // the phone's claims `lazy()`-load them (the board's river, `@tc/pages`), and
@@ -31,6 +48,7 @@ async function realPanels() {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  trackMock.mockReset();
 });
 
 // SPEC §28 gives the phone its own front door, and both trees are rendered with
@@ -66,6 +84,21 @@ describe("LandingScreen", () => {
     const startTrip = within(screen.getByTestId("desktop-landing")).getAllByRole("link", { name: "Start a trip" });
     expect(startTrip).toHaveLength(3);
     for (const link of startTrip) expect(link.getAttribute("href")).toBe("/signup");
+  });
+
+  // `/signup` pulls zod and the auth screen's chunks into the load window
+  // through the auth copy's `@tc/contracts` import, so no sign-up link on
+  // this page prefetches it; the form is a fresh navigation either way.
+  // `/demo` stays prefetching: its picker pulls no new chunks, and a fast
+  // demo navigation matters.
+  it("does not prefetch sign-up, and still prefetches the demo", () => {
+    render(<LandingScreen />);
+    const signups = linkProps.filter((props) => props.href === "/signup");
+    expect(signups.length).toBeGreaterThan(0);
+    for (const props of signups) expect(props.prefetch).toBe(false);
+    const demos = linkProps.filter((props) => props.href === "/demo");
+    expect(demos.length).toBeGreaterThan(0);
+    for (const props of demos) expect(props.prefetch).toBeUndefined();
   });
 
   // M11 link 4 retired both shells (`landing-peek-trip`,
@@ -217,5 +250,45 @@ describe("LandingScreen", () => {
     await realPanels();
     expect(screen.queryAllByText(UNBUILT_SOCIAL).map((el) => el.textContent)).toEqual([]);
     expect(screen.queryAllByRole("img", { name: UNBUILT_SOCIAL })).toEqual([]);
+  });
+});
+
+// M65 decision 7: each way in reports where it was pressed.
+describe("LandingScreen calls to action", () => {
+  it.each([
+    ["Look around a real trip", "landing-demo"],
+    ["Find a day to start with", "landing-closing-playbooks"],
+  ])("reports a cta-click for %s", (name, where) => {
+    render(<LandingScreen />);
+    fireEvent.click(within(screen.getByTestId("desktop-landing")).getByRole("link", { name }));
+    expect(trackMock).toHaveBeenCalledWith("cta-click", { where });
+  });
+
+  it("tells the three Start a trip links apart", () => {
+    render(<LandingScreen />);
+    for (const link of within(screen.getByTestId("desktop-landing")).getAllByRole("link", { name: "Start a trip" })) {
+      fireEvent.click(link);
+    }
+    expect(trackMock.mock.calls.map(([, data]) => data.where)).toEqual([
+      "landing-header",
+      "landing-hero",
+      "landing-closing",
+    ]);
+  });
+
+  // The phone front door is its own tree; its links report too, under their
+  // own `phone-` names so the Growth board can split device (review of PR 809).
+  it("reports the phone front door's links, apart from the desktop's", () => {
+    render(<LandingScreen />);
+    const phone = within(screen.getByTestId("phone-front-door"));
+    for (const name of ["Start a trip", "Look around a real trip", "Find a day to start with"]) {
+      for (const link of phone.getAllByRole("link", { name })) fireEvent.click(link);
+    }
+    expect(trackMock.mock.calls.map(([, data]) => data.where)).toEqual([
+      "phone-landing-hero",
+      "phone-landing-closing",
+      "phone-landing-demo",
+      "phone-landing-closing-playbooks",
+    ]);
   });
 });

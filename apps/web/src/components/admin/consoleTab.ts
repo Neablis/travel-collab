@@ -1,4 +1,4 @@
-// **The console's tab is URL state** (M36 D1): `/admin?tab=financial|users|library|ai|personas|agents|discover-rank`.
+// **The console's tab is URL state** (M36 D1): `/admin?tab=financial|users|library|ai|personas|agents|discover-rank|analytics`.
 //
 // One module, read by the server page (which decides the body) and by the
 // client strip (which navigates), so the set of tabs cannot differ between the
@@ -13,6 +13,7 @@ export const CONSOLE_TABS = [
   { value: "personas", label: "Personas" },
   { value: "agents", label: "Agents" },
   { value: "discover-rank", label: "Discover rank" },
+  { value: "analytics", label: "Analytics" },
 ] as const;
 
 export type ConsoleTab = (typeof CONSOLE_TABS)[number]["value"];

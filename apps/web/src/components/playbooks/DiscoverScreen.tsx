@@ -26,6 +26,7 @@ import {
   type FilterState,
 } from "./discoverFilters";
 import { PlaceSearch, type PlacePick } from "@/components/places/PlaceSearch";
+import { track } from "@/lib/analytics";
 import { DISCOVER_URL_DEFAULTS, discoverQueryString, parseDiscoverQuery, type DiscoverUrlState } from "./discoverUrl";
 import { DiscoverCard, editorialSize } from "./DiscoverCard";
 import { DiscoverDaysSkeleton, DiscoverIntro } from "./DiscoverSkeleton";
@@ -315,6 +316,16 @@ export function DiscoverScreen({
   // loads, or after it fails, the answer on screen is the last search's, and
   // its `nextCursor` is no next page of this one.
   const searchKey = JSON.stringify([cities, countries, scope, sort, visibility, budget, length, rating, tag, after]);
+  // A reader changing the search is one `discover-search` (M65 decision 7), no
+  // payload: what they typed is theirs. Not on arrival, and not for a page turn
+  // (`after`), which is the same search.
+  const searchWithoutPage = JSON.stringify([cities, countries, scope, sort, visibility, budget, length, rating, tag]);
+  const lastSearch = useRef(searchWithoutPage);
+  useEffect(() => {
+    if (lastSearch.current === searchWithoutPage) return;
+    lastSearch.current = searchWithoutPage;
+    track("discover-search");
+  }, [searchWithoutPage]);
   const narrowed =
     cities.length > 0 || countries.length > 0 || activeFilterCount({ visibility, rating, budget, length, tag }) > 0;
   const [seed] = useState<{ key: string; askedFor: AskedFor }>({ key: searchKey, askedFor: { scope, sort, narrowed } });

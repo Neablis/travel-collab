@@ -4,7 +4,7 @@ import type { Overlap } from "@/components/lenses/overlapData";
 import { type BoardSuggestions, DayRiver } from "@/components/board/DayRiver";
 import { riverAxis } from "@/components/board/riverLayout";
 import type { CityAccents } from "@/components/pages/cityAccents";
-import { FixedPeopleProvider, type Persona } from "@/components/pages/people";
+import { FixedPeopleProvider, type Persona } from "@/components/pages/peopleCore";
 import type { AccentFamily } from "@/lib/dayAccent";
 import { LANDING_DEMO, type LandingRiverDay } from "@/lib/landingDemo";
 

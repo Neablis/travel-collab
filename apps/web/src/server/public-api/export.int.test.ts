@@ -15,7 +15,7 @@
 //   - a malformed file writes NOTHING;
 //   - the gates M22 built still apply — scope, role, trip confinement.
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { upsertUser } from "@/server/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
@@ -25,6 +25,8 @@ import { db } from "@/server/db/client";
 import { events } from "@/server/db/schema";
 import { readStreamHeadSeq } from "@/server/eventStore";
 import { grantMembership } from "@/server/access/members";
+import { captureAnalytics } from "@/test-support/analytics";
+import { distinctIdFor } from "@/server/analytics/distinctId";
 
 vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
 
@@ -548,5 +550,52 @@ describe("POST /v1/trips/import", () => {
     expect(after.map((e) => e.streamId)).toEqual(before.map((e) => e.streamId));
     const list = await LIST_TRIPS(req(secret), NO_PARAMS);
     expect((await list.json()).items.map((t: { tripId: string }) => t.tripId)).toEqual([tripId]);
+  });
+});
+
+// M65 decision 7: a trip made through the public API is `trip-created` with the
+// source `api`, and an upload with `import`, each for the token's owner.
+describe("v1 trip creation sends trip-created (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function capturing<T>(owner: string, run: () => Promise<T>) {
+    vi.stubEnv("UMAMI_ID_SECRET", "v1-secret");
+    const capture = captureAnalytics();
+    const result = await run();
+    await capture.flush();
+    const expectedId = distinctIdFor(owner);
+    return { result, events: capture.events.filter((event) => event.name === "trip-created"), expectedId };
+  }
+
+  it("sends source api for POST /v1/trips", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner, ["trips:write"]);
+    const { result, events, expectedId } = await capturing(owner, () =>
+      CREATE_TRIP(req(secret, { name: "Oslo" }, "POST"), NO_PARAMS),
+    );
+    expect(result.status).toBe(201);
+    expect(events).toEqual([{ name: "trip-created", data: { source: "api" }, distinctId: expectedId }]);
+  });
+
+  it("sends source import for POST /v1/trips/import, and only one event", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner, ["trips:read", "trips:write"]);
+    const { tripId } = await seedTrip(secret);
+    const { bundle } = await exportTrip(secret, tripId);
+    const { result, events, expectedId } = await capturing(owner, () =>
+      IMPORT(req(secret, bundle, "POST"), NO_PARAMS),
+    );
+    expect(result.status).toBe(201);
+    expect(events).toEqual([{ name: "trip-created", data: { source: "import" }, distinctId: expectedId }]);
+  });
+
+  it("sends nothing for an upload that is refused", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner, ["trips:read", "trips:write"]);
+    const { result, events } = await capturing(owner, () =>
+      IMPORT(req(secret, { not: "a bundle" }, "POST"), NO_PARAMS),
+    );
+    expect(result.status).toBe(400);
+    expect(events).toEqual([]);
   });
 });

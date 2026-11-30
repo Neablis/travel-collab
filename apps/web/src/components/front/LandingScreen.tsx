@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TrackedLink } from "@/components/analytics/TrackedLink";
 import { PhoneFrontDoor } from "@/components/front/PhoneFrontDoor";
 import { buttonVariants } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
@@ -61,18 +62,31 @@ export function LandingScreen() {
                 the front door links it: a visitor can browse real days before
                 deciding to sign up. A plain link, so SPEC §14's "this page
                 fetches nothing" still holds. */}
-            <Link href="/playbooks" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
+            <Link
+              href="/playbooks"
+              prefetch={false}
+              className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}
+            >
               Playbooks
             </Link>
             <Link href="#pricing" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
               Pricing
             </Link>
-            <Link href="/signin" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
+            <Link
+              href="/signin"
+              prefetch={false}
+              className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}
+            >
               Sign in
             </Link>
-            <Link href="/signup" className={cn(buttonVariants({ variant: "primary", size: "sm" }), "no-underline")}>
+            <TrackedLink
+              where="landing-header"
+              href="/signup"
+              prefetch={false}
+              className={cn(buttonVariants({ variant: "primary", size: "sm" }), "no-underline")}
+            >
               Start a trip
-            </Link>
+            </TrackedLink>
           </>
         }
       />
@@ -104,17 +118,31 @@ export function LandingScreen() {
               </Text>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-                <Link href="/signup" className={cn(buttonVariants({ variant: "primary" }), "no-underline")}>
+                {/* No prefetch: `/signup` pulls zod and the auth screen's
+                    chunks into this page's load window (its auth copy imports
+                    `@tc/contracts`), and the hero's paint is what the
+                    simulated LCP waits on. The form is a fresh navigation
+                    either way, so the click pays the fetch instead. */}
+                <TrackedLink
+                  where="landing-hero"
+                  href="/signup"
+                  prefetch={false}
+                  className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
+                >
                   Start a trip
-                </Link>
+                </TrackedLink>
                 {/* A plain link, not a fetch: `/demo` picks a demo, and each
                     `/demo/<slug>` is the real trip board, read-only, folded in
                     memory (ADR-031), so it works on every deploy and a fresh
                     clone, and a data-model change still cannot break the
                     front door. */}
-                <Link href={DEMO_PATH} className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}>
+                <TrackedLink
+                  where="landing-demo"
+                  href={DEMO_PATH}
+                  className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
+                >
                   Look around a real trip
-                </Link>
+                </TrackedLink>
               </div>
 
               <Text as="p" variant="muted">
@@ -137,12 +165,22 @@ export function LandingScreen() {
               </Heading>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <Link href="/signup" className={cn(buttonVariants({ variant: "primary" }), "no-underline")}>
+                <TrackedLink
+                  where="landing-closing"
+                  href="/signup"
+                  prefetch={false}
+                  className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
+                >
                   Start a trip
-                </Link>
-                <Link href="/playbooks" className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}>
+                </TrackedLink>
+                <TrackedLink
+                  where="landing-closing-playbooks"
+                  href="/playbooks"
+                  prefetch={false}
+                  className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
+                >
                   Find a day to start with
-                </Link>
+                </TrackedLink>
               </div>
             </section>
           }
@@ -161,15 +199,15 @@ export function LandingScreen() {
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
           <Text as="span" variant="muted">Terms</Text>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Link href="/developers" className="text-xs text-slate">
+          <Link href="/developers" prefetch={false} className="text-xs text-slate">
             Developers
           </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Link href="/ai" className="text-xs text-slate">
+          <Link href="/ai" prefetch={false} className="text-xs text-slate">
             AI
           </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Link href="/security" className="text-xs text-slate">
+          <Link href="/security" prefetch={false} className="text-xs text-slate">
             Security
           </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>

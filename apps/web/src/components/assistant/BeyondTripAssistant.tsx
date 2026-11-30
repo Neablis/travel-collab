@@ -172,7 +172,7 @@ function OpenablePlaybookAssistant({ page, contextLine }: { page: PlaybookAskPag
     patchProposal(turnId, (state) => ({ ...state, status: "applying", note: null }));
     let tripId: string;
     if (target.kind === "new-trip") {
-      const created = await createTrip({ name: target.name });
+      const created = await createTrip({ name: target.name, source: "assistant" });
       if (!created.ok) {
         patchProposal(turnId, (state) => ({ ...state, status: "failed", note: created.error.message }));
         return;

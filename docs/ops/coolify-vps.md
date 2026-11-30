@@ -38,8 +38,9 @@ manager, not here.
 - **DNS** is a Cloudflare zone since 2026-11-09 (Vercel DNS stopped taking writes when the
   account was blocked). The domain is a Vercel-resold registration, so its nameservers are
   set in Vercel's domain dashboard. The apex, `www`, `staging.`, `coolify.`, `umami.`
-  and `preview.` are A records to the box, all **DNS-only (grey cloud)**: Cloudflare proxies
-  nothing, so Let's Encrypt and HSTS are the box's. The email records (SPF, DKIM, DMARC, MX)
+  and `preview.` are A records to the box. The apex and `www` are **proxied (orange
+  cloud)**, with SSL Full (strict) (M64, corrected 2026-11-26); the others are **DNS-only
+  (grey cloud)**, so Let's Encrypt and HSTS are the box's. The email records (SPF, DKIM, DMARC, MX)
   and a CAA for `letsencrypt.org` sit in the same zone. A Cloudflare API token with DNS edit
   on the zone lives with the operator, not here.
 
@@ -106,7 +107,11 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `PREVIEW_DB_IS_DISPOSABLE` | never set | set by `coolify-preview.yml` | Not a Coolify variable: the workflow sets it for the migrate step, which also refuses any database not named `caesura_preview` |
 | `PUBLIC_ORIGIN` | `https://caesura.today`, build and runtime | build and runtime | `lib/deployment/env.ts`. **Build too**: prerendered pages bake `metadataBase` from it, and without it they name `http://localhost:3001` as their canonical (found 2026-11-09). `scripts/check-public-origin.mjs` fails a production build that lacks it |
 | `APP_VERSION` | runtime | runtime | `lib/deployment/env.ts` |
-| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The script is absent when either is unset |
+| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The tag is absent when either is unset. Since M65 the browser loads the script from our own origin (`/m/s.js`) and posts events to `/m/e`; the route handlers `app/m/s.js` and `app/m/e` proxy both to `UMAMI_INTERNAL_URL` (below), read at runtime |
+| `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-094 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
+| `UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL` | runtime | runtime | The console's *Analytics* tab and the account page's *View in Umami* (M65 decisions 4, 8, 9; `docs/ops/analytics.md`). `UMAMI_BOARD_SHARE_URLS` is one JSON object of the four boards' view-only share links; `UMAMI_PUBLIC_URL` is Umami as an operator's browser reaches it. Both server-only, read behind the admin gate; unset, the tab says *Not configured* and the button is absent |
+| `GSC_SERVICE_ACCOUNT_JSON`, `UMAMI_API_KEY` | runtime | runtime | The console's *Search performance* section (M65 decisions 16 and 17; `docs/ops/analytics.md`). `GSC_SERVICE_ACCOUNT_JSON` is a Google service account's key file as one JSON string, read-only on the `sc-domain:caesura.today` property. `UMAMI_API_KEY` is an Umami API key the server reads annotations with, for the release markers. Both server-only; unset, the section reads *Search Console unavailable* and the boards above it still render |
+| `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op **and `/m/s.js` and `/m/e` answer 404**, so the tracker never loads. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE` | build | build | Sentry, browser side |
 | `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE` | runtime | runtime | Sentry, server side |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | runtime | runtime | Google sign-in |
@@ -228,15 +233,93 @@ per-PR URL exists.
 - **`version` in `GET /api/health`** is the commit baked into the image as
   `IMAGE_COMMIT`. `phase-verifier` and `preview-link-check` wait for it to equal
   the PR head sha.
-- **The preview is public** and carries `X-Robots-Tag: noindex, nofollow` on every
-  response. The app sends it itself (`next.config.ts`) when `APP_ENV` is
-  `preview`, read at build time, so `PREVIEW_APP_ENV=preview` is an Actions
-  variable; no Traefik label is needed. It has no password and holds nothing
-  secret.
+- **The preview is behind basic auth** (Mitchell, 2026-11-30; reverses the
+  2026-11-08 "previews are public"). The reason: `AUTH_DEV_LOGIN=true` lets
+  anyone sign in as any username, so a public preview with dev login is unsafe.
+  It still carries `X-Robots-Tag: noindex, nofollow` on every response; the app
+  sends that itself (`next.config.ts`) when `APP_ENV` is `preview`, read at build
+  time, so `PREVIEW_APP_ENV=preview` is an Actions variable.
+- **The gate, and which way to set it up.** The credential is `user:password`
+  in the `PREVIEW_BASIC_AUTH` GitHub Actions secret and in Mitchell's password
+  manager. The callers that send it, and what a 401 means, are in
+  `environments-and-deploys.md`, *Testing against a preview deployment*.
+  Stripe cannot send basic auth, so a gate over the whole host also 401s its
+  webhook POST (`billing-without-spending-money.md`). Two setups:
+  - **Recommended whenever Stripe preview walks are needed: manual labels with
+    `/api/stripe/webhook` exempt** (below). The route authenticates itself:
+    `webhook.ts` verifies Stripe's signature, so nothing else is exposed.
+  - **The native toggle is fine only when no Stripe walk is planned**:
+    `caesura-preview`, General, Security, Authentication on, with a username
+    and password. It gates every path, the webhook included.
+
+  Either way, redeploy after the change (labels are applied when the container
+  starts), then check. Send the credential on stdin, never `-u` (the password
+  would sit on argv, readable by every process on the host):
+  `curl -sI https://preview.caesura.today/api/health` is `401`, and
+  `curl -s -K - https://preview.caesura.today/api/health <<<"header = \"authorization: Basic $(printf %s "$PREVIEW_BASIC_AUTH" | base64 -w0)\""`
+  reports a `version`. For the exemption also check
+  `curl -s -o /dev/null -w '%{http_code}' -X POST https://preview.caesura.today/api/stripe/webhook`
+  is **not** `401` (the route answers 400 to an unsigned POST).
+- **Manual labels with the webhook exempt**
+  (after https://coolify.io/docs/core/networking/proxy/traefik/basic-auth).
+  The toggle only works while Label management is "Managed by Coolify", and
+  the exemption needs a second router, so the toggle goes off first: switch
+  Authentication off, then on `caesura-preview` (Advanced) set Label
+  management to **"Managed manually"** (Readonly labels off). Start from the
+  labels Coolify generated and keep them, then add:
+
+  ```
+  # the credential: a bcrypt hash from `htpasswd -nbB <user> <password>`,
+  # every $ doubled to $$; never the plaintext
+  traefik.http.middlewares.preview-auth.basicauth.users=<user>:<bcrypt hash with $ doubled>
+
+  # the main HTTPS router gets the middleware: if its generated label already
+  # has a `middlewares=` list, append `,preview-auth` to it, never replace it
+  traefik.http.routers.https-0-<app uuid>.middlewares=preview-auth
+
+  # a second HTTPS router for the webhook only: a higher priority (the longer
+  # rule would win anyway; the explicit number keeps it from depending on
+  # that), the same service and TLS, and no basic-auth middleware
+  traefik.http.routers.https-0-<app uuid>-stripe.rule=Host(`preview.caesura.today`) && Path(`/api/stripe/webhook`)
+  traefik.http.routers.https-0-<app uuid>-stripe.priority=100
+  traefik.http.routers.https-0-<app uuid>-stripe.entryPoints=https
+  traefik.http.routers.https-0-<app uuid>-stripe.tls=true
+  traefik.http.routers.https-0-<app uuid>-stripe.tls.certresolver=letsencrypt
+  traefik.http.routers.https-0-<app uuid>-stripe.service=<service-name-from-generated-labels>
+  ```
+
+  `<app uuid>` and the router names are the ones in the generated labels. For
+  `<service-name-from-generated-labels>`, copy the exact service name from the
+  generated label ending `loadbalancer.server.port` for `caesura-preview`
+  (`traefik.http.services.<name>.loadbalancer.server.port`), before switching
+  to manual management; do not derive it from the router name. Copy the
+  `certresolver` too, if yours is named differently.
+  Mitchell should confirm in Advanced that Readonly labels is on for
+  `caesura-preview` before starting: this repo cannot see that live state, and
+  `caesura-web`'s hand edit (*Traefik labels are hand-edited*) is a separate
+  app. If `strip-next-internal` is wanted on the preview too, add it to the
+  main router's `middlewares=` (`preview-auth,strip-next-internal`). Redeploy,
+  then run both checks above, and a third: a POST to `/api/stripe/webhook`
+  without credentials must return 400 (Stripe-signature missing), not 401.
+  The `caesura-web` production app is not gated and is untouched.
+- **Environment checklist for `caesura-preview`** (Mitchell, in this order; every
+  one a runtime variable on the application unless noted):
+  1. `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`: the same Google OAuth client as production.
+  2. `AUTH_SECRET`: the same value as production (the redirect proxy forwards a
+     callback that production's secret must be able to read).
+  3. `AUTH_URL` and `PUBLIC_ORIGIN`: `https://preview.caesura.today`.
+  4. `AUTH_REDIRECT_PROXY_URL=https://caesura.today/api/auth`. Redeploy **both**
+     apps afterwards (`environments-and-deploys.md`, *Signing in with Google on a preview*).
+  5. `APP_ENV=preview`. (It is read at build time as well: the Actions variable
+     `PREVIEW_APP_ENV=preview` covers the image.)
+  6. `AUTH_DEV_LOGIN=true`, **only once the gate is on and checked** (the curl above
+     answers 401 without the credential). Never before.
 - **The workflow needs**, on the GitHub repository: `COOLIFY_API_TOKEN` (an
   Actions secret, permissions as under *Deploys*), `COOLIFY_PREVIEW_APP_UUID`
   (an Actions variable) and the tunnel and database secrets listed under *Images
   built in Actions*. Without them it warns and passes, and no preview is built.
+  `preview-link-check.yml` also reads `PREVIEW_BASIC_AUTH` (an Actions secret);
+  without it, once the gate is on, it fails with "preview is gated".
 
 ## Maintenance
 
@@ -382,9 +465,71 @@ Umami replaced Plausible (M64 decision 4). It is a Coolify service on the box wi
 its own database and role (`umami`) in the box's Postgres, answering at
 `https://umami.caesura.today`. The app loads its script from
 `NEXT_PUBLIC_UMAMI_SRC` and names the site by `NEXT_PUBLIC_UMAMI_WEBSITE_ID`
-(both build variables; the script is absent unless both are set), and the CSP in
-`next.config.ts` allows Umami's origin. It counts pageviews only: the app sends
-no custom events.
+(both build variables; the script is absent unless both are set).
+
+**First-party script (M65 decision 11).** The browser never talks to Umami's host:
+the page asks our own origin for `/m/s.js` and posts events to `/m/e`, and
+the route handlers `app/m/s.js` and `app/m/e` (`server/analytics/proxy.ts`) proxy
+both to `UMAMI_INTERNAL_URL` at the same paths, so the CSP names no Umami origin.
+The proxy sends Umami only `User-Agent`, `Accept-Language`, `Content-Type`,
+and the visitor's address as `X-Forwarded-For` and `X-Real-IP`; never a cookie,
+`Authorization` or `Referer` (the tracker sends the referrer in its payload).
+It is container to container, so it does not re-enter the box's public proxy,
+which would replace the address with the box's own.
+
+The **trusted hop** is the right-most `X-Forwarded-For` entry, the connection
+Traefik accepted; entries to its left and `X-Real-IP` are the browser's and are
+never read. On the orange-clouded apex and `www` that hop is a Cloudflare edge,
+so the visitor is taken from `CF-Connecting-IP`, but only when the hop is inside
+Cloudflare's published ranges (`CLOUDFLARE` in `server/analytics/proxy.ts`; a
+request sent straight to the box with a forged header is not believed). On the
+grey-clouded hosts (`preview.`, `staging.`) the hop is the visitor. So a phone's
+country is only checked on production, never on `preview.`. If Cloudflare adds a
+range that is missing from the list, visitors behind it are filed under the edge
+address until it is added. With no `X-Forwarded-For` (local) Umami sees the
+container. For that to work, set these on the **Umami service** in Coolify:
+`TRACKER_SCRIPT_NAME=/m/s.js` and `COLLECT_API_ENDPOINT=/m/e`. (The format of
+those two values was not checked against Umami's docs from the build
+environment: confirm on the preview that `/m/s.js` returns JavaScript and that
+the tracker posts to `/m/e`.) The paths are `ANALYTICS_SCRIPT_PATH` and
+`ANALYTICS_COLLECT_PATH` in `lib/analytics.ts`.
+
+**Identity (decisions 1 and 2).** Set `UMAMI_ID_SECRET` on the app (table above).
+A signed-in browser asks `/api/analytics/identity` and the script is given its
+32-character distinct id plus exactly three properties: `plan`, `signup_week`
+and `ref`. Do Not Track and Global Privacy Control each stop the script and every
+event (decision 13).
+
+It counts pageviews and the app's custom events (M65).
+
+**Pinned (M65 decision 14).** The Coolify service pins `umami-software/umami` to a
+3.5 tag (e.g. `v3.5.0`), never `latest`: the identity, boards and MCP work relies on
+3.3 to 3.5 features. An upgrade is a choice, made by changing the tag here and in the
+service, and checked against `docs/ops/analytics.md`.
+
+**Boards in the console (M65 decisions 8 and 9).** `docs/ops/analytics.md` describes the
+four boards and the three app variables that show them in `/admin?tab=analytics`
+(`UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL`, `UMAMI_WEBSITE_ID`). On the **Umami
+service** set `ALLOWED_FRAME_URLS=https://caesura.today`, or the embeds are refused.
+`next.config.ts` gives `/admin` alone a `frame-src` for the origin of
+`NEXT_PUBLIC_UMAMI_SRC`, a build variable, so changing Umami's host needs a rebuild.
+
+**Search performance (M65 decisions 16 and 17).** `docs/ops/analytics.md` has the steps:
+a Google service account added to Search Console as a restricted user, its key set as
+`GSC_SERVICE_ACCOUNT_JSON`, and a second Umami API key set as `UMAMI_API_KEY`, here and as a
+GitHub secret. Unset, the section reads *Search Console unavailable* and the tab renders.
+
+**Left off (M65 decision 12).** Session replay off; Umami's error tracking off (Sentry
+has it). The MCP server is on and **read-only**, behind an Umami API key that lives in
+Mitchell's connector settings, not in this repo or in Coolify.
+
+**Stripe's live endpoint must subscribe to `charge.refunded` (M65 decision 6).** A
+dashboard step, since nothing in the repo can do it: Stripe → Developers →
+Webhooks → the live endpoint at `/api/stripe/webhook` → add `charge.refunded`.
+Until it is added no refund reaches Umami and its revenue reads as gross. The
+other sends (`payment`, `subscription-started`, `plan-changed`,
+`subscription-canceled`) ride on events the endpoint already receives. The
+sandbox endpoint (test mode) needs nothing: test mode sends nothing to Umami.
 
 Plausible's history starts 2026-11-09 and Umami cannot import it. A CSV export of
 Plausible's data was put in the backup bucket before Plausible was switched off.

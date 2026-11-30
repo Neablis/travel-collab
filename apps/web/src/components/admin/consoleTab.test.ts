@@ -15,6 +15,7 @@ describe("resolveConsoleTab", () => {
       "personas",
       "agents",
       "discover-rank",
+      "analytics",
     ]);
   });
 
@@ -41,9 +42,14 @@ describe("resolveConsoleTab", () => {
     expect(resolveConsoleTab("agents")).toBe("agents");
   });
 
-  it("labels the seventh tab Discover rank, last (M61 part 5)", () => {
-    expect(CONSOLE_TABS.at(-1)).toEqual({ value: "discover-rank", label: "Discover rank" });
+  it("labels the seventh tab Discover rank (M61 part 5)", () => {
+    expect(CONSOLE_TABS[6]).toEqual({ value: "discover-rank", label: "Discover rank" });
     expect(resolveConsoleTab("discover-rank")).toBe("discover-rank");
+  });
+
+  it("labels the eighth tab Analytics, last (M65 part 5)", () => {
+    expect(CONSOLE_TABS.at(-1)).toEqual({ value: "analytics", label: "Analytics" });
+    expect(resolveConsoleTab("analytics")).toBe("analytics");
   });
 
   it("takes the first of a repeated param", () => {

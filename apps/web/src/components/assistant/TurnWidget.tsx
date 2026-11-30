@@ -1,16 +1,36 @@
 "use client";
 
-import { useId, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import Link from "next/link";
 import type { AskAnswer, AssistantAsk, AssistantHandOff, AssistantOptionCard, AssistantOptions, HandOffTo } from "@tc/contracts";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ChoiceRow, Picker, type PickerAnswer, type PickerOther } from "@/components/ui/picker";
-import { PlaceSearch } from "@/components/places/PlaceSearch";
 import { runPaletteCommand } from "@/components/palette/paletteRegistry";
 import { TAG_LABEL } from "@/lib/activityTags";
 import { NEW_TRIP_PATH } from "@/lib/homePath";
-import { postTurnOutcome } from "@/lib/apiClient";
-import { rememberNewTripHandOff } from "@/lib/pendingCarriedAsks";
+import { rememberNewTripHandOff } from "@/lib/pendingHandOff";
+
+// The place search rides the typed client (zod), so it loads only when a
+// question actually offers a place: the homepage's panels render this widget
+// with no place question, and the search never loads there.
+const PlaceSearch = lazy(() => import("@/components/places/PlaceSearch").then((m) => ({ default: m.PlaceSearch })));
+
+/**
+ * The hand-off press, reported after the fact: fire-and-forget telemetry the
+ * navigation does not wait on, so the typed client (zod) loads on the press,
+ * never with the widget. The homepage's panels render this widget, and the
+ * press is the only thing that needs the client. A chunk that fails to load
+ * is swallowed: the report is telemetry, and a failed load must not surface
+ * as an unhandled rejection. The report also only fires once the chunk
+ * import resolves, so on a hand-off navigation the POST is more likely to
+ * be lost to page teardown than the previous synchronous call was; that
+ * tradeoff is accepted because this is telemetry only.
+ */
+function reportHandOff(turnId: string | undefined): void {
+  void import("@/lib/apiClient")
+    .then((m) => m.postTurnOutcome(turnId, "hand_off_pressed"))
+    .catch(() => {});
+}
 
 /** The widget a turn ended in (ADR-084 §2): a question, cards, or a hand-off. */
 export type TurnWidgetState =
@@ -66,13 +86,15 @@ function pickerOther(other: AssistantAsk["other"]): PickerOther | undefined {
     kind: "place",
     label: other.label,
     slot: ({ commit }) => (
-      <PlaceSearch
-        selected={{ cities: [], countries: [] }}
-        onAdd={(pick) =>
-          commit(pick.kind === "city" ? { id: `city:${pick.city}`, label: pick.city } : { id: `country:${pick.countryCode}`, label: pick.countryCode })
-        }
-        onRemove={() => {}}
-      />
+      <Suspense fallback={null}>
+        <PlaceSearch
+          selected={{ cities: [], countries: [] }}
+          onAdd={(pick) =>
+            commit(pick.kind === "city" ? { id: `city:${pick.city}`, label: pick.city } : { id: `country:${pick.countryCode}`, label: pick.countryCode })
+          }
+          onRemove={() => {}}
+        />
+      </Suspense>
     ),
   };
 }
@@ -225,7 +247,7 @@ function HandOffCard({ handOff, turnId }: { handOff: AssistantHandOff; turnId: s
           <Link
             href="/plans"
             className={buttonVariants({ variant: "secondary", size: "sm" })}
-            onClick={() => void postTurnOutcome(turnId, "hand_off_pressed")}
+            onClick={() => reportHandOff(turnId)}
           >
             {button}
           </Link>
@@ -237,7 +259,7 @@ function HandOffCard({ handOff, turnId }: { handOff: AssistantHandOff; turnId: s
               // Banked first, on either path: the palette's open reads it at
               // once, and Home's `?new=trip` reads it on arrival.
               rememberNewTripHandOff({ prefill: handOff.prefill ?? {}, asks: handOff.asks ?? [], ...(turnId === undefined ? {} : { turnId }) });
-              void postTurnOutcome(turnId, "hand_off_pressed");
+              reportHandOff(turnId);
               if (runPaletteCommand("new-trip")) event.preventDefault();
             }}
           >
@@ -245,7 +267,7 @@ function HandOffCard({ handOff, turnId }: { handOff: AssistantHandOff; turnId: s
           </Link>
         ) : command === undefined ? null : (
           <Button type="button" variant="secondary" size="sm" onClick={() => {
-              void postTurnOutcome(turnId, "hand_off_pressed");
+              reportHandOff(turnId);
               setUnopened(!runPaletteCommand(command));
             }}
           >

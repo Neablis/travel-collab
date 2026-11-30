@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { resolve } from "node:path";
+import { ANALYTICS_COLLECT_PATH, ANALYTICS_SCRIPT_PATH } from "./src/lib/analytics";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 
 /**
@@ -86,16 +87,22 @@ describe("the CSP names no Vercel origin", () => {
   });
 });
 
+// M65 decision 11: the script and its collect endpoint are served from our own
+// origin, so the policy needs `'self'` for both and Umami's origin leaves it.
 describe("Umami's origin", () => {
   async function withUmami(src: string | undefined, nodeEnv: "production" | "development" = "production") {
     vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
     return cspFor(undefined, nodeEnv);
   }
 
-  it("is allowed to load its script and receive events, by origin only, when configured", async () => {
+  it("is in neither script-src nor connect-src, configured or not", async () => {
     const csp = await withUmami("https://stats.example.com/script.js");
-    expect(directive(csp, "script-src")).toBe("script-src 'self' 'unsafe-inline' https://stats.example.com");
-    expect(directive(csp, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org https://stats.example.com");
+    expect(csp).not.toContain("stats.example.com");
+    expect(directive(csp, "script-src")).toBe(
+      "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
+    );
+    expect(directive(csp, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org");
+    expect(csp).toBe(await withUmami(undefined));
   });
 
   it("ignores a leftover Plausible variable: its origin is never allowed", async () => {
@@ -105,9 +112,67 @@ describe("Umami's origin", () => {
     // whether or not the code still read it; the origin itself is what must be absent.
     expect(csp).not.toContain("plausible.example.com");
   });
+});
 
-  it.each([undefined, "", "not a url"])("adds nothing when SRC is %o", async (src) => {
-    expect(await withUmami(src)).toBe(await cspFor(undefined, "production"));
+// M65 decision 9: the console embeds Umami's boards, so `/admin` (and only
+// `/admin`) may frame Umami's origin. Next applies every matching entry and a
+// later one wins per header key, so the entry must come after the global one.
+describe("the console's frame-src", () => {
+  async function adminPolicy(src: string | undefined) {
+    vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
+    const routes = await headersFor(undefined, "production");
+    const indexOfSource = (source: string) => routes.findIndex((r) => r.source === source);
+    const global = routes[indexOfSource("/:path*")]!;
+    const admin = routes[indexOfSource("/admin/:path*")];
+    return {
+      globalCsp: global.headers.find((h) => h.key === "Content-Security-Policy")!.value,
+      adminCsp: admin?.headers.find((h) => h.key === "Content-Security-Policy")?.value,
+      orderOk: indexOfSource("/admin/:path*") > indexOfSource("/:path*"),
+      adminKeys: admin?.headers.map((h) => h.key),
+    };
+  }
+
+  it("names Umami's origin on /admin, and the rest of the policy is the global one", async () => {
+    const { globalCsp, adminCsp, orderOk, adminKeys } = await adminPolicy("https://stats.example.com/script.js");
+    expect(orderOk).toBe(true);
+    expect(adminKeys).toEqual(["Content-Security-Policy"]);
+    expect(directive(adminCsp!, "frame-src")).toBe("frame-src https://stats.example.com");
+    expect(adminCsp).toBe(globalCsp.replace("frame-src 'none'", "frame-src https://stats.example.com"));
+    // Nothing else is loosened: the console still may not be framed.
+    expect(directive(adminCsp!, "frame-ancestors")).toBe("frame-ancestors 'none'");
+  });
+
+  it("keeps every other route at frame-src 'none'", async () => {
+    const { globalCsp } = await adminPolicy("https://stats.example.com/script.js");
+    expect(directive(globalCsp, "frame-src")).toBe("frame-src 'none'");
+  });
+
+  it("allows nothing on /admin when Umami is not configured", async () => {
+    const { globalCsp, adminCsp } = await adminPolicy(undefined);
+    expect(adminCsp === undefined || adminCsp === globalCsp).toBe(true);
+  });
+});
+
+type RewriteList = Array<{ source: string; destination: string }>;
+
+// Review of PR 809: a rewrite's destination is fixed at build, so it had to be
+// Umami's public origin, which hairpinned through the box's proxy (every visitor
+// filed under the box's address) and carried the session cookie. The two paths
+// are route handlers now (`app/m/**`, `server/analytics/proxy.ts`).
+describe("the first-party analytics paths", () => {
+  async function analyticsRewrites(src: string | undefined) {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_UMAMI_SRC", src);
+    const { default: config } = await import("./next.config");
+    // Sentry's wrapper adds its own tunnel rewrite, as a list or by phase.
+    const all = (await config.rewrites!()) as RewriteList | Record<string, RewriteList>;
+    return (Array.isArray(all) ? all : Object.values(all).flat()).filter(
+      ({ source }) => source === ANALYTICS_SCRIPT_PATH || source === ANALYTICS_COLLECT_PATH,
+    );
+  }
+
+  it.each(["https://stats.example.com/script.js", undefined])("are never rewrites, with SRC %o", async (src) => {
+    expect(await analyticsRewrites(src)).toEqual([]);
   });
 });
 
@@ -300,9 +365,9 @@ describe("the four counter-probed CSP surfaces (KI-2026-09-12-d)", () => {
   // The dev branch: React Refresh needs 'unsafe-eval'. A built app does not, and the probe
   // showed a production build refusing both — which stays true only while
   // the relaxations stay behind `isDev`.
-  it("a production build's script-src is exactly 'self' 'unsafe-inline'", async () => {
+  it("a production build's script-src is exactly 'self' 'unsafe-inline' plus the Cloudflare beacon", async () => {
     expect(directive(await cspFor(undefined, "production"), "script-src")).toBe(
-      "script-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
     );
   });
 
@@ -323,7 +388,7 @@ describe("the four counter-probed CSP surfaces (KI-2026-09-12-d)", () => {
   it("the dev server's policy carries the dev-only relaxations", async () => {
     const dev = await cspFor(undefined, "development");
     expect(directive(dev, "script-src")).toBe(
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com",
     );
     expect(directive(dev, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org ws:");
   });

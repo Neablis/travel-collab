@@ -32,8 +32,7 @@ Two constraints shape where the ref can be caught:
 4. **Signup copies it once.** When `recordSignIn` creates a user, it reads `caesura_ref` and
    writes it to `users.signup_ref` (nullable text, migration `0060`). An existing account
    signing in again is never changed. The cookie is cleared after it is copied.
-5. **Reporting reads `users.signup_ref`** grouped by value, on the operator console's Users tab
-   and in `pnpm signups-by-ref`. A null ref is shown as *direct*.
+5. **Reporting reads `users.signup_ref`** grouped by value; since M65 that is the Growth board in Analytics, and a null ref is shown as *direct*.
 
 ## Consequences
 

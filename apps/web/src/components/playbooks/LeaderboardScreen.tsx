@@ -13,7 +13,7 @@ import { Text } from "@/components/ui/text";
 import { fetchLeaderboard } from "@/lib/apiClient";
 import type { LeaderboardResponse } from "@/lib/playbooks";
 import { cn } from "@/lib/cn";
-import { backQuery } from "./backLink";
+import { backQuery } from "./backQuery";
 import { LibraryMoved, SyncFailure } from "./ReadStates";
 import { useLibraryRead } from "./useLibraryRead";
 

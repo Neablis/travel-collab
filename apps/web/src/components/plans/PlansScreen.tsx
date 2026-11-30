@@ -12,6 +12,7 @@ import { Text } from "@/components/ui/text";
 import { grantedTier, type AccountPlanChoice, type AccountPlanView } from "@/lib/accountPlan";
 import { formatDate, formatPrice } from "@/lib/planCopy";
 import { cn } from "@/lib/cn";
+import { track } from "@/lib/analytics";
 import { PlanComparison, planBullets, planPrice, whoItIsFor } from "./PlanComparison";
 import { HOME_PATH } from "@/lib/homePath";
 
@@ -624,7 +625,10 @@ function Chooser({
               size="sm"
               className={cn("mt-auto", PHONE_TOUCH)}
               disabled={choice.held || !canBuy}
-              onClick={() => onChoose(choice.planId)}
+              onClick={() => {
+                track("cta-click", { where: `plans-choose-${choice.planId}` });
+                onChoose(choice.planId);
+              }}
               data-testid={`plan-choose-${choice.planId}`}
             >
               {choice.held ? heldLabel : `Choose ${choice.planId}`}

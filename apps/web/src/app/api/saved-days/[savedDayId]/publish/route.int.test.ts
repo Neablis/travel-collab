@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeTripCommand } from "@/server/commands";
 import { db } from "@/server/db/client";
 import { savedDayRanks, savedDays } from "@/server/db/schema";
 import * as discoverRank from "@/server/discoverRank";
+import { captureAnalytics } from "@/test-support/analytics";
+import { distinctIdFor } from "@/server/analytics/distinctId";
 
 // Two actors, and the mechanism the exit gate's publish box is walked with:
 // `currentUserId` is reassigned between calls, so one test can be an author and
@@ -256,5 +258,50 @@ describe("published_at", () => {
 
     await publish(savedDayId);
     expect(await publishedAtOf(savedDayId)).toBeInstanceOf(Date);
+  });
+});
+
+// M65 decision 7: going public is `playbook-published` with the day count, once
+// per going public: a retry or double-click is not a second publish, and
+// withdrawing sends nothing.
+describe("publishing sends playbook-published (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function capturing(run: () => Promise<unknown>) {
+    vi.stubEnv("UMAMI_ID_SECRET", "publish-secret");
+    const capture = captureAnalytics();
+    await run();
+    await capture.flush();
+    const expectedId = distinctIdFor(AUTHOR);
+    return { events: capture.events, expectedId };
+  }
+
+  it("sends the day count for the author when a private day goes public", async () => {
+    const savedDayId = await saveOwnDay();
+    const { events, expectedId } = await capturing(() => publish(savedDayId));
+    expect(events).toEqual([{ name: "playbook-published", data: { days: 1 }, distinctId: expectedId }]);
+  });
+
+  it("sends nothing when an already-public day is published again", async () => {
+    const savedDayId = await saveOwnDay();
+    await publish(savedDayId);
+    const { events } = await capturing(() => publish(savedDayId));
+    expect(events).toEqual([]);
+  });
+
+  it("sends again for a day withdrawn and put back, and nothing for the withdrawal", async () => {
+    const savedDayId = await saveOwnDay();
+    await publish(savedDayId);
+    const withdrawn = await capturing(() => unpublish(savedDayId));
+    expect(withdrawn.events).toEqual([]);
+    const again = await capturing(() => publish(savedDayId));
+    expect(again.events.map((event) => event.name)).toEqual(["playbook-published"]);
+  });
+
+  it("sends nothing for a day that is not yours", async () => {
+    const savedDayId = await saveOwnDay();
+    currentUserId = READER;
+    const { events } = await capturing(() => publish(savedDayId));
+    expect(events).toEqual([]);
   });
 });

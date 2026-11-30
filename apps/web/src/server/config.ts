@@ -80,6 +80,57 @@ export const serverConfig = {
   // the Coolify application (Preview too if a cron should run there); unset,
   // every cron route answers 401 — fail closed, never open.
   cronSecret: process.env.CRON_SECRET ?? "",
+  // Where `server/analytics/send.ts` posts events: Umami's address on Coolify's
+  // private network, never public (M65 decision 3). Unset, every send is a
+  // no-op, as the browser script is when its own vars are unset (local, CI,
+  // forks). Trimmed: a pasted value can carry a newline or trailing slash.
+  // **Getters, read per call**, like `coverProxySecret()`, so the test helper
+  // `captureAnalytics` can set them without reloading this module.
+  get umamiInternalUrl(): string {
+    return (process.env.UMAMI_INTERNAL_URL ?? "").trim().replace(/\/+$/, "");
+  },
+  // The website id a server send is filed under. Its own variable rather than
+  // `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, which is a build-time value; falls back to
+  // it so one deployment names the website once.
+  get umamiWebsiteId(): string {
+    return (process.env.UMAMI_WEBSITE_ID?.trim() || process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID?.trim()) ?? "";
+  },
+  // The key of the HMAC that turns an account id into the distinct id Umami
+  // holds (`server/analytics/distinctId.ts`, ADR-094 decision 1). Unset, nobody
+  // is identified. Trimmed, because a pasted newline would be a different key
+  // and so a different id for every visitor. Rotating it splits every
+  // identified visitor in two; only on a leak. A getter, read per call, like
+  // the two above.
+  get umamiIdSecret(): string {
+    return (process.env.UMAMI_ID_SECRET ?? "").trim();
+  },
+  // The four Umami board share links as one JSON object, `{"growth": "…",
+  // "revenue": "…", "library": "…", "search": "…"}` (`server/analytics/boards.ts`
+  // parses it). A share link is readable by anyone who holds it, so it is
+  // server-only and reaches a page only behind `requireAdmin` (M65 decision 9).
+  get umamiBoardShareUrls(): string {
+    return (process.env.UMAMI_BOARD_SHARE_URLS ?? "").trim();
+  },
+  // A Google service account's key file as one JSON string, the identity the
+  // console's *Search performance* section reads Search Console with
+  // (`server/searchConsole/client.ts`, M65 decision 16). The account is a
+  // restricted (read-only) user on the property. Server-only; unset, the
+  // section reads *Search Console unavailable*. A getter, read per call.
+  get gscServiceAccountJson(): string {
+    return (process.env.GSC_SERVICE_ACCOUNT_JSON ?? "").trim();
+  },
+  // The key the server reads Umami's annotations with, the release markers on
+  // the Search line (`server/analytics/annotations.ts`, M65 decision 17). The
+  // deploy workflow holds the same key as a GitHub secret to post them.
+  get umamiApiKey(): string {
+    return (process.env.UMAMI_API_KEY ?? "").trim();
+  },
+  // Umami's address as an operator's browser reaches it, for the account
+  // page's *View in Umami* link. Not `UMAMI_INTERNAL_URL`, which is the private
+  // address the server posts to and means nothing outside the box.
+  get umamiPublicUrl(): string {
+    return (process.env.UMAMI_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+  },
   // **The tier map: three named slots, each an INPUT** (ADR-043 decision 4,
   // spec §5b). Mitchell, 2026-09-10: *"that cost is not forever, and the model
   // we use might change, so that needs to be a variable input in the system."*

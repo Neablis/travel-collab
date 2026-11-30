@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInstallPrompt, recordVisit, type InstallPrompt } from "@/lib/installPrompt";
+const trackMock = vi.fn();
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
+
 import { InstallNudge } from "./InstallNudge";
 
 // A fresh store per test, as in AccountMenu.install.test.tsx.
@@ -78,6 +81,19 @@ describe("InstallNudge — the trips list's install card", () => {
     returning();
     render(<InstallNudge />);
     expect(card()).toBeNull();
+  });
+
+  // M65 decision 7: what the reader answered the nudge, never more.
+  it.each([
+    ["Not now", "not-now"],
+    ["Install", "install"],
+  ])("reports install-prompt %s as %s", (button, outcome) => {
+    trackMock.mockReset();
+    returning();
+    render(<InstallNudge />);
+    fireInstallable();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(trackMock.mock.calls).toEqual([["install-prompt", { outcome }]]);
   });
 
   it("Not now hides it on this device for good", () => {

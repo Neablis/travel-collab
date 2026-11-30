@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
 import { checkLinks } from "../check-preview-links.mjs";
+import { GATED_REASON } from "../preview-auth.mjs";
 
 /** A stub preview: `routes` maps a path to a status, "drop" to close the socket unanswered, or a list of those, one per hit. A 3xx points at `/ok`. */
 async function stubPreview(routes) {
@@ -67,4 +68,25 @@ test("refuses an absolute href, and never requests another host", async (t) => {
   const failures = await checkLinks({ baseUrl: preview.baseUrl, hrefs });
   assert.deepEqual(failures.map((failure) => failure.href), hrefs.slice(0, 3));
   assert.equal(elsewhere.hits.size, 0);
+});
+
+test("a 401 is reported as the gate, never as a pass or a bare HTTP status", async (t) => {
+  const preview = await stubPreview({ "/ok": 200, "/gated": 401 });
+  t.after(preview.close);
+  const failures = await checkLinks({ baseUrl: preview.baseUrl, hrefs: ["/ok", "/gated"] });
+  assert.deepEqual(failures, [{ href: "/gated", reason: GATED_REASON }]);
+});
+
+test("sends the credential to the preview, and only when one is given", async (t) => {
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push(req.headers.authorization);
+    res.writeHead(req.headers.authorization === "Basic dTpw" ? 200 : 401).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  assert.deepEqual(await checkLinks({ baseUrl, hrefs: ["/a"], headers: { authorization: "Basic dTpw" } }), []);
+  assert.equal((await checkLinks({ baseUrl, hrefs: ["/a"] })).length, 1);
+  assert.deepEqual(seen, ["Basic dTpw", undefined]);
 });

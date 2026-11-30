@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useContext, useMemo } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { TRIP_VIEWS, type TripView } from "@tc/contracts";
+import { TRIP_VIEWS, type TripView } from "@tc/contracts/tripViews";
 import { isDemoBoardPath } from "@/lib/demoTrip";
 
 // SPEC §24: the trip has **four peer views — Overview · Plan · Calendar · Map**

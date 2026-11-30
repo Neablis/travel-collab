@@ -8,6 +8,7 @@ import { activeTripsPage, currentTripsPage, tripKeyOf } from "@/server/public-ap
 import { actorIsCurrentOnly } from "@/server/public-api/current";
 import { orThrow, runCreation, tripDatesCommand } from "@/server/public-api/commands";
 import { route } from "@/server/public-api/route";
+import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 
 // **Pilot endpoint 1 of 2** (M22 Phase 2) — a collection, so it is the one that
 // exercises pagination, and the whole of its pagination cost is the `cursorOf`
@@ -109,7 +110,12 @@ export const { GET, POST } = route({
       // no start, an end before the start — is a 400 with the domain's own
       // message and no trip afterwards, not even a deleted one; and so is a
       // failure the caller did not send.
-      return orThrow(await runCreation(actor, { type: "CreateTrip", tripId, name }, dates === undefined ? [] : [dates]));
+      const created = orThrow(
+        await runCreation(actor, { type: "CreateTrip", tripId, name }, dates === undefined ? [] : [dates]),
+      );
+      // Only a trip that committed: `orThrow` has already thrown for a refusal.
+      sendEventForAccount({ name: "trip-created", data: { source: "api" } }, actor.userId);
+      return created;
     },
   },
 });

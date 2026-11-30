@@ -9,11 +9,20 @@ import { deployEnv } from "./src/lib/deployment/env";
 // console unreadable without protecting anything that ships.
 const isDev = process.env.NODE_ENV !== "production";
 
-// Umami's origin (M64, replacing Plausible), for the two directives its script
-// needs: loading, and posting events back. `NEXT_PUBLIC_UMAMI_SRC` is the
-// script's URL; only its origin goes in the policy. Anything that does not
-// parse as a URL adds nothing, so a typo cannot widen the policy to a path
-// or a keyword.
+// Umami (M64, replacing Plausible). Since M65 decision 11 the browser never
+// talks to it: its script and collect endpoint are served from our own origin
+// by the route handlers `app/m/s.js` and `app/m/e`, which proxy to
+// `UMAMI_INTERNAL_URL` at runtime. So it is in no CSP directive for visitors,
+// and a blocklist that names Umami's host or `script.js` stops matching. (Not a
+// rewrite: a rewrite's destination is fixed at build and had to be the public
+// origin, which hairpinned through the box's proxy and forwarded cookies. See
+// `server/analytics/proxy.ts`.) The one exception is the operator console, which
+// frames Umami's boards (`/admin`'s own `frame-src`, in `headers()`; M65
+// decision 9).
+//
+// `NEXT_PUBLIC_UMAMI_SRC` is a build variable (`scripts/build-secrets.mjs`);
+// only its origin is used here, and anything that does not parse as a URL gives
+// no `frame-src`, so a typo cannot loosen the console's policy.
 const umamiOrigin = (() => {
   try {
     return process.env.NEXT_PUBLIC_UMAMI_SRC ? new URL(process.env.NEXT_PUBLIC_UMAMI_SRC).origin : "";
@@ -21,7 +30,6 @@ const umamiOrigin = (() => {
     return "";
   }
 })();
-const umami = umamiOrigin ? ` ${umamiOrigin}` : "";
 
 // Project review M2: the app shipped with no security headers at all — no
 // CSP, no frame-ancestors, no Referrer-Policy, no nosniff.
@@ -38,8 +46,8 @@ const umami = umamiOrigin ? ` ${umamiOrigin}` : "";
 // editor the first pass could only reason about.
 //
 // What that walk could not see, and a preview walk now can (KI-66): the
-// deployed environment's own additions. The only one left is Umami's
-// origin above; the Vercel Toolbar's origins went with Vercel (M59).
+// deployed environment's own additions. None is left: Umami's origin went when
+// its script moved to ours (M65), and the Vercel Toolbar's with Vercel (M59).
 const contentSecurityPolicy = [
   "default-src 'self'",
 
@@ -52,10 +60,13 @@ const contentSecurityPolicy = [
   // frame-ancestors) already close the classic injection escalations. Worth
   // revisiting, not worth blocking this fix on.
   //
-  // No third-party script is loaded: the fonts are committed files served by
-  // next/font/local (app/typefaces.ts), and the one analytics script is our own
-  // Umami. React Refresh needs 'unsafe-eval' in dev.
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${umami}`,
+  // The fonts are committed files served by next/font/local
+  // (app/typefaces.ts), and the one analytics script is served from our own
+  // origin (M65). One third-party script loads that no code of ours requests:
+  // Cloudflare Web Analytics injects its beacon at the edge on deployed
+  // environments, so its origin is allowed unconditionally. React Refresh
+  // needs 'unsafe-eval' in dev.
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://static.cloudflareinsights.com`,
 
   // Tailwind ships a linked stylesheet, but inline styles are unavoidable
   // here: Radix positions popovers and dialogs with style attributes,
@@ -87,8 +98,8 @@ const contentSecurityPolicy = [
   // Vector tiles, glyphs and the style JSON, all fetched by maplibre. The
   // geocode and AI calls go through our own /api routes, not the vendor.
   // ws: in dev is the HMR socket.
-  // Umami receives its events by POST from the browser.
-  `connect-src 'self' https://tiles.openfreemap.org${isDev ? " ws:" : ""}${umami}`,
+  // Umami's events are posted to our own origin and proxied (M65).
+  `connect-src 'self' https://tiles.openfreemap.org${isDev ? " ws:" : ""}`,
 
   // maplibre spawns its tile-decoding workers from a blob: URL.
   "worker-src 'self' blob:",
@@ -207,6 +218,25 @@ const nextConfig: NextConfig = {
   ],
   headers: async () => [
     { source: "/:path*", headers: securityHeaders },
+    // The console embeds Umami's boards (M65 decision 9), so `/admin` alone may
+    // frame Umami's origin; every other route keeps `frame-src 'none'`. Next
+    // applies each matching entry and a later one wins per header key, so this
+    // follows the global entry and replaces only the policy. Without Umami
+    // configured there is nothing to frame and no entry. `:path*` also matches
+    // `/admin` itself.
+    ...(umamiOrigin
+      ? [
+          {
+            source: "/admin/:path*",
+            headers: [
+              {
+                key: "Content-Security-Policy",
+                value: contentSecurityPolicy.replace("frame-src 'none'", `frame-src ${umamiOrigin}`),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       // Share and invite links carry their bearer token in the URL path, so
       // the token IS the URL (ADR-026/ADR-027). `/s/**` renders no external

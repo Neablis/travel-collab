@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newPageDoc } from "@tc/contracts";
 import { executeTripCommand } from "@/server/commands";
 import { executePageCommand } from "@/server/pageCommands";
@@ -11,6 +11,8 @@ import { acceptInvite, createInvite } from "@/server/access/invites";
 import { grantMembership } from "@/server/access/members";
 import { readPageShare } from "@/server/access/pageShares";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
+import { captureAnalytics } from "@/test-support/analytics";
+import { distinctIdFor } from "@/server/analytics/distinctId";
 
 const OWNER = "pshares-route-owner";
 const EDITOR = "pshares-route-editor";
@@ -133,5 +135,44 @@ describe("DELETE /api/trips/:id/pages/:pageId/shares/:shareId", () => {
     const { tripId, pageId } = await seed();
     const res = await DELETE(req("DELETE"), { params: Promise.resolve({ tripId, pageId, shareId: "nope" }) });
     expect(res.status).toBe(404);
+  });
+});
+
+// M65 decision 7: making a notebook public is `notebook-shared`, once per link
+// minted. Answering a page that already has a live link mints nothing, so it
+// sends nothing; and a refusal sends nothing.
+describe("making a notebook public sends notebook-shared (M65 decision 7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function capturing(tripId: string, pageId: string) {
+    vi.stubEnv("UMAMI_ID_SECRET", "pshares-secret");
+    const capture = captureAnalytics();
+    const res = await POST(req("POST"), params(tripId, pageId));
+    await capture.flush();
+    const expectedId = distinctIdFor(currentUserId);
+    return { res, events: capture.events, expectedId };
+  }
+
+  it("sends one event for the person who made it public", async () => {
+    const { tripId, pageId } = await seed();
+    const { res, events, expectedId } = await capturing(tripId, pageId);
+    expect(res.status).toBe(201);
+    expect(events).toEqual([{ name: "notebook-shared", data: undefined, distinctId: expectedId }]);
+  });
+
+  it("sends nothing the second time, when the live link is simply returned", async () => {
+    const { tripId, pageId } = await seed();
+    await POST(req("POST"), params(tripId, pageId));
+    const { res, events } = await capturing(tripId, pageId);
+    expect(res.status).toBe(201);
+    expect(events).toEqual([]);
+  });
+
+  it("sends nothing when a stranger is refused", async () => {
+    const { tripId, pageId } = await seed();
+    currentUserId = STRANGER;
+    const { res, events } = await capturing(tripId, pageId);
+    expect(res.status).toBe(403);
+    expect(events).toEqual([]);
   });
 });

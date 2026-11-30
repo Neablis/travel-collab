@@ -8,7 +8,6 @@ import { ConsoleTabs } from "@/components/admin/ConsoleTabs";
 import { resolveConsoleTab, resolvePersonaWindow, type ConsoleTab } from "@/components/admin/consoleTab";
 import { TierPanel } from "@/components/admin/TierPanel";
 import { TierGrowthCharts } from "@/components/admin/TierGrowthCharts";
-import { SignupsByRefTable } from "@/components/admin/SignupsByRefTable";
 import { RevenueStaleBanner, RevenueStrip } from "@/components/admin/RevenueStrip";
 import { UnderwaterPanel } from "@/components/admin/UnderwaterPanel";
 import { PriceCheckPanel, PriceCheckPending } from "@/components/admin/PriceCheckPanel";
@@ -17,6 +16,10 @@ import { AiModelsTab } from "@/components/admin/AiModelsTab";
 import { AgentsTab } from "@/components/admin/AgentsTab";
 import { PersonasTab } from "@/components/admin/PersonasTab";
 import { DiscoverRankTab } from "@/components/admin/DiscoverRankTab";
+import { AnalyticsTab } from "@/components/admin/AnalyticsTab";
+import SearchPerformance from "@/components/admin/SearchPerformance";
+import { boardShareUrls } from "@/server/analytics/boards";
+import { searchPerformance } from "@/server/searchConsole/report";
 import { RANK_CONSTANTS, topDiscoverRanks } from "@/server/discoverRank";
 import { Panel } from "@/components/ui/panel";
 import { Text } from "@/components/ui/text";
@@ -175,6 +178,19 @@ export default async function AdminPage({
     );
   }
 
+  if (tab === "analytics") {
+    // **Umami's four boards** (M65 part 5): the share links are read here, after
+    // the gate, and handed down as a prop, so no component can reach the variable.
+    // Google's side (part 6) is read here too: it never rejects, so an error or a
+    // missing key is `{ unavailable: true }` and the boards still render.
+    const search = await searchPerformance();
+    return (
+      <ConsoleShell tab={tab}>
+        <AnalyticsTab urls={boardShareUrls()} searchSlot={<SearchPerformance report={search} />} />
+      </ConsoleShell>
+    );
+  }
+
   // **An open account replaces the table, in place** (D1, M36 link 3). Its own
   // read, not the overview's: the page needs one account, not every panel and
   // Stripe's price sweep. *← All accounts* is the table's URL with the view the
@@ -213,9 +229,9 @@ export default async function AdminPage({
         <Panel title="Accounts by tier">
           <TierGrowthCharts tiers={users.tiers} thisWeek={users.thisWeek} />
         </Panel>
-        <Panel title="Signups by channel">
-          <SignupsByRefTable rows={users.signups} />
-        </Panel>
+        <Text variant="secondary" className="text-sm">
+          Signups by channel now live on the Growth board in Analytics.
+        </Text>
         <Panel title="Accounts">
           {/* **One page, read for the view in the URL** (D2, M36 perf pass):
               the server searches, counts the six filters over the whole

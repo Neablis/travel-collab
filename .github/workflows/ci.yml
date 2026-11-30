@@ -357,9 +357,15 @@ jobs:
       # empty string is the SDK's documented no-op; unset would fall back to
       # the real DSN (`sentry.shared.ts`). No automated test talks to a real
       # third party (Mitchell, 2026-09-24).
+      # Umami's two public variables, set to inert values: the layout mounts the
+      # analytics tag only when both are present, and `m65-do-not-track.spec.ts`
+      # needs that tag. The script is served by a stub on our own path
+      # (`e2e/fixtures/analyticsStub.ts`); nothing here reaches `umami.invalid`.
       - run: pnpm --filter web build
         env:
           NEXT_PUBLIC_SENTRY_DSN: ""
+          NEXT_PUBLIC_UMAMI_SRC: "http://umami.invalid/script.js"
+          NEXT_PUBLIC_UMAMI_WEBSITE_ID: "e2e-website"
       # The regression check for the step above: fails if any built chunk still
       # carries the DSN literal from `sentry.shared.ts`, i.e. if the line above
       # was dropped or the build stopped seeing it. `test:e2e:ci-like` runs the

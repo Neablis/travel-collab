@@ -1,7 +1,6 @@
 import type { DescribedTag } from "@tc/domain";
 import type { CityMatch } from "@/lib/cities";
 import {
-  DISCOVER_PAGE_SIZE,
   inBudgetBand,
   LENGTH_BAND_RANGE,
   RATING_FLOOR_MIN,
@@ -9,7 +8,7 @@ import {
   type DiscoverResponse,
   type DiscoverSort,
 } from "@/lib/playbooks";
-import { cityKey } from "@/lib/playbookUrls";
+import { cityKey, DISCOVER_PAGE_SIZE } from "@/lib/playbookUrls";
 import type { DiscoverQuery } from "./playbooks";
 
 // **The whole public library as one value, and the lists a stranger reads
