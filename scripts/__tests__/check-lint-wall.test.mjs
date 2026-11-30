@@ -160,7 +160,12 @@ test("passes against the checked-in config, and every rejection names the rule t
   // `src/app/(front)/n/[token]/page.tsx`, may import `@/server/*` to resolve a
   // stranger's widgets before they reach the browser, still may not import
   // `@tc/domain`, and the screen it renders gets no exemption.
-  assert.equal(stdout.trim().split("\n").length, 82,`the wall's assertion count changed:\n${stdout}`);
+  //
+  // **82 → 87 on 2026-11-29**: M65's analytics proxy, `src/app/m/s.js/route.ts`
+  // and `src/app/m/e/route.ts`, may import `@/server/*`, still may not import
+  // `@tc/domain` or build an Auth.js instance, and another route under
+  // `src/app/m` gets no exemption.
+  assert.equal(stdout.trim().split("\n").length, 87,`the wall's assertion count changed:\n${stdout}`);
 });
 
 // THE REGRESSION THIS ENTRY EXISTS FOR. Both fixtures below trip a second, unrelated rule
