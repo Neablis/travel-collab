@@ -234,33 +234,63 @@ per-PR URL exists.
   It still carries `X-Robots-Tag: noindex, nofollow` on every response; the app
   sends that itself (`next.config.ts`) when `APP_ENV` is `preview`, read at build
   time, so `PREVIEW_APP_ENV=preview` is an Actions variable.
-- **The gate is Coolify's toggle**: `caesura-preview`, General, Security,
-  Authentication on, with a username and password. The credential is `user:password`
+- **The gate, and which way to set it up.** The credential is `user:password`
   in the `PREVIEW_BASIC_AUTH` GitHub Actions secret and in Mitchell's password
   manager. The callers that send it, and what a 401 means, are in
   `environments-and-deploys.md`, *Testing against a preview deployment*.
-  Redeploy the app after toggling (labels are applied when the container
-  starts), then check: `curl -sI https://preview.caesura.today/api/health` is
-  `401` and `curl -s -u "$PREVIEW_BASIC_AUTH" https://preview.caesura.today/api/health`
-  reports a `version`.
-- **The toggle and the hand-edited labels.** Coolify's toggle only works while
-  the application's Label management is "Managed by Coolify": it writes a
-  `basicauth` middleware label and appends it to each router, and a hand-edited
-  set is exactly what Coolify stops regenerating. The hand edit
-  (*Traefik labels are hand-edited*, above) is on **`caesura-web`**, with Readonly
-  labels off; **`caesura-preview` never had it**, so nothing conflicts there:
-  leave its labels managed, switch the toggle on, done. Mitchell must **not**
-  turn Readonly labels off on `caesura-preview`. (The only cost: the preview
-  leaks `x-middleware-rewrite` on library pages, which is harmless behind a
-  password and NOINDEX.) If `strip-next-internal` is ever wanted on the preview
-  too, the toggle cannot be used with it: switch the toggle off, turn Readonly
-  labels off, and follow Coolify's manual route
-  (https://coolify.io/docs/core/networking/proxy/traefik/basic-auth): a label
-  `traefik.http.middlewares.preview-auth.basicauth.users=<user>:<bcrypt hash>`
-  (`htpasswd -nbB`, every `$` doubled to `$$` in the label), and append
-  `preview-auth` (and `strip-next-internal`) to the `middlewares=` of the
-  `https-*` router. Never put the plaintext password in a label.
-  The `caesura-web` production app is not gated and is untouched.
+  Stripe cannot send basic auth, so a gate over the whole host also 401s its
+  webhook POST (`billing-without-spending-money.md`). Two setups:
+  - **Recommended whenever Stripe preview walks are needed: manual labels with
+    `/api/stripe/webhook` exempt** (below). The route authenticates itself:
+    `webhook.ts` verifies Stripe's signature, so nothing else is exposed.
+  - **The native toggle is fine only when no Stripe walk is planned**:
+    `caesura-preview`, General, Security, Authentication on, with a username
+    and password. It gates every path, the webhook included.
+
+  Either way, redeploy after the change (labels are applied when the container
+  starts), then check. Send the credential on stdin, never `-u` (the password
+  would sit on argv, readable by every process on the host):
+  `curl -sI https://preview.caesura.today/api/health` is `401`, and
+  `curl -s -K - https://preview.caesura.today/api/health <<<"header = \"authorization: Basic $(printf %s "$PREVIEW_BASIC_AUTH" | base64 -w0)\""`
+  reports a `version`. For the exemption also check
+  `curl -s -o /dev/null -w '%{http_code}' -X POST https://preview.caesura.today/api/stripe/webhook`
+  is **not** `401` (the route answers 400 to an unsigned POST).
+- **Manual labels with the webhook exempt**
+  (after https://coolify.io/docs/core/networking/proxy/traefik/basic-auth).
+  The toggle only works while Label management is "Managed by Coolify", and
+  the exemption needs a second router, so the toggle goes off first: switch
+  Authentication off, then on `caesura-preview` (Advanced) set Label
+  management to **"Managed manually"** (Readonly labels off). Start from the
+  labels Coolify generated and keep them, then add:
+
+  ```
+  # the credential: a bcrypt hash from `htpasswd -nbB <user> <password>`,
+  # every $ doubled to $$; never the plaintext
+  traefik.http.middlewares.preview-auth.basicauth.users=<user>:<bcrypt hash with $ doubled>
+
+  # the main HTTPS router gets the middleware
+  traefik.http.routers.https-0-<app uuid>.middlewares=preview-auth
+
+  # a second HTTPS router for the webhook only: a higher priority (the longer
+  # rule would win anyway; the explicit number keeps it from depending on
+  # that), the same service and TLS, and no basic-auth middleware
+  traefik.http.routers.https-0-<app uuid>-stripe.rule=Host(`preview.caesura.today`) && PathPrefix(`/api/stripe/webhook`)
+  traefik.http.routers.https-0-<app uuid>-stripe.priority=100
+  traefik.http.routers.https-0-<app uuid>-stripe.entryPoints=https
+  traefik.http.routers.https-0-<app uuid>-stripe.tls=true
+  traefik.http.routers.https-0-<app uuid>-stripe.tls.certresolver=letsencrypt
+  traefik.http.routers.https-0-<app uuid>-stripe.service=https-0-<app uuid>
+  ```
+
+  `<app uuid>` and the router and service names are the ones in the generated
+  labels (copy them; the `certresolver` too, if yours is named differently).
+  Mitchell should confirm in Advanced that Readonly labels is on for
+  `caesura-preview` before starting: this repo cannot see that live state, and
+  `caesura-web`'s hand edit (*Traefik labels are hand-edited*) is a separate
+  app. If `strip-next-internal` is wanted on the preview too, add it to the
+  main router's `middlewares=` (`preview-auth,strip-next-internal`). Redeploy,
+  then run both checks above. The `caesura-web` production app is not gated and
+  is untouched.
 - **Environment checklist for `caesura-preview`** (Mitchell, in this order; every
   one a runtime variable on the application unless noted):
   1. `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`: the same Google OAuth client as production.

@@ -9,17 +9,33 @@
 /** What a caller reports for a 401: the gate answered, not the app. */
 export const GATED_REASON = "HTTP 401: preview is gated (set PREVIEW_BASIC_AUTH=user:password); the app was not reached";
 
-/** `{ username, password }` from `user:password`, or `null` when unset or not in that form. The password may hold colons. */
+export const PREVIEW_HOST = "preview.caesura.today";
+
+/** `{ username, password }` from `user:password`, or `null` when unset or not in that form. The password may hold colons and spaces. */
 export function parseBasicAuth(value) {
-  const credential = value?.trim();
+  // Only the newlines a secret file adds: a password may begin or end in a space.
+  const credential = value?.replace(/^[\r\n]+|[\r\n]+$/g, "");
   const colon = credential?.indexOf(":") ?? -1;
   if (!credential || colon < 1) return null;
   return { username: credential.slice(0, colon), password: credential.slice(colon + 1) };
 }
 
-/** Request headers carrying the credential, or `{}` when there is none. */
-export function previewAuthHeaders(env = process.env) {
-  const parsed = parseBasicAuth(env.PREVIEW_BASIC_AUTH);
+/**
+ * The credential for a request to `url`, or `null`. The one place the host is
+ * checked, so no caller can send the preview's password to production or any
+ * other host. `URL.host` is the real authority: `preview.caesura.today@evil`
+ * and `preview.caesura.today.evil` do not pass.
+ */
+export function previewBasicAuth(url, env = process.env) {
+  if (!URL.canParse(url ?? "")) return null;
+  const { protocol, host } = new URL(url);
+  if (protocol !== "https:" || host !== PREVIEW_HOST) return null;
+  return parseBasicAuth(env.PREVIEW_BASIC_AUTH);
+}
+
+/** Request headers carrying the credential for `url`, or `{}`. */
+export function previewAuthHeaders(url, env = process.env) {
+  const parsed = previewBasicAuth(url, env);
   if (!parsed) return {};
   return { authorization: `Basic ${Buffer.from(`${parsed.username}:${parsed.password}`).toString("base64")}` };
 }

@@ -62,7 +62,7 @@ preview*); another PR's label replaces it, so `version` is what says whose it is
 yourself: a label added through the Claude GitHub App starts no run. `gh api -X POST repos/Neablis/travel-collab/actions/workflows/coolify-preview.yml/dispatches -f ref=main -f inputs[pr]=<pr>` builds it and puts
 the label on; after the walk, the same with `-F inputs[remove]=true` stops it, so the box does not keep the preview running. It is
 NOINDEX and behind HTTP basic auth: you get the credential from the `PREVIEW_BASIC_AUTH`
-environment variable (`user:password`), and send it as `curl -u "$PREVIEW_BASIC_AUTH"` or let
+environment variable (`user:password`), and send it with `curl -K -` reading the header from stdin (never `-u`: the password would sit on argv; the recipe is in `docs/ops/coolify-vps.md`, *The gate, and which way to set it up*) or let
 `walk:preview` send it. If it is unset, or the preview answers 401, **report "preview is gated"
 and stop**: a 401 is the gate, never the app's answer, and you never guess a credential.
 While labelled, a push rebuilds it, so before walking, poll

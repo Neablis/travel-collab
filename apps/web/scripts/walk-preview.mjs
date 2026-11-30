@@ -32,7 +32,7 @@ import { chromium } from "@playwright/test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { containerChromiumArgs } from "./container-chromium.mjs";
-import { GATED_REASON, parseBasicAuth } from "../../../scripts/preview-auth.mjs";
+import { GATED_REASON, previewBasicAuth } from "../../../scripts/preview-auth.mjs";
 
 const PW_BROWSERS = process.env.PLAYWRIGHT_BROWSERS_PATH || "/opt/pw-browsers";
 
@@ -100,7 +100,7 @@ const browser = await chromium.launch({
 const previewOrigin = new URL(target).origin;
 
 // `origin` keeps the credential off every other host the page loads from.
-const credential = parseBasicAuth(process.env.PREVIEW_BASIC_AUTH);
+const credential = previewBasicAuth(target);
 const context = await browser.newContext(
   credential ? { httpCredentials: { ...credential, origin: previewOrigin } } : {},
 );

@@ -72,7 +72,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (!baseUrl) throw new Error("PREVIEW_URL is not set");
   const hrefs = JSON.parse(readFileSync(SEA, "utf8")).cells.map((cell) => cell.href);
   if (hrefs.length === 0) throw new Error("the landing sea has no cells to check");
-  const failures = await checkLinks({ baseUrl, hrefs, headers: previewAuthHeaders() });
+  const failures = await checkLinks({ baseUrl, hrefs, headers: previewAuthHeaders(baseUrl) });
   for (const { href, reason } of failures) console.error(`::error::${href}: ${reason}`);
   console.log(`${hrefs.length - failures.length} of ${hrefs.length} sea links answered 200 on ${baseUrl}`);
   if (failures.length > 0) process.exit(1);

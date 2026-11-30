@@ -235,8 +235,9 @@ no `coolify-preview` run, both seen on PR 755:
 ## Testing against a preview deployment
 
 The preview is **behind HTTP basic auth** and NOINDEX (the app sends `X-Robots-Tag: noindex, nofollow` when `APP_ENV=preview`).
-The gate is Coolify's native toggle on `caesura-preview` (General, Security,
-Authentication), not anything in the app. Decision (Mitchell, 2026-11-30),
+The gate is in Coolify's labels on `caesura-preview`, not anything in the app:
+the native toggle, or hand-set labels that exempt `/api/stripe/webhook`
+(`docs/ops/coolify-vps.md`, *The gate, and which way to set it up*). Decision (Mitchell, 2026-11-30),
 **reversing the 2026-11-08 decision that previews are public**: the preview runs
 with `AUTH_DEV_LOGIN=true`, which lets anyone sign in as any username, so a
 public preview with dev login is unsafe. (The 2026-11-08 decision was made
@@ -245,16 +246,17 @@ app's answer; the same trap is back with a 401, hence the rules below.)
 
 The credential is `user:password`, held in the `PREVIEW_BASIC_AUTH` GitHub
 secret and in Mitchell's password manager. Every automated caller reads it from
-the same name and sends it as basic auth to the preview only:
+the same name and sends it as basic auth to the preview only (`preview-auth.mjs` checks the host,
+so production and every other host get nothing):
 `preview-link-check.yml` (the secret), `scripts/check-preview-links.mjs`,
 `scripts/check-auth-proxy.mjs` and `apps/web/scripts/walk-preview.mjs` (the
 environment variable, through `scripts/preview-auth.mjs`). Unset, they send
 nothing, as before the gate. **A 401 is "preview is gated", never the app's
 answer and never a pass**: the scripts print it as such and the workflow fails
 on it. An agent without the credential reports "preview is gated" and stops;
-it never guesses one. Anything that must reach the preview without a
-credential (Stripe's webhook, see `billing-without-spending-money.md`) cannot
-while the gate is on.
+it never guesses one. Stripe's webhook cannot send a credential, so
+the gate must exempt `/api/stripe/webhook` (the route verifies Stripe's
+signature) for any Stripe preview walk (`billing-without-spending-money.md`).
 
 `pnpm --filter web walk:preview <url> [path ...]` drives a real browser through
 one — see `apps/web/scripts/walk-preview.mjs`, and `cloud-agent-sessions.md` for
@@ -294,7 +296,7 @@ It reads the `redirect_uri` out of the Google authorization URL that deployment
 builds, checks it is production's callback **exactly** (host and path — a right
 host with a wrong path is a broken proxy, not a working one), then **asks Google
 whether it accepts it** — which needs no credentials,
-because an unregistered URI is refused before any sign-in begins. It sends no credential, so there is nothing to export.
+because an unregistered URI is refused before any sign-in begins. Against `https://preview.caesura.today` it sends `PREVIEW_BASIC_AUTH` if exported; against any other host, production included, it sends no credential.
 
 What the script cannot prove is that production **forwards** the callback back
 to the preview — that needs a completed Google sign-in, so it needs a human.

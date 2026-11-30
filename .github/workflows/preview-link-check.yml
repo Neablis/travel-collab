@@ -61,6 +61,7 @@ jobs:
           sparse-checkout: |
             .nvmrc
             scripts/check-preview-links.mjs
+            scripts/preview-auth.mjs
             apps/web/src/lib/landingSea.generated.json
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v7
@@ -76,16 +77,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A secret is masked in logs already; this also masks the value if a
-          # later edit passes it through something that re-encodes it.
-          auth=()
-          if [ -n "$PREVIEW_BASIC_AUTH" ]; then
-            echo "::add-mask::$PREVIEW_BASIC_AUTH"
-            auth=(-u "$PREVIEW_BASIC_AUTH")
-          fi
+          # The credential goes to curl as a header in a 0600 config file (`-K`),
+          # never as `-u`: argv is readable by every process on the runner for
+          # all 180 iterations. `previewAuthHeaders` (the same code the scripts
+          # use) writes nothing when the secret is unset or malformed, and
+          # checks the host, so this step behaves as they do. A secret is masked
+          # in logs already; the encoded form is masked here too.
+          if [ -n "$PREVIEW_BASIC_AUTH" ]; then echo "::add-mask::$PREVIEW_BASIC_AUTH"; fi
+          cfg=$(mktemp)
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            import { previewAuthHeaders } from "./scripts/preview-auth.mjs";
+            const { authorization } = previewAuthHeaders(process.env.PREVIEW_URL);
+            if (authorization) {
+              console.log(`::add-mask::${authorization.slice("Basic ".length)}`);
+              writeFileSync(process.argv[1], `header = "authorization: ${authorization}"\n`, { mode: 0o600 });
+            }
+          ' "$cfg"
           body=$(mktemp)
           for _ in $(seq 1 180); do
-            code=$(curl -sS --max-time 10 "${auth[@]}" -o "$body" -w '%{http_code}' "$PREVIEW_URL/api/health" 2>/dev/null) || code=000
+            code=$(curl -sS --max-time 10 -K "$cfg" -o "$body" -w '%{http_code}' "$PREVIEW_URL/api/health" 2>/dev/null) || code=000
             if [ "$code" = 401 ]; then
               msg="$PREVIEW_URL answered 401: the preview is gated and PREVIEW_BASIC_AUTH is unset or wrong; the app was not reached and sea links not checked"
               echo "::error::$msg"
