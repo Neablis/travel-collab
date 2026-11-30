@@ -173,7 +173,6 @@
   "apps/web/src/components/trip/context/LensRouter.tsx::LensRouter",
   "apps/web/src/components/trip/context/LensRouter.tsx::useLens",
   "apps/web/src/components/trip/context/TripProvider.tsx::TripProvider",
-  "apps/web/src/components/trip/context/TripProvider.tsx::useTrip",
   "apps/web/src/components/trip/context/optimistic.ts::activeDetail",
   "apps/web/src/components/trip/context/optimistic.ts::activeHistory",
   "apps/web/src/components/trip/context/optimistic.ts::clearFailure",

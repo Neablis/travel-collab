@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { TimeWindow } from "@tc/contracts";
 import {
   doubleClickWindow,
   dropWindow,
   edgeScrollDelta,
   fromTimeWindow,
+  parseTimeWindow,
   placeWindow,
   resizeEnd,
   resizeStart,
@@ -155,6 +157,38 @@ describe("a held touch near the edge of the screen", () => {
 describe("the stored form", () => {
   it("reads midnight as 23:59, the last minute a window can hold", () => {
     expect(toTimeWindow({ start: hm(23), end: 24 * 60 })).toEqual({ start: "23:00", end: "23:59" });
+  });
+});
+
+describe("re-checking a drag payload's window", () => {
+  // The check is `TimeWindow`'s shape without the zod import: the river's
+  // drag data carries the window, and the schema is the only thing that says
+  // what counts. These hold the two equal, so the hand check cannot drift
+  // from the contract it stands in for.
+  const cases: [unknown, boolean][] = [
+    [{ start: "09:00", end: "10:00" }, true],
+    [{ start: "23:00", end: "23:59" }, true],
+    [{ start: "00:00", end: "00:15" }, true],
+    [null, false],
+    [undefined, false],
+    ["09:00", false],
+    [42, false],
+    [{}, false],
+    [{ start: "09:00" }, false],
+    [{ end: "10:00" }, false],
+    [{ start: "9:00", end: "10:00" }, false],
+    [{ start: "09:00", end: "10:0" }, false],
+    [{ start: "24:00", end: "25:00" }, false],
+    [{ start: "09:60", end: "10:00" }, false],
+    [{ start: "10:00", end: "09:00" }, false],
+    [{ start: "09:00", end: "09:00" }, false],
+    [{ start: 900, end: "10:00" }, false],
+    [{ start: "09:00", end: "10:00", extra: true }, true],
+  ];
+  it.each(cases)("agrees with TimeWindow.safeParse on %s", (value, valid) => {
+    const parsed = TimeWindow.safeParse(value);
+    expect(parsed.success).toBe(valid);
+    expect(parseTimeWindow(value)).toEqual(valid ? (parsed.success ? parsed.data : null) : null);
   });
 });
 

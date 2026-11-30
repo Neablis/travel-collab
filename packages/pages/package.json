@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./clockLabel": "./src/clockLabel.ts",
     "./data/countries": "./src/data/countries.ts",
+    "./dayCity": "./src/dayCity.ts",
     "./enumLabels": "./src/enumLabels.ts",
     "./macros/primitives/poll": "./src/macros/primitives/poll.ts"
   },
