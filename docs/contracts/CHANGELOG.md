@@ -13,6 +13,14 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-11-29 — Tag and cover-credit values as zod-free consts, so the homepage's first load drops zod
+- `ACTIVITY_TAGS` and `ACTIVITY_TAG_MODIFIERS` (`packages/contracts/src/activityTags.ts`): the closed tag vocabulary as plain const arrays, the single source of truth the zod enums now derive from (`ActivityTag = z.enum(ACTIVITY_TAGS)`, `ActivityTagModifier = ActivityTag.extract(ACTIVITY_TAG_MODIFIERS)` in `activity.ts`). No schema values change.
+- `UNSPLASH_HOME` and `unsplashCreditHref` move from `cover.ts` to `coverCredit.ts`, unchanged; `cover.ts` re-exports them, so existing imports keep working.
+- New package subpaths `@tc/contracts/activityTags` and `@tc/contracts/coverCredit`, so a client bundle that only needs the value list (the homepage's tag picker and cover credit) imports those without the contracts barrel, and without zod.
+- Why: the homepage's first load carried zod (391,747 bytes uncompressed) only because the tag list and the credit links were reachable solely through zod-importing barrels. Server-side and API validation still use the same zod schemas, unchanged.
+- Consumers updated: `apps/web` (`lib/activityTags.ts` reads the const arrays, `components/cover/CoverCredit.tsx` reads the credit subpath).
+- Breaking? no: additive subpaths, same schema values, same re-exports.
+
 ## 2026-11-21 — Scope descriptions say only what the routes grant, and `current:read` reads one Playbook (public API 2.11.0)
 - `GET /v1/playbooks/{playbookId}`, `GET /v1/playbooks/{playbookId}/export` and `GET /v1/library/{savedDayId}` gain `orScope: "current:read"` (`apps/web/src/server/public-api/playbooks.ts`, `server/public-api/library.ts`), so a `current:read`-only token reads a single Playbook, its file and its saved day, not only the lists. The `current:read` copy already promised "your saved-days library, Playbooks and account", and the lists, the cover and Discover already accepted it.
 - `SCOPE_CATALOGUE` (`packages/contracts/src/publicApi.ts`), prose only: `trips:read`, `trips:write`, `notebook:read`, `library:read` and `account:read` name their `current:` twin where an endpoint accepts it; `current:write` no longer says it changes "a current trip" in general. It covers days, stops and undo, redo or revert, and editing or deleting the trip itself still needs `trips:write`. `places:read` says a trip's own place search (`GET /v1/trips/{tripId}/geocode`) takes `trips:write` instead.

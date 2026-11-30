@@ -49,7 +49,7 @@ import { cityPath, dayPath, daySegment, linkedTagPath } from "@/lib/playbookUrls
 import { dayLength, savedDayFacts, DAY_LENGTH_LABELS } from "@/lib/savedDayFacts";
 import { toClockLabel, toClockRange } from "@/lib/time";
 import { useTimeFormat } from "@/components/account/PreferencesProvider";
-import { backQuery } from "./backLink";
+import { backQuery } from "./backQuery";
 import { LibraryMoved, SyncFailure } from "./ReadStates";
 import { useLibraryRead } from "./useLibraryRead";
 import { AddToTripDialog } from "./AddToTripDialog";

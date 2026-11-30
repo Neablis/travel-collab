@@ -71,7 +71,12 @@ import {
   type TripCommand,
 } from "@tc/contracts";
 import { z } from "zod";
-import { PollResults, type PollVoteBody } from "@tc/pages";
+// The poll schema directly, not the `@tc/pages` barrel: the barrel also
+// re-exports the macro registry, which would pull zod and every macro
+// definition into any bundle that imports this module — including the
+// homepage's first load, which reaches this client through the preferences
+// provider. `poll.ts` itself imports no registry module.
+import { PollResults, type PollVoteBody } from "@tc/pages/macros/primitives/poll";
 import { BASE_URL } from "@/config";
 import { ALL_KEYS, beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
