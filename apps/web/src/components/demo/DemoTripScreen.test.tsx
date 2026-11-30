@@ -15,6 +15,9 @@ vi.mock("@/components/board/TripBoardScreen", () => ({ TripBoardScreen: () => nu
 vi.mock("@/components/trip/context/TripProvider", () => ({ TripProvider: () => null }));
 vi.mock("@/components/nav/PhoneTabBar", () => ({ PhoneTabBar: () => null, PhoneTabBarFallback: () => null }));
 
+const trackMock = vi.fn();
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
+
 const { DemoTripScreen } = await import("./DemoTripScreen");
 
 const demo = (slug: string) => DEMO_TRIPS.find((d) => d.slug === slug)!;
@@ -27,6 +30,16 @@ beforeEach(() => {
 
 afterEach(() => {
   window.localStorage.clear();
+});
+
+// M65 decision 7: opening a demo is a visit the funnel counts, by its slug.
+describe("DemoTripScreen reporting", () => {
+  it("reports demo-opened with the slug once on mount", () => {
+    trackMock.mockReset();
+    const { rerender } = render(<DemoTripScreen demo={demo("japan")} summary={demoTripSummary("japan")} />);
+    rerender(<DemoTripScreen demo={demo("japan")} summary={demoTripSummary("japan")} />);
+    expect(trackMock.mock.calls).toEqual([["demo-opened", { slug: "japan" }]]);
+  });
 });
 
 describe("DemoTripScreen finishing a copy after sign-in", () => {

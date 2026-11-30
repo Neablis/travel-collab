@@ -214,6 +214,21 @@ describe("the grant-cost panel stays deleted", () => {
   });
 });
 
+describe("signups by channel moved to the Growth board (M65 decision 10)", () => {
+  // The Users tab drew a table from `users.signup_ref`; Umami's Growth board
+  // answers the same question now, so the table and its read are gone and the
+  // tab points at the board instead.
+  it("draws no table, reads no signups, and says where they went", () => {
+    expect(ADMIN_COMPONENTS.map((file) => path.basename(file))).not.toContain("SignupsByRefTable.tsx");
+    const pagePath = path.join(HERE, "page.tsx");
+    expect(codeOf(pagePath)).not.toMatch(/SignupsByRef|users\.signups/);
+    // The read itself, which could come back without the page naming it.
+    expect(codeOf(path.join(WEB, "src/server/entitlements/admin.ts"))).not.toMatch(/signupsByRef/i);
+    // The pointer, not its exact wording: a rephrase is not a regression, a missing pointer is.
+    expect(readFileSync(pagePath, "utf8")).toMatch(/signups by channel[^.]*growth board/i);
+  });
+});
+
 describe("the Agents tab is read behind the gate", () => {
   // M60 part 4. The tab lists every Personal Agent that has opened a Session and
   // the operator's blocks; a non-operator must reach `notFound()` before
@@ -244,5 +259,37 @@ describe("the Discover rank tab is read behind the gate", () => {
     expect(page).toMatch(/tab === "discover-rank"/);
     // The constants shown are the module's, not a copy that could drift.
     expect(page).toMatch(/constants=\{RANK_CONSTANTS\}/);
+  });
+});
+
+describe("the Analytics tab is read behind the gate", () => {
+  // M65 part 5. The tab carries Umami's share links, readable by anyone who
+  // holds them; a non-operator must reach `notFound()` before `boardShareUrls`
+  // runs, and the tab must be registered or `?tab=analytics` would fall back to
+  // Financial for the operator too.
+  it("registers the tab and calls boardShareUrls only after the admin check", () => {
+    const page = codeOf(path.join(HERE, "page.tsx"));
+    const gate = page.indexOf("notFound()");
+    const read = page.indexOf("boardShareUrls(");
+    expect(read, "page.tsx no longer reads the board share urls").toBeGreaterThan(-1);
+    expect(page.indexOf("adminUserId()")).toBeLessThan(gate);
+    expect(gate).toBeLessThan(read);
+    expect(page).toMatch(/tab === "analytics"/);
+  });
+
+  it("asks Google for the Search performance section only after the admin check", () => {
+    const page = codeOf(path.join(HERE, "page.tsx"));
+    const gate = page.indexOf("notFound()");
+    const read = page.indexOf("searchPerformance(");
+    expect(read, "page.tsx no longer reads the search report").toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(read);
+    expect(page).toMatch(/searchSlot=\{<SearchPerformance/);
+  });
+
+  it("is read by the page alone: no component names the share urls, so none can carry them to a client bundle", () => {
+    expect(ADMIN_COMPONENTS.length).toBeGreaterThanOrEqual(4);
+    for (const file of ADMIN_COMPONENTS) {
+      expect(codeOf(file), file).not.toMatch(/boardShareUrls|UMAMI_BOARD_SHARE_URLS/);
+    }
   });
 });

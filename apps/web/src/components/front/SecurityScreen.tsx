@@ -138,6 +138,11 @@ export function SecurityScreen() {
             We keep only a fingerprint of each API token and of each app connection&rsquo;s tokens, which cannot be turned back into them. The token itself is
             shown to you once, when you make it.
           </Text>
+          <Text className="text-pretty">
+            We count visits and which buttons people use, so we can see what to improve. That count never
+            includes your name or email address, and it stops when your browser sends Do Not Track or Global
+            Privacy Control.
+          </Text>
         </section>
 
         <section aria-labelledby="sec-report" className={sectionClass}>

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { TODAY_SEED_KEY } from "@tc/pages";
 import type { Page, PageShare, TripDetail } from "@tc/contracts";
+import { sendEventForAccount } from "../analytics/sendForAccount";
 import { db } from "../db/client";
 import { pageShares, tripSummaries } from "../db/schema";
 import { isUuid } from "../ids";
@@ -83,7 +84,8 @@ export async function createPageShare(
   // row before it revokes the trip's links, so it waits for this insert and then
   // revokes it. A status check outside would leave a live link on a deleted trip
   // that a restore would revive.
-  return db.transaction(async (tx): Promise<AccessResult<PageShare>> => {
+  let minted = false;
+  const result = await db.transaction(async (tx): Promise<AccessResult<PageShare>> => {
     const [trip] = await tx
       .select({ status: tripSummaries.status })
       .from(tripSummaries)
@@ -98,7 +100,10 @@ export async function createPageShare(
     // read, so a miss tries again rather than answering a row never stored.
     for (let attempt = 0; attempt < 3; attempt++) {
       const [inserted] = await tx.insert(pageShares).values(row).onConflictDoNothing().returning();
-      if (inserted !== undefined) return { ok: true, value: toDto(inserted) };
+      if (inserted !== undefined) {
+        minted = true;
+        return { ok: true, value: toDto(inserted) };
+      }
       const [live] = await tx
         .select()
         .from(pageShares)
@@ -107,6 +112,10 @@ export async function createPageShare(
     }
     return { ok: false, error: { code: "invalid", message: "This link changed while it was being made. Try again." } };
   });
+  // After the commit, and only for a link this call minted: a returned live link
+  // made nothing public (M65 decision 7).
+  if (minted && result.ok) sendEventForAccount({ name: "notebook-shared" }, createdBy);
+  return result;
 }
 
 /** A page's links, newest first. Revoked rows stay: the Share panel is the group's audit of what was public. */

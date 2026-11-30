@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, type Ref } from "react";
-import Link from "next/link";
+import { TrackedLink } from "@/components/analytics/TrackedLink";
 import { PHONE_TOUCH, buttonVariants } from "@/components/ui/button";
 import { DataText } from "@/components/ui/data-text";
 import { Heading } from "@/components/ui/heading";
@@ -190,12 +190,13 @@ export function LandingPricing({ id, ref }: { id?: string; ref?: Ref<HTMLElement
       {/* `/plans` is a signed-in route, and the proxy sends a signed-out
           visitor to it through sign-in. Linked there directly to save the
           hop. */}
-      <Link
+      <TrackedLink
+        where="pricing-compare"
         href={`/signin?callbackUrl=${encodeURIComponent("/plans")}`}
         className={cn(buttonVariants({ variant: "secondary", size: "sm" }), PHONE_TOUCH, "self-start no-underline md:self-end")}
       >
         Compare plans
-      </Link>
+      </TrackedLink>
     </section>
   );
 }

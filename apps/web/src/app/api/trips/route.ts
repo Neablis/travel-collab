@@ -4,6 +4,7 @@ import { auth } from "@/server/auth";
 import { readBody } from "@/server/readBody";
 import { executeTripCommand } from "@/server/commands";
 import { listedTripsFor } from "@/server/listedTrips";
+import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 
 export async function GET() {
   const session = await auth();
@@ -30,6 +31,11 @@ export async function GET() {
 const CreateTripBody = z.object({
   name: z.string().min(1).max(200),
   tripId: z.string().guid().optional(),
+  // Where in the product the trip was started, for `trip-created` (M65
+  // decision 7). Only what the browser can honestly claim: `import` and `api`
+  // are the `/api/v1` routes' own, so they are not accepted here. Optional so a
+  // client from before it was added still works; it reads as `blank`.
+  source: z.enum(["blank", "picker", "playbook", "assistant"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -50,5 +56,6 @@ export async function POST(request: Request) {
     // route threw the distinction away before the client could read it.
     return Response.json({ error: result.error.message, code: result.error.code }, { status: 400 });
   }
+  sendEventForAccount({ name: "trip-created", data: { source: body.data.source ?? "blank" } }, session.user.id);
   return Response.json({ tripId: result.tripId }, { status: 201 });
 }

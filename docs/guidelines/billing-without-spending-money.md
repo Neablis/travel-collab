@@ -305,9 +305,11 @@ real user would see if the endpoint were down, and worth seeing once on purpose.
    `coolify-vps.md`: an unsigned POST must not answer 401), then **point Stripe
    at whichever route you chose.** With `stripe listen` there is
    nothing to register; otherwise it is a dashboard endpoint.
-   Subscribe to the five types `HANDLED` lists in `webhook.ts`:
+   Subscribe to the types `HANDLED` lists in `webhook.ts`:
    `checkout.session.completed`, `customer.subscription.created|updated|deleted`,
-   `invoice.payment_failed`, `invoice.payment_succeeded`.
+   `invoice.payment_failed`, `invoice.payment_succeeded`, and `charge.refunded`,
+   which is optional on a non-live endpoint: it only feeds Umami's revenue, and
+   test mode sends nothing.
 3. **Take the signing secret from whichever one you used.** `stripe listen`
    prints its own `whsec_` per session; a dashboard endpoint has a different one.
    They are not interchangeable, and the wrong one verifies nothing — a failure
@@ -393,6 +395,23 @@ nothing: its subscription carries no `deploymentOrigin`, or another
 deployment's, or names an account this database does not have. That is the
 code holding the line step 1 draws; if it happens often, the test pair is the
 shared test mode's rather than a sandbox's.
+
+### What Umami hears, and how to see a refund (M65)
+
+A **live** delivery that is newly claimed and applied also tells Umami: `payment`
+(amount paid in major units, currency, plan), `subscription-started`,
+`plan-changed` (only when the plan differs) and `subscription-canceled`. A replay
+sends nothing, so a retry never doubles revenue, and **test mode sends nothing**:
+a test checkout, including every walk above, leaves Umami unchanged. That is the
+test, not a gap; do not look for the event.
+
+To see a `refund`, you need a live one: refund a real charge from the dashboard
+(the live endpoint must subscribe to `charge.refunded`, `docs/ops/coolify-vps.md`),
+then look for a `refund` event with negative `revenue` in Umami's event list
+for that visitor. Its integration test is
+`webhook.int.test.ts`, *the analytics a delivery sends*. `charge.refunded` is
+claimed and recorded in `billing_events` like any handled event but writes
+nothing to `subscriptions`.
 
 ---
 

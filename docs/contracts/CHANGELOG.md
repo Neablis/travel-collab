@@ -13,6 +13,12 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-11-29 — `POST /api/trips` takes an optional `source` (M65 part 3)
+- The app's own `POST /api/trips` body (`CreateTripBody`, `apps/web/src/app/api/trips/route.ts`) gains an optional `source`: `blank`, `picker`, `playbook` or `assistant`. It names where the trip was started, for the `trip-created` analytics event, and nothing else reads it. Absent reads as `blank`; any other value (including the `/api/v1` sources `api` and `import`) is a 400. Not part of `packages/contracts` and not in `openapi.json`: `/api/trips` is the browser's route, not the public API.
+- Why: M65 decision 7.
+- Consumers updated: `apps/web` (`lib/apiClient.ts` `createTrip`, `components/home/newTripSubmit.ts`, `NewTripWizard.tsx`, `lib/addDayToNewTrip.ts`, `components/assistant/BeyondTripAssistant.tsx`).
+- Breaking? no: optional.
+
 ## 2026-11-29 — Described-tag values and cost helpers as zod-free consts, so the homepage's panels drop zod
 - `ACTIVITY_TAG_DESCRIBED` (`packages/contracts/src/activityTags.ts`): the tags a description can name as a plain const array, in contract order — every category except the modifier and Lodging. `ActivityTagDescribed` in `activity.ts` now derives from it (`z.enum(ACTIVITY_TAG_DESCRIBED)`) instead of `ActivityTagCategory.exclude(["lodging"])`; the value set and order are unchanged, and the web test pins the list to those twelve values.
 - New package subpath `@tc/contracts/costs`, so a client that only needs the cost helpers (`travellerIds`, `stopHeadcount`, `stopTotal`, `stopPeople`, `balances`, `isCommittedCost`) imports `packages/contracts/src/costs.ts` without the contracts barrel, and without zod. `costs.ts` imports only types, so nothing in it changes.

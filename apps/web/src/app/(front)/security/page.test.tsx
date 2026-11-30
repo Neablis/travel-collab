@@ -72,3 +72,21 @@ describe("/security structured data", () => {
     expect(marked).toEqual(visible);
   });
 });
+
+// M65 decision 13: one plain sentence on what Caesura measures and that no name
+// or email reaches its analytics, in the words of the person, never naming the tool.
+describe("/security on measurement", () => {
+  it("says what is counted, that no name or email is sent, and that Do Not Track and Global Privacy Control are honoured", () => {
+    render(<SecurityPage />);
+    const data = screen.getByRole("region", { name: "Your data" }).textContent!;
+    expect(data).toContain("never includes your name or email address");
+    expect(data).toContain("Do Not Track");
+    expect(data).toContain("Global Privacy Control");
+  });
+
+  it("does not name the analytics tool", () => {
+    render(<SecurityPage />);
+    const text = (document.body.textContent ?? "").toLowerCase();
+    for (const word of ["umami", "plausible", "google analytics"]) expect(text, word).not.toContain(word);
+  });
+});

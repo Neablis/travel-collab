@@ -5,6 +5,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { track } from "@/lib/analytics";
 import { dismissInstallNudge, installNudgeDismissed, isReturningVisitor } from "@/lib/installPrompt";
 import { useIsPhone } from "@/lib/useIsPhone";
 import { SITE_NAME } from "@/lib/siteMetadata";
@@ -83,6 +84,7 @@ export function InstallNudge() {
               onClick={() => {
                 setAnswered(true);
                 dismissInstallNudge();
+                track("install-prompt", { outcome: "not-now" });
               }}
             >
               Not now
@@ -93,6 +95,7 @@ export function InstallNudge() {
               onClick={() => {
                 setAnswered(true);
                 dismissInstallNudge();
+                track("install-prompt", { outcome: "install" });
                 install();
               }}
             >

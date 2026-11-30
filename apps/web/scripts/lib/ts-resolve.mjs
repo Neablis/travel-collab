@@ -31,5 +31,12 @@ export async function resolve(specifier, context, nextResolve) {
       }
     }
   }
+  // `next` has no `exports` map, so Node's ESM resolver wants the extension on
+  // its subpaths (`next/server` is `next/server.js`), where Next's bundler does
+  // not. A script reaches `after` from `next/server` through
+  // `server/analytics/send.ts` (M65).
+  if (/^next\/[a-z-]+$/.test(specifier)) {
+    return nextResolve(`${specifier}.js`, context);
+  }
   return nextResolve(specifier, context);
 }

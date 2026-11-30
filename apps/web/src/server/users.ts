@@ -26,6 +26,7 @@ import { WELCOME_COOKIE, WELCOME_COOKIE_MAX_AGE_SECONDS, type WelcomeKind } from
 import { SIGNUP_REF_COOKIE, normalizeSignupRef } from "@/lib/signupRef";
 import { isBootstrapAdmin } from "@/lib/adminBootstrap";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
+import { sendEventForAccount } from "./analytics/sendForAccount";
 import { sendEmail } from "./email/send";
 import { welcomeEmail } from "./email/templates";
 
@@ -497,6 +498,13 @@ export async function recordSignIn(
   const signupRef = returning ? null : normalizeSignupRef(await signupRefJar.read());
   await upsertUser({ ...identity, signupRef });
   if (!returning) await signupRefJar.clear();
+  // The copy Umami holds of the first touch (ADR-094 decision 6): the value just
+  // stored, so `users.signup_ref` stays the record (null when direct) and the
+  // event says `direct`, as identity does, so Umami's breakdown by ref has a
+  // bucket for it. After the row exists, so a failed insert sends nothing.
+  if (!returning) {
+    sendEventForAccount({ name: "signup", data: { ref: signupRef ?? "direct" } }, identity.id);
+  }
   // **The one-week `plus` trial, offered exactly once ever** (M20 link 2,
   // Mitchell 2026-09-13). Only for an account that had no row before this
   // sign-in — `returning` was read above, before `upsertUser` created one.

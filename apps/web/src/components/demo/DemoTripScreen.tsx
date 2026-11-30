@@ -15,6 +15,7 @@ import { PhoneTabBar, PhoneTabBarFallback } from "@/components/nav/PhoneTabBar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
+import { track } from "@/lib/analytics";
 import { duplicateTrip } from "@/lib/apiClient";
 import { demoPath, type DemoTrip } from "@/lib/demoTrip";
 import type { DemoTripSummary } from "@/lib/demoTripSummaries";
@@ -41,6 +42,10 @@ import { cn } from "@/lib/cn";
 
 /** One demo's board, its banner and the phone tab bar, for `/demo/<slug>`. */
 export function DemoTripScreen({ demo, summary }: { demo: DemoTrip; summary: DemoTripSummary | undefined }) {
+  // Once per demo opened (M65 decision 7); a client move to another demo is another visit.
+  useEffect(() => {
+    track("demo-opened", { slug: demo.slug });
+  }, [demo.slug]);
   return (
     <>
       <FrontDoorHeader

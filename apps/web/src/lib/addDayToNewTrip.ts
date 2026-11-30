@@ -44,7 +44,7 @@ export async function addDayToNewTrip(
   if (made === null) {
     // The day's own name, verbatim: both `SavedDay.name` and `CreateTrip.name`
     // are min 1 / max 200, so it always fits and nothing is truncated.
-    const created = await createTrip({ name: day.dayName });
+    const created = await createTrip({ name: day.dayName, source: "playbook" });
     if (!created.ok) return created;
     made = { tripId: created.value.tripId, datedAs: null };
     latch.current = made;

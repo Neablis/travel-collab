@@ -1,14 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import Script from "next/script";
 // MapLibre's stylesheet is not imported here: it travels with the map
 // (`MapLens.tsx`, `SharedDayMap.tsx`), so a route with no map does not wait
 // on it.
 import "./globals.css";
+import AnalyticsScript from "@/components/analytics/AnalyticsScript";
 import { RouteViewTransition } from "@/components/RouteViewTransition";
 import { SaveLightProvider } from "@/components/SaveLight";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { InstallPromptRegistration } from "@/components/install/InstallPromptRegistration";
 import { LaunchOverlay } from "@/components/welcome/WelcomeMoment";
+import { ANALYTICS_SCRIPT_PATH } from "@/lib/analytics";
 import { EARLY_INSTALL_LISTENER } from "@/lib/installPrompt";
 import { LAUNCH_SCRIPT } from "@/lib/welcomeCue";
 import { LEAVE_LANDING_IF_SIGNED_IN } from "@/lib/sessionHint";
@@ -164,12 +165,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </SaveLightProvider>
         <ServiceWorkerRegistration />
         <InstallPromptRegistration />
-        {/* Umami (M64), only when both public variables name
-            it: with none set, local, CI and forks request no script that
-            would 404 on every page (KI-2026-09-05-y / F-G06). Read per
-            render so layout.test.ts can exercise both branches. */}
+        {/* Umami (M64), only when both public variables name it: with none
+            set, local, CI and forks request no script that would 404 on every
+            page (KI-2026-09-05-y / F-G06). Read per render so layout.test.ts
+            can exercise both branches. The script comes from our own path
+            (M65 decision 11), and the mount, not this layout, decides about
+            Do Not Track, Global Privacy Control and who the visitor is: this
+            layout reads no session, so `/` and its neighbours stay static
+            (ADR-078). `NEXT_PUBLIC_UMAMI_SRC` is now only the switch; the
+            rewrite in next.config.ts reads its origin. */}
         {umamiSrc && umamiWebsiteId ? (
-          <Script defer src={umamiSrc} data-website-id={umamiWebsiteId} strategy="afterInteractive" />
+          <AnalyticsScript src={ANALYTICS_SCRIPT_PATH} websiteId={umamiWebsiteId} />
         ) : null}
       </body>
     </html>
