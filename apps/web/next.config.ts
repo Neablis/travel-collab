@@ -47,10 +47,13 @@ const contentSecurityPolicy = [
   // frame-ancestors) already close the classic injection escalations. Worth
   // revisiting, not worth blocking this fix on.
   //
-  // No third-party script is loaded: the fonts are committed files served by
-  // next/font/local (app/typefaces.ts), and the one analytics script is served
-  // from our own origin (M65). React Refresh needs 'unsafe-eval' in dev.
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  // The fonts are committed files served by next/font/local
+  // (app/typefaces.ts), and the one analytics script is served from our own
+  // origin (M65). One third-party script loads that no code of ours requests:
+  // Cloudflare Web Analytics injects its beacon at the edge on deployed
+  // environments, so its origin is allowed unconditionally. React Refresh
+  // needs 'unsafe-eval' in dev.
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://static.cloudflareinsights.com`,
 
   // Tailwind ships a linked stylesheet, but inline styles are unavoidable
   // here: Radix positions popovers and dialogs with style attributes,

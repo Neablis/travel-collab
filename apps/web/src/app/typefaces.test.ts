@@ -27,6 +27,18 @@ describe("the committed typefaces", () => {
     expect([...new Set(composed)].sort()).toEqual([...declared].sort());
   });
 
+  it("keeps the mono latin 400 and 500 faces in one call", () => {
+    // One family, so weight matching sees both: the ledger look routes every
+    // heading through the mono stack at 500/600, and a 500-only family makes
+    // matching stop at the 400 face, rendering synthetic bold instead (PR #812
+    // failed the sea screenshots on it). The m42 e2e shots guard the behaviour;
+    // this pins the structure so a re-split fails here first.
+    const calls = typefaces.split("localFont({").slice(1);
+    const latin = calls.find((call) => call.includes('variable: "--font-next-mono-latin"')) ?? "";
+    expect(latin).toContain("ibm-plex-mono-latin-400-normal.woff2");
+    expect(latin).toContain("ibm-plex-mono-latin-500-normal.woff2");
+  });
+
   it("point at files that are in the repo", () => {
     const paths = [...typefaces.matchAll(/"\.\/(fonts\/[^"]+\.woff2)"/g)].map((m) => m[1]!);
     expect(paths.length).toBeGreaterThan(0);

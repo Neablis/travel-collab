@@ -8,7 +8,8 @@ vi.mock("@/lib/apiClient", () => ({
 }));
 
 import { ProfileScreen } from "./ProfileScreen";
-import { backQuery, backTarget } from "./backLink";
+import { backTarget } from "./backLink";
+import { backQuery } from "./backQuery";
 
 function day(over: Partial<DiscoverDay> = {}): DiscoverDay {
   return {

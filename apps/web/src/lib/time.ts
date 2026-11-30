@@ -50,7 +50,7 @@ export function toTimeString(minutes: number): string {
 // `useTimeFormat()`. Re-exported so every caller of `@/lib/time` imports from
 // one place. Storage stays 24-hour; do not route an editor's
 // `<input type="time">` through these, or it will stop accepting input.
-export { toClockLabel, toClockRange } from "@tc/pages";
+export { toClockLabel, toClockRange } from "@tc/pages/clockLabel";
 
 // Hoisted verbatim out of components/lenses/TimelineLens.tsx (where it was
 // file-local) for the same reason toMinutes moved here: the overlap warning's
