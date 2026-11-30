@@ -1,6 +1,6 @@
 # M65 — Umami knows who a visitor became, and what they paid
 
-**Status (2026-11-29): scoped.** Minted by Mitchell 2026-11-28 and placed **next, ahead of M53**
+**Status (2026-11-30): merged as `05de8cda`; gate open on Mitchell's walk of production.** Scoped 2026-11-29. Minted by Mitchell 2026-11-28 and placed **next, ahead of M53**
 (see `docs/milestones/README.md`, *2026-11-28 — minted and placed: M65*). **Scoped 2026-11-29:**
 Mitchell answered all seventeen decisions that day, every one as recommended, and approved the
 interaction sketch below. Plan: `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`
@@ -309,31 +309,49 @@ parts as one stack:
 
 - [x] **Decisions 1–17 are answered and recorded here**, with the interaction sketch approved.
   (2026-11-29)
-- [ ] **Identity:** a signed-in page load carries the account's distinct id, the id is the HMAC
+- [x] **Identity:** a signed-in page load carries the account's distinct id, the id is the HMAC
   of the account id and never the id itself, and the identify data has exactly `plan`,
-  `signup_week` and `ref` (unit tests).
-- [ ] **No personal data:** no event name or property outside the typed union compiles, and the
+  `signup_week` and `ref` (unit tests). (2026-11-30: `server/analytics/distinctId.test.ts:8-35`,
+  `identity.int.test.ts:20` and `app/api/analytics/identity/route.int.test.ts:29`, green in CI run 46483306378 on `dbcf5f75`, PR 817's final head, merged as `05de8cda`.)
+- [x] **No personal data:** no event name or property outside the typed union compiles, and the
   test barring personal-data keys goes red when one is added (unit test, seen failing).
-- [ ] **Server send never fails a request:** with Umami down or slow, a signup and a webhook
+  (2026-11-30: `lib/analyticsEvents.test.ts:29` and `:36`, green in CI run 46483306378 on `dbcf5f75`, PR 817's final head, merged as `05de8cda`. Seen red in PR 808's
+  body: adding `email` to `signup`'s keys gave `expected [ 'signup.email' ] to deeply equal []`, and
+  deleting the stem check gave `username: expected false to be true`.)
+- [x] **Server send never fails a request:** with Umami down or slow, a signup and a webhook
   delivery still succeed, and the send gives up within its timeout (integration tests).
-- [ ] **Stripe:** a live `invoice.payment_succeeded` sends one `payment` with the paid amount and
+  (2026-11-30: signup in `server/users.signupRef.int.test.ts:112`, webhook in
+  `server/billing/webhook.int.test.ts:1126` (*with Umami unreachable*), the two-second give-up in
+  `server/analytics/send.test.ts:84`, all green in CI run 46483306378 on `dbcf5f75`, PR 817's final head, merged as `05de8cda`.)
+- [x] **Stripe:** a live `invoice.payment_succeeded` sends one `payment` with the paid amount and
   currency, a replay sends none, a test-mode event sends none, and `charge.refunded` sends a
   negative `refund` without changing subscription state (integration tests).
-- [ ] **Do Not Track:** with Do Not Track or Global Privacy Control set, no event leaves the
-  browser (e2e, `test:e2e:ci-like` or CI on the PR).
+  (2026-11-30: `server/billing/webhook.int.test.ts:817` payment, `:838` replay, `:854` test mode,
+  `:886` refund, green in CI run 46483306378 on `dbcf5f75`, PR 817's final head, merged as `05de8cda`.)
+- [x] **Do Not Track:** with Do Not Track or Global Privacy Control set, no event leaves the
+  browser (e2e, `test:e2e:ci-like` or CI on the PR). (2026-11-30: `e2e/m65-do-not-track.spec.ts:104`
+  and `:122`, in `test / e2e` shards 1/2 and 2/2, both green in run 46483306378 on `dbcf5f75`.)
 - [ ] **First-party script:** the script and collect endpoint answer from Caesura's origin, and
   the CSP no longer names Umami's origin for them (unit test on `next.config.ts`, and production
   checked by hand).
+  **Awaiting Mitchell's check on production, including the Cloudflare ranges against the live list.** The unit half is green ( `apps/web/next.config.test.ts:162`, run 46483306378).
 - [ ] **Boards:** the four boards exist in Umami with the contents `docs/ops/analytics.md`
   describes, and the console's *Analytics* tab shows them only to an operator (integration test
   for the 404 to a non-admin; the boards checked by hand on production).
-- [ ] **Parity:** an integration test shows the server `signup` event's `ref` equals the stored
+  **Awaiting Mitchell's check of the boards by hand on production.** The 404 to a non-admin is green (`app/admin/page.int.test.ts:46`, run 46483306378).
+- [x] **Parity:** an integration test shows the server `signup` event's `ref` equals the stored
   `users.signup_ref` for a direct signup and a ref'd signup (seen red first). Then the table,
   `signupsByRef` and `pnpm signups-by-ref` are deleted in part 7, with `users.signup_ref` kept.
+  (2026-11-30: `apps/web/src/server/users.signupRef.int.test.ts:67-89`, seen red first in PR 810's
+  body as `expected [] to have a length of 1 but got +0`, green in run 46483306378. `signupsByRef`,
+  `SignupsByRefTable` and `scripts/signups-by-ref.mjs` are deleted by PR 817 (`05de8cda`), and
+  `users.signup_ref` is kept. The throwaway signups through different `?ref=` links are the [walk]
+  box's, and wait for Mitchell.)
 - [ ] **Search performance:** the page-kind grouping puts a known URL of each kind in its group
   (unit test), the section 404s to a non-admin and renders *Search Console unavailable* without
   breaking the tab when Google errors (integration tests), and a deploy of an `seo`-labelled PR
   leaves an annotation in Umami (checked by hand).
+  **Awaiting Mitchell's check of the annotation by hand on production.** The unit and integration halves are green in run 46483306378 (`server/searchConsole/pageKind.test.ts`, `app/admin/page.int.test.ts:71` for the 404 and *Search Console unavailable*).
 - [ ] **[walk]** On production Mitchell signs in on two devices and sees one visitor in Umami,
   opens it from *View in Umami* on his account page, takes a live payment and a refund (or a
   real customer's, if one lands first) and sees both on the Revenue board, asks Claude a
@@ -341,3 +359,154 @@ parts as one stack:
   in the console's *Search* section, with a marker for the last SEO release, and signs up 2-3
   throwaway accounts through different `?ref=` links and sees each in Umami's `signup` events
   with the right ref.
+  **Awaiting Mitchell's walk of production.** Not walked, and not waived.
+
+## Retro — written 2026-11-30 (7 of 11 boxes ticked; 4 awaiting Mitchell's walk of production)
+
+### What went well
+
+- **All seven parts landed as one merge and the deciding run was green.** PR 817 merged as
+  `05de8cda` (2026-11-30 18:50Z, "Create a merge commit") with parts 1 to 7 in it. Every job passed
+  on its head `dbcf5f75` (CI run 46483306378): lint, typecheck, unit, integration, scripts, e2e 1/2
+  and 2/2, CodeQL, preview and sea-links. `deploy-production` run 46488637605 on `05de8cda` finished green (all its steps, including *Deploy caesura-web and wait for it* and *What production serves now*). The milestone adds no migration.
+- **The one decision that changed was cheap to change.** Decision 10 first asked for a 7-day
+  production comparison before deleting *Signups by channel*. Mitchell, who sees almost no traffic,
+  asked what 7 days would prove, and chose a parity test plus the walk, with the deletion in the
+  stack. That made part 7 an ordinary part: the parity test is `users.signupRef.int.test.ts:67`,
+  seen red first in PR 810's body, and PR 817 deleted `signupsByRef`, `SignupsByRefTable` and
+  `scripts/signups-by-ref.mjs`.
+- **Reviews caught real defects before the stack was ready.** Part 2's proxy took three rounds: the
+  first found a public-IP and cookie leak through the first-party collect path, the second a body
+  buffered before `readCapped`, a hole in the lint-wall exemption and a trusted proxy hop. Part 4's
+  review found an ordering bug in `plan-changed` (it compared against a plan read before the write,
+  so a reordered delivery reported the wrong previous plan); the fix reads the plan the write itself
+  replaced (`server/billing/webhook.ts:352`).
+- **No Umami-side failure can fail a request.** The send gives up in two seconds
+  (`send.test.ts:84`), and a signup (`users.signupRef.int.test.ts:112`) and a webhook delivery
+  (`webhook.int.test.ts:1126`) both succeed with Umami unreachable.
+
+### What could be better
+
+- **The top's CI went red twice, and two of round 1's five causes were called pre-existing when
+  they were M65's.** Runs 46361735976 and 46366745481 were red on the top; 46369801586 was green on
+  `cfc4ce8`. Two causes a builder reported as pre-existing were ours: `AnalyticsScript` pulled zod
+  into the first-load bundle, which failed the CSP's eval rule on `/developers`, and the
+  strip-only importer pulled `next/server`. Round 2 was the docstring wall and an architecture cycle.
+  The builders had run `eslint` on their changed files, as the recipe says; the docstring wall and
+  `pnpm arch` are the parts of `pnpm lint` that recipe does not reach. **Change:** before marking
+  the top ready, one subagent runs `pnpm lint` (the whole chain) and `pnpm arch` on it, and a
+  builder's "pre-existing" stays a hypothesis until `main`'s CI says so.
+- **`main` was carried up three times**, each a merge through seven branches (`stacked-prs.md`
+  §2). The carry also left CI runs on PR 810 (run 46480783808) and PR 811 (run 46480700386) that
+  failed on KI-20261111-b (below), and each cost a read of its annotations to rule M65 out.
+- **Two usage-limit stalls, one of which lost a worktree.** The build stopped twice on a usage
+  limit, and one stall lost an agent's worktree. **Change:** a builder commits and pushes at every
+  green step, so work on a lost worktree is on the branch.
+- **The orchestrator's share of spend missed its target again: 44.5% against 15%** (M64: 78.4% over
+  five sessions). 435 calls at an average context of 409k and a peak of 630k, 116 of
+  its turns started by a subagent finishing. One session carried the whole stack, so every wake
+  re-read the whole build.
+- **A builder averaged over the 250k context target.** The target table counts `phase-implementer`
+  only (worst 122k, met); part 2 was built by a `general-purpose` agent that averaged 265k and
+  peaked at 384k (6.26M units, the costliest agent). Part 2 was the largest part (about 22 files, in the
+  plan), and took three review rounds; the proxy and CSP, apart from identity and the script, is
+  where a split would have fallen.
+- **Cache re-writes after a coordinator message: 3 against 2 or fewer.** Four subagents were
+  messaged mid-life, 320k tokens re-written directly after.
+
+### Leftovers
+
+- **Mitchell's walk of production, and four boxes that wait on it:** the [walk] box, the boards
+  checked by hand, the first-party script on production (the Cloudflare ranges against the live
+  list), and the search annotation by hand. Mitchell's call: nothing here is waived, and
+  `pnpm milestone close M65` refuses until he ticks or amends them (M61's retro is why a waiver is
+  never assumed).
+- **Filed 2026-11-30:** KI-20261130-a (`users.int.test.ts` fails four tests off a UTC Postgres
+  session), -b (two rare Stripe orderings lose an analytics event), -c (a tab that mounted
+  signed-out stays anonymous), -d (`new-trip-step` caveats), -e (the `.well-known` lint-wall
+  exemption lacks the `/m/` shell block) and -f (the proxy matcher buffers `/m/e` bodies). Added
+  three occurrences to KI-20261111-b: run 46366745481 (PR 817), and PR 810's and PR 811's runs after
+  `main` was carried up. Part 5 (`f84b26c3`, run 46480920036) passed the same code.
+- **Accepted, not filed:** concurrent duplicate sends (a signup, a publish or an invite accept
+  racing itself) are counted twice. The repo records accepted limits in an ADR's *Consequences*, so
+  it is a bullet in ADR-094, not a known issue.
+- **Mitchell's hand task from the milestone's *Needs Mitchell*:** subscribe the live Stripe webhook
+  endpoint to `charge.refunded` (part 4's PR body names it). Until he does, no `refund` reaches Umami.
+
+## Spend
+<!-- session-metrics:milestone v1 -->
+
+43 agents, 2,087 API calls, 47.17M units. One call is one assistant `message.id`; units = input + 1.25 × cache write + 0.1 × cache read (output excluded, transcripts understate it).
+
+**By agent type**
+
+| Who | Agents | Calls | Avg context | Peak context | Units | Share |
+|---|---|---|---|---|---|---|
+| `orchestrator` | 1 | 435 | 409k | 630k | 20.97M | 44.5% |
+| `general-purpose` | 16 | 725 | 176k | 384k | 15.68M | 33.2% |
+| `phase-implementer` | 15 | 708 | 82k | 167k | 7.68M | 16.3% |
+| `part-reviewer` | 9 | 201 | 72k | 140k | 2.52M | 5.3% |
+| `Explore` | 2 | 18 | 71k | 86k | 317k | 0.7% |
+
+**Costliest agents**
+
+| Agent (description) | Type | Calls | Avg context | Peak context | Units |
+|---|---|---|---|---|---|
+| Build M65 part 2 identity | `general-purpose` | 215 | 265k | 384k | 6.26M |
+| Fix M65 parts 1-2 review findings | `general-purpose` | 112 | 182k | 245k | 2.39M |
+| Fix M65 top CI failures | `phase-implementer` | 103 | 95k | 130k | 1.27M |
+| Build M65 part 3 server events | `general-purpose` | 64 | 164k | 216k | 1.25M |
+| Build M65 part 5 Analytics tab | `phase-implementer` | 62 | 122k | 167k | 950k |
+| Build M65 part 6 Search performance | `phase-implementer` | 65 | 110k | 159k | 892k |
+| Review M65 part 2 | `general-purpose` | 42 | 150k | 196k | 857k |
+| Polish M65 parts 4-6, merge to top | `phase-implementer` | 75 | 91k | 138k | 834k |
+| Open M65 part 0 plan PR | `general-purpose` | 44 | 122k | 156k | 717k |
+| Build M65 part 4 Stripe | `general-purpose` | 40 | 140k | 174k | 711k |
+
+**Orchestrator turns, by what started them**
+
+| What started the turn | Turns | Units | Share of orchestrator | Idle |
+|---|---|---|---|---|
+| GitHub / trigger notification | 0 | 0 | 0.0% | 0 of 0 (0 units) |
+| Subagent report | 40 | 5.57M | 26.6% | – |
+| Subagent finished | 116 | 11.94M | 57.0% | – |
+| Harness | 6 | 785k | 3.7% | – |
+| Human | 10 | 2.67M | 12.7% | – |
+| Other (unrecognised frame) | 0 | 0 | 0.0% | – |
+
+**Follow-ups and cache re-writes**
+
+| Measure | Count | Tokens |
+|---|---|---|
+| `SendMessage` calls by the orchestrator | 10 | – |
+| Coordinator messages received mid-life, by 4 subagent(s) | 4 | – |
+| Full cache re-writes in subagents | 6 | 618k |
+| — directly after a coordinator message | 3 | 320k |
+
+Most messaged: Build M65 part 5 Analytics tab (1); Review M65 part 4 Stripe (1); Fix M65 parts 1-2 review findings (1); Re-review M65 part 2 proxy v2 (1).
+
+**Guard hooks**
+
+None recorded.
+
+**Targets**
+
+| Target | Result | Measured |
+|---|---|---|
+| Orchestrator share of units < 15% | missed | 44.5% |
+| No phase-implementer averaging > 250k context | met | worst 122k |
+| GitHub wakes per merged part < 5 | met | 0 / 7 = 0.0 |
+| Dollars per 1k lines added < 20 | not measurable | needs --cost-usd and --lines-added |
+| Coordinator-message re-writes <= 2 | missed | 3 |
+
+### Spend against the last milestone
+
+- **Orchestrator share under 15%: missed.** 44.5% in the one session (M64: 78.4% over five
+  sessions, 37.6% in the one that built). Cause above: one session carried the whole stack.
+- **Builder context under 250k: met for `phase-implementer`** (worst 122k, M64: 102k), **missed by
+  part 2's `general-purpose` builder** (average 265k, peak 384k).
+- **Dollars per 1,000 lines: not measurable.** No session recorded dollars (M64: not measurable
+  either). In units, 47.17M over 5,459 lines added is about 8.6M per 1,000 lines (M64: 11.6M, M60:
+  1.29M).
+- **GitHub wakes per merged part under 5: met** (0 of 7, M64: 0).
+- **Cache re-writes after a coordinator message, 2 or fewer: missed** (3, M64: 0).

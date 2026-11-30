@@ -57,6 +57,10 @@ Two questions follow, and both outlive M65:
   check (decision 10) allows for that from the server log.
 - Server-sent events carry the box's geography unless stitched to a browser session. Country
   reports read browser sessions only.
+- Two concurrent requests that both pass a call site's own guard (a double-clicked publish, two
+  tabs accepting one invite, a signup racing itself) each send their event. The send path keeps no
+  record of what it sent, so Umami's counts for those events are approximate in both directions,
+  and that is accepted (M65 retro).
 - A new event is a change to the union and its test, not a free-form string at a call site.
 - The PII guard is by key name, so a property's value is still the author's responsibility. The
   closed list of three identity properties keeps the surface small.

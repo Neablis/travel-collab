@@ -21,6 +21,8 @@ general setup.
 
 ## Where the work is right now
 
+**M65 merged 2026-11-30 as `05de8cda`, gate open on Mitchell's walk of production** (*Umami knows who a visitor became, and what they paid*; decisions, evidence and retro in `docs/milestones/M65-umami-knows-who-a-visitor-became.md`, ADR-094). PR 817 landed all seven parts ("Create a merge commit", 18:50Z); its head `dbcf5f75` was green in CI run 46483306378, and `deploy-production` run 46488637605 on `05de8cda` finished green. M65 adds no migration. Part 0 is PR 807 (`claude/m65-plan`, prose only), which **merges last**. Seven of eleven gate boxes are ticked with evidence. **Four wait on Mitchell and are neither ticked nor waived:** the [walk], the boards checked by hand, the first-party script on production (with the Cloudflare ranges against the live list), and the search annotation by hand. `pnpm milestone close M65` refuses until they are ticked or amended, so the plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md` is still checked out. Known issues filed: KI-20261130-a to -f; KI-20261111-b gained three occurrences.
+
 **M64 closed 2026-11-27, gate 14 of 14, with the PR-previews box amended out** (*Caesura runs on one cheap box, with its own Postgres*; decisions D1–D14, evidence, retro and spend in `docs/milestones/M64-one-cheap-box-own-postgres.md`, ADR-093), by `pnpm milestone close M64 --confirm` on part 0 (PR 794, `claude/caesura-neon-migration-b5c8f3`, prose only), which **merges last**. Every code part is on `main`: PR 795, PRs 796–798 (reverted by PR 801 and restored at cutover in `9b65b733`), PR 799 (`fb30cf02`) and the `version` fix PR 803 (`216b4960`). Production has served from the Netcup box on its own Postgres since 2026-11-26 22:06Z; Hetzner is deleted and Neon is on its free plan, read-only. Monthly cost about $87 before, €16.11 after. Mitchell amended the previews box out ("skip #2"): a preview after PR 803 is not proven. No migration is due (the cutover run read 80/80, `0079_mfa` included).
 
 **M59 closed 2026-11-24, folded into M64** (gate 9 of 9, two boxes amended out to M64 by Mitchell's decision "Fold M59 into M64": the Vercel pause and PR previews). Production has served from the Hetzner box since 2026-11-09. Evidence, retro and spend are in `docs/milestones/M59-self-host-on-coolify-vps.md`; its old STATUS section is in `docs/retros/2026-11-24-status-archive.md`.
@@ -57,6 +59,7 @@ issue exists for that ordering yet. Part 0 is PR 722 (`ccr-229c0104-j14ya5`, pro
 for Mitchell to merge.
 
 **Next action:**
+00000. **M65:** Mitchell walks production (the milestone file's [walk] box, the boards, the first-party script and Cloudflare ranges, the search annotation) and says what he saw. Then run `pnpm milestone close M65 --confirm` on part 0, delete the plan in that commit, and Mitchell merges PR 807. Also his: subscribe the live Stripe webhook to `charge.refunded`. After that, remove the orchestrator's `tc-orchestrator` guard file and close nothing else: every code part is on `main`, so no lower draft stays open. **M53 follows M65** (not scoped: scope it with Mitchell, `plan-a-milestone`).
 0000. **M63:** Mitchell merges PR 783 (part 0, prose only; every code part is on `main` in `ded937e`, so no lower draft is open and no migration is due). Then remove the orchestrator's `tc-orchestrator` guard file. Optional: file the task to shorten the sitemap cache or purge it on deploy.
 000. **M62:** closed and merged (5db7b06). Optional: walk remove-a-factor and turn-off on production, and an iPhone when one is at hand.
 00. **M60:** Mitchell merges PR 712 (part 0, prose only; all code is merged and `0075` is applied, so
@@ -71,10 +74,6 @@ for Mitchell to merge.
    `tc-orchestrator` guard file. Follow-ups (the retro's *Leftovers*): label a PR `preview` and read
    its `preview-link-check` after PR 803; delete Neon from about 2026-12-10 on Mitchell's OK. M59's
    deferred KIs stay open: KI-20261109-a, KI-20261109-b, KI-20261110-b, KI-20261110, KI-20261114-d.
-   **M65 is current and scoped 2026-11-29** (all seventeen decisions as recommended, ADR-094):
-   plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`, seven parts as one stack
-   (part 7 on top; parity proved by test and walk, no production window); part 0 on `claude/m65-plan`. M53
-   follows it.
 1. Mitchell merges PR 679 (M44's part 0, prose only). Parts 1 to 5 are merged, so close no lower
    drafts. `migrate-production` is not needed: M44 added no migration.
 2. **M58 closed 2026-11-06, gate 11 of 11**, and `0074` is applied. Follow-ups: KI-20261105-a
