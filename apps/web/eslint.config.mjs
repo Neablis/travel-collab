@@ -215,16 +215,24 @@ export default [
     // they cannot be moved under src/app/api to inherit its exemption. Scoped
     // to `route.ts` files only (not the whole `.well-known/**` tree) so a
     // future non-route file placed under `.well-known` doesn't inherit the
-    // exemption for free. `src/app/m/**/route.ts` joins on the same terms
-    // (M65 decision 11): the first-party analytics proxy answers at paths a
-    // blocklist must not recognise, so it cannot live under `/api`.
+    // exemption for free. The two first-party analytics proxy files join,
+    // named one by one rather than as `src/app/m/**` (M65 decision 11): they
+    // answer at paths a blocklist must not recognise, so they cannot live under
+    // `/api`, and a later `route.ts` under a one-letter prefix must not inherit
+    // this.
     // `src/proxy.ts` (named `src/middleware.ts` before the Next 16 rename) is
     // NOT in this list (ADR-024, superseding ADR-023): it builds its own
     // Auth.js instance from `@/lib/authConfig` instead of importing
     // `@/server/auth`, so it needs no exemption from this rule — it's held to
     // the same standard as any other UI file.
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/server/**", "src/app/api/**", "src/app/.well-known/**/route.ts", "src/app/m/**/route.ts"],
+    ignores: [
+      "src/server/**",
+      "src/app/api/**",
+      "src/app/.well-known/**/route.ts",
+      "src/app/m/s.js/route.ts",
+      "src/app/m/e/route.ts",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -454,7 +462,8 @@ export default [
     // two copies drifting) alongside the new pattern, rather than appending
     // to the previous block's rule. Its `ignores` mirrors the wall above's
     // exempt shell (`src/server/**`, `src/app/api/**`,
-    // `src/app/.well-known/**/route.ts`) for the same reason: dropping any
+    // `src/app/.well-known/**/route.ts`, and the two `src/app/m/` proxy route
+    // files) for the same reason: dropping any
     // of those here would silently re-impose the domain/server-internal
     // restriction on files the wall above deliberately exempts. Because
     // every file this block newly reaches (`lib/`, `mocks/`,
@@ -474,7 +483,8 @@ export default [
       "src/lib/authConfig.ts",
       "src/app/api/**",
       "src/app/.well-known/**/route.ts",
-      "src/app/m/**/route.ts",
+      "src/app/m/s.js/route.ts",
+      "src/app/m/e/route.ts",
     ],
     rules: {
       "no-restricted-imports": [
@@ -646,6 +656,17 @@ export default [
     // client that did it would need the trip, which is what must never leave.
     // That one file only: the screen it renders is UI.
     files: ["src/app/(front)/n/\\[token\\]/page.tsx"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: exemptWallPatterns }],
+    },
+  },
+  {
+    // THE ANALYTICS PROXY (M65 decision 11). `/m/s.js` and `/m/e` forward to
+    // Umami through `server/analytics/proxy`, so these two files read
+    // `src/server` and still may not reach the domain or build Auth.js.
+    // Named one by one: `check-lint-wall.mjs` holds the exemption to exactly
+    // these two files.
+    files: ["src/app/m/s.js/route.ts", "src/app/m/e/route.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: exemptWallPatterns }],
     },
