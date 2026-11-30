@@ -152,8 +152,11 @@ true there:
 - **The detector is the container, not `process.env.CI`.**
 
 **The Coolify preview is reachable from here.** A PR carrying the `preview` label is
-built to `https://preview.caesura.today` (M59; the label since 2026-11-14). Previews are public and
-NOINDEX, so there is no gate to get past: no bypass secret, no share link. (Until
+built to `https://preview.caesura.today` (M59; the label since 2026-11-14). Since 2026-11-30 the
+preview is behind HTTP basic auth (`environments-and-deploys.md`): export
+`PREVIEW_BASIC_AUTH=user:password` and `walk:preview` sends it to the preview
+only; without it a 401 prints `GATED`. Do not guess a credential: report
+"preview is gated". There is still no bypass secret and no share link. (Until
 M59 they sat behind Vercel Authentication, whose 302 to `vercel.com/sso-api`
 stopped three runs from testing where the bug was, and whose anti-bot checkpoint
 answered 429 to headless Chromium on a datacenter IP. None of that applies to the

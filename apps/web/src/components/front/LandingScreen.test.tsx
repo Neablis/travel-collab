@@ -1,11 +1,25 @@
 import { UNBUILT_SOCIAL } from "@/test-support/unbuiltSocial";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LANDING_FEATURES } from "@/lib/landingDemo";
 const trackMock = vi.fn();
 vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => trackMock(...args) }));
 
 import { LandingScreen } from "./LandingScreen";
+
+/** Every set of props a `next/link` was rendered with; the real link still renders. */
+const linkProps = vi.hoisted(() => [] as { href?: unknown; prefetch?: unknown }[]);
+vi.mock("next/link", async (importOriginal) => {
+  const real = await importOriginal<typeof import("next/link")>();
+  return {
+    ...real,
+    default: (props: Parameters<typeof real.default>[0]) => {
+      linkProps.push(props);
+      return createElement(real.default, props);
+    },
+  };
+});
 
 // **The real panels are loaded before any test runs.** The sea's moments and
 // the phone's claims `lazy()`-load them (the board's river, `@tc/pages`), and
@@ -70,6 +84,21 @@ describe("LandingScreen", () => {
     const startTrip = within(screen.getByTestId("desktop-landing")).getAllByRole("link", { name: "Start a trip" });
     expect(startTrip).toHaveLength(3);
     for (const link of startTrip) expect(link.getAttribute("href")).toBe("/signup");
+  });
+
+  // `/signup` pulls zod and the auth screen's chunks into the load window
+  // through the auth copy's `@tc/contracts` import, so no sign-up link on
+  // this page prefetches it; the form is a fresh navigation either way.
+  // `/demo` stays prefetching: its picker pulls no new chunks, and a fast
+  // demo navigation matters.
+  it("does not prefetch sign-up, and still prefetches the demo", () => {
+    render(<LandingScreen />);
+    const signups = linkProps.filter((props) => props.href === "/signup");
+    expect(signups.length).toBeGreaterThan(0);
+    for (const props of signups) expect(props.prefetch).toBe(false);
+    const demos = linkProps.filter((props) => props.href === "/demo");
+    expect(demos.length).toBeGreaterThan(0);
+    for (const props of demos) expect(props.prefetch).toBeUndefined();
   });
 
   // M11 link 4 retired both shells (`landing-peek-trip`,

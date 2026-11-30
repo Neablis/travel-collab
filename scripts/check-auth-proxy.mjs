@@ -26,7 +26,12 @@
 // What it still cannot prove: that production FORWARDS the callback back here.
 // That needs a completed Google sign-in, and therefore a human.
 //
-// Previews are public (and NOINDEX), so no credential is sent.
+// The preview is behind basic auth: `PREVIEW_BASIC_AUTH=user:password` is sent
+// only when the deployment asked is preview.caesura.today (`preview-auth.mjs`
+// checks the host: production and Google get nothing). A 401 is reported as the
+// gate, not as an answer from the app (`preview-auth.mjs`).
+
+import { GATED_REASON, previewAuthHeaders } from "./preview-auth.mjs";
 
 const EXPECTED_PROXY_ORIGIN = "https://caesura.today";
 // The full URI, not just the origin. An origin-only comparison passes for any
@@ -64,6 +69,7 @@ const get = async (url, init, what) => {
 // A non-JSON body is almost always a proxy or error page rather than this app;
 // show its start so nobody debugs the wrong thing.
 const asJson = async (res, what) => {
+  if (res.status === 401) fail(`${what}: ${GATED_REASON}`);
   const body = await res.text();
   try {
     return JSON.parse(body);
@@ -72,7 +78,7 @@ const asJson = async (res, what) => {
   }
 };
 
-const csrfRes = await get(`${base}/api/auth/csrf`, { redirect: "manual" }, `${base}/api/auth/csrf`);
+const csrfRes = await get(`${base}/api/auth/csrf`, { redirect: "manual", headers: previewAuthHeaders(base) }, `${base}/api/auth/csrf`);
 const { csrfToken } = await asJson(csrfRes, "GET /api/auth/csrf");
 if (!csrfToken) fail("No csrfToken in /api/auth/csrf — is this a deployment of this app?");
 
@@ -87,6 +93,7 @@ const signinRes = await get(`${base}/api/auth/signin/google`, {
   method: "POST",
   redirect: "manual",
   headers: {
+    ...previewAuthHeaders(base),
     cookie: cookies,
     "content-type": "application/x-www-form-urlencoded",
     "X-Auth-Return-Redirect": "1",
