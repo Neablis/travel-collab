@@ -6,7 +6,7 @@ import { SuggestedNote } from "./SuggestedNote";
 
 // The trip the note sits in. `null` is the notebook, or a test with no trip.
 let liveTrip: unknown = null;
-vi.mock("@/components/trip/context/TripProvider", () => ({ useOptionalTrip: () => liveTrip }));
+vi.mock("@/components/trip/context/tripContext", () => ({ useOptionalTrip: () => liveTrip }));
 
 afterEach(() => {
   cleanup();

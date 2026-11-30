@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { SuggestionChange } from "@tc/contracts";
 import { useKnownSessionUser } from "@/components/account/useSessionUser";
-import { useOptionalTrip } from "./TripProvider";
+import { useOptionalTrip } from "./tripContext";
 import { acceptAllOrder } from "@/lib/acceptAll";
 
 /** *Accept all*, as the suggestions chip and the chat's suggested note both offer it. */

@@ -78,7 +78,11 @@ export function LandingScreen() {
             >
               Sign in
             </Link>
-            <Link href="/signup" className={cn(buttonVariants({ variant: "primary", size: "sm" }), "no-underline")}>
+            <Link
+              href="/signup"
+              prefetch={false}
+              className={cn(buttonVariants({ variant: "primary", size: "sm" }), "no-underline")}
+            >
               Start a trip
             </Link>
           </>
@@ -112,7 +116,16 @@ export function LandingScreen() {
               </Text>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-                <Link href="/signup" className={cn(buttonVariants({ variant: "primary" }), "no-underline")}>
+                {/* No prefetch: `/signup` pulls zod and the auth screen's
+                    chunks into this page's load window (its auth copy imports
+                    `@tc/contracts`), and the hero's paint is what the
+                    simulated LCP waits on. The form is a fresh navigation
+                    either way, so the click pays the fetch instead. */}
+                <Link
+                  href="/signup"
+                  prefetch={false}
+                  className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
+                >
                   Start a trip
                 </Link>
                 {/* A plain link, not a fetch: `/demo` picks a demo, and each

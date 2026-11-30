@@ -29,3 +29,16 @@ export const ACTIVITY_TAGS = [
  * categories, so a stop whose only tag is Ticketed counts there as untagged.
  */
 export const ACTIVITY_TAG_MODIFIERS = ["ticketed"] as const;
+
+/**
+ * The tags a stop's description can carry: every category except the
+ * modifier and Lodging, in contract order. The picker's tag choices read
+ * this list, not the schema — a tag added here extends the picker, and the
+ * `ActivityTagDescribed` schema below derives from it, so the two cannot
+ * drift (`apps/web/src/lib/activityTags.test.ts` holds them equal).
+ */
+export const ACTIVITY_TAG_DESCRIBED = [
+  "meal", "outdoors",
+  "drinks", "nightlife", "museum", "sight", "beach", "shopping", "show", "tour", "wellness",
+  "sports",
+] as const;
