@@ -8,8 +8,9 @@
  *   pnpm --filter web walk:preview <url> [path ...]
  *
  * `<url>` is a preview URL (`https://preview.caesura.today`). Paths
- * default to `/`. Previews are public and NOINDEX, so no credential is needed
- * or sent.
+ * default to `/`. The preview is behind basic auth: set `PREVIEW_BASIC_AUTH`
+ * (`user:password`) and it is sent to that origin only. Without it nothing is
+ * sent, and a 401 prints `GATED`: the gate answered, not the app.
  *
  * ── Getting Chromium onto the network at all (cloud sessions) ─────────────────
  * One container fact, which does not affect a laptop: egress goes through the
@@ -31,6 +32,7 @@ import { chromium } from "@playwright/test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { containerChromiumArgs } from "./container-chromium.mjs";
+import { GATED_REASON, previewBasicAuth } from "../../../scripts/preview-auth.mjs";
 
 const PW_BROWSERS = process.env.PLAYWRIGHT_BROWSERS_PATH || "/opt/pw-browsers";
 
@@ -95,9 +97,13 @@ const browser = await chromium.launch({
   ...(fallbackChromium ? { executablePath: fallbackChromium } : {}),
 });
 
-const context = await browser.newContext();
-
 const previewOrigin = new URL(target).origin;
+
+// `origin` keeps the credential off every other host the page loads from.
+const credential = previewBasicAuth(target);
+const context = await browser.newContext(
+  credential ? { httpCredentials: { ...credential, origin: previewOrigin } } : {},
+);
 
 const page = await context.newPage();
 const consoleErrors = [];
@@ -130,6 +136,8 @@ for (const path of paths) {
     const landed = new URL(page.url()).pathname;
     const redirected = landed !== new URL(url).pathname ? `  -> ${landed}` : "";
     console.log(`${String(status).padEnd(4)} ${path}${redirected}   ${await page.title()}`);
+    // A 401 is the gate, not the app: say so, so it is not read as the page's answer.
+    if (status === 401) console.log(`GATED ${path}   ${GATED_REASON}`);
     if (status >= 400) failed += 1;
   } catch (e) {
     console.log(`FAIL ${path}   ${e.message.split("\n")[0]}`);

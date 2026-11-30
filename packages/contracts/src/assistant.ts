@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ActivityTagDescribed } from "./activity.ts";
 import { PageDoc } from "./pageDoc.ts";
 import { BatchableCommand } from "./trip.ts";
+import { TRIP_VIEWS } from "./tripViews.ts";
 
 // ---------------------------------------------------------------------------
 // The `/ask` stream's envelope (KI-22, M9 Phase 0 P6).
@@ -307,10 +308,7 @@ export type DroppedInsert = z.infer<typeof DroppedInsert>;
 // off the wire, so a URL in a reply cannot navigate even if a server sent one.
 // ---------------------------------------------------------------------------
 
-/** The trip page's views, as `?view=` and the palette's `view:` commands name them. */
-export const TRIP_VIEWS = ["Overview", "Plan", "Calendar", "Map"] as const;
-export type TripView = (typeof TRIP_VIEWS)[number];
-
+/** The trip page's views, as `?view=` and the palette's `view:` commands name them. The list lives in `tripViews.ts`, so a client that only needs the names stays zod-free. */
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const VIEW = TRIP_VIEWS.join("|");
 
