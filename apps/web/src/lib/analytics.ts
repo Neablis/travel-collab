@@ -29,6 +29,34 @@ declare global {
   }
 }
 
+/** What the Umami script should call this browser; the id is the server's HMAC, never the account id. */
+export interface AnalyticsIdentity {
+  distinctId: string;
+  identity: Record<string, string>;
+}
+
+/**
+ * Ask who the analytics script should call this browser; `undefined` for the
+ * route's 204 (signed out, nothing to identify by) and for any failure, so an
+ * unreachable route costs the visit its name, never its count. Never rejects.
+ *
+ * **Not in `apiClient`, on purpose:** the mount sits in the root layout, and
+ * `apiClient` carries zod, whose `eval` probe breaks the CSP on every page
+ * (`analyticsFirstLoad.test.ts`).
+ */
+export async function readAnalyticsIdentity(): Promise<AnalyticsIdentity | undefined> {
+  try {
+    // eslint-disable-next-line no-restricted-globals -- apiClient carries zod and this runs in the root layout's first load (see above)
+    const res = await fetch(new URL("/api/analytics/identity", window.location.origin).toString(), {
+      credentials: "same-origin",
+    });
+    if (res.status !== 200) return undefined;
+    return (await res.json()) as AnalyticsIdentity;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Whether this browser asks not to be tracked, by Do Not Track **or** Global
  * Privacy Control. Umami's own `data-do-not-track` reads Do Not Track only, so

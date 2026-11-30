@@ -2,19 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Script from "next/script";
-import { doNotTrackIsSet } from "@/lib/analytics";
-import { readAnalyticsIdentity, type AnalyticsIdentity } from "@/lib/apiClient";
+import { doNotTrackIsSet, readAnalyticsIdentity, type AnalyticsIdentity } from "@/lib/analytics";
 import { hasSignedInHint } from "@/lib/sessionHint";
 
 // `null` while it is not yet known whether to mount; `"blocked"` under Do Not
 // Track or Global Privacy Control; otherwise the identity, or `{}` for anonymous.
 type Mount = null | "blocked" | { identity?: AnalyticsIdentity };
-
-// An unreachable identity route costs the visit its name, never its count.
-async function identityOrUndefined(): Promise<AnalyticsIdentity | undefined> {
-  const result = await readAnalyticsIdentity();
-  return result.ok ? (result.value ?? undefined) : undefined;
-}
 
 /**
  * Mounts Umami's script, from our own origin (M65 decision 11), unless this
@@ -41,7 +34,7 @@ export default function AnalyticsScript({ src, websiteId }: { src: string; websi
       const decided: Mount = doNotTrackIsSet()
         ? "blocked"
         : hasSignedInHint(document.cookie)
-          ? { identity: await identityOrUndefined() }
+          ? { identity: await readAnalyticsIdentity() }
           : {};
       if (current) setMount(decided);
     })();
