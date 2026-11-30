@@ -95,6 +95,7 @@ jobs:
             }
           ' "$cfg"
           body=$(mktemp)
+          trap 'rm -f "$cfg" "$body"' EXIT
           for _ in $(seq 1 180); do
             code=$(curl -sS --max-time 10 -K "$cfg" -o "$body" -w '%{http_code}' "$PREVIEW_URL/api/health" 2>/dev/null) || code=000
             if [ "$code" = 401 ]; then

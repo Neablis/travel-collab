@@ -268,29 +268,35 @@ per-PR URL exists.
   # every $ doubled to $$; never the plaintext
   traefik.http.middlewares.preview-auth.basicauth.users=<user>:<bcrypt hash with $ doubled>
 
-  # the main HTTPS router gets the middleware
+  # the main HTTPS router gets the middleware: if its generated label already
+  # has a `middlewares=` list, append `,preview-auth` to it, never replace it
   traefik.http.routers.https-0-<app uuid>.middlewares=preview-auth
 
   # a second HTTPS router for the webhook only: a higher priority (the longer
   # rule would win anyway; the explicit number keeps it from depending on
   # that), the same service and TLS, and no basic-auth middleware
-  traefik.http.routers.https-0-<app uuid>-stripe.rule=Host(`preview.caesura.today`) && PathPrefix(`/api/stripe/webhook`)
+  traefik.http.routers.https-0-<app uuid>-stripe.rule=Host(`preview.caesura.today`) && Path(`/api/stripe/webhook`)
   traefik.http.routers.https-0-<app uuid>-stripe.priority=100
   traefik.http.routers.https-0-<app uuid>-stripe.entryPoints=https
   traefik.http.routers.https-0-<app uuid>-stripe.tls=true
   traefik.http.routers.https-0-<app uuid>-stripe.tls.certresolver=letsencrypt
-  traefik.http.routers.https-0-<app uuid>-stripe.service=https-0-<app uuid>
+  traefik.http.routers.https-0-<app uuid>-stripe.service=<service-name-from-generated-labels>
   ```
 
-  `<app uuid>` and the router and service names are the ones in the generated
-  labels (copy them; the `certresolver` too, if yours is named differently).
+  `<app uuid>` and the router names are the ones in the generated labels. For
+  `<service-name-from-generated-labels>`, copy the exact service name from the
+  generated label ending `loadbalancer.server.port` for `caesura-preview`
+  (`traefik.http.services.<name>.loadbalancer.server.port`), before switching
+  to manual management; do not derive it from the router name. Copy the
+  `certresolver` too, if yours is named differently.
   Mitchell should confirm in Advanced that Readonly labels is on for
   `caesura-preview` before starting: this repo cannot see that live state, and
   `caesura-web`'s hand edit (*Traefik labels are hand-edited*) is a separate
   app. If `strip-next-internal` is wanted on the preview too, add it to the
   main router's `middlewares=` (`preview-auth,strip-next-internal`). Redeploy,
-  then run both checks above. The `caesura-web` production app is not gated and
-  is untouched.
+  then run both checks above, and a third: a POST to `/api/stripe/webhook`
+  without credentials must return 400 (Stripe-signature missing), not 401.
+  The `caesura-web` production app is not gated and is untouched.
 - **Environment checklist for `caesura-preview`** (Mitchell, in this order; every
   one a runtime variable on the application unless noted):
   1. `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`: the same Google OAuth client as production.
