@@ -110,6 +110,26 @@ export function toTimeWindow(window: MinuteWindow): TimeWindow {
   return { start: toTimeString(window.start), end: toTimeString(window.end) };
 }
 
+// `TimeWindow`'s "HH:MM" shape, as the schema writes it in `activity.ts`.
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * A drag payload's window, re-checked without zod: the drop target's data
+ * carries the window the drag drew, and the only thing that says what counts
+ * is `TimeWindow`'s shape — "HH:MM" both ends, the start before the end. The
+ * drag data is our own `toTimeWindow` output, so this is a structural
+ * re-check, not a trust boundary; it lives here rather than importing the
+ * schema so the river — which the homepage's panels render — stays zod-free.
+ * `riverGestures.test.ts` holds it equal to `TimeWindow.safeParse`.
+ */
+export function parseTimeWindow(value: unknown): TimeWindow | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { start, end } = value as { start?: unknown; end?: unknown };
+  if (typeof start !== "string" || typeof end !== "string") return null;
+  if (!HHMM.test(start) || !HHMM.test(end) || !(start < end)) return null;
+  return { start, end };
+}
+
 /** A stored window in minutes, an end of 23:59 read back as midnight. */
 export function fromTimeWindow(window: TimeWindow): MinuteWindow {
   return { start: toMinutes(window.start), end: toEndMinutes(window.end) };

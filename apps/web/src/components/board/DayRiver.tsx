@@ -12,8 +12,8 @@ import {
   useState,
 } from "react";
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { type ActivityTag, type ActivityView, TimeWindow } from "@tc/contracts";
-import { useTimeFormat } from "@/components/account/PreferencesProvider";
+import { type ActivityTag, type ActivityView, type TimeWindow } from "@tc/contracts";
+import { useTimeFormat } from "@/components/account/preferencesContext";
 import type { Overlap } from "@/components/lenses/overlapData";
 import type { DraftStops } from "@/components/trip/context/draftQueue";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +30,7 @@ import {
   edgeScrollDelta,
   fromTimeWindow,
   type MinuteWindow,
+  parseTimeWindow,
   placeWindow,
   resizeEnd,
   resizeStart,
@@ -310,9 +311,9 @@ export function DayRiver({
     const windowFor = (clientY: number, source: Record<string | symbol, unknown>) =>
       placeWindow(latest.current.axis, clientY - element.getBoundingClientRect().top, source, latest.current.activities);
     const show = ({ self }: { self: { data: Record<string | symbol, unknown> } }) => {
-      const drawn = TimeWindow.safeParse(self.data.riverWindow);
-      if (!drawn.success) return;
-      const next = fromTimeWindow(drawn.data);
+      const drawn = parseTimeWindow(self.data.riverWindow);
+      if (drawn === null) return;
+      const next = fromTimeWindow(drawn);
       setGhost((prev) =>
         prev?.kind === "drop" && prev.window.start === next.start && prev.window.end === next.end ? prev : { kind: "drop", window: next },
       );

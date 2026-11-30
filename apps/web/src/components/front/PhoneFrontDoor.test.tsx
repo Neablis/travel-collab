@@ -1,9 +1,23 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
+import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEA_DAYS } from "@/lib/landingSea";
 import { layoutSea, type SeaArea } from "./LandingSea";
 import { PHONE_SEA, PhoneFrontDoor } from "./PhoneFrontDoor";
+
+/** Every set of props a `next/link` was rendered with; the real link still renders. */
+const linkProps = vi.hoisted(() => [] as { href?: unknown; prefetch?: unknown }[]);
+vi.mock("next/link", async (importOriginal) => {
+  const real = await importOriginal<typeof import("next/link")>();
+  return {
+    ...real,
+    default: (props: Parameters<typeof real.default>[0]) => {
+      linkProps.push(props);
+      return createElement(real.default, props);
+    },
+  };
+});
 
 // The moments' real panels are `lazy()`-loaded; loaded here first so a cold
 // worker's transform does not outrun `findBy*` (`LandingScreen.test.tsx`).
@@ -229,6 +243,20 @@ describe("the phone front door's shell", () => {
     const hero = within(screen.getByTestId("sea-hero"));
     expect(hero.getByRole("link", { name: "Start a trip" }).getAttribute("href")).toBe("/signup");
     expect(hero.getByRole("link", { name: "Look around a real trip" }).getAttribute("href")).toBe("/demo");
+  });
+
+  // `/signup` pulls zod and the auth screen's chunks into the load window
+  // through the auth copy's `@tc/contracts` import, so the hero's sign-up
+  // link does not prefetch it; `/demo` stays prefetching, its picker pulls
+  // no new chunks.
+  it("does not prefetch sign-up, and still prefetches the demo", () => {
+    render(<PhoneFrontDoor />);
+    const signups = linkProps.filter((props) => props.href === "/signup");
+    expect(signups.length).toBeGreaterThan(0);
+    for (const props of signups) expect(props.prefetch).toBe(false);
+    const demos = linkProps.filter((props) => props.href === "/demo");
+    expect(demos.length).toBeGreaterThan(0);
+    for (const props of demos) expect(props.prefetch).toBeUndefined();
   });
 
   // M42 D3. The desktop tree owns the `pricing` id — two elements cannot share
