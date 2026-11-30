@@ -3,7 +3,6 @@ import { describeByTags, type DescribedTag } from "@tc/domain";
 import { SavedDayVisibility } from "@tc/contracts";
 import type { CityMatch } from "@/lib/cities";
 import {
-  DISCOVER_PAGE_SIZE,
   LENGTH_BAND_RANGE,
   lengthBandOf,
   RATING_FLOOR_MIN,
@@ -20,7 +19,7 @@ import {
   type YoursVisibility,
 } from "@/lib/playbooks";
 import { countryName } from "@/lib/place";
-import { cityKey, countrySlug, slugify } from "@/lib/playbookUrls";
+import { cityKey, countrySlug, DISCOVER_PAGE_SIZE, slugify } from "@/lib/playbookUrls";
 import { publicNameFor } from "@/lib/displayName";
 import { db, type Queryable } from "./db/client";
 import { users } from "./db/schema";

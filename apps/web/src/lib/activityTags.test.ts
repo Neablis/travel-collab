@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ActivityTag, ActivityTagCategory, ActivityTagModifier } from "@tc/contracts";
+import { ACTIVITY_TAGS, ACTIVITY_TAG_MODIFIERS } from "@tc/contracts/activityTags";
 import { SPEND_SERIES_COLOR } from "@/components/pages/blocks/spendColors";
 import { TAG_CHIP_CLASS, TAG_GROUPS, TAG_LABEL, toggleTag } from "./activityTags";
 import type { LucideIcon } from "lucide-react";
@@ -17,6 +18,16 @@ describe("the tag vocabulary", () => {
     expect(categories.filter((tag) => modifiers.includes(tag))).toEqual([]);
     expect([...categories, ...modifiers].sort()).toEqual([...ActivityTag.options].sort());
     expect(modifiers).toEqual(["ticketed"]);
+  });
+
+  // The zod-free const lists are the schemas' single source of truth, and the
+  // picker and `toggleTag` read the lists, not the schemas — so a list that
+  // drifted from its schema would silently drop (or invent) a tag. The
+  // schemas derive from the lists, but this holds the two equal from the
+  // other direction too, in case that derivation is ever bypassed.
+  it("keeps the zod-free const lists equal to the zod enums they derive", () => {
+    expect([...ACTIVITY_TAGS].sort()).toEqual([...ActivityTag.options].sort());
+    expect([...ACTIVITY_TAG_MODIFIERS].sort()).toEqual([...ActivityTagModifier.options].sort());
   });
 
   it.each(ActivityTag.options)("gives %s a label, a chip colour and exactly one picker group", (tag) => {

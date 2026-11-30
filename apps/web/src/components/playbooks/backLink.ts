@@ -54,31 +54,3 @@ export function backTarget(params: {
   }
   return DISCOVER;
 }
-
-/**
- * The origin a link INTO a library page carries, so that page's back link can
- * name where it came from.
- *
- * The write half of `backTarget`, here rather than spelled at each call site:
- * the two have to agree about the parameter names, and a link that spelled
- * `?person=` would produce a back link to Discover with nothing to say it had
- * gone wrong.
- */
-export type BackOrigin =
-  | { from: "playbooks"; discover?: string }
-  | { from: "board" }
-  | { from: "day"; day: string }
-  | { from: "profile"; profile: string };
-
-export function backQuery(origin: BackOrigin): string {
-  // Back from a day opened off a plain list is Discover, which is also where
-  // a day with no origin goes back to, so the link says nothing. Saying it
-  // cost a cache miss: a query the page reads sends a signed-out reader to the
-  // per-request copy (`playbooksReader.ts`).
-  if (origin.from === "playbooks" && !origin.discover) return "";
-  const params = new URLSearchParams({ from: origin.from });
-  if (origin.from === "day") params.set("day", origin.day);
-  if (origin.from === "profile") params.set("profile", origin.profile);
-  if (origin.from === "playbooks" && origin.discover) params.set("discover", origin.discover);
-  return `?${params.toString()}`;
-}
