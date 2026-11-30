@@ -9,9 +9,12 @@ name: preview-link-check
 # `pull_request` because `coolify-preview.yml` builds the PR's image and the
 # one preview app serves it at `https://preview.caesura.today` (M64); the job
 # waits for the preview's health route to report the PR head rather than being
-# told when it is deployed. Previews
-# are public and NOINDEX (`X-Robots-Tag`), so no secret is involved. Not a required check:
-# `ci-ok` stays the only one.
+# told when it is deployed. The preview is behind
+# basic auth (Coolify's toggle, 2026-11-30), so both steps send the
+# `PREVIEW_BASIC_AUTH` secret (`user:password`); unset, they send nothing, as
+# before the gate. A 401 fails the job as "preview is gated", at once: waiting
+# does not cure a missing or wrong credential. Not a required check: `ci-ok`
+# stays the only one.
 #
 # Only a PR carrying the `preview` label has a preview (`coolify-preview.yml`,
 # since 2026-11-14), so only such a PR is checked: waiting 30 minutes on every
@@ -51,12 +54,14 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
+      PREVIEW_BASIC_AUTH: ${{ secrets.PREVIEW_BASIC_AUTH }}
     steps:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             .nvmrc
             scripts/check-preview-links.mjs
+            scripts/preview-auth.mjs
             apps/web/src/lib/landingSea.generated.json
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v7
@@ -72,8 +77,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The credential goes to curl as a header in a 0600 config file (`-K`),
+          # never as `-u`: argv is readable by every process on the runner for
+          # all 180 iterations. `previewAuthHeaders` (the same code the scripts
+          # use) writes nothing when the secret is unset or malformed, and
+          # checks the host, so this step behaves as they do. A secret is masked
+          # in logs already; the encoded form is masked here too.
+          if [ -n "$PREVIEW_BASIC_AUTH" ]; then echo "::add-mask::$PREVIEW_BASIC_AUTH"; fi
+          cfg=$(mktemp)
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            import { previewAuthHeaders } from "./scripts/preview-auth.mjs";
+            const { authorization } = previewAuthHeaders(process.env.PREVIEW_URL);
+            if (authorization) {
+              console.log(`::add-mask::${authorization.slice("Basic ".length)}`);
+              writeFileSync(process.argv[1], `header = "authorization: ${authorization}"\n`, { mode: 0o600 });
+            }
+          ' "$cfg"
+          body=$(mktemp)
+          trap 'rm -f "$cfg" "$body"' EXIT
           for _ in $(seq 1 180); do
-            version=$(curl -fsS --max-time 10 "$PREVIEW_URL/api/health" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version??"")}catch{}})') || true
+            code=$(curl -sS --max-time 10 -K "$cfg" -o "$body" -w '%{http_code}' "$PREVIEW_URL/api/health" 2>/dev/null) || code=000
+            if [ "$code" = 401 ]; then
+              msg="$PREVIEW_URL answered 401: the preview is gated and PREVIEW_BASIC_AUTH is unset or wrong; the app was not reached and sea links not checked"
+              echo "::error::$msg"
+              echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            version=$([ "$code" = 200 ] && node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version??"")}catch{}})' < "$body") || true
             if [ "$version" = "$HEAD_SHA" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0; fi
             sleep 10
           done

@@ -2,7 +2,8 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, Minus, Plus } from "lucide-react";
-import { ActivityTagDescribed } from "@tc/contracts";
+import type { ActivityTagDescribed } from "@tc/contracts";
+import { ACTIVITY_TAG_DESCRIBED } from "@tc/contracts/activityTags";
 import { cn } from "@/lib/cn";
 import { ACTIVITY_TAG_ICON } from "@/lib/activityTagIcons";
 import { TAG_CHIP_CLASS, TAG_LABEL } from "@/lib/activityTags";
@@ -467,7 +468,7 @@ function TagTiles({
   value: readonly ActivityTagDescribed[];
   onChange: (next: ActivityTagDescribed[]) => void;
 }) {
-  const tags = ActivityTagDescribed.options;
+  const tags = ACTIVITY_TAG_DESCRIBED;
   const [cursor, setCursor] = useState(0);
   const radioProps = useRovingRadio(tags, tags[cursor] ?? null, (tag) => setCursor(tags.indexOf(tag)));
   const toggle = (tag: ActivityTagDescribed) =>
