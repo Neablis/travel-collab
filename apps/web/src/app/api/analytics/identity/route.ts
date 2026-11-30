@@ -17,6 +17,11 @@ import { identityFor } from "@/server/analytics/identity";
 // signed-in browser anonymous if a CDN ever fronts the apex.
 const none = () => new Response(null, { status: 204, headers: { "Cache-Control": "private, no-store" } });
 
+/**
+ * The signed-in visitor's pseudonymous `distinctId` and non-sensitive identity
+ * traits for the Umami script, or an empty 204 when the visitor is anonymous.
+ * Never returns the raw account id.
+ */
 export async function GET() {
   const session = await auth();
   const userId = session?.user?.id;
