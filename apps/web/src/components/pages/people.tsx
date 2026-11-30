@@ -1,74 +1,28 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { travellerIds, type Guest, type TripAccess, type TripMemberProfile } from "@tc/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { TripAccess } from "@tc/contracts";
 import { useOptionalTrip } from "@/components/trip/context/TripProvider";
 import { fetchTripAccess } from "@/lib/apiClient";
 import { cachedRead, invalidate } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
-import { displayNameFor } from "@/lib/displayName";
-import type { Persona } from "@/lib/persona";
+import { NO_ONE, PeopleContext, namesOf, personasOf } from "./peopleCore";
 
-// What a notebook widget calls each member (`WidgetContext.people`, M19 part 2).
-//
-// **Not a new read.** The names are the People section's own join —
-// `TripAccess.members`, which `PageScreen` and `TripProvider` already fetch
-// under `tripKeys.access` — so the provider below asks the cache for the
-// response those surfaces share, and `displayNameFor` is the one rule that
-// turns a member into a name.
-//
-// **Never an email.** `displayNameFor` falls back to one, and a notebook is a
-// shared document that a collaborator reads: the invite landing resolves names
-// the same way, with `email: null`, and `attribute`'s `account.name` states the
-// rule for a page. A member with no name reads as their handle instead.
-
-export type { Persona } from "@/lib/persona";
-
-/** userId → their persona, for every member `TripAccess` lists. */
-export function personasOf(members: readonly TripMemberProfile[]): Readonly<Record<string, Persona>> {
-  // `travellerIds` holds the one reading of an absent `travelling` (D2).
-  const going = new Set(travellerIds(members));
-  return Object.fromEntries(
-    members.map((m) => [
-      m.userId,
-      {
-        name: displayNameFor({ userId: m.userId, displayName: m.displayName, name: m.name, email: null }),
-        avatar: m.avatar,
-        color: m.color,
-        colorShifted: m.colorShifted,
-        travelling: going.has(m.userId),
-      },
-    ]),
-  );
-}
-
-/** userId → what to call them, for every member `TripAccess` lists. */
-export function peopleNamesOf(members: readonly TripMemberProfile[]): Readonly<Record<string, string>> {
-  return namesOf(personasOf(members));
-}
-
-function namesOf(personas: Readonly<Record<string, Persona>>): Readonly<Record<string, string>> {
-  return Object.fromEntries(Object.entries(personas).map(([userId, p]) => [userId, p.name]));
-}
-
-type People = {
-  names: Readonly<Record<string, string>> | null;
-  /** The same members as `names`, with what a chip draws for each (M38). */
-  personas: Readonly<Record<string, Persona>> | null;
-  /**
-   * The trip's named guests (guests spec P4), oldest first — what
-   * `personNames` calls a `guest_<uuid>` id (`WidgetContext.guests`). `null`
-   * until the read lands; absent is fine, and a widget then falls back the
-   * way it does for an unnamed non-member.
-   */
-  guests: readonly Guest[] | null;
-  /** Ids a fresh read was made for, and answered: one still missing has left. */
-  rechecked: ReadonlySet<string>;
-  /** Read the members again, once per id, for one the names do not hold. */
-  recheck: (userId: string) => void;
-};
-
-const NO_ONE: ReadonlySet<string> = new Set();
-const PeopleContext = createContext<People>({ names: null, personas: null, guests: null, rechecked: NO_ONE, recheck: () => {} });
+// The names, the personas and the context live in `./peopleCore`, zod-free,
+// so a surface that only needs people somebody already has — the homepage's
+// panels — imports from there without this file's typed-client read. This
+// file keeps the live provider, whose read is the cache, and re-exports the
+// core so every existing import keeps working.
+export {
+  FixedPeopleProvider,
+  namesOf,
+  peopleNamesOf,
+  personasOf,
+  useGuests,
+  usePeople,
+  usePeopleRecheck,
+  usePersonas,
+} from "./peopleCore";
+export type { People, Persona } from "./peopleCore";
 
 /**
  * The newer of two access reads, by `accessRev`; `held` on a tie or when
@@ -148,39 +102,4 @@ export function PeopleProvider({ tripId, children }: { tripId: string; children:
   const guests = access === null ? null : access.guests;
   const value = useMemo(() => ({ names, personas, guests, rechecked, recheck }), [names, personas, guests, rechecked, recheck]);
   return <PeopleContext.Provider value={value}>{children}</PeopleContext.Provider>;
-}
-
-/**
- * Hands the widgets under it people somebody already has — the invite preview's
- * (M38), whose holder may not read `TripAccess` — rather than reading them.
- */
-export function FixedPeopleProvider({ personas, children }: { personas: Readonly<Record<string, Persona>>; children: ReactNode }) {
-  const value = useMemo(
-    () => ({ names: namesOf(personas), personas, guests: null, rechecked: NO_ONE, recheck: () => {} }),
-    [personas],
-  );
-  return <PeopleContext.Provider value={value}>{children}</PeopleContext.Provider>;
-}
-
-/** The member names `PeopleProvider` handed down; `null` outside one or before they land. */
-export function usePeople(): Readonly<Record<string, string>> | null {
-  return useContext(PeopleContext).names;
-}
-
-/**
- * The trip's guest records `PeopleProvider` handed down (guests spec P4);
- * `null` outside one, or before the read lands.
- */
-export function useGuests(): readonly Guest[] | null {
-  return useContext(PeopleContext).guests;
-}
-
-/** Each member's persona by userId (M38); `null` outside a `PeopleProvider` or before it lands. */
-export function usePersonas(): Readonly<Record<string, Persona>> | null {
-  return useContext(PeopleContext).personas;
-}
-
-/** The names, plus the means to ask about a member they do not hold yet. */
-export function usePeopleRecheck(): People {
-  return useContext(PeopleContext);
 }

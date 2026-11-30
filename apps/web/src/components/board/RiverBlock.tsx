@@ -4,12 +4,12 @@ import { type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNo
 import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { AlertTriangle, Lightbulb, X } from "lucide-react";
 import type { ActivityTag, ActivityView, TimeWindow } from "@tc/contracts";
-import { KIND_LABEL } from "@tc/pages";
-import { useTimeFormat } from "@/components/account/PreferencesProvider";
+import { KIND_LABEL } from "@tc/pages/enumLabels";
+import { useTimeFormat } from "@/components/account/preferencesContext";
 import type { Overlap } from "@/components/lenses/overlapData";
 import { AvatarStack } from "@/components/ui/avatar-stack";
 import { Badge } from "@/components/ui/badge";
-import { useGuests, usePersonas } from "@/components/pages/people";
+import { useGuests, usePersonas } from "@/components/pages/peopleCore";
 import { Button } from "@/components/ui/button";
 import { DataText } from "@/components/ui/data-text";
 import { TAG_LABEL, tagFocusOpacity } from "@/lib/activityTags";
@@ -18,13 +18,13 @@ import type { AccentFamily } from "@/lib/dayAccent";
 import { displayNameFor } from "@/lib/displayName";
 import { formatMoney } from "@/lib/formatMoney";
 import { displayPlace, legRoute } from "@/lib/place";
+import { PENDING_REASON_LABEL } from "@/lib/pendingReason";
+import { MODE_LABEL } from "@/lib/travelMode";
 import { useIsCoarsePointer } from "@/lib/useIsPhone";
 import { formatDuration, toClockRange, toMinutes } from "@/lib/time";
 import { BookingChip } from "./BookingChip";
-import { PENDING_REASON_DISPLAY } from "./PendingReasonPicker";
 import { minuteToPx, type RiverPlacement } from "./riverLayout";
 import { StopTagChips } from "./StopTagChips";
-import { MODE_DISPLAY } from "./TravelModePicker";
 
 /**
  * How a block is drawn — SPEC §36.9b's table, where *how dark a block is says
@@ -95,7 +95,7 @@ function durationLabel(window: TimeWindow): string {
 /** What a stop looks like on the river — the table at the top of this file. */
 function riverLook(stop: Pick<ActivityView, "kind" | "mode" | "pendingReason" | "flightNumber" | "title">, window: TimeWindow): RiverLook {
   if (stop.kind === "transit") {
-    const mode = stop.mode === null ? KIND_LABEL.transit : MODE_DISPLAY[stop.mode].label;
+    const mode = stop.mode === null ? KIND_LABEL.transit : MODE_LABEL[stop.mode];
     const duration = durationLabel(window);
     // M52: "Flight TP 1234", the line a traveller matches to the departures board.
     const travel = stop.mode === "flight" && stop.flightNumber !== null ? `${mode} ${stop.flightNumber}` : mode;
@@ -106,7 +106,7 @@ function riverLook(stop: Pick<ActivityView, "kind" | "mode" | "pendingReason" | 
     // card's badge does — the kind's own word — on the To book styling, since
     // "not settled" is what pending meant before there was a why.
     if (stop.pendingReason === null) return { tone: "pending", title: stop.title, tag: "Pending", kindWord: "Pending" };
-    const label = PENDING_REASON_DISPLAY[stop.pendingReason].label;
+    const label = PENDING_REASON_LABEL[stop.pendingReason];
     return { tone: stop.pendingReason, title: stop.title, tag: label, kindWord: label };
   }
   return { tone: "planned", title: stop.title, tag: null, kindWord: KIND_LABEL.planned };

@@ -13,7 +13,7 @@ import { ItineraryDayBlock } from "@/components/pages/blocks/ItineraryDayBlock";
 import { SunBlock } from "@/components/pages/blocks/SunBlock";
 import { TripPeopleBlock } from "@/components/pages/blocks/TripPeopleBlock";
 import { TripStripBlock } from "@/components/pages/blocks/TripStripBlock";
-import { FixedPeopleProvider } from "@/components/pages/people";
+import { FixedPeopleProvider } from "@/components/pages/peopleCore";
 import { Segs } from "@/components/pages/WidgetSegs";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DataText } from "@/components/ui/data-text";

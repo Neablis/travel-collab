@@ -237,7 +237,12 @@ export function PhoneFrontDoor() {
                 group, and relive it all when you&rsquo;re home.
               </Text>
               <div className="flex flex-col gap-2.5">
-                <TrackedLink where="phone-landing-hero" href="/signup" className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}>
+                <TrackedLink
+                  where="phone-landing-hero"
+                  href="/signup"
+                  prefetch={false}
+                  className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}
+                >
                   Start a trip
                 </TrackedLink>
                 <TrackedLink where="phone-landing-demo" href={DEMO_PATH} className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}>

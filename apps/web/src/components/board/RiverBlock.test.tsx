@@ -9,7 +9,7 @@ afterEach(cleanup);
 
 // The chip acts for editor and owner, by the trip's role (not by `readOnly`).
 const trip = vi.hoisted(() => ({ myRole: "owner" as string | null }));
-vi.mock("@/components/trip/context/TripProvider", () => ({ useOptionalTrip: () => ({ myRole: trip.myRole }) }));
+vi.mock("@/components/trip/context/tripContext", () => ({ useOptionalTrip: () => ({ myRole: trip.myRole }) }));
 
 // jsdom has no clipboard.
 function stubClipboard() {
