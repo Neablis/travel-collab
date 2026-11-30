@@ -229,7 +229,9 @@ export default async function AdminPage({
         <Panel title="Accounts by tier">
           <TierGrowthCharts tiers={users.tiers} thisWeek={users.thisWeek} />
         </Panel>
-        <p className="text-sm text-muted-foreground">Signups by channel now live on the Growth board in Analytics.</p>
+        <Text variant="secondary" className="text-sm">
+          Signups by channel now live on the Growth board in Analytics.
+        </Text>
         <Panel title="Accounts">
           {/* **One page, read for the view in the URL** (D2, M36 perf pass):
               the server searches, counts the six filters over the whole
