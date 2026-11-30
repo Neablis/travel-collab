@@ -62,13 +62,21 @@ export function LandingScreen() {
                 the front door links it: a visitor can browse real days before
                 deciding to sign up. A plain link, so SPEC §14's "this page
                 fetches nothing" still holds. */}
-            <Link href="/playbooks" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
+            <Link
+              href="/playbooks"
+              prefetch={false}
+              className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}
+            >
               Playbooks
             </Link>
             <Link href="#pricing" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
               Pricing
             </Link>
-            <Link href="/signin" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}>
+            <Link
+              href="/signin"
+              prefetch={false}
+              className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "no-underline")}
+            >
               Sign in
             </Link>
             <TrackedLink
@@ -153,6 +161,7 @@ export function LandingScreen() {
                 <TrackedLink
                   where="landing-closing"
                   href="/signup"
+                  prefetch={false}
                   className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
                 >
                   Start a trip
@@ -160,6 +169,7 @@ export function LandingScreen() {
                 <TrackedLink
                   where="landing-closing-playbooks"
                   href="/playbooks"
+                  prefetch={false}
                   className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
                 >
                   Find a day to start with
@@ -182,15 +192,15 @@ export function LandingScreen() {
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
           <Text as="span" variant="muted">Terms</Text>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Link href="/developers" className="text-xs text-slate">
+          <Link href="/developers" prefetch={false} className="text-xs text-slate">
             Developers
           </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Link href="/ai" className="text-xs text-slate">
+          <Link href="/ai" prefetch={false} className="text-xs text-slate">
             AI
           </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Link href="/security" className="text-xs text-slate">
+          <Link href="/security" prefetch={false} className="text-xs text-slate">
             Security
           </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>

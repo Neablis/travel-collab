@@ -1,6 +1,7 @@
 "use client";
 
-import { UNSPLASH_HOME, unsplashCreditHref, type TripCover } from "@tc/contracts";
+import { UNSPLASH_HOME, unsplashCreditHref } from "@tc/contracts/coverCredit";
+import type { TripCover } from "@tc/contracts";
 import { cn } from "@/lib/cn";
 import { coverImageSrc, useCoverShown } from "./CoverImage";
 
