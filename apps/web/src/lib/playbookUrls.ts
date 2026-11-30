@@ -7,9 +7,15 @@
 // it to the current URL.
 
 import type { ActivityTag, ActivityTagDescribed } from "@tc/contracts";
-import { countryFacts } from "@tc/pages";
+// The country table directly, not the `@tc/pages` barrel: the barrel also
+// re-exports the macro registry, and the registry pulls zod and every macro
+// definition into any bundle that imports this module — including the
+// homepage's first load, where only this table lookup is used. The table
+// itself is dependency-free data (`data/countries.ts`), so the subpath import
+// keeps the lookup without the registry.
+import { countryFacts } from "@tc/pages/data/countries";
 import { countryName } from "./place";
-import { DISCOVER_PAGE_SIZE, type NamedLengthBand } from "./playbooks";
+import type { NamedLengthBand } from "./playbooks";
 
 const MAX_SLUG_LENGTH = 60;
 const UUID_AT_END = /(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -85,6 +91,9 @@ export const MIN_INDEXED_PLACE_DAYS = 3;
 export function placeIndexable(place: { days: number }): boolean {
   return place.days >= MIN_INDEXED_PLACE_DAYS;
 }
+
+/** How many cards one Discover page shows — and a city or country page, which is `PLACE_PAGE_SIZE`. */
+export const DISCOVER_PAGE_SIZE = 24;
 
 /** Days per city or country page — Discover's own page size, not a second 24. */
 export const PLACE_PAGE_SIZE = DISCOVER_PAGE_SIZE;

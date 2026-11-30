@@ -179,10 +179,18 @@ export function PhoneFrontDoor() {
             for somebody who already has an account, and the library is
             browsable without one (ADR-061). */}
         <span className="flex items-center">
-          <Link href="/playbooks" className={cn(buttonVariants({ variant: "ghost", size: "touch" }), "no-underline")}>
+          <Link
+            href="/playbooks"
+            prefetch={false}
+            className={cn(buttonVariants({ variant: "ghost", size: "touch" }), "no-underline")}
+          >
             Playbooks
           </Link>
-          <Link href="/signin" className={cn(buttonVariants({ variant: "ghost", size: "touch" }), "no-underline")}>
+          <Link
+            href="/signin"
+            prefetch={false}
+            className={cn(buttonVariants({ variant: "ghost", size: "touch" }), "no-underline")}
+          >
             Sign in
           </Link>
         </span>
@@ -254,10 +262,18 @@ export function PhoneFrontDoor() {
                     Start the plan, then bring everyone.
                   </Heading>
                   <div className="flex flex-col gap-2.5">
-                    <Link href="/signup" className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}>
+                    <Link
+                      href="/signup"
+                      prefetch={false}
+                      className={cn(buttonVariants({ variant: "primary", size: "touch" }), "justify-center no-underline")}
+                    >
                       Start a trip
                     </Link>
-                    <Link href="/playbooks" className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}>
+                    <Link
+                      href="/playbooks"
+                      prefetch={false}
+                      className={cn(buttonVariants({ variant: "secondary", size: "touch" }), "justify-center no-underline")}
+                    >
                       Find a day to start with
                     </Link>
                   </div>
@@ -279,15 +295,15 @@ export function PhoneFrontDoor() {
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
         <Text as="span" variant="muted">Terms</Text>
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-        <Link href="/developers" className="text-xs text-slate">
+        <Link href="/developers" prefetch={false} className="text-xs text-slate">
           Developers
         </Link>
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-        <Link href="/ai" className="text-xs text-slate">
+        <Link href="/ai" prefetch={false} className="text-xs text-slate">
           AI
         </Link>
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-        <Link href="/security" className="text-xs text-slate">
+        <Link href="/security" prefetch={false} className="text-xs text-slate">
           Security
         </Link>
         <a href="mailto:mitchell@demarcosoftware.com" className="w-full text-xs text-slate">
