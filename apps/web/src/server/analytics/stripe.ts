@@ -3,7 +3,17 @@
 // decides *what*, so the amounts and names are testable without a database.
 
 import type { ServerEvent } from "@/lib/analyticsEvents";
-import type { VerifiedStripeEvent } from "@/server/billing/signature";
+
+/**
+ * The slice of a verified Stripe event this module reads. Declared here, not
+ * imported from billing: billing's webhook imports this file, so importing
+ * `VerifiedStripeEvent` back closed a `server/analytics` <-> `server/billing`
+ * folder cycle (`pnpm arch`). A `VerifiedStripeEvent` is assignable to it.
+ */
+export interface StripeEventForAnalytics {
+  type: string;
+  data: { object: Record<string, unknown>; previous_attributes?: { amount_refunded?: unknown } };
+}
 
 /** What the webhook knows about the account an event resolved to. */
 export interface StripeAccountContext {
@@ -37,12 +47,11 @@ function money(minor: unknown, currency: unknown): { revenue: number; currency: 
  * charge's running total, so when Stripe says what it was before
  * (`previous_attributes`) only the difference is this refund.
  */
-function refundedNow(event: VerifiedStripeEvent): number | null {
+function refundedNow(event: StripeEventForAnalytics): number | null {
   const object = event.data.object;
   const total = object.amount_refunded;
   if (typeof total !== "number") return null;
-  const previous = (event.data as { previous_attributes?: { amount_refunded?: unknown } }).previous_attributes
-    ?.amount_refunded;
+  const previous = event.data.previous_attributes?.amount_refunded;
   return typeof previous === "number" ? total - previous : total;
 }
 
@@ -54,7 +63,7 @@ function refundedNow(event: VerifiedStripeEvent): number | null {
  * `payment`. A purchase and a cancellation are their own events, and a renewal
  * (same plan) is no news.
  */
-export function planChangedEvent(event: VerifiedStripeEvent, account: StripeAccountContext | null): ServerEvent | null {
+export function planChangedEvent(event: StripeEventForAnalytics, account: StripeAccountContext | null): ServerEvent | null {
   if (event.type === "checkout.session.completed" || event.type === "customer.subscription.deleted") return null;
   if (account === null || account.previousPlan === null || account.previousPlan === account.plan) return null;
   return { name: "plan-changed", data: { plan: account.plan } };
@@ -66,7 +75,7 @@ export function planChangedEvent(event: VerifiedStripeEvent, account: StripeAcco
  * `charge.refunded`, which names no plan.
  */
 export function analyticsForStripeEvent(
-  event: VerifiedStripeEvent,
+  event: StripeEventForAnalytics,
   account: StripeAccountContext | null,
 ): ServerEvent | null {
   const object = event.data.object;

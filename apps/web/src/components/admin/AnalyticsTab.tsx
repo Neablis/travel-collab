@@ -22,6 +22,11 @@ const BOARDS = [
 
 type BoardId = (typeof BOARDS)[number]["id"];
 
+/**
+ * One framed, view-only panel per Umami board, each with an "Open in Umami"
+ * link. A board whose share URL is unset renders a notice instead of an empty
+ * frame, so a missing environment variable reads as missing, not as broken.
+ */
 export function AnalyticsTab({
   urls,
   searchSlot,
