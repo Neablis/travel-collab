@@ -234,11 +234,27 @@ no `coolify-preview` run, both seen on PR 755:
 
 ## Testing against a preview deployment
 
-Previews are **public and NOINDEX** (the app sends `X-Robots-Tag: noindex, nofollow` when `APP_ENV=preview`): no login, no bypass header, no share link.
-That was a decision (2026-11-08): the Vercel Authentication wall cost three lost
-runs to agents reading its 302 as the app's answer, and a preview holds only a
-disposable database and test keys. Nothing on a preview is secret; do not put
-anything there that is.
+The preview is **behind HTTP basic auth** and NOINDEX (the app sends `X-Robots-Tag: noindex, nofollow` when `APP_ENV=preview`).
+The gate is Coolify's native toggle on `caesura-preview` (General, Security,
+Authentication), not anything in the app. Decision (Mitchell, 2026-11-30),
+**reversing the 2026-11-08 decision that previews are public**: the preview runs
+with `AUTH_DEV_LOGIN=true`, which lets anyone sign in as any username, so a
+public preview with dev login is unsafe. (The 2026-11-08 decision was made
+because Vercel's SSO wall cost three lost runs to agents reading its 302 as the
+app's answer; the same trap is back with a 401, hence the rules below.)
+
+The credential is `user:password`, held in the `PREVIEW_BASIC_AUTH` GitHub
+secret and in Mitchell's password manager. Every automated caller reads it from
+the same name and sends it as basic auth to the preview only:
+`preview-link-check.yml` (the secret), `scripts/check-preview-links.mjs`,
+`scripts/check-auth-proxy.mjs` and `apps/web/scripts/walk-preview.mjs` (the
+environment variable, through `scripts/preview-auth.mjs`). Unset, they send
+nothing, as before the gate. **A 401 is "preview is gated", never the app's
+answer and never a pass**: the scripts print it as such and the workflow fails
+on it. An agent without the credential reports "preview is gated" and stops;
+it never guesses one. Anything that must reach the preview without a
+credential (Stripe's webhook, see `billing-without-spending-money.md`) cannot
+while the gate is on.
 
 `pnpm --filter web walk:preview <url> [path ...]` drives a real browser through
 one — see `apps/web/scripts/walk-preview.mjs`, and `cloud-agent-sessions.md` for

@@ -61,7 +61,11 @@ You do not need local infra: a PR that carries the `preview` label has a preview
 preview*); another PR's label replaces it, so `version` is what says whose it is. If the PR has no preview, start one by running the workflow, not by adding the label
 yourself: a label added through the Claude GitHub App starts no run. `gh api -X POST repos/Neablis/travel-collab/actions/workflows/coolify-preview.yml/dispatches -f ref=main -f inputs[pr]=<pr>` builds it and puts
 the label on; after the walk, the same with `-F inputs[remove]=true` stops it, so the box does not keep the preview running. It is
-public and NOINDEX, so no secret is needed. While labelled, a push rebuilds it, so before walking, poll
+NOINDEX and behind HTTP basic auth: you get the credential from the `PREVIEW_BASIC_AUTH`
+environment variable (`user:password`), and send it as `curl -u "$PREVIEW_BASIC_AUTH"` or let
+`walk:preview` send it. If it is unset, or the preview answers 401, **report "preview is gated"
+and stop**: a 401 is the gate, never the app's answer, and you never guess a credential.
+While labelled, a push rebuilds it, so before walking, poll
 `GET /api/health` on it until its `version` equals the PR head sha (`git rev-parse HEAD` of the PR
 branch). Until then the previous push's build is still answering.
 

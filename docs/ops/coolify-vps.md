@@ -228,15 +228,57 @@ per-PR URL exists.
 - **`version` in `GET /api/health`** is the commit baked into the image as
   `IMAGE_COMMIT`. `phase-verifier` and `preview-link-check` wait for it to equal
   the PR head sha.
-- **The preview is public** and carries `X-Robots-Tag: noindex, nofollow` on every
-  response. The app sends it itself (`next.config.ts`) when `APP_ENV` is
-  `preview`, read at build time, so `PREVIEW_APP_ENV=preview` is an Actions
-  variable; no Traefik label is needed. It has no password and holds nothing
-  secret.
+- **The preview is behind basic auth** (Mitchell, 2026-11-30; reverses the
+  2026-11-08 "previews are public"). The reason: `AUTH_DEV_LOGIN=true` lets
+  anyone sign in as any username, so a public preview with dev login is unsafe.
+  It still carries `X-Robots-Tag: noindex, nofollow` on every response; the app
+  sends that itself (`next.config.ts`) when `APP_ENV` is `preview`, read at build
+  time, so `PREVIEW_APP_ENV=preview` is an Actions variable.
+- **The gate is Coolify's toggle**: `caesura-preview`, General, Security,
+  Authentication on, with a username and password. The credential is `user:password`
+  in the `PREVIEW_BASIC_AUTH` GitHub Actions secret and in Mitchell's password
+  manager. The callers that send it, and what a 401 means, are in
+  `environments-and-deploys.md`, *Testing against a preview deployment*.
+  Redeploy the app after toggling (labels are applied when the container
+  starts), then check: `curl -sI https://preview.caesura.today/api/health` is
+  `401` and `curl -s -u "$PREVIEW_BASIC_AUTH" https://preview.caesura.today/api/health`
+  reports a `version`.
+- **The toggle and the hand-edited labels.** Coolify's toggle only works while
+  the application's Label management is "Managed by Coolify": it writes a
+  `basicauth` middleware label and appends it to each router, and a hand-edited
+  set is exactly what Coolify stops regenerating. The hand edit
+  (*Traefik labels are hand-edited*, above) is on **`caesura-web`**, with Readonly
+  labels off; **`caesura-preview` never had it**, so nothing conflicts there:
+  leave its labels managed, switch the toggle on, done. Mitchell must **not**
+  turn Readonly labels off on `caesura-preview`. (The only cost: the preview
+  leaks `x-middleware-rewrite` on library pages, which is harmless behind a
+  password and NOINDEX.) If `strip-next-internal` is ever wanted on the preview
+  too, the toggle cannot be used with it: switch the toggle off, turn Readonly
+  labels off, and follow Coolify's manual route
+  (https://coolify.io/docs/core/networking/proxy/traefik/basic-auth): a label
+  `traefik.http.middlewares.preview-auth.basicauth.users=<user>:<bcrypt hash>`
+  (`htpasswd -nbB`, every `$` doubled to `$$` in the label), and append
+  `preview-auth` (and `strip-next-internal`) to the `middlewares=` of the
+  `https-*` router. Never put the plaintext password in a label.
+  The `caesura-web` production app is not gated and is untouched.
+- **Environment checklist for `caesura-preview`** (Mitchell, in this order; every
+  one a runtime variable on the application unless noted):
+  1. `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`: the same Google OAuth client as production.
+  2. `AUTH_SECRET`: the same value as production (the redirect proxy forwards a
+     callback that production's secret must be able to read).
+  3. `AUTH_URL` and `PUBLIC_ORIGIN`: `https://preview.caesura.today`.
+  4. `AUTH_REDIRECT_PROXY_URL=https://caesura.today/api/auth`. Redeploy **both**
+     apps afterwards (`environments-and-deploys.md`, *Signing in with Google on a preview*).
+  5. `APP_ENV=preview`. (It is read at build time as well: the Actions variable
+     `PREVIEW_APP_ENV=preview` covers the image.)
+  6. `AUTH_DEV_LOGIN=true`, **only once the gate is on and checked** (the curl above
+     answers 401 without the credential). Never before.
 - **The workflow needs**, on the GitHub repository: `COOLIFY_API_TOKEN` (an
   Actions secret, permissions as under *Deploys*), `COOLIFY_PREVIEW_APP_UUID`
   (an Actions variable) and the tunnel and database secrets listed under *Images
   built in Actions*. Without them it warns and passes, and no preview is built.
+  `preview-link-check.yml` also reads `PREVIEW_BASIC_AUTH` (an Actions secret);
+  without it, once the gate is on, it fails with "preview is gated".
 
 ## Maintenance
 

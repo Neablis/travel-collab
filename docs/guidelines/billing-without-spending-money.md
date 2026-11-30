@@ -248,8 +248,14 @@ are already there. Test-mode subscription rows land somewhere throwaway.
 
 ### The webhook can reach a preview
 
-Previews are public (M59), so Stripe's server-to-server POST reaches
-`https://preview.caesura.today/api/stripe/webhook` with no credential
+**Since 2026-11-30 the preview is behind basic auth**
+(`environments-and-deploys.md`, *Testing against a preview deployment*), and
+Stripe's server-to-server POST carries no credential, so it gets a 401 and
+the webhook cannot reach a gated preview. Until that is solved (open: an
+unauthenticated path for `/api/stripe/webhook` only, or `stripe listen` below),
+test webhooks with `stripe listen`. What follows describes the public preview
+and no longer holds while the gate is on. Before the gate, Stripe's POST
+reached `https://preview.caesura.today/api/stripe/webhook` with no credential
 in the way. (On Vercel the preview sat behind Authentication, which 302'd the
 POST and needed a bypass secret in a header or a custom domain. None of that
 workaround survives; this section used to be a page about it.)
@@ -308,7 +314,9 @@ failures sit in the Stripe dashboard looking like a product that is broken.
 
 ### Getting yourself in
 
-A preview is public: open its URL, and sign in as you would anywhere.
+A preview is behind basic auth (the `PREVIEW_BASIC_AUTH` credential, from your
+password manager): open its URL, give the browser that, then sign in as you
+would anywhere.
 
 ### What a preview actually proves, which is less than you would think
 
