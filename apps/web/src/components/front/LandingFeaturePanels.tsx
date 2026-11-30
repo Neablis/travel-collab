@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ComponentProps, type ReactElement } from "react";
 import Link from "next/link";
-import { useTimeFormat } from "@/components/account/PreferencesProvider";
+import { useTimeFormat } from "@/components/account/preferencesContext";
 import { Transcript, toolNoteLabel, type AssistantTurn } from "@/components/assistant/Transcript";
 import { BrandMark } from "@/components/BrandMark";
 import type { BoardSuggestions } from "@/components/board/DayRiver";

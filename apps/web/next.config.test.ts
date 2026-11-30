@@ -98,7 +98,9 @@ describe("Umami's origin", () => {
   it("is in neither script-src nor connect-src, configured or not", async () => {
     const csp = await withUmami("https://stats.example.com/script.js");
     expect(csp).not.toContain("stats.example.com");
-    expect(directive(csp, "script-src")).toBe("script-src 'self' 'unsafe-inline'");
+    expect(directive(csp, "script-src")).toBe(
+      "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
+    );
     expect(directive(csp, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org");
     expect(csp).toBe(await withUmami(undefined));
   });
@@ -363,9 +365,9 @@ describe("the four counter-probed CSP surfaces (KI-2026-09-12-d)", () => {
   // The dev branch: React Refresh needs 'unsafe-eval'. A built app does not, and the probe
   // showed a production build refusing both — which stays true only while
   // the relaxations stay behind `isDev`.
-  it("a production build's script-src is exactly 'self' 'unsafe-inline'", async () => {
+  it("a production build's script-src is exactly 'self' 'unsafe-inline' plus the Cloudflare beacon", async () => {
     expect(directive(await cspFor(undefined, "production"), "script-src")).toBe(
-      "script-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
     );
   });
 
@@ -386,7 +388,7 @@ describe("the four counter-probed CSP surfaces (KI-2026-09-12-d)", () => {
   it("the dev server's policy carries the dev-only relaxations", async () => {
     const dev = await cspFor(undefined, "development");
     expect(directive(dev, "script-src")).toBe(
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com",
     );
     expect(directive(dev, "connect-src")).toBe("connect-src 'self' https://tiles.openfreemap.org ws:");
   });

@@ -1,5 +1,15 @@
-import { ActivityTag, ActivityTagModifier, type ActivityTagCategory } from "@tc/contracts";
-import { TAG_LABEL } from "@tc/pages";
+import { type ActivityTag, type ActivityTagCategory } from "@tc/contracts";
+// The tag lists directly, not the `@tc/contracts` barrel: the barrel also
+// re-exports the zod schemas, which would pull zod into any bundle that
+// imports this module — including the homepage's first load, where only the
+// value lists are used. The lists are the schemas' single source of truth
+// (`@tc/contracts/activityTags`), so the values cannot drift from them.
+import { ACTIVITY_TAGS, ACTIVITY_TAG_MODIFIERS } from "@tc/contracts/activityTags";
+// The label table directly, not the `@tc/pages` barrel: the barrel also
+// re-exports the macro registry, which would pull zod and every macro
+// definition into any bundle that imports this module — including the
+// homepage's first load, where only this table is used.
+import { TAG_LABEL } from "@tc/pages/enumLabels";
 
 /**
  * The stop editor's tag picker, in ADR-070's two groups: what a stop IS, then
@@ -18,7 +28,7 @@ export const TAG_GROUPS: readonly { label: string; tags: readonly ActivityTag[] 
       "beach", "shopping", "show", "tour", "wellness", "sports", "lodging",
     ] satisfies ActivityTagCategory[],
   },
-  { label: "Needs", tags: ActivityTagModifier.options },
+  { label: "Needs", tags: ACTIVITY_TAG_MODIFIERS },
 ];
 
 // One source with the notebook's `field` widget and filter selects.
@@ -65,7 +75,7 @@ export const TAG_CHIP_CLASS: Record<ActivityTag, string> = {
 export function toggleTag(tags: readonly ActivityTag[], tag: ActivityTag): ActivityTag[] {
   const next = new Set(tags);
   if (!next.delete(tag)) next.add(tag);
-  return ActivityTag.options.filter((t) => next.has(t));
+  return ACTIVITY_TAGS.filter((t) => next.has(t));
 }
 
 /**

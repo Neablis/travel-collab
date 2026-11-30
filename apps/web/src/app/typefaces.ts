@@ -150,6 +150,20 @@ const sansGreek = localFont({
   ],
 });
 
+// Both faces in ONE call, on purpose: they are one family, so weight
+// matching sees both and mono at 500/600 renders the real 500 face. PR #812
+// split the 500 face into its own call to stop preloading it, and the
+// headings broke: under the ledger look every heading routes through the
+// mono stack at 500/600, and a 500-only family listed after the 400 family
+// (as #812 did) makes font matching stop at the 400-only family first,
+// rendering the 400 face with synthetic bold instead; listed first, it would
+// render 400-weight text at 500 instead — either order, one weight renders
+// wrong. That failed the sea screenshots (8,116 px at 1440). Sharing the 500
+// call's variable with this one did not merge the families either: next/font
+// names a family per call, not per variable. So the 500 file is preloaded
+// again, as it was before #812; the 15 KB saving is not worth a second
+// family. The macro-registry cut from that PR — the large win — is untouched
+// by this.
 const mono = localFont({
   src: [
     { path: "./fonts/ibm-plex-mono-latin-400-normal.woff2", weight: "400" },
