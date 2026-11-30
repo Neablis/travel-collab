@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ACTIVITY_TAGS, ACTIVITY_TAG_MODIFIERS } from "./activityTags.ts";
+import { ACTIVITY_TAGS, ACTIVITY_TAG_DESCRIBED, ACTIVITY_TAG_MODIFIERS } from "./activityTags.ts";
 import { Money, MoneyInput } from "./money.ts";
 import { described } from "./valueKind.ts";
 
@@ -313,8 +313,12 @@ export type ActivityTagCategory = z.infer<typeof ActivityTagCategory>;
  * (§4), so these are also the tags with a page and Discover's tag filter's
  * values. Here rather than in `@tc/domain`, which owns the rule, because the
  * app's UI reads it too and may not import the domain.
+ *
+ * The list lives in `activityTags.ts` as `ACTIVITY_TAG_DESCRIBED`, so the
+ * picker's tag choices read the values without the zod import — the schema
+ * derives from the list, and the test holds the two equal.
  */
-export const ActivityTagDescribed = ActivityTagCategory.exclude(["lodging"]);
+export const ActivityTagDescribed = z.enum(ACTIVITY_TAG_DESCRIBED);
 export type ActivityTagDescribed = z.infer<typeof ActivityTagDescribed>;
 
 // HOW a transit stop travels — `kind: "transit"` says THAT it is travel, this

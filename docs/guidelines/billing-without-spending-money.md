@@ -246,20 +246,30 @@ production (`environments-and-deploys.md`), and `coolify-preview.yml` applies pe
 migrations to it before the deploy (it sets `PREVIEW_DB_IS_DISPOSABLE=true` for that step) — so `0021` and `0022`
 are already there. Test-mode subscription rows land somewhere throwaway.
 
-### The webhook can reach a preview
+### The webhook can reach a preview, if the gate exempts it
 
-Previews are public (M59), so Stripe's server-to-server POST reaches
-`https://preview.caesura.today/api/stripe/webhook` with no credential
-in the way. (On Vercel the preview sat behind Authentication, which 302'd the
-POST and needed a bypass secret in a header or a custom domain. None of that
-workaround survives; this section used to be a page about it.)
+**The preview is behind basic auth** (`environments-and-deploys.md`, *Testing
+against a preview deployment*), and Stripe cannot send basic auth. With the
+gate over the whole host, both ways of delivering an event, a dashboard
+endpoint and `stripe listen --forward-to https://preview.caesura.today/...`,
+get a 401 and grant nothing. So **a Stripe walk on the preview needs the gate to
+exempt `/api/stripe/webhook`, and only that path**: the route authenticates
+itself by verifying Stripe's signature, so the exemption exposes nothing else.
+The recipe is manual Traefik labels, in `docs/ops/coolify-vps.md` (*The gate,
+and which way to set it up*). The native toggle gates every path and is fine
+only when no Stripe walk is planned.
+
+Without the exemption, forward to local instead:
+`stripe listen --forward-to localhost:3001/api/stripe/webhook` reaches your
+own dev server, not the preview, so it proves nothing about the preview's own
+flow. Walk the preview without a webhook (below) or set up the exemption.
 
 **The webhook matters more here than anywhere else in the app**, because it is
 the *sole writer* (ADR-047). Without it a checkout completes, Stripe takes the
 test payment, and the account is granted nothing — which looks exactly like a
 broken product and is really an endpoint that was never registered.
 
-Two ways to get the event to a preview:
+With the exemption in place there are two ways to get the event to a preview:
 
 **1. A dashboard endpoint** at the preview's `/api/stripe/webhook`, in Stripe's
 test mode. Its `whsec_` is the `caesura-preview` application's `STRIPE_WEBHOOK_SECRET`. A test-mode
@@ -267,7 +277,9 @@ event applies only on the deployment its checkout began on (the
 `deploymentOrigin` metadata `startCheckout` writes), so a second endpoint hearing
 the same event records it as `unattributable` and grants nothing.
 
-**2. `stripe listen` forwarding to the preview**, which needs no registration:
+**2. `stripe listen` forwarding to the preview**, which needs no registration
+(the exemption makes the URL reachable without a credential, so the command
+carries none):
 
 ```bash
 stripe listen --forward-to https://preview.caesura.today/api/stripe/webhook
@@ -289,7 +301,9 @@ real user would see if the endpoint were down, and worth seeing once on purpose.
 
 1. **Set the keys on the `caesura-preview` application in Coolify** (not `caesura-web`) — `STRIPE_SECRET_KEY` (`sk_test_`,
    and read *The one rule* again before you paste) and `STRIPE_WEBHOOK_SECRET`.
-2. **Point Stripe at whichever route you chose.** With `stripe listen` there is
+2. **Make sure the gate exempts `/api/stripe/webhook`** (the check is in
+   `coolify-vps.md`: an unsigned POST must not answer 401), then **point Stripe
+   at whichever route you chose.** With `stripe listen` there is
    nothing to register; otherwise it is a dashboard endpoint.
    Subscribe to the types `HANDLED` lists in `webhook.ts`:
    `checkout.session.completed`, `customer.subscription.created|updated|deleted`,
@@ -310,7 +324,9 @@ failures sit in the Stripe dashboard looking like a product that is broken.
 
 ### Getting yourself in
 
-A preview is public: open its URL, and sign in as you would anywhere.
+A preview is behind basic auth (the `PREVIEW_BASIC_AUTH` credential, from your
+password manager): open its URL, give the browser that, then sign in as you
+would anywhere.
 
 ### What a preview actually proves, which is less than you would think
 

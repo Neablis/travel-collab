@@ -5,7 +5,7 @@
 // dependency of everything that names a day — and put it in import cycles
 // with three of them. The component keeps the rendering; this keeps the data.
 import type { TripDetail } from "@tc/contracts";
-import { dayCity } from "@tc/pages";
+import { dayCity } from "@tc/pages/dayCity";
 
 export type ChipDay = {
   dow: string;

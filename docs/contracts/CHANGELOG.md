@@ -19,6 +19,14 @@ Format:
 - Consumers updated: `apps/web` (`lib/apiClient.ts` `createTrip`, `components/home/newTripSubmit.ts`, `NewTripWizard.tsx`, `lib/addDayToNewTrip.ts`, `components/assistant/BeyondTripAssistant.tsx`).
 - Breaking? no: optional.
 
+## 2026-11-29 — Described-tag values and cost helpers as zod-free consts, so the homepage's panels drop zod
+- `ACTIVITY_TAG_DESCRIBED` (`packages/contracts/src/activityTags.ts`): the tags a description can name as a plain const array, in contract order — every category except the modifier and Lodging. `ActivityTagDescribed` in `activity.ts` now derives from it (`z.enum(ACTIVITY_TAG_DESCRIBED)`) instead of `ActivityTagCategory.exclude(["lodging"])`; the value set and order are unchanged, and the web test pins the list to those twelve values.
+- New package subpath `@tc/contracts/costs`, so a client that only needs the cost helpers (`travellerIds`, `stopHeadcount`, `stopTotal`, `stopPeople`, `balances`, `isCommittedCost`) imports `packages/contracts/src/costs.ts` without the contracts barrel, and without zod. `costs.ts` imports only types, so nothing in it changes.
+- `TRIP_VIEWS` and `TripView` move from `assistant.ts` to `packages/contracts/src/tripViews.ts`, unchanged, with a new `@tc/contracts/tripViews` subpath and the same re-export from the barrel, so the lens router — reached from the homepage's panels through the palette — reads the four view names without the barrel. `assistant.ts` derives its view pattern from the moved list.
+- Why: the homepage's feature panels render the river and the tag picker, and both reached zod only through the contracts barrel — the picker for the described-tag list, the people provider for `travellerIds`. Server-side and API validation still use the same zod schemas, unchanged.
+- Consumers updated: `apps/web` (`components/ui/picker.tsx` reads the const array, `components/pages/people.tsx` reads the costs subpath, `components/trip/context/LensRouter.tsx` reads the `tripViews` subpath, `lib/dayChips.ts` reads `@tc/pages/dayCity`).
+- Breaking? no: additive subpath, same schema values, same re-exports.
+
 ## 2026-11-29 — Tag and cover-credit values as zod-free consts, so the homepage's first load drops zod
 - `ACTIVITY_TAGS` and `ACTIVITY_TAG_MODIFIERS` (`packages/contracts/src/activityTags.ts`): the closed tag vocabulary as plain const arrays, the single source of truth the zod enums now derive from (`ActivityTag = z.enum(ACTIVITY_TAGS)`, `ActivityTagModifier = ActivityTag.extract(ACTIVITY_TAG_MODIFIERS)` in `activity.ts`). No schema values change.
 - `UNSPLASH_HOME` and `unsplashCreditHref` move from `cover.ts` to `coverCredit.ts`, unchanged; `cover.ts` re-exports them, so existing imports keep working.

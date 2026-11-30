@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { ActivityView } from "@tc/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useOptionalTrip } from "@/components/trip/context/TripProvider";
+import { useOptionalTrip } from "@/components/trip/context/tripContext";
 import { Toast } from "@/components/ui/toast";
 import { safeHttpUrl } from "@/lib/bookingLink";
 
