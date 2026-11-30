@@ -232,15 +232,93 @@ per-PR URL exists.
 - **`version` in `GET /api/health`** is the commit baked into the image as
   `IMAGE_COMMIT`. `phase-verifier` and `preview-link-check` wait for it to equal
   the PR head sha.
-- **The preview is public** and carries `X-Robots-Tag: noindex, nofollow` on every
-  response. The app sends it itself (`next.config.ts`) when `APP_ENV` is
-  `preview`, read at build time, so `PREVIEW_APP_ENV=preview` is an Actions
-  variable; no Traefik label is needed. It has no password and holds nothing
-  secret.
+- **The preview is behind basic auth** (Mitchell, 2026-11-30; reverses the
+  2026-11-08 "previews are public"). The reason: `AUTH_DEV_LOGIN=true` lets
+  anyone sign in as any username, so a public preview with dev login is unsafe.
+  It still carries `X-Robots-Tag: noindex, nofollow` on every response; the app
+  sends that itself (`next.config.ts`) when `APP_ENV` is `preview`, read at build
+  time, so `PREVIEW_APP_ENV=preview` is an Actions variable.
+- **The gate, and which way to set it up.** The credential is `user:password`
+  in the `PREVIEW_BASIC_AUTH` GitHub Actions secret and in Mitchell's password
+  manager. The callers that send it, and what a 401 means, are in
+  `environments-and-deploys.md`, *Testing against a preview deployment*.
+  Stripe cannot send basic auth, so a gate over the whole host also 401s its
+  webhook POST (`billing-without-spending-money.md`). Two setups:
+  - **Recommended whenever Stripe preview walks are needed: manual labels with
+    `/api/stripe/webhook` exempt** (below). The route authenticates itself:
+    `webhook.ts` verifies Stripe's signature, so nothing else is exposed.
+  - **The native toggle is fine only when no Stripe walk is planned**:
+    `caesura-preview`, General, Security, Authentication on, with a username
+    and password. It gates every path, the webhook included.
+
+  Either way, redeploy after the change (labels are applied when the container
+  starts), then check. Send the credential on stdin, never `-u` (the password
+  would sit on argv, readable by every process on the host):
+  `curl -sI https://preview.caesura.today/api/health` is `401`, and
+  `curl -s -K - https://preview.caesura.today/api/health <<<"header = \"authorization: Basic $(printf %s "$PREVIEW_BASIC_AUTH" | base64 -w0)\""`
+  reports a `version`. For the exemption also check
+  `curl -s -o /dev/null -w '%{http_code}' -X POST https://preview.caesura.today/api/stripe/webhook`
+  is **not** `401` (the route answers 400 to an unsigned POST).
+- **Manual labels with the webhook exempt**
+  (after https://coolify.io/docs/core/networking/proxy/traefik/basic-auth).
+  The toggle only works while Label management is "Managed by Coolify", and
+  the exemption needs a second router, so the toggle goes off first: switch
+  Authentication off, then on `caesura-preview` (Advanced) set Label
+  management to **"Managed manually"** (Readonly labels off). Start from the
+  labels Coolify generated and keep them, then add:
+
+  ```
+  # the credential: a bcrypt hash from `htpasswd -nbB <user> <password>`,
+  # every $ doubled to $$; never the plaintext
+  traefik.http.middlewares.preview-auth.basicauth.users=<user>:<bcrypt hash with $ doubled>
+
+  # the main HTTPS router gets the middleware: if its generated label already
+  # has a `middlewares=` list, append `,preview-auth` to it, never replace it
+  traefik.http.routers.https-0-<app uuid>.middlewares=preview-auth
+
+  # a second HTTPS router for the webhook only: a higher priority (the longer
+  # rule would win anyway; the explicit number keeps it from depending on
+  # that), the same service and TLS, and no basic-auth middleware
+  traefik.http.routers.https-0-<app uuid>-stripe.rule=Host(`preview.caesura.today`) && Path(`/api/stripe/webhook`)
+  traefik.http.routers.https-0-<app uuid>-stripe.priority=100
+  traefik.http.routers.https-0-<app uuid>-stripe.entryPoints=https
+  traefik.http.routers.https-0-<app uuid>-stripe.tls=true
+  traefik.http.routers.https-0-<app uuid>-stripe.tls.certresolver=letsencrypt
+  traefik.http.routers.https-0-<app uuid>-stripe.service=<service-name-from-generated-labels>
+  ```
+
+  `<app uuid>` and the router names are the ones in the generated labels. For
+  `<service-name-from-generated-labels>`, copy the exact service name from the
+  generated label ending `loadbalancer.server.port` for `caesura-preview`
+  (`traefik.http.services.<name>.loadbalancer.server.port`), before switching
+  to manual management; do not derive it from the router name. Copy the
+  `certresolver` too, if yours is named differently.
+  Mitchell should confirm in Advanced that Readonly labels is on for
+  `caesura-preview` before starting: this repo cannot see that live state, and
+  `caesura-web`'s hand edit (*Traefik labels are hand-edited*) is a separate
+  app. If `strip-next-internal` is wanted on the preview too, add it to the
+  main router's `middlewares=` (`preview-auth,strip-next-internal`). Redeploy,
+  then run both checks above, and a third: a POST to `/api/stripe/webhook`
+  without credentials must return 400 (Stripe-signature missing), not 401.
+  The `caesura-web` production app is not gated and is untouched.
+- **Environment checklist for `caesura-preview`** (Mitchell, in this order; every
+  one a runtime variable on the application unless noted):
+  1. `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`: the same Google OAuth client as production.
+  2. `AUTH_SECRET`: the same value as production (the redirect proxy forwards a
+     callback that production's secret must be able to read).
+  3. `AUTH_URL` and `PUBLIC_ORIGIN`: `https://preview.caesura.today`.
+  4. `AUTH_REDIRECT_PROXY_URL=https://caesura.today/api/auth`. Redeploy **both**
+     apps afterwards (`environments-and-deploys.md`, *Signing in with Google on a preview*).
+  5. `APP_ENV=preview`. (It is read at build time as well: the Actions variable
+     `PREVIEW_APP_ENV=preview` covers the image.)
+  6. `AUTH_DEV_LOGIN=true`, **only once the gate is on and checked** (the curl above
+     answers 401 without the credential). Never before.
 - **The workflow needs**, on the GitHub repository: `COOLIFY_API_TOKEN` (an
   Actions secret, permissions as under *Deploys*), `COOLIFY_PREVIEW_APP_UUID`
   (an Actions variable) and the tunnel and database secrets listed under *Images
   built in Actions*. Without them it warns and passes, and no preview is built.
+  `preview-link-check.yml` also reads `PREVIEW_BASIC_AUTH` (an Actions secret);
+  without it, once the gate is on, it fails with "preview is gated".
 
 ## Maintenance
 

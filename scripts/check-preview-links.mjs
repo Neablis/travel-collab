@@ -3,9 +3,13 @@
 // `.github/workflows/preview-link-check.yml` once a preview answers; tested by
 // `scripts/__tests__/check-preview-links.test.mjs`.
 //
-// CLI: PREVIEW_URL=<url> node scripts/check-preview-links.mjs
+// CLI: PREVIEW_URL=<url> [PREVIEW_BASIC_AUTH=user:password] node scripts/check-preview-links.mjs
+//
+// The preview is behind basic auth (`preview-auth.mjs`). A 401 is reported as
+// the gate (`GATED_REASON`), never as a pass and never as the page's answer.
 
 import { readFileSync } from "node:fs";
+import { GATED_REASON, previewAuthHeaders } from "./preview-auth.mjs";
 
 const SEA = new URL("../apps/web/src/lib/landingSea.generated.json", import.meta.url);
 
@@ -14,12 +18,13 @@ const SEA = new URL("../apps/web/src/lib/landingSea.generated.json", import.meta
 const CONCURRENCY = 8;
 
 /** One request; `null` when nothing came back (connection dropped, timed out). */
-async function status(url, timeoutMs) {
+async function status(url, timeoutMs, headers) {
   try {
     // `manual`: a redirect (to sign-in, say) is not the page, so it must not
     // be followed to a 200.
     const res = await fetch(url, {
       redirect: "manual",
+      headers,
       signal: AbortSignal.timeout(timeoutMs),
     });
     await res.body?.cancel();
@@ -30,14 +35,15 @@ async function status(url, timeoutMs) {
 }
 
 /** The failure reason for one href, or `null` when it answered 200; a request with no response is retried once. */
-async function check(href, base, timeoutMs) {
+async function check(href, base, timeoutMs, headers) {
   // The check stays on the preview's own host. The sea's hrefs are
   // root-relative; an absolute one, or a protocol-relative `//host`, is a bug
   // in the sea.
   const url = new URL(href, base);
   if (URL.canParse(href) || url.origin !== base.origin) return "not a path on the preview";
-  const answer = (await status(url, timeoutMs)) ?? (await status(url, timeoutMs));
+  const answer = (await status(url, timeoutMs, headers)) ?? (await status(url, timeoutMs, headers));
   if (answer === 200) return null;
+  if (answer === 401) return GATED_REASON;
   return answer === null ? "no response, twice" : `HTTP ${answer}`;
 }
 
@@ -45,16 +51,16 @@ async function check(href, base, timeoutMs) {
  * `[{ href, reason }]` for every href that did not answer 200. The 15 s
  * default keeps a preview that answers nothing (148 hrefs, 8 at a time, two
  * tries each: about 9.5 min) inside the job's 15 min, so the hrefs still get
- * named.
+ * named. `headers` go to the preview only: the host check above keeps them off any other.
  */
-export async function checkLinks({ baseUrl, hrefs, timeoutMs = 15_000 }) {
+export async function checkLinks({ baseUrl, hrefs, timeoutMs = 15_000, headers = {} }) {
   const base = new URL(baseUrl);
   const reasons = new Array(hrefs.length);
   let next = 0;
   async function worker() {
     while (next < hrefs.length) {
       const index = next++;
-      reasons[index] = await check(hrefs[index], base, timeoutMs);
+      reasons[index] = await check(hrefs[index], base, timeoutMs, headers);
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, hrefs.length) }, worker));
@@ -66,7 +72,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (!baseUrl) throw new Error("PREVIEW_URL is not set");
   const hrefs = JSON.parse(readFileSync(SEA, "utf8")).cells.map((cell) => cell.href);
   if (hrefs.length === 0) throw new Error("the landing sea has no cells to check");
-  const failures = await checkLinks({ baseUrl, hrefs });
+  const failures = await checkLinks({ baseUrl, hrefs, headers: previewAuthHeaders(baseUrl) });
   for (const { href, reason } of failures) console.error(`::error::${href}: ${reason}`);
   console.log(`${hrefs.length - failures.length} of ${hrefs.length} sea links answered 200 on ${baseUrl}`);
   if (failures.length > 0) process.exit(1);
