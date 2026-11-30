@@ -38,8 +38,9 @@ manager, not here.
 - **DNS** is a Cloudflare zone since 2026-11-09 (Vercel DNS stopped taking writes when the
   account was blocked). The domain is a Vercel-resold registration, so its nameservers are
   set in Vercel's domain dashboard. The apex, `www`, `staging.`, `coolify.`, `umami.`
-  and `preview.` are A records to the box, all **DNS-only (grey cloud)**: Cloudflare proxies
-  nothing, so Let's Encrypt and HSTS are the box's. The email records (SPF, DKIM, DMARC, MX)
+  and `preview.` are A records to the box. The apex and `www` are **proxied (orange
+  cloud)**, with SSL Full (strict) (M64, corrected 2026-11-26); the others are **DNS-only
+  (grey cloud)**, so Let's Encrypt and HSTS are the box's. The email records (SPF, DKIM, DMARC, MX)
   and a CAA for `letsencrypt.org` sit in the same zone. A Cloudflare API token with DNS edit
   on the zone lives with the operator, not here.
 
@@ -393,11 +394,22 @@ the page asks our own origin for `/m/s.js` and posts events to `/m/e`, and
 the route handlers `app/m/s.js` and `app/m/e` (`server/analytics/proxy.ts`) proxy
 both to `UMAMI_INTERNAL_URL` at the same paths, so the CSP names no Umami origin.
 The proxy sends Umami only `User-Agent`, `Accept-Language`, `Content-Type`,
-`Referer` and the visitor's address from Cloudflare's `CF-Connecting-IP` as
-`X-Forwarded-For` and `X-Real-IP`; never a cookie or `Authorization`. It is
-container to container, so it does not re-enter the box's public proxy, which
-would replace the address with the box's own. Without `CF-Connecting-IP` (local,
-a host off Cloudflare) Umami sees the container. For that to work, set these on the **Umami service** in Coolify:
+and the visitor's address as `X-Forwarded-For` and `X-Real-IP`; never a cookie,
+`Authorization` or `Referer` (the tracker sends the referrer in its payload).
+It is container to container, so it does not re-enter the box's public proxy,
+which would replace the address with the box's own.
+
+The **trusted hop** is the right-most `X-Forwarded-For` entry, the connection
+Traefik accepted; entries to its left and `X-Real-IP` are the browser's and are
+never read. On the orange-clouded apex and `www` that hop is a Cloudflare edge,
+so the visitor is taken from `CF-Connecting-IP`, but only when the hop is inside
+Cloudflare's published ranges (`CLOUDFLARE` in `server/analytics/proxy.ts`; a
+request sent straight to the box with a forged header is not believed). On the
+grey-clouded hosts (`preview.`, `staging.`) the hop is the visitor. So a phone's
+country is only checked on production, never on `preview.`. If Cloudflare adds a
+range that is missing from the list, visitors behind it are filed under the edge
+address until it is added. With no `X-Forwarded-For` (local) Umami sees the
+container. For that to work, set these on the **Umami service** in Coolify:
 `TRACKER_SCRIPT_NAME=/m/s.js` and `COLLECT_API_ENDPOINT=/m/e`. (The format of
 those two values was not checked against Umami's docs from the build
 environment: confirm on the preview that `/m/s.js` returns JavaScript and that
