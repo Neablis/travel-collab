@@ -204,6 +204,12 @@ const pathOf = (url: string) => {
   }
 };
 
+/**
+ * Google's side of search for the Search board: the 28-day totals against the
+ * 28 before, a weekly line, and the top queries, pages and page kinds. When
+ * Search Console cannot be reached it says so in place, so the Umami embed
+ * above it is never taken down by Google's outage.
+ */
 export default function SearchPerformance({ report }: { report: Report }) {
   return (
     <section aria-label="Search performance" className="mt-4 flex flex-col gap-4 border-t border-hairline pt-4">
