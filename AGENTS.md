@@ -144,6 +144,10 @@ in brackets); `apps/web/eslint.config.mjs` says why.
   reads `server/tripFirstData.ts` after one `requireTripAccess`, through the GET
   routes' own builders, so the board's
   header and its view's placeholder are in the first HTML; the board stays UI. [6]
+- **`src/app/m/s.js/route.ts`, `src/app/m/e/route.ts`** (M65 decision 11): the
+  first-party analytics proxy to Umami. Its paths must be ones a blocklist does
+  not know, so it cannot live under `/api`; named as two files, not `m/**`, so a
+  later route under that prefix is not exempt. [5]
 
 The UI/server lint wall is CI-enforced and is our escape hatch: if serverless
 stops fitting (likely at Phase 2 realtime), `src/server` extracts into a

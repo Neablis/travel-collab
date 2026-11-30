@@ -36,6 +36,12 @@ interface ServerPayloads {
  * Where a visitor is in the New-trip picker (M65 decision 7): it opened, which
  * way they chose, and that a trip came of it. Closed, so a typo cannot start a
  * step the board does not know.
+ *
+ * Read the ratios with these caveats (not fixed, M65 part 2 review): `opened`
+ * is a click on the sheet but an impression on Home's first-run card, and the
+ * payload does not say which; `chose-conversation` covers both *Just create
+ * it* and *Plan with AI*; and a `chose-*` fires before the run's guard, so a
+ * retry after an error counts the choice again.
  */
 export type NewTripStep =
   | "opened"

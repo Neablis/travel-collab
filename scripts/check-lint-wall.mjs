@@ -258,6 +258,33 @@ expectRejectedBy(
   "a neighbouring metadata file (manifest.ts) gets no exemption",
 );
 
+// THE ANALYTICS PROXY EXEMPTION (M65 decision 11), proven to be exactly two
+// files: both may import `@/server/*`, neither may reach the domain or build an
+// Auth.js instance, and a route under the same prefix gets nothing.
+expectClean(
+  lintFixture("m_e_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
+  "m/e/route.ts may import @/server/* (the exemption is open)",
+);
+expectClean(
+  lintFixture("m_s_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/s.js/route.ts" }),
+  "m/s.js/route.ts may import @/server/* (the exemption is open)",
+);
+expectRejectedBy(
+  lintFixture("m_e_domain", `import "@tc/domain";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
+  "no-restricted-imports",
+  "m/e/route.ts still may not import @tc/domain",
+);
+expectRejectedBy(
+  lintFixture("m_e_authconfig", `import "@/lib/authConfig";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
+  "no-restricted-imports",
+  "m/e/route.ts still may not build an Auth.js instance",
+);
+expectRejectedBy(
+  lintFixture("m_other_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/other/route.ts" }),
+  "no-restricted-imports",
+  "another route under src/app/m gets no exemption (the glob must not widen to m/**)",
+);
+
 // THE PLAYBOOKS PAGE EXEMPTION (SEO pass, D5), proven to be exactly the page
 // files under `app/playbooks` (`(app)/playbooks` until the live/cached split).
 // Open for a page; shut for the domain and authConfig; shut for a non-page

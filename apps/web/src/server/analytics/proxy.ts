@@ -13,22 +13,79 @@
 // **Fails soft:** an Umami that is down or slow costs events, never a page:
 // the script tag and the tracker's post both get an empty 204.
 
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { serverConfig } from "@/server/config";
+import { readCapped, TOO_LARGE } from "@/server/readBody";
 
 export const PROXY_TIMEOUT_MS = 3000;
 // A collect payload is a few hundred bytes; anything near this is not one.
 const MAX_BODY_BYTES = 64 * 1024;
 
 // Request headers Umami needs, and nothing else. `User-Agent` and
-// `Accept-Language` feed its device and language reports, `Referer` its
-// referrer report, `Content-Type` the JSON body.
-const FORWARDED = ["user-agent", "accept-language", "content-type", "referer"] as const;
+// `Accept-Language` feed its device and language reports, `Content-Type` the
+// JSON body. Not `Referer`: on a same-origin post it is our own page URL, and
+// the tracker puts `document.referrer` in the payload itself.
+const FORWARDED = ["user-agent", "accept-language", "content-type"] as const;
 
-/** The visitor's address as Cloudflare saw it, or undefined when it is not one. */
+// Cloudflare's published edge ranges (https://www.cloudflare.com/ips/). They
+// change rarely; a range missing here only costs geography (the visitor is then
+// filed under the edge address), never trust.
+const CLOUDFLARE = new BlockList();
+for (const [net, bits] of [
+  ["173.245.48.0", 20],
+  ["103.21.244.0", 22],
+  ["103.22.200.0", 22],
+  ["103.31.4.0", 22],
+  ["141.101.64.0", 18],
+  ["108.162.192.0", 18],
+  ["190.93.240.0", 20],
+  ["188.114.96.0", 20],
+  ["197.234.240.0", 22],
+  ["198.41.128.0", 17],
+  ["162.158.0.0", 15],
+  ["104.16.0.0", 13],
+  ["104.24.0.0", 14],
+  ["172.64.0.0", 13],
+  ["131.0.72.0", 22],
+] as const)
+  CLOUDFLARE.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [
+  ["2400:cb00::", 32],
+  ["2606:4700::", 32],
+  ["2803:f800::", 32],
+  ["2405:b500::", 32],
+  ["2405:8100::", 32],
+  ["2a06:98c0::", 29],
+  ["2c0f:f248::", 32],
+] as const)
+  CLOUDFLARE.addSubnet(net, bits, "ipv6");
+
+function isCloudflare(ip: string): boolean {
+  const family = isIP(ip);
+  return family !== 0 && CLOUDFLARE.check(ip, family === 4 ? "ipv4" : "ipv6");
+}
+
+/**
+ * The visitor's address, from the one hop we trust: the RIGHT-most
+ * `X-Forwarded-For` entry, which Coolify's Traefik writes from the connection
+ * it accepted. Every entry to its left, and `X-Real-IP` (Traefik passes the
+ * browser's through), is browser-supplied and never read.
+ *
+ * Production's apex and `www` are orange-clouded (M64), so that connection is a
+ * Cloudflare edge and the visitor is in `CF-Connecting-IP`. It is believed only
+ * when the trusted hop is itself in Cloudflare's ranges, so a request sent
+ * straight to the box with a forged header is not. The grey-clouded hosts
+ * (`preview.`, `staging.`) have the visitor as the trusted hop directly.
+ * Undefined when the hop is missing or not an address.
+ */
 function clientIp(request: Request): string | undefined {
-  const ip = request.headers.get("cf-connecting-ip")?.trim();
-  return ip && isIP(ip) ? ip : undefined;
+  const hop = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  if (!hop || !isIP(hop)) return undefined;
+  if (isCloudflare(hop)) {
+    const visitor = request.headers.get("cf-connecting-ip")?.trim();
+    if (visitor && isIP(visitor)) return visitor;
+  }
+  return hop;
 }
 
 function outgoingHeaders(request: Request): Headers {
@@ -37,9 +94,8 @@ function outgoingHeaders(request: Request): Headers {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  // Only Cloudflare's header: a browser-supplied X-Forwarded-For is spoofable
-  // and is never passed on. Without it (local, a preview off Cloudflare)
-  // Umami sees this container, which is the honest answer.
+  // Without a trusted hop (local, no proxy in front) Umami sees this
+  // container, which is the honest answer.
   const ip = clientIp(request);
   if (ip) {
     headers.set("x-forwarded-for", ip);
@@ -58,10 +114,15 @@ export async function proxyToUmami(request: Request, path: string): Promise<Resp
   if (!base) return new Response(null, { status: 404 });
   const isScript = request.method === "GET";
   try {
-    let body: ArrayBuffer | undefined;
+    let body: string | undefined;
     if (!isScript) {
-      body = await request.arrayBuffer();
-      if (body.byteLength > MAX_BODY_BYTES) return new Response(null, { status: 204 });
+      // Content-Length is the cheap early out; `readCapped` is the answer, and
+      // cancels the upload as soon as it passes the cap.
+      const claimed = Number(request.headers.get("content-length"));
+      if (Number.isFinite(claimed) && claimed > MAX_BODY_BYTES) return new Response(null, { status: 204 });
+      const read = await readCapped(request, MAX_BODY_BYTES);
+      if (read === TOO_LARGE) return new Response(null, { status: 204 });
+      body = read;
     }
     const upstream = await fetch(`${base}${path}`, {
       method: request.method,
