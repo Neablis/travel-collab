@@ -14,11 +14,11 @@ import { FitRow } from "@/components/ui/fit-row";
 import { formatMoney } from "@/lib/formatMoney";
 import type { DiscoverDay } from "@/lib/playbooks";
 import { toClockLabel, toClockRange } from "@/lib/time";
-import { useTimeFormat } from "@/components/account/PreferencesProvider";
+import { useTimeFormat } from "@/components/account/preferencesContext";
 import { cn } from "@/lib/cn";
 import { PHONE_TOUCH } from "@/components/ui/button";
 import { cityPath, dayPath, linkedTagPath } from "@/lib/playbookUrls";
-import { backQuery, type BackOrigin } from "./backLink";
+import { backQuery, type BackOrigin } from "./backQuery";
 
 // One day in the public library, as Discover and a public profile both render
 // it. The same component in both places on purpose: the exit gate asks that a

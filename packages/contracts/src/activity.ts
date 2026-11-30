@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ACTIVITY_TAGS, ACTIVITY_TAG_MODIFIERS } from "./activityTags.ts";
 import { Money, MoneyInput } from "./money.ts";
 import { described } from "./valueKind.ts";
 
@@ -291,11 +292,7 @@ export const StoredActivityKind = z.preprocess(readActivityKind, ActivityKind);
 // stored events, trip documents and saved days parse with this strict enum,
 // and spend charts file a multi-tag stop under its first tag in this order, so
 // appending is what moves no existing stop's money.
-export const ActivityTag = z.enum([
-  "meal", "lodging", "ticketed", "outdoors",
-  "drinks", "nightlife", "museum", "sight", "beach", "shopping", "show", "tour", "wellness",
-  "sports",
-]);
+export const ActivityTag = z.enum(ACTIVITY_TAGS);
 export type ActivityTag = z.infer<typeof ActivityTag>;
 
 /**
@@ -303,7 +300,7 @@ export type ActivityTag = z.infer<typeof ActivityTag>;
  * decision 2): Ticketed. Left out of everything that describes or charts
  * categories, so a stop whose only tag is Ticketed counts there as untagged.
  */
-export const ActivityTagModifier = ActivityTag.extract(["ticketed"]);
+export const ActivityTagModifier = ActivityTag.extract(ACTIVITY_TAG_MODIFIERS);
 export type ActivityTagModifier = z.infer<typeof ActivityTagModifier>;
 
 /** The other twelve: what a stop IS. In contract order, like `ActivityTag`. */
