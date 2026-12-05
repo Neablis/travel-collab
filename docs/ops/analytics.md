@@ -1,9 +1,9 @@
 # Analytics: Umami, its four boards, and how they reach the console
 
-M65 (ADR-094). Umami (self-hosted, pinned to a 3.5 tag; `docs/ops/coolify-vps.md`,
-*Umami*) holds one website. Its reports are four **boards** that are built **by hand** in
-Umami's UI, because the board schema is not documented and scripting it is a candidate, not
-this milestone (M65 decision 8). This file is how to rebuild them, line by line, if the
+M65 (ADR-094). Umami (self-hosted, 3.5.1; `docs/ops/coolify-vps.md`, *Umami*) holds one
+website. Its reports are four **boards**. M65 decision 8 had them built by hand because the board
+schema was undocumented; they were built on 2026-12-04 through Umami's own API instead (the
+schema is in Umami's source, below). This file is how to rebuild them, tile by tile, if the
 Umami database is lost or the site is recreated.
 
 The operator console shows them in *Analytics* (`/admin?tab=analytics`), each as an embedded
@@ -47,55 +47,94 @@ are lost while Umami is down (ADR-094 decision 4).
 
 ## The four boards
 
-Build each board under the one website. Date range defaults to the last 30 days. After
-building, open the board's **share** control, create the share link, and put all four in
-`UMAMI_BOARD_SHARE_URLS` (below). A share link is readable by anyone who holds it, which is
-why a board shows aggregates only: the distinct id keeps individuals anonymous.
+Built 2026-12-04 on Umami 3.5.1, each a **Mixed** board on the one website, in rows of tiles.
+A board opens on *Last 24 hours*: Umami saves no default range per board, so pick the range in
+the board's header. After building, create each board's share link (below) and put all four in
+`UMAMI_BOARD_SHARE_URLS`. A share link is readable by anyone who holds it, which is why a board
+shows aggregates only: the distinct id keeps individuals anonymous.
+
+**Saved reports first.** The *Funnel* and *Goal* tiles point at saved reports, so these exist
+under the website (*Funnels* and *Goals*):
+
+| Saved report | Type | Definition |
+|---|---|---|
+| Landing to paid | funnel | page `/`, event `signup`, event `trip-created`, event `subscription-started`; window 43,200 minutes (30 days) |
+| Signups | goal | event `signup` |
+| Orders | goal | event `payment` |
+| Playbook adds | goal | event `playbook-added` |
+| Playbook publishes | goal | event `playbook-published` |
+| Notebook shares | goal | event `notebook-shared` |
+
+A goal tile shows the event's count against the period's visitors, so *Signups* is also the
+signup conversion rate.
 
 ### Growth
 
-1. **Visitors and pageviews**, a stat tile pair with the previous-period comparison on.
-2. **Signups**: the count of the `signup` event; beside it **conversion**, signups over visitors.
-3. **Funnel: landing → signup → first trip → paid.** Four steps in the Funnel report:
-   page `/` (or the landing path in force), event `signup`, event `trip-created`, event
-   `subscription-started`. Window: 30 days.
-4. **Signups by channel**: the `signup` event, broken down by its `ref` property.
-5. **Retention by `signup_week`**: the Retention report, with the session property
-   `signup_week` as the cohort split.
+1. **Visitors and pageviews**: *Metrics bar* (visitors, visits, views, bounce rate, visit
+   duration, each against the previous period).
+2. **Signups (conversion over visitors)**: *Goal*, the *Signups* report. Beside it, **Signups by
+   channel**: *Event properties*, event `signup`, property `ref`.
+3. **Landing → signup → first trip → paid**: *Funnel*, the *Landing to paid* report.
+4. **Visitors over time**: *Visitors chart*.
 
 ### Revenue
 
-1. **Net revenue**: the Revenue report over the `payment` and `refund` events, currency set
-   to the billing currency. `refund` carries a negative `revenue`, so the figure is net.
-2. **Revenue per user**: net revenue over distinct ids that paid.
-3. **Orders**: the count of `payment`.
-4. **Revenue by channel, referrer and campaign**: the same report, split by `ref`, then by
-   referrer, then by UTM campaign.
-5. **Split by `plan`**: net revenue and orders by the `plan` property.
+1. **Net revenue**: *Revenue metrics bar*, USD (total, average order, revenue per user, orders,
+   unique customers). `refund` carries a negative `revenue`, so the figures are net.
+2. **Revenue over time**: *Revenue chart*, USD.
+3. **Orders**: *Goal*, the *Orders* report. Beside it, **Payments by plan**: *Event properties*,
+   event `payment`, property `plan`.
+4. **Revenue by channel** and **Revenue by referrer**: *Revenue metrics table*, USD, metric
+   type Channels, then Referrers.
+5. **Campaigns**: *UTM*, param Campaign.
 
+The board stays empty until a live-mode payment: test-mode Stripe events are never sent.
 Subscription state (MRR, tiers, underwater payers) is not here: Umami cannot model it, and the
 console's *Financial* tab owns it.
 
 ### Library
 
-The D21 tiles. Each is the count of one event over the period, with the previous period
-alongside.
-
-1. **Playbook and public-notebook views**: pageviews filtered to `/playbooks` and `/n/`.
-2. **Adds**: `playbook-added`, and the sum of its `days`.
-3. **Publishes**: `playbook-published`, and the sum of its `days`.
-4. **Shares**: `notebook-shared`.
-5. **Trips started from a Playbook**: `trip-created` filtered to `source = playbook`.
+1. **Playbook adds**, **Playbook publishes** and **Notebook shares**: three *Goal* tiles, one per
+   saved report.
+2. **Trips by source**: *Event properties*, event `trip-created`, property `source`; its
+   `playbook` row is the trips started from a Playbook. Beside it, **Days per Playbook add**:
+   *Event properties*, event `playbook-added`, property `days`.
+3. **Pages**: *Metrics table*, Path, 20 rows (the `/playbooks` and `/n/` rows are the Playbook
+   and public-notebook views). Beside it, **Library events over time**: *Events chart*.
 
 ### Search
 
 Traffic that arrives by search. Google's own side (queries, impressions, position) is the
 console's *Search performance* section beside this board (M65 decision 16).
 
-1. **Traffic to country, city, tag and Playbook pages**: pageviews by path, grouped by the
-   route prefixes under `app/playbooks/`.
-2. **Entry pages**: the Entry filter on pageviews.
-3. **Referrers**: referrer breakdown, with search engines filtered in.
+1. **Channels** (its *Organic search* row) and **Referrers**: *Metrics table*, Channel, then
+   Referrer.
+2. **Entry pages** and **Pages**: *Metrics table*, Entry page, then Path, 20 rows each.
+3. **Visitors over time**: *Visitors chart*.
+
+### What the boards cannot show
+
+The first design asked for four things Umami 3.5.1 has no tile for:
+
+- **Retention by `signup_week`.** Retention is not a board tile, and Umami's Retention report
+  cannot split cohorts by a session property. Not built.
+- **A tile filtered to a path or a property value** (pageviews to `/playbooks` only; trips with
+  `source = playbook` only). Tiles take no filter, so a table row or a breakdown carries it.
+- **The sum of a property** (the total `days` added or published). *Event properties* shows a
+  breakdown, not a sum.
+- **A default date range** per board.
+
+### Building them through the API
+
+The board format is not in Umami's API docs; it is in its source (`src/lib/types.ts`,
+`BoardComponentConfig`, and the tile list in `src/app/(main)/boards/boardComponentRegistry.tsx`).
+A board's `parameters` is `{"rows": [{"id", "size", "columns": [{"id", "size", "component":
+{"type", "title", "entityId": <website id>, "entityType": "website", "props": {…}}}]}]}`.
+`POST /api/boards` creates one (`type: "mixed"`), `POST /api/boards/<id>` updates it. Saved
+reports are `POST /api/websites/<id>/funnels` and `…/goals`, with `{name, parameters}`. A share
+link is `POST /api/share` with `{entityId: <board id>, shareType: 4, name, parameters: {}}`, and
+is served at `/share/<slug>`. A Umami API key (*Settings → API keys*) works on all of these;
+signed in, the UI's own session token does too.
 
 ## Wiring them to the console
 
