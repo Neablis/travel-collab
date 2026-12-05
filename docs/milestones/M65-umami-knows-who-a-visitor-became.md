@@ -1,6 +1,6 @@
 # M65 — Umami knows who a visitor became, and what they paid
 
-**Status (2026-11-30): merged as `05de8cda`; gate open on Mitchell's walk of production.** Scoped 2026-11-29. Minted by Mitchell 2026-11-28 and placed **next, ahead of M53**
+**Status (2026-12-04): merged as `05de8cda`; gate 9 of 11, open on the SEO release marker and Mitchell's walk of production.** Scoped 2026-11-29. Minted by Mitchell 2026-11-28 and placed **next, ahead of M53**
 (see `docs/milestones/README.md`, *2026-11-28 — minted and placed: M65*). **Scoped 2026-11-29:**
 Mitchell answered all seventeen decisions that day, every one as recommended, and approved the
 interaction sketch below. Plan: `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`
@@ -331,14 +331,28 @@ parts as one stack:
 - [x] **Do Not Track:** with Do Not Track or Global Privacy Control set, no event leaves the
   browser (e2e, `test:e2e:ci-like` or CI on the PR). (2026-11-30: `e2e/m65-do-not-track.spec.ts:104`
   and `:122`, in `test / e2e` shards 1/2 and 2/2, both green in run 46483306378 on `dbcf5f75`.)
-- [ ] **First-party script:** the script and collect endpoint answer from Caesura's origin, and
+- [x] **First-party script:** the script and collect endpoint answer from Caesura's origin, and
   the CSP no longer names Umami's origin for them (unit test on `next.config.ts`, and production
   checked by hand).
-  **Awaiting Mitchell's check on production, including the Cloudflare ranges against the live list.** The unit half is green ( `apps/web/next.config.test.ts:162`, run 46483306378).
-- [ ] **Boards:** the four boards exist in Umami with the contents `docs/ops/analytics.md`
+  (Unit half green: `apps/web/next.config.test.ts:162`, run 46483306378. Production, 2026-12-04:
+  a load of `caesura.today/playbooks` fetched `GET /m/s.js` 200 and sent `POST /m/e` 200, three
+  times each, and made no request to `umami.caesura.today`; `/m/s.js` answers
+  `application/javascript`. Production's CSP: `script-src 'self' 'unsafe-inline'
+  https://static.cloudflareinsights.com`, `connect-src 'self' https://tiles.openfreemap.org`,
+  with no Umami origin. The 22 ranges in `server/analytics/proxy.ts` equal Cloudflare's live
+  `ips-v4` (15) and `ips-v6` (7) lists exactly, none missing and none extra.)
+- [x] **Boards:** the four boards exist in Umami with the contents `docs/ops/analytics.md`
   describes, and the console's *Analytics* tab shows them only to an operator (integration test
   for the 404 to a non-admin; the boards checked by hand on production).
-  **Awaiting Mitchell's check of the boards by hand on production.** The 404 to a non-admin is green (`app/admin/page.int.test.ts:46`, run 46483306378).
+  (The 404 to a non-admin is green: `app/admin/page.int.test.ts:46`, run 46483306378. Production,
+  2026-12-04: Growth, Revenue, Library and Search were built on Umami 3.5.1 through its API, with
+  six saved reports (a funnel and five goals), and each rendered every tile with no error.
+  `docs/ops/analytics.md` was rewritten to the boards as built, including what Umami 3.5.1 has no
+  tile for (retention by `signup_week`, per-tile filters, property sums, a default range): PR 823.
+  Their four share links are in `UMAMI_BOARD_SHARE_URLS`, and with Umami's `ALLOWED_FRAME_URLS`
+  set to `https://caesura.today`, `/admin?tab=analytics` showed all four boards with live data,
+  and no frame was refused. Signed out, the same URL answered 404. Mitchell, 2026-12-04:
+  "I think everythings good now".)
 - [x] **Parity:** an integration test shows the server `signup` event's `ref` equals the stored
   `users.signup_ref` for a direct signup and a ref'd signup (seen red first). Then the table,
   `signupsByRef` and `pnpm signups-by-ref` are deleted in part 7, with `users.signup_ref` kept.
@@ -361,7 +375,7 @@ parts as one stack:
   with the right ref.
   **Awaiting Mitchell's walk of production.** Not walked, and not waived.
 
-## Retro — written 2026-11-30 (7 of 11 boxes ticked; 4 awaiting Mitchell's walk of production)
+## Retro — written 2026-11-30 (7 of 11 boxes ticked; 4 awaiting Mitchell's walk of production; 9 of 11 on 2026-12-04, the boards and the first-party script checked on production)
 
 ### What went well
 
