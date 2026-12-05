@@ -188,7 +188,7 @@ marker. Both use one Umami API key, created in Umami's settings:
 - `UMAMI_API_KEY` on the Coolify app (the server reads annotations with it) and as a GitHub
   **Actions secret** of the same name (the deploy posts with it).
 - Create the label once: `gh label create seo --description "Ships an SEO change; marks a release in Umami" --color 0e8a16`.
-  None exists. Put it on a PR before it merges.
+  It was created on 2026-12-04. Put it on a PR before it merges.
 - The step is `continue-on-error`: a missing key, a missing label or an Umami outage never
   fails a deploy. Read its line in the run's summary to see why a marker did not appear.
 - The annotation endpoint and its auth were taken from the plan, not exercised against Umami
