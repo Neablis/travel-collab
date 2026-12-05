@@ -521,7 +521,9 @@ GitHub secret. Unset, the section reads *Search Console unavailable* and the tab
 
 **Left off (M65 decision 12).** Session replay off; Umami's error tracking off (Sentry
 has it). The MCP server is on and **read-only**, behind an Umami API key that lives in
-Mitchell's connector settings, not in this repo or in Coolify.
+Mitchell's connector settings, not in this repo or in Coolify. It is on only while the
+**Umami service** has `MCP_ENABLED=1`: unset, `https://umami.caesura.today/mcp` answers 404
+(it was, until 2026-12-04); set, it answers 401 to a request with no key.
 
 **Stripe's live endpoint must subscribe to `charge.refunded` (M65 decision 6).** A
 dashboard step, since nothing in the repo can do it: Stripe → Developers →
