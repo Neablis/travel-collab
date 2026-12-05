@@ -114,11 +114,17 @@ describe("proxyToUmami", () => {
         throw new Error("connect ECONNREFUSED");
       }),
     );
-    expect((await proxyToUmami(collect(), "/m/e")).status).toBe(204);
+    const refused = await proxyToUmami(collect(), "/m/e");
+    expect(refused.status).toBe(204);
+    expect(refused.headers.get("cache-control")).toBe("no-store");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("boom", { status: 502 })));
-    expect((await proxyToUmami(collect(), "/m/e")).status).toBe(204);
+    const badUpstream = await proxyToUmami(collect(), "/m/e");
+    expect(badUpstream.status).toBe(204);
+    expect(badUpstream.headers.get("cache-control")).toBe("no-store");
     const huge = new Request("https://caesura.today/m/e", { method: "POST", body: "x".repeat(70 * 1024) });
-    expect((await proxyToUmami(huge, "/m/e")).status).toBe(204);
+    const tooLarge = await proxyToUmami(huge, "/m/e");
+    expect(tooLarge.status).toBe(204);
+    expect(tooLarge.headers.get("cache-control")).toBe("no-store");
   });
 
   it("stops reading a body that passes the cap, without draining it", async () => {
@@ -148,7 +154,9 @@ describe("proxyToUmami", () => {
       headers: { "content-length": String(10 * 1024 * 1024) },
       body: "{}",
     });
-    expect((await proxyToUmami(claimed, "/m/e")).status).toBe(204);
+    const response = await proxyToUmami(claimed, "/m/e");
+    expect(response.status).toBe(204);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -166,7 +174,9 @@ describe("proxyToUmami", () => {
       );
       const pending = proxyToUmami(collect(), "/m/e");
       await vi.advanceTimersByTimeAsync(PROXY_TIMEOUT_MS);
-      expect((await pending).status).toBe(204);
+      const response = await pending;
+      expect(response.status).toBe(204);
+      expect(response.headers.get("cache-control")).toBe("no-store");
     } finally {
       vi.useRealTimers();
     }
@@ -174,7 +184,9 @@ describe("proxyToUmami", () => {
 
   it("is a 404 when UMAMI_INTERNAL_URL is unset", async () => {
     vi.stubEnv("UMAMI_INTERNAL_URL", "");
-    expect((await proxyToUmami(collect(), "/m/e")).status).toBe(404);
+    const response = await proxyToUmami(collect(), "/m/e");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(fetch).not.toHaveBeenCalled();
   });
 });
