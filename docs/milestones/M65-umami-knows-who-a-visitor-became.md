@@ -359,8 +359,8 @@ parts as one stack:
   (2026-11-30: `apps/web/src/server/users.signupRef.int.test.ts:67-89`, seen red first in PR 810's
   body as `expected [] to have a length of 1 but got +0`, green in run 46483306378. `signupsByRef`,
   `SignupsByRefTable` and `scripts/signups-by-ref.mjs` are deleted by PR 817 (`05de8cda`), and
-  `users.signup_ref` is kept. The throwaway signups through different `?ref=` links are the [walk]
-  box's, and wait for Mitchell.)
+  `users.signup_ref` is kept. The throwaway signups through different `?ref=` links were the [walk]
+  box's, and were amended out there on 2026-12-04.)
 - [ ] **Search performance:** the page-kind grouping puts a known URL of each kind in its group
   (unit test), the section 404s to a non-admin and renders *Search Console unavailable* without
   breaking the tab when Google errors (integration tests), and a deploy of an `seo`-labelled PR
@@ -370,9 +370,16 @@ parts as one stack:
   opens it from *View in Umami* on his account page, takes a live payment and a refund (or a
   real customer's, if one lands first) and sees both on the Revenue board, asks Claude a
   question through Umami's MCP server, and reads the last 28 days of Google search by page kind
-  in the console's *Search* section, with a marker for the last SEO release, and signs up 2-3
+  in the console's *Search* section, with a marker for the last SEO release~~, and signs up 2-3
   throwaway accounts through different `?ref=` links and sees each in Umami's `signup` events
-  with the right ref.
+  with the right ref~~.
+  **Amended 2026-12-04 (Mitchell: "Amend it out"):** the throwaway signups are struck. Production
+  signs in with Google only and has no account deletion, so each signup needs its own Google
+  account, and Mitchell has one. What they would show is covered: the ref mapping by the Parity
+  box's integration test (`server/users.signupRef.int.test.ts:67-89`, seen red first), and the
+  production server-to-Umami path by the four server-sent `playbook-published` events Umami
+  recorded in the 30 days to 2026-12-04. Not yet seen on production: a `signup` event carrying
+  its `ref`. No real signup has reached Umami since the deploy.
   **Walked in part; not ticked, and not waived.** Done on production, 2026-12-04:
   - *Ask Claude through Umami's MCP server:* `MCP_ENABLED=1` was missing from the Umami service,
     so `/mcp` answered 404; set, it answered 401 without a key. Mitchell added it to Claude Code
@@ -386,7 +393,7 @@ parts as one stack:
     box above).
 
   Left: two devices as one visitor; *View in Umami* from the account page; a live payment and a
-  refund on the Revenue board; the marker; 2-3 throwaway signups through different `?ref=` links.
+  refund on the Revenue board; the marker.
 
 ## Retro — written 2026-11-30 (7 of 11 boxes ticked; 4 awaiting Mitchell's walk of production; 9 of 11 on 2026-12-04, the boards and the first-party script checked on production)
 
