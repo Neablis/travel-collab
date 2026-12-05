@@ -201,4 +201,12 @@ marker. Both use one Umami API key, created in Umami's settings:
 Session replay is **off** (notebooks, chat and booking codes are private, and masking can
 miss one). Umami's error tracking is **off** (Sentry has it). Umami's MCP server is **on**,
 read-only, behind an API key kept in Mitchell's connector settings, never the repo
-(M65 decision 12).
+(M65 decision 12). It needs `MCP_ENABLED=1` on the Umami service, or `/mcp` answers 404. The
+endpoint is `https://umami.caesura.today/mcp` and takes a self-hosted key (`umami_…`) as a
+bearer token, which claude.ai's custom connectors do not send, so it is added to Claude Code:
+
+```bash
+claude mcp add --scope user --transport http umami https://umami.caesura.today/mcp --header "Authorization: Bearer umami_YOUR_KEY"
+```
+
+Run it in a terminal of your own, not through a chat, so the key stays out of transcripts.

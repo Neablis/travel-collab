@@ -373,7 +373,20 @@ parts as one stack:
   in the console's *Search* section, with a marker for the last SEO release, and signs up 2-3
   throwaway accounts through different `?ref=` links and sees each in Umami's `signup` events
   with the right ref.
-  **Awaiting Mitchell's walk of production.** Not walked, and not waived.
+  **Walked in part; not ticked, and not waived.** Done on production, 2026-12-04:
+  - *Ask Claude through Umami's MCP server:* `MCP_ENABLED=1` was missing from the Umami service,
+    so `/mcp` answered 404; set, it answered 401 without a key. Mitchell added it to Claude Code
+    (`claude mcp add --scope user --transport http umami https://umami.caesura.today/mcp` with a
+    bearer Umami API key, kept out of the repo), `claude mcp list` read `umami … ✔ Connected`, and
+    a new session asked it about caesura.today's visitors and top pages. Mitchell: "It answered
+    with real numbers".
+  - *Google search by page kind:* the console's *Search performance* read Search Console for
+    5 Nov to 2 Dec against the 28 days before (328 impressions, 2 clicks, average position 11.0),
+    with *Pages by kind* filled. The SEO release marker is not there yet (the *Search performance*
+    box above).
+
+  Left: two devices as one visitor; *View in Umami* from the account page; a live payment and a
+  refund on the Revenue board; the marker; 2-3 throwaway signups through different `?ref=` links.
 
 ## Retro — written 2026-11-30 (7 of 11 boxes ticked; 4 awaiting Mitchell's walk of production; 9 of 11 on 2026-12-04, the boards and the first-party script checked on production)
 
