@@ -387,3 +387,101 @@ describe("a trip the caller cannot read", () => {
     expect(refused.text).toMatch(/^This token does not hold the "trips:read" scope\. \(insufficient-scope\)/);
   });
 });
+
+describe("the trip and Notebook tools", () => {
+  const WRITE: ApiScope[] = ["trips:read", "trips:write", "notebook:read", "notebook:write", "library:read", "library:write"];
+  const NAMES = [
+    "create_trip",
+    "update_trip",
+    "add_day",
+    "add_stop",
+    "update_stop",
+    "apply_playbook_to_trip",
+    "undo_trip_change",
+    "create_notebook_page",
+  ];
+
+  it("offers each of the eight, and no tool that deletes", () => {
+    const names = TOOLS.map((t) => t.name);
+    for (const name of NAMES) expect(names, name).toContain(name);
+    expect(names.filter((n) => /^(remove|delete)_/.test(n))).toEqual([]);
+  });
+
+  it("builds a trip, edits it and undoes the edit, as the app then reads it", async () => {
+    const call = await connect(WRITE);
+    const created = await call("create_trip", { name: "Lisbon", startDate: "2027-05-01", endDate: "2027-05-02" });
+    expect(created.isError, created.text).toBe(false);
+    const tripId = created.json().tripId as string;
+
+    const renamed = await call("update_trip", { tripId, name: "Lisbon and Sintra" });
+    expect(renamed.isError, renamed.text).toBe(false);
+    expect(renamed.json().name).toBe("Lisbon and Sintra");
+
+    const withDay = await call("add_day", { tripId });
+    expect(withDay.isError, withDay.text).toBe(false);
+    const days = withDay.json().days as { dayId: string }[];
+    expect(days).toHaveLength(3);
+
+    const added = await call("add_stop", {
+      tripId,
+      dayId: days[0]!.dayId,
+      title: "Belém Tower",
+      location: { name: "Belém Tower", lat: 38.6916, lng: -9.216, city: "Lisbon", countryCode: "PT" },
+    });
+    expect(added.isError, added.text).toBe(false);
+    const activityId = added.json().days[0].activityIds[0] as string;
+    expect(added.json().activities[activityId].title).toBe("Belém Tower");
+
+    const moved = await call("update_stop", { tripId, activityId, dayId: days[1]!.dayId });
+    expect(moved.isError, moved.text).toBe(false);
+    expect(moved.json().days[1].activityIds).toEqual([activityId]);
+
+    // Undo takes back the move only: the stop is still on the first day.
+    const undone = await call("undo_trip_change", { tripId });
+    expect(undone.isError, undone.text).toBe(false);
+    expect(undone.json().days[0].activityIds).toEqual([activityId]);
+    expect(undone.json().days[1].activityIds).toEqual([]);
+  });
+
+  it("applies a Playbook to a trip and writes a Notebook page on it", async () => {
+    const call = await connect(WRITE);
+    const playbook = await call("create_playbook", TWO_DAYS);
+    const playbookId = playbook.json().playbook.playbookId as string;
+    const tripId = (await call("create_trip", { name: "Applied" })).json().tripId as string;
+    const applied = await call("apply_playbook_to_trip", { tripId, playbookId });
+    expect(applied.isError, applied.text).toBe(false);
+    expect(applied.json().dayIds).toHaveLength(2);
+
+    const page = await call("create_notebook_page", {
+      tripId,
+      title: "Ideas",
+      context: { tripId },
+      content: { type: "doc", content: [] },
+    });
+    expect(page.isError, page.text).toBe(false);
+    const listed = await call("list_notebook_pages", { tripId });
+    expect(listed.json().items.map((p: { title: string }) => p.title)).toContain("Ideas");
+  });
+
+  // The tools are the scope the handler declares: a caller who may only read is
+  // refused each write, naming the scope to grant.
+  it.each([
+    ["create_trip", () => ({ name: "Nope" }), "trips:write"],
+    ["update_trip", (tripId: string) => ({ tripId, name: "Nope" }), "trips:write"],
+    ["add_day", (tripId: string) => ({ tripId }), "trips:write"],
+    ["add_stop", (tripId: string) => ({ tripId, title: "Nope" }), "trips:write"],
+    ["update_stop", (tripId: string) => ({ tripId, activityId: randomUUID(), title: "Nope" }), "trips:write"],
+    ["apply_playbook_to_trip", (tripId: string) => ({ tripId, playbookId: randomUUID() }), "trips:write"],
+    ["undo_trip_change", (tripId: string) => ({ tripId }), "trips:write"],
+    [
+      "create_notebook_page",
+      (tripId: string) => ({ tripId, title: "Nope", context: { tripId }, content: { type: "doc", content: [] } }),
+      "notebook:write",
+    ],
+  ])("%s refuses a caller who holds only the read scopes", async (name, input, scope) => {
+    const call = await connect(["trips:read", "notebook:read"]);
+    const refused = await call(name, input(randomUUID()));
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(`This token does not hold the "${scope}" scope.`);
+  });
+});

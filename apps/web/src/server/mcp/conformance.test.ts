@@ -118,7 +118,7 @@ function portabilityProblems(schema: unknown, at: string): string[] {
 }
 
 describe("the MCP tools", () => {
-  it("are the tools D4 names, once each, and nothing that deletes", () => {
+  it("are the tools D4 and D6 name, once each, and nothing that deletes", () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual(
       [
         "whoami",
@@ -135,10 +135,18 @@ describe("the MCP tools", () => {
         "move_playbook_cover",
         "list_trips",
         "get_trip",
+        "create_trip",
+        "update_trip",
+        "add_day",
+        "add_stop",
+        "update_stop",
+        "apply_playbook_to_trip",
+        "undo_trip_change",
         "set_trip_cover",
         "move_trip_cover",
         "list_notebook_pages",
         "get_notebook_page",
+        "create_notebook_page",
         "update_notebook_page",
       ].sort(),
     );

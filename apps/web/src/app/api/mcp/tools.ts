@@ -5,11 +5,16 @@ import { GET as searchPlaces } from "@/app/api/v1/geocode/route";
 import { PATCH as movePlaybookCover, PUT as setPlaybookCover } from "@/app/api/v1/playbooks/[playbookId]/cover/route";
 import { GET as getPlaybook, PATCH as patchPlaybook } from "@/app/api/v1/playbooks/[playbookId]/route";
 import { GET as listPlaybooks, POST as createPlaybook } from "@/app/api/v1/playbooks/route";
+import { PATCH as patchStop } from "@/app/api/v1/trips/[tripId]/activities/[activityId]/route";
+import { POST as addStop } from "@/app/api/v1/trips/[tripId]/activities/route";
 import { PATCH as moveTripCover, PUT as setTripCover } from "@/app/api/v1/trips/[tripId]/cover/route";
+import { POST as addDay } from "@/app/api/v1/trips/[tripId]/days/route";
+import { POST as undoTripChange } from "@/app/api/v1/trips/[tripId]/history/undo/route";
 import { GET as getPage, PATCH as patchPage } from "@/app/api/v1/trips/[tripId]/pages/[pageId]/route";
-import { GET as listPages } from "@/app/api/v1/trips/[tripId]/pages/route";
-import { GET as getTrip } from "@/app/api/v1/trips/[tripId]/route";
-import { GET as listTrips } from "@/app/api/v1/trips/route";
+import { GET as listPages, POST as createPage } from "@/app/api/v1/trips/[tripId]/pages/route";
+import { POST as applyPlaybook } from "@/app/api/v1/trips/[tripId]/playbook-applications/route";
+import { GET as getTrip, PATCH as patchTrip } from "@/app/api/v1/trips/[tripId]/route";
+import { GET as listTrips, POST as createTrip } from "@/app/api/v1/trips/route";
 import { withPublicUrl } from "@/server/mcp/publishUrl";
 import type { McpTool } from "@/server/mcp/tools";
 import { mcpToolScopes } from "@/server/mcp/toolScopes";
@@ -24,8 +29,9 @@ import { mcpToolScopes } from "@/server/mcp/toolScopes";
 // It sits beside the route, not in `server/mcp/`, because it imports v1 route
 // modules, and `server/**` never imports `app/**` (`pnpm arch`).
 //
-// **No deletes** (D4): no tool calls a DELETE route. Some writes still replace
-// what was there (days, a cover, a page), and say so with `destructiveHint`.
+// **No deletes** (D4, D7): no tool calls a DELETE route. Some writes still replace
+// what was there (days, a cover, a page, a trip's name or a stop's details), and
+// say so with `destructiveHint`; `undo_trip_change` is the way back from any trip change.
 
 const PLAYBOOK =
   "A Playbook is a public day plan in Caesura's Discover library (or a private one of yours until it is published): " +
@@ -181,6 +187,84 @@ export const TOOLS: readonly McpTool[] = [
     annotations: READ,
   },
   {
+    name: "create_trip",
+    title: "Create a trip",
+    description:
+      "Create a new trip you own, with a name and optionally a start date, or a start and end date (YYYY-MM-DD). " +
+      "Needs trips:write. Answers the trip with its `tripId`; add days and stops with add_day and add_stop. " +
+      "Every change to a trip can be undone with undo_trip_change.",
+    handler: createTrip,
+    path: "/api/v1/trips",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "update_trip",
+    title: "Update a trip",
+    description:
+      "Change a trip's name, dates, currency or budget, in any combination, as one change. Changing the dates adds or " +
+      "drops days to match. Needs current:write on a trip that is current, otherwise trips:write. " +
+      "Every trip change is undoable with undo_trip_change.",
+    handler: patchTrip,
+    path: "/api/v1/trips/{tripId}",
+    // The fields sent replace what was there.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "add_day",
+    title: "Add a day to a trip",
+    description:
+      "Add an empty day to the end of a trip. Needs current:write on a trip that is current, otherwise trips:write. " +
+      "Every trip change is undoable with undo_trip_change.",
+    handler: addDay,
+    path: "/api/v1/trips/{tripId}/days",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "add_stop",
+    title: "Add a stop to a trip",
+    description:
+      "Add a stop to a day of a trip, or leave `dayId` out to put it in the unscheduled backlog. Give a `location` " +
+      "from search_places for exact coordinates; a bare name is geocoded for you. Needs current:write on a trip that " +
+      "is current, otherwise trips:write. Every trip change is undoable with undo_trip_change.",
+    handler: addStop,
+    path: "/api/v1/trips/{tripId}/activities",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "update_stop",
+    title: "Edit or move a stop",
+    description:
+      "Edit a stop's details, or move it: `dayId` names another day (null is the unscheduled backlog) and `position` " +
+      "its place there. Details and a move may be sent together and land together. Needs current:write on a trip that " +
+      "is current, otherwise trips:write. Every trip change is undoable with undo_trip_change.",
+    handler: patchStop,
+    path: "/api/v1/trips/{tripId}/activities/{activityId}",
+    // The fields sent replace what the stop had.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "apply_playbook_to_trip",
+    title: "Apply a Playbook to a trip",
+    description:
+      "Add a Playbook's days and stops to a trip, appended after its days or merged into them by start time, as one " +
+      "change. Needs trips:write. Nothing already on the trip is removed or moved. " +
+      "The whole application is undoable with one undo_trip_change.",
+    handler: applyPlaybook,
+    path: "/api/v1/trips/{tripId}/playbook-applications",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "undo_trip_change",
+    title: "Undo the last change to a trip",
+    description:
+      "Undo the most recent change to a trip, whoever made it and however it was made. Needs current:write on a trip " +
+      "that is current, otherwise trips:write. Each call undoes one more change, so call it once per change to take back.",
+    handler: undoTripChange,
+    path: "/api/v1/trips/{tripId}/history/undo",
+    // It reverses a change, and a second call reverses another.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "set_trip_cover",
     title: "Set a trip's cover photo",
     description: `Set the cover photo of a trip you can edit, replacing any it had. ${COVER_URL} ${POSITION}`,
@@ -211,6 +295,16 @@ export const TOOLS: readonly McpTool[] = [
     handler: getPage,
     path: "/api/v1/trips/{tripId}/pages/{pageId}",
     annotations: READ,
+  },
+  {
+    name: "create_notebook_page",
+    title: "Create a Notebook page",
+    description:
+      "Add a Notebook page (research notes, a packing list) to a trip you can edit. Needs notebook:write. " +
+      "`context.tripId` must be the trip's own id. Content is a document of blocks, as get_notebook_page returns it.",
+    handler: createPage,
+    path: "/api/v1/trips/{tripId}/pages",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: "update_notebook_page",
