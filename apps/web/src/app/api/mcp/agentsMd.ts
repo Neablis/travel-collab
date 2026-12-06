@@ -21,11 +21,35 @@ import { placeSearchTokenQuota } from "@/server/quota";
 // it imports `server/**`, which only `app/api/**` may (the lint wall); the route
 // is a thin wrapper over it.
 
+/** What `/agents.md` says about the two limits, one sentence each, so the digest and the document cannot differ. */
+function limits() {
+  return {
+    hourly: `${API_TOKEN_QUOTA.perUser} requests per hour`,
+    placeSearchDaily: `${placeSearchTokenQuota()[0]!.perUser} place searches per day`,
+  };
+}
+
+/**
+ * **The short form of this document, for the MCP `initialize` answer** (M66 D5):
+ * a client that reads no document still learns the limits and the rules that
+ * cost most to learn by failing, and where the rest is. Built from the same
+ * constants as `agentsMd()`, never a second hand-typed copy.
+ */
+export function agentDigest(origin: string): string {
+  const { hourly, placeSearchDaily } = limits();
+  return [
+    `Caesura acts for the person who connected you, and can do no more than they can. Read ${origin}/agents.md before you start: it is the full guide.`,
+    `Limits: ${hourly} and ${placeSearchDaily} for each connection; on HTTP 429 wait \`Retry-After\` seconds, never loop.`,
+    "Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again.",
+    "Never publish, or invite, without asking the person first.",
+    "No tool deletes anything: there is no way to remove a trip, a day, a stop or a notebook page over MCP.",
+  ].join("\n");
+}
+
 /** The agents.md document for `origin`, links absolute. */
 export function agentsMd(origin: string): string {
   const at = (path: string) => `${origin}${path}`;
-  const hourly = API_TOKEN_QUOTA.perUser;
-  const placeSearchDaily = placeSearchTokenQuota()[0]!.perUser;
+  const { hourly, placeSearchDaily } = limits();
   const scopes = API_SCOPES.map((scope) => `- \`${scope}\` — ${SCOPE_CATALOGUE[scope].title}. ${SCOPE_CATALOGUE[scope].description}`);
   const tools = mcpToolScopes(TOOLS).map(
     (tool) =>
@@ -63,9 +87,9 @@ export function agentsMd(origin: string): string {
     "",
     "## Limits",
     "",
-    `- ${hourly} requests per hour for each token or OAuth connection (an OAuth connection keeps one allowance across its refreshed access tokens). Past it you get HTTP 429 with a \`Retry-After\` header: wait that many seconds.`,
+    `- ${hourly} for each token or OAuth connection (an OAuth connection keeps one allowance across its refreshed access tokens). Past it you get HTTP 429 with a \`Retry-After\` header: wait that many seconds.`,
     "- A Poppy session that is not signed in has its own, separate read limits; the same 429 and `Retry-After` apply.",
-    `- ${placeSearchDaily} place searches per day for each token or OAuth connection (\`search_places\`, \`GET /api/v1/geocode\`). Search once per place.`,
+    `- ${placeSearchDaily} for each token or OAuth connection (\`search_places\`, \`GET /api/v1/geocode\`). Search once per place.`,
     "- Some writes that create something accept an `Idempotency-Key` header, so a retry after a timeout does not make a second one.",
     "",
     "## MCP tools",

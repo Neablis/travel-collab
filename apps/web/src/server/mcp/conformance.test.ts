@@ -144,6 +144,10 @@ describe("the MCP tools", () => {
     );
   });
 
+  it("tell a model reading whoami first where the rules are: /agents.md", () => {
+    expect(TOOLS.find((t) => t.name === "whoami")!.description).toMatch(/^[^.]*\/agents\.md/);
+  });
+
   it("each adapt a handler declared through route(), with hints that match its method", () => {
     expect(TOOLS.flatMap(declarationProblems)).toEqual([]);
   });

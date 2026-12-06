@@ -50,7 +50,7 @@ export const TOOLS: readonly McpTool[] = [
   {
     name: "whoami",
     title: "Who am I",
-    description: "Show which Caesura account this connection acts as: its user id, plan and entitlements.",
+    description: "Read /agents.md first: it is how to act on Caesura. Shows which Caesura account this connection acts as: its user id, plan and entitlements.",
     handler: getAccount,
     path: "/api/v1/account",
     annotations: READ,

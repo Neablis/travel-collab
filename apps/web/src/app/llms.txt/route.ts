@@ -45,6 +45,9 @@ function llmsTxt(origin: string): string {
     "",
     `> ${SITE_DESCRIPTION}`,
     "",
+    // Directly under the blockquote, so an agent that stops reading early still has it (M66 D5).
+    `Start here: ${at("/agents.md")}`,
+    "",
     "Caesura is collaborative trip planning for a group going somewhere together: one shared trip " +
       "of days and stops, with costs, a notebook and the whole change history, and playbooks — days " +
       "worth repeating, saved by the people who lived them — to borrow from. Anyone can sign up.",

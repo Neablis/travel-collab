@@ -236,6 +236,16 @@ async function headersServedAt(pathname: string): Promise<Map<string, string>> {
   return served;
 }
 
+describe("the discovery Link header (M66 D3)", () => {
+  it("is on the landing and on no other page", async () => {
+    const link = (await headersServedAt("/")).get("link") ?? "";
+    for (const rel of ["api-catalog", "service-desc", "llms-txt", "mcp"]) expect(link, rel).toContain(`rel="${rel}"`);
+    expect(link).toContain('</llms.txt>; rel="alternate"; type="text/markdown"');
+    expect(link).toContain('</agents.md>; rel="alternate"; type="text/markdown"');
+    expect((await headersServedAt("/demo")).has("link")).toBe(false);
+  });
+});
+
 describe("the web manifest", () => {
   // Next serves the static manifest `max-age=0, must-revalidate`, which put it
   // at the end of the landing page's critical request chain. A day is safe

@@ -5,7 +5,7 @@
 // are served. Nothing else ties those strings to the routes and pages that
 // serve them, so moving one would leave all three answering 200 with a link to
 // a 404 — the exact dead end they exist to prevent.
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,9 @@ import { mcpToolScopes } from "../mcp/toolScopes";
 import { config as proxyConfig } from "../../proxy";
 import { GET as index } from "../../app/api/v1/route";
 import { GET as catalog } from "../../app/.well-known/api-catalog/route";
+import { GET as mcpCard } from "../../app/.well-known/mcp.json/route";
+import nextConfig from "../../../next.config";
+import { SERVER_INFO } from "../mcp/server";
 import { GET as poppy } from "../../app/.well-known/poppy.json/route";
 import { GET as securityTxt } from "../../app/.well-known/security.txt/route";
 import { GET as llms } from "../../app/llms.txt/route";
@@ -192,6 +195,82 @@ describe("/llms.txt", () => {
   it("does not send an agent looking for an invite: anyone can sign up (M50)", async () => {
     expect((await read()).text).not.toContain("invite code");
   });
+
+  // M66 D5: the first thing an agent reads says where the rules are.
+  it("starts an agent at /agents.md, on the line under the blockquote", async () => {
+    const lines = (await read()).text.split("\n");
+    expect(lines[3]).toBe("");
+    expect(lines[4]).toBe("Start here: https://example.test/agents.md");
+  });
+});
+
+describe("/.well-known/mcp.json", () => {
+  const read = async () => {
+    const response = mcpCard(new Request("http://0.0.0.0:3000/.well-known/mcp.json"));
+    return { response, card: (await response.json()) as { endpoint: string; transport: string; agents: string; oauth: { protectedResourceMetadata: string } } & Record<string, unknown> };
+  };
+
+  it("is a JSON card of what the server is, built from SERVER_INFO", async () => {
+    const { response, card } = await read();
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    expect(card).toMatchObject({ name: SERVER_INFO.name, title: SERVER_INFO.title, version: SERVER_INFO.version });
+  });
+
+  it("names the endpoint, the OAuth discovery document and /agents.md on the configured origin, all served", async () => {
+    const { card } = await read();
+    expect(card.endpoint).toBe("https://example.test/api/mcp");
+    expect(card.transport).toBe("streamable-http");
+    expect(card.agents).toBe("https://example.test/agents.md");
+    expect(card.oauth.protectedResourceMetadata).toBe("https://example.test/.well-known/oauth-protected-resource/api/mcp");
+    expect(served("/api/mcp")).toBe(true);
+    expect(served("/agents.md")).toBe(true);
+  });
+
+  it("is served signed out: no path entry of the proxy's matcher reaches it", async () => {
+    const { getMiddlewareMatchers } = (await import("next/dist/build/analysis/get-page-static-info")) as unknown as {
+      getMiddlewareMatchers: (matchers: unknown[], nextConfig: object) => { regexp: string }[];
+    };
+    const unconditional = proxyConfig.matcher.filter((m) => typeof m === "string");
+    const reached = getMiddlewareMatchers(unconditional, {}).some((m) => new RegExp(m.regexp, "i").test("/.well-known/mcp.json"));
+    expect(reached).toBe(false);
+  });
+
+  it("is where /.well-known/mcp redirects", async () => {
+    const redirects = await nextConfig.redirects!();
+    expect(redirects).toContainEqual({ source: "/.well-known/mcp", destination: "/.well-known/mcp.json", permanent: true });
+  });
+});
+
+describe("the discovery links in the page head", () => {
+  // The root layout cannot be rendered here (next/font), so its source is read.
+  const head = readFileSync(path.join(APP, "layout.tsx"), "utf8");
+
+  it.each([
+    ["api-catalog", "/.well-known/api-catalog"],
+    ["service-desc", "/api/v1/openapi"],
+    ["llms-txt", "/llms.txt"],
+    ["alternate", "/agents.md"],
+    ["mcp", "/api/mcp"],
+  ])("carries a rel=%s link to %s, which is served", (rel, href) => {
+    expect(head).toMatch(new RegExp(`<link[^>]*rel="${rel}"[^>]*href="${href.replace(/[.\\/]/g, "\\$&")}"`));
+    expect(served(href), href).toBe(true);
+  });
+});
+
+describe("the Link header on /", () => {
+  it("points at every discovery document, each a route that exists", async () => {
+    const entry = (await nextConfig.headers!()).find((h) => h.source === "/");
+    const link = entry?.headers.find((h) => h.key === "Link")?.value ?? "";
+    const parsed = [...link.matchAll(/<([^>]+)>;\s*([^,]+(?:"[^"]*"[^,]*)*)/g)].map((m) => ({ path: m[1]!, params: m[2]! }));
+    const rel = (r: string, type?: string) =>
+      parsed.find((p) => p.params.includes(`rel="${r}"`) && (type === undefined || p.params.includes(`type="${type}"`)))?.path;
+    expect(rel("api-catalog")).toBe("/.well-known/api-catalog");
+    expect(rel("service-desc")).toBe("/api/v1/openapi");
+    expect(rel("llms-txt")).toBe("/llms.txt");
+    expect(parsed.filter((p) => p.params.includes('rel="alternate"') && p.params.includes('type="text/markdown"')).map((p) => p.path).sort()).toEqual(["/agents.md", "/llms.txt"]);
+    expect(rel("mcp")).toBe("/api/mcp");
+    for (const { path: href } of parsed) expect(served(href), href).toBe(true);
+  });
 });
 
 describe("/agents.md", () => {
@@ -244,10 +323,12 @@ describe("/agents.md", () => {
   it("never mentions how Caesura is built or run", async () => {
     const { text } = await read();
     for (const word of [
-      "github", "AGENTS.md", "repository", "Neon", "Hetzner", "Coolify", "OVHcloud", "Netcup", "Umami", "Plausible", "Vercel", "Next.js",
+      "github", "repository", "Neon", "Hetzner", "Coolify", "OVHcloud", "Netcup", "Umami", "Plausible", "Vercel", "Next.js",
       "Scalar", "Strict-Transport-Security", "Content-Security-Policy",
     ]) {
       expect(text.toLowerCase(), word).not.toContain(word.toLowerCase());
     }
+    // The repository's file, which is upper case; this page's own path, `/agents.md`, is not it.
+    expect(text).not.toContain("AGENTS.md");
   });
 });
