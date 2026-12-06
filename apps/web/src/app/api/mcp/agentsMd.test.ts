@@ -33,7 +33,10 @@ describe("agentDigest", () => {
   it("carries the rules an agent must not learn by failing", () => {
     expect(digest).toContain("expectedVersion");
     expect(digest).toMatch(/never publish[^.]*without asking/i);
-    expect(digest).toMatch(/no tool deletes/i);
+    // Exact, so it is held true against part 2's `undo_trip_change`, which reverses an add.
+    expect(digest).toContain(
+      "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the last change.",
+    );
     expect(digest).toContain("https://example.test/agents.md");
   });
 });
