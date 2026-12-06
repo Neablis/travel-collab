@@ -21,6 +21,12 @@ import { placeSearchTokenQuota } from "@/server/quota";
 // it imports `server/**`, which only `app/api/**` may (the lint wall); the route
 // is a thin wrapper over it.
 
+// The rules the digest repeats, held once so a reworded rule changes both documents.
+const ASK_FIRST = "Never publish, delete or invite without asking the person first.";
+const READ_BEFORE_WRITE =
+  "Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again";
+const NO_DELETE = "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the last change.";
+
 /** What `/agents.md` says about the two limits, one sentence each, so the digest and the document cannot differ. */
 function limits() {
   return {
@@ -40,9 +46,9 @@ export function agentDigest(origin: string): string {
   return [
     `Caesura acts for the person who connected you, and can do no more than they can. Read ${origin}/agents.md before you start: it is the full guide.`,
     `Limits: ${hourly} and ${placeSearchDaily} for each connection; on HTTP 429 wait \`Retry-After\` seconds, never loop.`,
-    "Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again.",
-    "Never publish, or invite, without asking the person first.",
-    "No tool deletes anything: there is no way to remove a trip, a day, a stop or a notebook page over MCP.",
+    `${READ_BEFORE_WRITE}.`,
+    ASK_FIRST,
+    NO_DELETE,
   ].join("\n");
 }
 
@@ -100,9 +106,9 @@ export function agentsMd(origin: string): string {
     "",
     "## What never to do",
     "",
-    "- **Never publish, delete or invite without asking the person first.** Say what you are about to do, to what, and wait for a yes. Publishing puts a Playbook in front of everyone; an invite or a share link puts a trip in front of someone else.",
+    `- **${ASK_FIRST}** Say what you are about to do, to what, and wait for a yes. Publishing puts a Playbook in front of everyone; an invite or a share link puts a trip in front of someone else.`,
     "- **Never ask for more scope than the task needs.** If a read is enough, do not request the write scope.",
-    "- **Never overwrite what you have not read.** Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again rather than forcing it. A notebook page has no version check, so read it first and send only the fields you mean to change.",
+    `- **Never overwrite what you have not read.** ${READ_BEFORE_WRITE} rather than forcing it. A notebook page has no version check, so read it first and send only the fields you mean to change.`,
     "- **Never retry in a loop.** On a 429, wait for `Retry-After`; on a 4xx, change the request.",
     "- **Never store or repeat the person's token.** Do not put it in a trip, a Playbook or a message.",
     "",

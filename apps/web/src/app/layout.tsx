@@ -141,10 +141,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             different connection from the one the image then uses. */}
         <link rel="preconnect" href="https://images.unsplash.com" />
         {/* The same documents as the `Link` header on `/` (next.config.ts), for a
-            reader that gets the markup and not the headers (M66 D3). */}
+            reader that gets the markup and not the headers (M66 D3). This layout
+            wraps every page, so each `alternate` reads as an alternate form of
+            whichever page it is on; only the landing's is exact, and a crawler
+            takes the rest as site-wide pointers. `llms-txt` and `mcp` are not
+            registered relations. */}
         <link rel="api-catalog" href="/.well-known/api-catalog" />
         <link rel="service-desc" href="/api/v1/openapi" type="application/json" />
         <link rel="llms-txt" href="/llms.txt" />
+        <link rel="alternate" href="/llms.txt" type="text/markdown" />
         <link rel="alternate" href="/agents.md" type="text/markdown" />
         <link rel="mcp" href="/api/mcp" />
       </head>

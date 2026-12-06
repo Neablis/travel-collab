@@ -222,8 +222,9 @@ const nextConfig: NextConfig = {
     { source: "/:path*", headers: securityHeaders },
     // Where an agent handed only the host finds the rest (M66 D3): RFC 9727's
     // `api-catalog`, RFC 8631's `service-desc`, the markdown pages as `alternate`,
-    // and `llms-txt`, which is not a registered relation but is the one agents
-    // look for. `/` only: the landing is what a bare host answers.
+    // and `llms-txt` and `mcp`, neither of which is a registered relation: the
+    // first is the one agents look for, the second a name for the endpoint that
+    // a reader who does not know it ignores. `/` only: the landing is what a bare host answers.
     {
       source: "/",
       headers: [

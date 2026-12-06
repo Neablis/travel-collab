@@ -216,7 +216,7 @@ describe("/.well-known/mcp.json", () => {
     expect(card).toMatchObject({ name: SERVER_INFO.name, title: SERVER_INFO.title, version: SERVER_INFO.version });
   });
 
-  it("names the endpoint, the OAuth discovery document and /agents.md on the configured origin, all served", async () => {
+  it("names the endpoint, the OAuth discovery document and /agents.md on the configured origin; the endpoint and /agents.md are served", async () => {
     const { card } = await read();
     expect(card.endpoint).toBe("https://example.test/api/mcp");
     expect(card.transport).toBe("streamable-http");
@@ -249,6 +249,7 @@ describe("the discovery links in the page head", () => {
     ["api-catalog", "/.well-known/api-catalog"],
     ["service-desc", "/api/v1/openapi"],
     ["llms-txt", "/llms.txt"],
+    ["alternate", "/llms.txt"],
     ["alternate", "/agents.md"],
     ["mcp", "/api/mcp"],
   ])("carries a rel=%s link to %s, which is served", (rel, href) => {
@@ -328,7 +329,7 @@ describe("/agents.md", () => {
     ]) {
       expect(text.toLowerCase(), word).not.toContain(word.toLowerCase());
     }
-    // The repository's file, which is upper case; this page's own path, `/agents.md`, is not it.
-    expect(text).not.toContain("AGENTS.md");
+    // The repository's file, in any case; this page's own path, `/agents.md`, is the one allowed.
+    expect(text.replaceAll("/agents.md", "").toLowerCase()).not.toContain("agents.md");
   });
 });
