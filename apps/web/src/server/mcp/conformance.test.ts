@@ -11,6 +11,7 @@ import { TOOLS } from "@/app/api/mcp/tools";
 import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
 import { inputSchemaFor, PAGING, toolSchemaOf } from "./schemas";
 import { listedTools } from "./server";
+import { mcpToolScopes } from "./toolScopes";
 import { pathParams, type McpTool } from "./tools";
 
 // The tools import v1 route modules, which reach `next-auth`; nothing here calls it.
@@ -183,6 +184,18 @@ describe("the MCP tools", () => {
     expect(declarationProblems({ ...TOOLS[0]!, handler: bare })).toEqual([
       "whoami: its handler did not come through route()",
     ]);
+  });
+
+  it("name current:write in a description exactly when the handler accepts it", () => {
+    // A description is the promise a client mints its token from; one that
+    // names a scope the handler refuses sends the client a token that fails.
+    const scopes = new Map(mcpToolScopes(TOOLS).map((row) => [row.name, row]));
+    const problems = TOOLS.flatMap((tool) => {
+      const named = tool.description.includes("current:write");
+      const accepted = scopes.get(tool.name)!.orScope === "current:write";
+      return named === accepted ? [] : [`${tool.name}: description ${named ? "names" : "omits"} current:write, handler ${accepted ? "accepts" : "refuses"} it`];
+    });
+    expect(problems).toEqual([]);
   });
 
   it("serve each route's own schema, from tools/list", () => {

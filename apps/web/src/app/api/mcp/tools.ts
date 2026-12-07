@@ -191,7 +191,7 @@ export const TOOLS: readonly McpTool[] = [
     title: "Create a trip",
     description:
       "Create a new trip you own, with a name and optionally a start date, or a start and end date (YYYY-MM-DD). " +
-      "Needs trips:write. Answers the trip with its `tripId`; add days and stops with add_day and add_stop. " +
+      "Needs trips:write, so a token scoped to one trip cannot create a trip. Answers the trip with its `tripId`; add days and stops with add_day and add_stop. " +
       "Every change to a trip can be undone with undo_trip_change.",
     handler: createTrip,
     path: "/api/v1/trips",
@@ -202,7 +202,7 @@ export const TOOLS: readonly McpTool[] = [
     title: "Update a trip",
     description:
       "Change a trip's name, dates, currency or budget, in any combination, as one change. Changing the dates adds or " +
-      "drops days to match. Needs current:write on a trip that is current, otherwise trips:write. " +
+      "drops days to match. Needs trips:write. " +
       "Every trip change is undoable with undo_trip_change.",
     handler: patchTrip,
     path: "/api/v1/trips/{tripId}",
