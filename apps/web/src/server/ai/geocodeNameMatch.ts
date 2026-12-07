@@ -223,3 +223,47 @@ export function placeNameVerdict(
   const required = distinctiveTokens(place, context);
   return runsCover(required, tokenRuns(candidate)) ? "match" : "mismatch";
 }
+
+// Words a free-text stop title uses around a place's name ("Dinner at X",
+// "Day trip to X", "Check in") that identify nothing. A short list on purpose:
+// every entry is a word a title can no longer be judged by.
+const TITLE_FILLER = new Set([
+  "a", "an", "the", "and", "of", "at", "in", "on", "to", "for", "with", "from", "around", "along", "near", "by",
+  "breakfast", "brunch", "lunch", "dinner", "meal", "drinks", "drink", "food",
+  "visit", "tour", "walk", "hike", "explore", "stroll", "trip", "day", "stay",
+  "check", "checkin", "checkout", "out", "arrive", "arrival", "depart", "departure", "transfer",
+  "sunrise", "sunset", "morning", "afternoon", "evening", "night",
+]);
+
+// Whether a stop's pin is named for the place its TITLE names (D12) — the
+// reverse of `placeNameVerdict`'s rule, because a title is prose, not a search.
+// A search must reject a venue that shares one word with the query; a title
+// "Dinner at Gonpachi" carries words the pin's name never will, so one
+// identifying word in common is enough, and a title that names no place
+// ("Check in") is not judged at all.
+//
+// The title's category nouns, the pin's OWN geography (the segments after its
+// first comma, so a title naming only the city is not judged against a venue
+// in it) and TITLE_FILLER are dropped first. What is left must share a token,
+// or a contiguous run of tokens, with the pin's own name. Like the search
+// verdict this cannot tell two branches of one chain apart.
+//
+// One exception to dropping the pin's geography: a title that is NOTHING BUT
+// that geography ("Riomaggiore" on "Manarola, Riomaggiore, La Spezia, ...") is
+// a bare place name, and the vendor's label for Manarola does carry its comune.
+// Dropping it would leave nothing and pass the very pin D12 exists to catch. A
+// title with any other word ("Dinner in Rome") still names no place and passes.
+export function titleNameVerdict(title: string, pinName: string): NameVerdict {
+  const ownName = ownNameOf(pinName);
+  const pin = ownName === undefined ? [] : nameTokens(ownName);
+  if (pin.length === 0) return "not-comparable";
+
+  const runs = tokenRuns(pin);
+  const geography = new Set(nameTokens(pinName.split(",").slice(1).join(" ")));
+  const titleTokens = nameTokens(title);
+  const named = titleTokens.every((t) => geography.has(t))
+    ? titleTokens
+    : titleTokens.filter((t) => !isCategoryToken(t) && !TITLE_FILLER.has(t) && !geography.has(t));
+  if (named.length === 0) return "not-comparable";
+  return named.some((token) => runs.has(token)) ? "match" : "mismatch";
+}

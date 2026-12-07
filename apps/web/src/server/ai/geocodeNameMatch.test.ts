@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distinctiveTokens, nameTokens, placeNameVerdict } from "./geocodeNameMatch";
+import { distinctiveTokens, nameTokens, placeNameVerdict, titleNameVerdict } from "./geocodeNameMatch";
 
 describe("nameTokens", () => {
   it("folds diacritics so Gōra and Gora are the same token", () => {
@@ -276,3 +276,42 @@ describe("the category-suffix equivalence is one-directional, deliberately", () 
   });
 });
 
+
+// D12: a Playbook stop's title is free text ("Dinner at Gonpachi"), not a
+// search, so the rule is the reverse of placeNameVerdict's: one shared
+// identifying word is enough, and a title that names nothing is not judged.
+describe("titleNameVerdict", () => {
+  const cases: [string, string, string][] = [
+    ["Riomaggiore", "Manarola", "mismatch"],
+    ["Riomaggiore", "Manarola, Riomaggiore, La Spezia, Liguria, Italy", "mismatch"],
+    ["Nikko", "Nikko Toshogu, Nikko, Tochigi, Japan", "match"],
+    ["Dinner at Gonpachi", "Gonpachi Nishiazabu", "match"],
+    ["Lunch at Ichiran", "Ichiran Shibuya", "match"],
+    ["Sunset at Tsukiji Outer Market", "Tsukiji Outer Market", "match"],
+    ["Visit the Colosseum", "Colosseum", "match"],
+    ["Day trip to Nikko", "Nikko Toshogu, Nikko, Tochigi, Japan", "not-comparable"],
+    ["Fushimi Inari hike", "Fushimi Inari Taisha", "match"],
+    ["Pasta at Trattoria da Mario", "Trattoria da Mario", "match"],
+    ["Check in", "Hotel Granvia Kyoto", "not-comparable"],
+    ["Breakfast at the hotel", "Hotel Granvia Kyoto", "not-comparable"],
+    ["Gonpachi Nishiazabu", "Gonpachi Nishiazabu", "match"],
+    ["Meiji Jingu", "明治神宮", "not-comparable"],
+    ["Walk along the Arno", "Ponte Vecchio", "mismatch"],
+    ["Walk along the Arno", "Arno", "match"],
+  ];
+  it.each(cases)("%s pinned to %s is %s", (title, pin, verdict) => {
+    expect(titleNameVerdict(title, pin)).toBe(verdict);
+  });
+
+  it("does not count the pin's own city as a shared word", () => {
+    expect(titleNameVerdict("Dinner in Rome", "Trattoria da Mario, Rome, Lazio, Italy")).toBe("not-comparable");
+  });
+});
+
+// The search verdict, as `search_places` judges a candidate: the candidate's own
+// geography is context, so a city in the query is not a word its name must hold.
+describe("placeNameVerdict with the candidate's own geography as context", () => {
+  it("accepts a query that carries the city beside the venue", () => {
+    expect(placeNameVerdict("Colosseum Rome", "Colosseum, Rome, Lazio, Italy", ["Rome", "Lazio", "Italy"])).toBe("match");
+  });
+});

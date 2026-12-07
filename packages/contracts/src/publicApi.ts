@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Location } from "./activity.ts";
+import { Location, NameMatch } from "./activity.ts";
 
 /**
  * The public REST API's wire vocabulary (M22, the 2026-09-16 design).
@@ -555,8 +555,6 @@ export const GEOCODE_OUTCOME_END_HEADER = "Geocode-Outcome-End";
  * its own name is the place `q` asked for. `not-comparable` is a name the check cannot read (a
  * local-script name for a romanised query), which is not a mismatch.
  */
-export const NameMatch = z.enum(["match", "mismatch", "not-comparable"]);
-export type NameMatch = z.infer<typeof NameMatch>;
 export const GeocodeCandidate = Location.extend({
   nameMatch: NameMatch.describe("Whether this candidate's own name is the place `q` asked for. Treat a `mismatch` as a different place."),
 });

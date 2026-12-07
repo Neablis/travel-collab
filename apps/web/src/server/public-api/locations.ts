@@ -396,8 +396,13 @@ export function lookupRefusal(decision: QuotaDecision, responseHeaders: Headers,
  * judged by the same rule a stop write's name lookup is (`nameVerdictOf`).
  */
 export function candidateLocation(query: string, result: GeocodeResult): GeocodeCandidate {
+  // A query is one string, and agents put the city beside the venue ("Colosseum
+  // Rome"). The candidate's own name never holds its city, so that city is
+  // context, not a word the name must carry. Every other word still must be.
+  const asked = nameQueryOf({ name: query });
+  const geography = result.canonicalName.split(",").slice(1).map((part) => part.trim());
   return {
-    nameMatch: nameVerdictOf(nameQueryOf({ name: query }), result.canonicalName),
+    nameMatch: nameVerdictOf({ ...asked, context: [...asked.context, ...geography] }, result.canonicalName),
     // A vendor's full label routinely runs past `Location.name`'s 200, and an
     // over-long name fails the response schema on the way out — i.e. a 500 for
     // a lookup that actually worked.

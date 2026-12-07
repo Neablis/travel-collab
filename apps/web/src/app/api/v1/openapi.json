@@ -11515,6 +11515,15 @@
                           "lines"
                         ],
                         "additionalProperties": false
+                      },
+                      "nameMatch": {
+                        "type": "string",
+                        "enum": [
+                          "match",
+                          "mismatch",
+                          "not-comparable"
+                        ],
+                        "description": "Accepted so a place-search candidate can be sent back unchanged; ignored."
                       }
                     },
                     "required": [
@@ -11811,6 +11820,15 @@
                           "lines"
                         ],
                         "additionalProperties": false
+                      },
+                      "nameMatch": {
+                        "type": "string",
+                        "enum": [
+                          "match",
+                          "mismatch",
+                          "not-comparable"
+                        ],
+                        "description": "Accepted so a place-search candidate can be sent back unchanged; ignored."
                       }
                     },
                     "required": [
@@ -13669,6 +13687,15 @@
                           "lines"
                         ],
                         "additionalProperties": false
+                      },
+                      "nameMatch": {
+                        "type": "string",
+                        "enum": [
+                          "match",
+                          "mismatch",
+                          "not-comparable"
+                        ],
+                        "description": "Accepted so a place-search candidate can be sent back unchanged; ignored."
                       }
                     },
                     "required": [
@@ -13961,6 +13988,15 @@
                           "lines"
                         ],
                         "additionalProperties": false
+                      },
+                      "nameMatch": {
+                        "type": "string",
+                        "enum": [
+                          "match",
+                          "mismatch",
+                          "not-comparable"
+                        ],
+                        "description": "Accepted so a place-search candidate can be sent back unchanged; ignored."
                       }
                     },
                     "required": [

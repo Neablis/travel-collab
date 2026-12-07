@@ -474,8 +474,9 @@ describe("what an agent writing and listing Playbooks needs (M66 part 3)", () =>
 
 describe("a pin whose name is another place's (M66 part 4, D12)", () => {
   const MANAROLA = { name: "Manarola, Riomaggiore, La Spezia, Liguria, Italy", city: "Riomaggiore", countryCode: "IT" };
+  const GONPACHI = { name: "Gonpachi Nishiazabu, Minato, Tokyo, Japan", city: "Tokyo", countryCode: "JP" };
 
-  it("saves the Playbook and warns once per stop pinned to a different place, on create and on update", async () => {
+  it("saves the Playbook and warns once per stop pinned to a different place on create", async () => {
     const secret = await tokenFor(await entitled());
     const days = [
       {
@@ -494,11 +495,66 @@ describe("a pin whose name is another place's (M66 part 4, D12)", () => {
     expect(warnings).toEqual([expect.objectContaining({ code: "name-mismatch", stopIndex: 0, title: "Riomaggiore" })]);
     expect(warnings[0]!.message).toContain("Manarola");
 
+    // The same wrong pin resent untouched is not the caller's change, so it is
+    // not warned about again.
     const res = await patch(secret, playbook.savedDayId, { days, expectedVersion: 1 });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as Written).warnings).toEqual([
-      expect.objectContaining({ code: "name-mismatch", stopIndex: 0 }),
+    expect(((await res.json()) as Written).warnings).toEqual([]);
+  });
+
+  // The title is free text, not a search: a descriptive one beside the right pin
+  // is the common case and must not warn.
+  it("does not warn on a descriptive title beside the right pin", async () => {
+    const secret = await tokenFor(await entitled());
+    const stops = [
+      inlineStop("Dinner at Gonpachi", { location: GONPACHI }),
+      inlineStop("Visit the Colosseum", { location: { name: "Colosseum, Rome, Lazio, Italy" } }),
+      inlineStop("Check in", { location: { name: "Hotel Granvia Kyoto, Shimogyo, Kyoto, Japan" } }),
+    ];
+
+    const { warnings } = await inline(secret, { name: "Descriptive", days: [{ stops }] });
+
+    expect(warnings).toEqual([]);
+  });
+
+  it("on update warns only for a stop that is new or whose title or location changed", async () => {
+    const secret = await tokenFor(await entitled());
+    const { playbook } = await inline(secret, {
+      name: "Edited",
+      days: [{ stops: [inlineStop("Riomaggiore", { location: MANAROLA })] }],
+    });
+
+    const resent = [
+      inlineStop("Riomaggiore", { location: MANAROLA, notes: "Now with a note." }),
+      inlineStop("Vernazza", { location: MANAROLA }),
+    ];
+    const first = await patch(secret, playbook.savedDayId, { days: [{ stops: resent }], expectedVersion: 1 });
+    expect(((await first.json()) as Written).warnings).toEqual([
+      expect.objectContaining({ code: "name-mismatch", stopIndex: 1, title: "Vernazza" }),
     ]);
+
+    // Retitling a stop is a change to it, so it is judged again.
+    const retitled = [inlineStop("Corniglia", { location: MANAROLA }), resent[1]];
+    const second = await patch(secret, playbook.savedDayId, { days: [{ stops: retitled }], expectedVersion: 2 });
+    expect(((await second.json()) as Written).warnings.map((w) => w.stopIndex)).toEqual([0]);
+  });
+
+  it("does not warn of a pin on a Playbook kept from a trip, whatever its owner titled the stop", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner);
+    const tripId = await emptyTrip(owner);
+    const dayId = randomUUID();
+    expect((await executeTripCommand({ type: "AddDay", tripId, dayId }, owner)).ok).toBe(true);
+    const added = await executeTripCommand(
+      { type: "AddActivity", tripId, activityId: randomUUID(), dayId, title: "Riomaggiore", location: MANAROLA },
+      owner,
+    );
+    expect(added.ok).toBe(true);
+
+    const res = await keep(secret, fromTrip(tripId, "Kept", [dayId]));
+
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as Written).warnings).toEqual([]);
   });
 });
 

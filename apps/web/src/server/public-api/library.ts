@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { SavedDay, SavedDayVisibility, type Location, type TripDetail } from "@tc/contracts";
-import { nameQueryOf, nameVerdictOf } from "@/server/ai/placeAcceptance";
+import { titleNameVerdict } from "@/server/ai/geocodeNameMatch";
 import {
   captureDays,
   deleteSavedDay,
@@ -170,25 +170,36 @@ export function warningsFor(removed: readonly RemovedDateAnchor[]): z.infer<type
 /**
  * One warning per stop whose `location` is named for a different place than its
  * `title` (D12): a pin from the wrong search, such as Manarola on "Riomaggiore".
- * Warn, never refuse — a `not-comparable` name (a local-script one) passes
- * silently, and the stop is saved as sent. Judged by the same rule the place
- * search's `nameMatch` is, with the title as the query.
+ * Warn, never refuse — a `not-comparable` name (a local-script one, or a title
+ * that names no place) passes silently, and the stop is saved as sent. Judged by
+ * `titleNameVerdict`: a title is prose, so it is not held to the all-words rule
+ * the place search's `nameMatch` uses.
+ *
+ * `previous`, an edit's stored stops, limits this to what the caller changed: a
+ * stop with the same title and pin at the same index is resent, not re-pinned.
  */
 export function nameMismatchWarnings(
   stops: readonly { title: string; location?: Location | null }[],
+  previous: readonly { title: string; location?: Location | null }[] = [],
 ): z.infer<typeof PlaybookWarning>[] {
-  return stops.flatMap((stop, stopIndex) =>
-    stop.location != null && nameVerdictOf(nameQueryOf({ name: stop.title }), stop.location.name) === "mismatch"
-      ? [
-          {
-            code: "name-mismatch" as const,
-            stopIndex,
-            title: stop.title,
-            message: `"${stop.title}" is pinned to "${stop.location.name}", which looks like a different place. It was saved as sent; search_places for the right pin and update the stop.`,
-          },
-        ]
-      : [],
-  );
+  return stops.flatMap((stop, stopIndex) => {
+    const before = previous[stopIndex];
+    const unchanged =
+      before !== undefined &&
+      before.title === stop.title &&
+      before.location?.name === stop.location?.name &&
+      before.location?.lat === stop.location?.lat &&
+      before.location?.lng === stop.location?.lng;
+    if (unchanged || stop.location == null || titleNameVerdict(stop.title, stop.location.name) !== "mismatch") return [];
+    return [
+      {
+        code: "name-mismatch" as const,
+        stopIndex,
+        title: stop.title,
+        message: `"${stop.title}" is pinned to "${stop.location.name}", which looks like a different place. It was saved as sent; search_places for the right pin and update the stop.`,
+      },
+    ];
+  });
 }
 
 /**

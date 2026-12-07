@@ -407,7 +407,10 @@ export const patchPlaybookDef: ResourceDef = {
       const stripped = withoutDateAnchors(inlineStops(body.days));
       days = { stops: stripped.stops, dayCount: body.days.length };
       removed = stripped.removed;
-      mismatched = nameMismatchWarnings(stripped.stops);
+      // Days are replaced whole, so every kept stop arrives again; only a new or
+      // re-pinned one is the caller's own search to check.
+      const stored = await readableSavedDay(playbookId(ctx), ctx.actor.userId);
+      mismatched = nameMismatchWarnings(stripped.stops, stored?.stops);
     }
     const outcome = await updatePlaybookContent(playbookId(ctx), ctx.actor.userId, {
       name: body.name,
@@ -551,6 +554,8 @@ async function importPlaybook(actor: Actor, bundle: PlaybookImportBundle): Promi
   });
   if (!saved.ok) throw new PublicApiError(400, saved.error.message);
 
+  // Unlike an edit, every stop of an import is new to the caller, and a file an
+  // agent wrote carries the same wrong pins an inline create does, so it is judged.
   const warnings: PlaybookImported["warnings"] = [...warningsFor(stripped.removed), ...nameMismatchWarnings(stripped.stops)];
   if (file.visibility === SavedDayVisibility.enum.public) {
     warnings.push({
