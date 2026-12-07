@@ -143,15 +143,15 @@ evidence and retro.
 - [ ] **[prod]** `search_places` for "Riomaggiore" marks a Manarola candidate `mismatch`, and a
       Playbook written with that pin answers a warning.
       *Awaiting Mitchell: needs his account/token.* Partial evidence only: a `search_places` call for "Riomaggiore" at 7632b9b returned `nameMatch` "match" for Riomaggiore; no Manarola candidate was returned, so the `mismatch` and the Playbook warning are unproven.
-- [ ] **[walk]** Mitchell connects a fresh MCP client (one that has never seen Caesura) with only
+- [x] **[walk]** Mitchell connects a fresh MCP client (one that has never seen Caesura) with only
       the host, and it finds `agents.md` before its first tool call.
-      *Left unticked; Mitchell decides.* Candidate evidence: Grok cold-started production at 7632b9b (before the noindex fix) and found `agents.md` and the MCP server from the bare homepage in one hop, through the head and the `Link` header.
+      *Mitchell, 2026-12-07: retested a fresh Grok client against production at d4ce5d9 (after the noindex fix). Given only the host, it found agents.md before its first tool call. The earlier cold start at 7632b9b found agents.md and the MCP server from the bare homepage in one hop, through the head and the Link header.*
 - [x] CI green on every part; no migration.
       Evidence, 2026-12-07: PR 833 (the top part) head f1551d0, check runs 14 `success` and 4 `skipped` (conditional skips), none failed; PRs 835 and 836 green on 3451ba6 (13 `success`, 5 `skipped`) and 3864dd5 (4 `success`, 11 `skipped`) and merged as 40dd915 and d4ce5d9. `git diff 7632b9b^1..d4ce5d9 --stat` shows 44 files changed, and its `--name-only` list holds no migration file (grep for `migrat|drizzle|.sql` finds none).
 
 ## Retro
 
-*Written 2026-12-07, with the gate open: 4 of 12 boxes ticked. The other eight wait on Mitchell, six on his account or token and two (the `initialize` instructions and the walk) on his call. This is the build's retro; the gate is not closed.*
+*Written 2026-12-07, with the gate open: 5 of 12 boxes ticked. The other seven wait on Mitchell, six on his account or token and one (the `initialize` instructions) on his call. This is the build's retro; the gate is not closed.*
 
 ### What went well
 
@@ -180,7 +180,7 @@ The builders made choices the plan had not registered; each is recorded here so 
 
 ### Leftovers
 
-- Eight gate boxes: six need Mitchell's account or token (the write flow, the `trips:read` refusal, `create_playbook` with title and location, `list_my_playbooks` with `q` and `view=summary`, the inline `sourceKind`, the Riomaggiore mismatch and warning), one is the unauthenticated `initialize` instructions, and one is the walk. Mitchell's call; see each box.
+- Seven gate boxes: six need Mitchell's account or token (the write flow, the `trips:read` refusal, `create_playbook` with title and location, `list_my_playbooks` with `q` and `view=summary`, the inline `sourceKind`, the Riomaggiore mismatch and warning), and one is the unauthenticated `initialize` instructions. Mitchell's call; see each box.
 - KI-2026-12-07 (a resent name-only stop whose backfilled pin is wrong gets no `name-mismatch` warning): open, `docs/known-issues/open/KI-20261207-name-only-stop-resend-skips-name-mismatch-warning.md`.
 - **Operator action, open:** a Cloudflare bot-protection exemption for `/.well-known/mcp.json` and `/.well-known/mcp`. Mitchell's call.
 - **Operator action, open:** fix the Riomaggiore pin (it geocoded to Manarola) on the Playbook that has it, and record the Playbook id in the evidence of the Riomaggiore box. Mitchell's call.
