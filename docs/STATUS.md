@@ -61,7 +61,7 @@ issue exists for that ordering yet. Part 0 is PR 722 (`ccr-229c0104-j14ya5`, pro
 for Mitchell to merge.
 
 **Next action:**
-00000. **M66:** being built as a four-part stack by the orchestrator session on `ccr-6a908e23-dug8es`; the top part's PR lands all four, then part 0.
+00000. **M66:** four-part stack built (PRs 829, 831, 832, 833, all draft; part 0 is PR 828 on `ccr-6a908e23-dug8es`). Handed off 2026-12-07 to a continuation session: re-review the last fixes on parts 3 and 4, then the close (main into the stack, PR 833 retargeted to `main` and ready for the one CI run). The top part's PR lands all four, then part 0.
 0000. **M63:** Mitchell merges PR 783 (part 0, prose only; every code part is on `main` in `ded937e`, so no lower draft is open and no migration is due). Then remove the orchestrator's `tc-orchestrator` guard file. Optional: file the task to shorten the sitemap cache or purge it on deploy.
 000. **M62:** closed and merged (5db7b06). Optional: walk remove-a-factor and turn-off on production, and an iPhone when one is at hand.
 00. **M60:** Mitchell merges PR 712 (part 0, prose only; all code is merged and `0075` is applied, so
