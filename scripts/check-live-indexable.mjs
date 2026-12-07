@@ -71,7 +71,7 @@ export async function checkIndexable({ origin, sha, attempts = 6, delayMs = 10_0
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const origin = process.argv[2];
   if (!origin) {
-    console.error("usage: node scripts/check-live-indexable.mjs <origin>");
+    console.error("usage: node scripts/check-live-indexable.mjs <origin> [sha]");
     process.exit(2);
   }
   // `Number("")` is 0 and `Number("x")` is NaN: either would run no attempt and print a pass.

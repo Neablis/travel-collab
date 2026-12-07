@@ -110,6 +110,16 @@ test("the CLI exits non-zero on noindex and zero on a clean page", async (t) => 
   assert.equal(await exitCode(good.origin), 0);
 });
 
+test("the CLI's sha argument gates on /api/health: a clean page on another commit exits 1", async (t) => {
+  const site = await stubSite([{}], { version: "old999" });
+  t.after(site.close);
+  const env = { ...process.env, CHECK_ATTEMPTS: "2", CHECK_DELAY_MS: "1" };
+  const exitCode = (sha) =>
+    new Promise((resolve) => spawn(process.execPath, [SCRIPT, site.origin, sha], { env, stdio: "ignore" }).on("exit", resolve));
+  assert.equal(await exitCode("abc123"), 1);
+  assert.equal(await exitCode("old999"), 0);
+});
+
 test("the CLI exits 2 on a CHECK_ATTEMPTS that would run no attempt", async (t) => {
   const site = await stubSite([{}]);
   t.after(site.close);
