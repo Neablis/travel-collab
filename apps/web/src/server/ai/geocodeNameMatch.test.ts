@@ -298,8 +298,13 @@ describe("titleNameVerdict", () => {
     ["Walk along the Arno", "Ponte Vecchio", "mismatch"],
     ["Walk along the Arno", "Arno", "match"],
     ["Free time", "Sensoji", "not-comparable"],
-    ["Cinque Terre hike", "Manarola", "not-comparable"],
-    ["Kyoto Gion walk", "Kennin-ji", "not-comparable"],
+    // A route word must not silence a wrong pin: "A to B walk" on a third place
+    // is indistinguishable from an area title, and warning is the safe side.
+    ["Riomaggiore to Manarola walk", "Vernazza", "mismatch"],
+    ["Colosseum Roman Forum tour", "Pantheon", "mismatch"],
+    ["Sunset walk Tsukiji Outer Market", "Gonpachi", "mismatch"],
+    ["Cinque Terre hike", "Manarola", "mismatch"],
+    ["Kyoto Gion walk", "Kennin-ji", "mismatch"],
   ];
   it.each(cases)("%s pinned to %s is %s", (title, pin, verdict) => {
     expect(titleNameVerdict(title, pin)).toBe(verdict);
