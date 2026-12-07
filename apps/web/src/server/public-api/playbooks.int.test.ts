@@ -444,6 +444,37 @@ describe("what an agent writing and listing Playbooks needs (M66 part 3)", () =>
     expect(((await res.json()) as { items: { savedDayId: string }[] }).items.map((d) => d.savedDayId)).toEqual([made.savedDayId]);
   });
 
+  it("finds a word past the 60th character of a long name by q", async () => {
+    const secret = await tokenFor(await entitled());
+    const name = "A long weekend of food, trams and viewpoints in Lisbon and Sintra";
+    const made = (await inline(secret, { name, days: [{ stops: [inlineStop("A")] }] })).playbook;
+    const res = await LIST_PLAYBOOKS(
+      new Request("http://localhost/x?q=sintra", { headers: { authorization: `Bearer ${secret}` } }),
+      NO_PARAMS,
+    );
+    expect(((await res.json()) as { items: { savedDayId: string }[] }).items.map((d) => d.savedDayId)).toEqual([made.savedDayId]);
+  });
+
+  it("finds a city with no ASCII word by q, and keeps the non-ASCII part of a mixed q", async () => {
+    const secret = await tokenFor(await entitled());
+    const tokyo = (
+      await inline(secret, {
+        name: "Neon nights",
+        days: [{ stops: [inlineStop("A", { location: { name: "A", city: "東京", countryCode: "JP" } })] }],
+      })
+    ).playbook;
+    await inline(secret, { name: "A trip elsewhere", days: [{ stops: [inlineStop("B")] }] });
+    const ids = async (q: string) =>
+      (
+        (await (
+          await LIST_PLAYBOOKS(new Request(`http://localhost/x?q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${secret}` } }), NO_PARAMS)
+        ).json()) as { items: { savedDayId: string }[] }
+      ).items.map((d) => d.savedDayId);
+    expect(await ids("東京")).toEqual([tokyo.savedDayId]);
+    // Folded alone this q is "trip" and would list the other Playbook.
+    expect(await ids("東京 trip")).toEqual([]);
+  });
+
   it("lists matches of q, by name or city and any case, as a summary without stops, before paging", async () => {
     const secret = await tokenFor(await entitled());
     const kyoto = (await inline(secret, { name: "Quiet mornings", days: [{ stops: [inlineStop("A")] }] })).playbook;
