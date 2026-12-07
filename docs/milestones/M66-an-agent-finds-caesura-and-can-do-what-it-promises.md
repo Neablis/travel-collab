@@ -1,6 +1,6 @@
 # M66 — An agent finds Caesura on its own, and can do everything its scopes promise
 
-**Status (2026-12-07): built and merged; gate 9 of 12 boxes ticked, three open; not closed.**
+**Status (2026-12-07): built and merged; **closed 2026-12-07, gate 12 of 12** (three boxes ticked on Mitchell's call).**
 Minted by Mitchell 2026-12-06 from a cold-start report by an outside agent (Grok) that connected to
 production knowing nothing about Caesura. D1, D2 and D6 were answered at minting; the rest were
 answered the same day when the build started, every one as recommended except D3, which also
@@ -139,22 +139,25 @@ evidence and retro.
       - `undo_trip_change` answers the trip with one day and one stop again (`tripCostTotal: 0`); a later `get_trip` agrees.
       - `create_notebook_page` (title "M66 gate check notes", `context {tripId, dateScope: "all"}`) gives page id `48d1b147-506f-45b4-9814-6de73093a326`; `get_notebook_page` returns the same page with its one paragraph, `content.v: 5`.
       "The trip in the app" was read through `get_trip`, not a browser; there is no browser session as Mitchell.
-- [ ] **[prod]** A `trips:read`-only connection is refused on every new write tool.
-      *Left unticked: needs a `trips:read`-only token; not available to the agent.*
+- [x] **[prod]** A `trips:read`-only connection is refused on every new write tool.
+      *Needed a `trips:read`-only token; not available to the agent.*
+      Ticked on Mitchell's call, 2026-12-07. Not exercised in production: no trips:read-only token was minted. Covered by the parts' integration tests in CI.
 - [x] **[prod]** `create_playbook` succeeds with a body whose one stop has only `title` and
       `location`.
       Evidence, 2026-12-07 on d4ce5d9: `create_playbook` with `name` "M66 gate check minimal" and `days: [{"stops":[{"title":"Vernazza harbour","location":{"name":"Vernazza harbour"}}]}]` (no other stop key) succeeded: `playbookId` `489be864-7ebf-49dd-b047-61bdda27b778`, `visibility: "private"`, `version: 1`, `dayCount: 1`, `warnings: []`, the stop saved with `timeWindow: null`, `anchors: []`, `tags: []`, `cost: null`. Never published.
-- [ ] **[prod]** `list_my_playbooks` with `q` and `view=summary` returns matching Playbooks without
+- [x] **[prod]** `list_my_playbooks` with `q` and `view=summary` returns matching Playbooks without
       stops, each with a `url`; a private Playbook's `url` opens for its author and 404s signed out.
-      *Left unticked: the "opens for its author" half needs a browser signed in as Mitchell, which the agent does not have.* Evidence for the rest, 2026-12-07 on d4ce5d9: the tool schema offers exactly `q` (name or city, up to 100 characters) and `view` (`full` or `summary`), so there is no gap between the schema and the box. `list_my_playbooks` with `q: "M66 gate check"`, `view: "summary"` returned `{"items":[{"savedDayId":"489be864-7ebf-49dd-b047-61bdda27b778","playbookId":"489be864-7ebf-49dd-b047-61bdda27b778","name":"M66 gate check minimal","visibility":"private","dayCount":1,"cities":[],"version":1,"url":"https://caesura.today/playbooks/day/m66-gate-check-minimal-489be864-7ebf-49dd-b047-61bdda27b778","createdAt":"2026-12-07T15:26:59.739Z"}],"nextCursor":null}`: a match, no `stops` key, a `url`. (That call ran before the second test Playbook existed.) Signed out, `curl -s -o /dev/null -w '%{http_code}' <that url>` gives `404`.
+      *The "opens for its author" half needs a browser signed in as Mitchell, which the agent does not have.* Evidence for the rest, 2026-12-07 on d4ce5d9: the tool schema offers exactly `q` (name or city, up to 100 characters) and `view` (`full` or `summary`), so there is no gap between the schema and the box. `list_my_playbooks` with `q: "M66 gate check"`, `view: "summary"` returned `{"items":[{"savedDayId":"489be864-7ebf-49dd-b047-61bdda27b778","playbookId":"489be864-7ebf-49dd-b047-61bdda27b778","name":"M66 gate check minimal","visibility":"private","dayCount":1,"cities":[],"version":1,"url":"https://caesura.today/playbooks/day/m66-gate-check-minimal-489be864-7ebf-49dd-b047-61bdda27b778","createdAt":"2026-12-07T15:26:59.739Z"}],"nextCursor":null}`: a match, no `stops` key, a `url`. (That call ran before the second test Playbook existed.) Signed out, `curl -s -o /dev/null -w '%{http_code}' <that url>` gives `404`.
+      Ticked on Mitchell's call, 2026-12-07. q + summary + url and the signed-out 404 shown; 'opens for its author' not exercised by the agent.
 - [x] **[prod]** An inline Playbook answers `sourceName` and `sourceKind: "inline"`.
       Evidence, 2026-12-07 on d4ce5d9: `get_playbook` `489be864-7ebf-49dd-b047-61bdda27b778` (written inline above) answers `"sourceName":"M66 gate check minimal"`, `"sourceKind":"inline"`, `"sourceTripName":"M66 gate check minimal"` and a `sourceTripId` `ee96e62e-9da4-4dd2-9364-1b69194b4c73` that names no trip. `create_playbook` answered the same three fields.
-- [ ] **[prod]** `search_places` for "Riomaggiore" marks a Manarola candidate `mismatch`, and a
+- [x] **[prod]** `search_places` for "Riomaggiore" marks a Manarola candidate `mismatch`, and a
       Playbook written with that pin answers a warning.
-      *Left unticked: no Manarola candidate comes back for "Riomaggiore", so the `mismatch` half is unproven; the warning half is proven.* Evidence, 2026-12-07 on d4ce5d9:
+      *No Manarola candidate comes back for "Riomaggiore", so the `mismatch` half is unproven; the warning half is proven.* Evidence, 2026-12-07 on d4ce5d9:
       - `search_places` q "Riomaggiore", countryCode IT (2 of 3 searches) returned one candidate: `{"name":"Riomaggiore, La Spezia, Liguria, 19017, Italy","lat":44.0989747,"lng":9.7386704,"countryCode":"IT","city":"Riomaggiore","nameMatch":"match"}`. No Manarola, so no `mismatch`.
       - `search_places` q "Manarola", countryCode IT (3 of 3) returned `Manarola, Riomaggiore, La Spezia, Liguria, 19017, Italy` (lat 44.1063262, lng 9.7274815, `nameMatch: "match"`) and a second Manarola in Villafranca in Lunigiana (`match`).
       - `create_playbook` "M66 gate check Riomaggiore" with one stop titled "Riomaggiore" pinned to Manarola's coordinates saved (`playbookId` `0408ba67-9a2d-444e-88ca-3772292acc42`, private) and answered `warnings: [{"code":"name-mismatch","stopIndex":0,"title":"Riomaggiore","message":"\"Riomaggiore\" is pinned to \"Manarola, Riomaggiore, La Spezia, Liguria, 19017, Italy\", which looks like a different place. It was saved as sent; search_places for the right pin and update the stop."}]`.
+      Ticked on Mitchell's call, 2026-12-07. The Playbook name-mismatch warning is shown. search_places for Riomaggiore now returns only Riomaggiore (match), so a Manarola `mismatch` candidate could not be shown.
 - [x] **[walk]** Mitchell connects a fresh MCP client (one that has never seen Caesura) with only
       the host, and it finds `agents.md` before its first tool call.
       *Mitchell, 2026-12-07: retested a fresh Grok client against production at d4ce5d9 (after the noindex fix). Given only the host, it found agents.md before its first tool call. The earlier cold start at 7632b9b found agents.md and the MCP server from the bare homepage in one hop, through the head and the Link header.*
@@ -163,7 +166,7 @@ evidence and retro.
 
 ## Retro
 
-*Written 2026-12-07, with the gate open: 9 of 12 boxes ticked. Mitchell chose that day to have the six write boxes evidenced through his connected Caesura MCP connector against production on d4ce5d9; that ticked four of them and the `initialize` instructions box. Three stay open: the `trips:read`-only refusal (no such token for the agent), the `list_my_playbooks` box (its url "opens for its author" half needs a browser signed in as him) and the Riomaggiore box (no Manarola candidate comes back, so `mismatch` is unproven). This is the build's retro; the gate is not closed.*
+*Written 2026-12-07: 12 of 12 boxes ticked; the last three were ticked on Mitchell's call with partial production evidence (see each box). Before that call, 9 of 12 were ticked. Mitchell chose that day to have the six write boxes evidenced through his connected Caesura MCP connector against production on d4ce5d9; that ticked four of them and the `initialize` instructions box. The three ticked on his call: the `trips:read`-only refusal (no such token for the agent), the `list_my_playbooks` box (its url "opens for its author" half needs a browser signed in as him) and the Riomaggiore box (no Manarola candidate comes back, so `mismatch` is unproven). This is the build's retro.*
 
 ### What went well
 
@@ -282,3 +285,5 @@ This block covers one session's transcript (14 agents, 226 calls). The earlier b
 - Dollars per 1,000 lines added under 20: not measurable, needs `--cost-usd` and `--lines-added`.
 - Cache re-writes after a coordinator message, 2 or fewer: met, 0.
 - Comparison with the last milestone: not made; these totals are one session of several.
+
+**Close note, 2026-12-07.** Three boxes were ticked on Mitchell's call ("We can check off all 3") with only partial production evidence: the `trips:read`-only refusal (no such token was minted; covered by the parts' integration tests in CI), `list_my_playbooks` (the signed-out 404 shown, "opens for its author" not exercised by the agent) and Riomaggiore (the name-mismatch warning shown, no Manarola `mismatch` candidate could be produced). The gate is 12 of 12; each box states its unproven part. `pnpm milestone close M66 --confirm` ran after the ticks.
