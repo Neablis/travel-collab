@@ -92,6 +92,9 @@ describe("API discovery", () => {
     };
     const entry = body.linkset.find((item) => item.anchor === "https://example.test/api/mcp");
     expect(entry?.["service-desc"]).toEqual([{ href: "https://example.test/.well-known/mcp.json", type: "application/json" }]);
+    // The strings above are pinned by this test and the route alike; this ties them to a served route.
+    expect(served(new URL(entry!["service-desc"]![0]!.href).pathname)).toBe(true);
+    expect(served(new URL(entry!.anchor).pathname)).toBe(true);
   });
 
   it("/.well-known/api-catalog links /agents.md as the item's describedby", async () => {

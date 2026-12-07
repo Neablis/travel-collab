@@ -13,11 +13,19 @@ import { checkIndexable } from "../check-live-indexable.mjs";
 
 const SCRIPT = new URL("../check-live-indexable.mjs", import.meta.url).pathname;
 
-/** A stub site: `answers` is one `{ headers, canonical, meta }` per hit; the last repeats. */
-async function stubSite(answers) {
+/**
+ * A stub site: `answers` is one `{ headers, canonical, meta }` per hit; the last
+ * repeats. `/api/health` reports `version` and is not counted as a hit.
+ */
+async function stubSite(answers, { version = "abc123" } = {}) {
   let hits = 0;
   let origin = "";
   const server = createServer((req, res) => {
+    if (req.url === "/api/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, version }));
+      return;
+    }
     const answer = answers[Math.min(hits, answers.length - 1)];
     hits += 1;
     const canonical = answer.canonical === undefined ? origin : answer.canonical;
@@ -62,6 +70,26 @@ test("fails on a canonical that is another origin, naming both", async (t) => {
   assert.match(failures.join("\n"), /canonical.*preview\.caesura\.today.*expected/i);
 });
 
+test("fails on a page with no canonical link", async (t) => {
+  const site = await stubSite([{ canonical: "" }]);
+  t.after(site.close);
+  const failures = await checkIndexable({ origin: site.origin, ...FAST });
+  assert.match(failures.join("\n"), /no canonical/i);
+});
+
+test("a clean page does not pass while health reports a different commit", async (t) => {
+  const site = await stubSite([{}], { version: "old999" });
+  t.after(site.close);
+  const failures = await checkIndexable({ origin: site.origin, sha: "abc123", ...FAST });
+  assert.match(failures.join("\n"), /version.*old999.*abc123/i);
+});
+
+test("a clean page passes once health reports the pushed commit", async (t) => {
+  const site = await stubSite([{}], { version: "abc123" });
+  t.after(site.close);
+  assert.deepEqual(await checkIndexable({ origin: site.origin, sha: "abc123", ...FAST }), []);
+});
+
 test("retries while the old container still answers, and passes once the new one does", async (t) => {
   const site = await stubSite([{ headers: { "x-robots-tag": "noindex" } }, {}]);
   t.after(site.close);
@@ -80,4 +108,24 @@ test("the CLI exits non-zero on noindex and zero on a clean page", async (t) => 
     new Promise((resolve) => spawn(process.execPath, [SCRIPT, origin], { env, stdio: "ignore" }).on("exit", resolve));
   assert.notEqual(await exitCode(bad.origin), 0);
   assert.equal(await exitCode(good.origin), 0);
+});
+
+test("the CLI's sha argument gates on /api/health: a clean page on another commit exits 1", async (t) => {
+  const site = await stubSite([{}], { version: "old999" });
+  t.after(site.close);
+  const env = { ...process.env, CHECK_ATTEMPTS: "2", CHECK_DELAY_MS: "1" };
+  const exitCode = (sha) =>
+    new Promise((resolve) => spawn(process.execPath, [SCRIPT, site.origin, sha], { env, stdio: "ignore" }).on("exit", resolve));
+  assert.equal(await exitCode("abc123"), 1);
+  assert.equal(await exitCode("old999"), 0);
+});
+
+test("the CLI exits 2 on a CHECK_ATTEMPTS that would run no attempt", async (t) => {
+  const site = await stubSite([{}]);
+  t.after(site.close);
+  const exitCode = (attempts) =>
+    new Promise((resolve) =>
+      spawn(process.execPath, [SCRIPT, site.origin], { env: { ...process.env, CHECK_ATTEMPTS: attempts }, stdio: "ignore" }).on("exit", resolve),
+    );
+  for (const attempts of ["0", "", "x", "1.5"]) assert.equal(await exitCode(attempts), 2, `CHECK_ATTEMPTS=${JSON.stringify(attempts)}`);
 });

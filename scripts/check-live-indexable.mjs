@@ -3,7 +3,8 @@
 // `.github/workflows/deploy-production.yml` after the deploy; tested by
 // `scripts/__tests__/check-live-indexable.test.mjs`.
 //
-// CLI: node scripts/check-live-indexable.mjs <origin>
+// CLI: node scripts/check-live-indexable.mjs <origin> [sha]
+//      With a sha, the page is judged only once /api/health reports that commit.
 //      CHECK_ATTEMPTS (default 6) and CHECK_DELAY_MS (default 10000) set the retry.
 //
 // Why it exists: on 2026-12-07 production served the preview build (noindex and
@@ -40,12 +41,22 @@ function problems(origin, headers, html) {
 /**
  * Fetches `origin` up to `attempts` times, `delayMs` apart (the old container
  * can still answer while the new one comes up), and returns the last attempt's
- * problems: empty on the first clean answer.
+ * problems: empty on the first clean answer. Given `sha`, an answer only counts
+ * once `/api/health` reports that commit, so a clean old container is no pass.
  */
-export async function checkIndexable({ origin, attempts = 6, delayMs = 10_000 }) {
+export async function checkIndexable({ origin, sha, attempts = 6, delayMs = 10_000 }) {
   let found = [];
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
+      if (sha) {
+        const health = await fetch(new URL("/api/health", origin), { signal: AbortSignal.timeout(20_000) });
+        const { version } = health.ok ? await health.json() : {};
+        if (version !== sha) {
+          found = [`/api/health reports version ${version ?? `(status ${health.status})`}, expected ${sha}`];
+          if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
+        }
+      }
       const res = await fetch(origin, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
       found = res.ok ? problems(origin, res.headers, await res.text()) : [`${origin} answered ${res.status}`];
     } catch (error) {
@@ -60,12 +71,19 @@ export async function checkIndexable({ origin, attempts = 6, delayMs = 10_000 })
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const origin = process.argv[2];
   if (!origin) {
-    console.error("usage: node scripts/check-live-indexable.mjs <origin>");
+    console.error("usage: node scripts/check-live-indexable.mjs <origin> [sha]");
+    process.exit(2);
+  }
+  // `Number("")` is 0 and `Number("x")` is NaN: either would run no attempt and print a pass.
+  const attempts = Number(process.env.CHECK_ATTEMPTS ?? 6);
+  if (!Number.isInteger(attempts) || attempts < 1) {
+    console.error(`CHECK_ATTEMPTS must be an integer of at least 1, got "${process.env.CHECK_ATTEMPTS}"`);
     process.exit(2);
   }
   const failures = await checkIndexable({
     origin,
-    attempts: Number(process.env.CHECK_ATTEMPTS ?? 6),
+    sha: process.argv[3],
+    attempts,
     delayMs: Number(process.env.CHECK_DELAY_MS ?? 10_000),
   });
   if (failures.length > 0) {

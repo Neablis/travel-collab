@@ -254,6 +254,17 @@ jobs:
           VARS: ${{ toJSON(vars) }}
         run: node scripts/build-secrets.mjs PREVIEW_ APP_ENV=preview PUBLIC_ORIGIN=https://preview.caesura.today
 
+      # BuildKit leaves secret values out of a layer's cache key, so the build
+      # layer is keyed on this hash of the values it reads (all public
+      # `NEXT_PUBLIC_*`, APP_ENV and the origin). It prints no value.
+      - name: Key the build layer on its environment
+        id: buildenv
+        if: steps.pr.outputs.go == 'true'
+        shell: bash
+        env:
+          BUILD_SECRETS: ${{ steps.secrets.outputs.secrets }}
+        run: echo "key=$(printf '%s' "$BUILD_SECRETS" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push the image
         if: steps.pr.outputs.go == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -266,8 +277,7 @@ jobs:
           tags: ${{ steps.pr.outputs.name }}:pr-${{ env.PR }}-${{ steps.pr.outputs.sha }}
           build-args: |
             SOURCE_COMMIT=${{ steps.pr.outputs.sha }}
-            CACHE_KEY_APP_ENV=preview
-            CACHE_KEY_PUBLIC_ORIGIN=https://preview.caesura.today
+            CACHE_KEY_BUILD_ENV=${{ steps.buildenv.outputs.key }}
           secrets: ${{ steps.secrets.outputs.secrets }}
           # Its own scope, apart from deploy-production.yml's (see there).
           cache-from: type=gha,scope=preview
