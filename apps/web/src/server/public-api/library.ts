@@ -12,7 +12,7 @@ import {
   type RemovedDateAnchor,
 } from "@/server/savedDays";
 import { PublicApiError } from "./commands";
-import { slugify } from "@/lib/playbookUrls";
+import { foldToSlug } from "@/lib/playbookUrls";
 import {
   decodeKeyedCursor,
   keyedCursor,
@@ -97,17 +97,20 @@ export function savedDayCollection(
     },
     handle: async ({ actor, page, query }) => {
       const { visibility, q, view: shown } = (query as z.infer<typeof PlaybookListQuery> | undefined) ?? {};
-      // Folded the way Discover matches a city (`slugify`, KI-2026-10-05-d), so
-      // "sao paulo" finds "São Paulo". Text with no ASCII word ("東京") has no
-      // slug and is matched by its lowercase spelling instead.
-      const needle = q === undefined ? undefined : slugify(q) || q.toLowerCase();
-      const folded = (text: string) => (slugify(q ?? "") === "" ? text.toLowerCase() : slugify(text));
+      // Folded the way Discover matches a city (`foldToSlug`, KI-2026-10-05-d),
+      // so "sao paulo" finds "São Paulo"; the lowercase comparison always
+      // applies too. A q holding a character the fold would drop ("東京 trip",
+      // "C++") is not folded, or it would match on its ASCII part alone.
+      const needle = q?.toLowerCase();
+      const folded = q !== undefined && /^[\p{Script=Latin}\p{N}\s-]+$/u.test(q) ? foldToSlug(q) : "";
+      const hits = (text: string) =>
+        text.toLowerCase().includes(needle!) || (folded !== "" && foldToSlug(text).includes(folded));
       // Filtered before paging, so a page is `limit` matching items and the
       // cursor stays a position in the filtered list.
       const all = (await listSavedDays(actor.userId)).filter(
         (d) =>
           (visibility === undefined || d.visibility === visibility) &&
-          (needle === undefined || folded(d.name).includes(needle) || d.cities.some((c) => folded(c).includes(needle))),
+          (needle === undefined || hits(d.name) || d.cities.some(hits)),
       );
       const after = decodeKeyedCursor(page.after);
       // `listSavedDays` is newest first with `savedDayId` breaking ties, so
