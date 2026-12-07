@@ -14,7 +14,16 @@ vi.mock("@/server/quota", async (importOriginal) => ({
   placeSearchTokenQuota: () => [{ name: "place-search-token-daily", windowMs: 86_400_000, perUser: 77, global: 9 }],
 }));
 
-import { agentDigest, agentsMd } from "./agentsMd";
+import { NO_DELETE, agentDigest, agentsMd } from "./agentsMd";
+
+describe("agents.md and decision D7 (no deletes over MCP)", () => {
+  it("states the no-delete sentence once, from the digest's own constant, after the tool table", () => {
+    const full = agentsMd("https://example.test");
+    expect(full.split(NO_DELETE)).toHaveLength(2);
+    expect(full.indexOf(NO_DELETE)).toBeGreaterThan(full.indexOf("## MCP tools"));
+    expect(full.indexOf(NO_DELETE)).toBeLessThan(full.indexOf("## What never to do"));
+  });
+});
 
 describe("agentDigest", () => {
   const digest = agentDigest("https://example.test");
