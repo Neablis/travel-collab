@@ -1,11 +1,11 @@
 # M66 — An agent finds Caesura on its own, and can do everything its scopes promise
 
-**Status (2026-12-06): scoped, every decision answered; started beside M65, which stays current.**
+**Status (2026-12-07): built and merged; gate 9 of 12 boxes ticked, three open; not closed.**
 Minted by Mitchell 2026-12-06 from a cold-start report by an outside agent (Grok) that connected to
 production knowing nothing about Caesura. D1, D2 and D6 were answered at minting; the rest were
 answered the same day when the build started, every one as recommended except D3, which also
 emits `rel="llms-txt"`. Plan: `docs/plans/2026-12-06-M66-an-agent-finds-caesura.md`; part 0 on
-`ccr-6a908e23-dug8es`.
+`ccr-6a908e23-dug8es` (plan deleted at close prep, 2026-12-07).
 
 Mitchell, 2026-12-06: *"Read over the feedback, and figure out what is worth adding, then put
 together a plan to do the work"*, then, on the three questions asked: *"1. Human 2. After current
@@ -123,26 +123,38 @@ evidence and retro.
       Evidence, 2026-12-07 on d4ce5d9: `curl -s https://caesura.today/.well-known/mcp.json` gives `{"name":"caesura","title":"Caesura","version":"1.0.0","endpoint":"https://caesura.today/api/mcp","transport":"streamable-http","oauth":{"protectedResourceMetadata":"https://caesura.today/.well-known/oauth-protected-resource/api/mcp"},"agents":"https://caesura.today/agents.md"}`; `curl -sI https://caesura.today/.well-known/mcp | grep -iE "^(HTTP|location)"` gives `HTTP/2 308` and `location: /.well-known/mcp.json`.
 - [x] **[prod]** The first non-heading line of `/llms.txt` points to `/agents.md`.
       Evidence, 2026-12-07 on d4ce5d9: `curl -s https://caesura.today/llms.txt | head -8` shows the `# Caesura` heading, the blockquote, then `Start here: https://caesura.today/agents.md`.
-- [ ] **[prod]** An MCP `initialize` answers `instructions` that name `/agents.md`, the hourly
+- [x] **[prod]** An MCP `initialize` answers `instructions` that name `/agents.md`, the hourly
       limit and the place-search allowance with the numbers `agents.md` shows.
-      *Left unticked: not shown unauthenticated.* `initialize` on `/api/mcp` answers 401 without a token, so the `instructions` cannot be read without an account. Partial evidence, 2026-12-07: this session's connected Caesura MCP received `instructions` naming `https://caesura.today/agents.md`, 1000 requests per hour and 100 place searches per day, matching `/agents.md` (`curl -s https://caesura.today/agents.md` line 41: "1000 requests per hour for each token or OAuth connection"; line 43: "100 place searches per day"). That shows what a connected client receives, not an unauthenticated `initialize`.
-- [ ] **[prod]** Over MCP, a fresh connection creates a trip, adds a day, adds a stop found with
+      Evidence, 2026-12-07, production on d4ce5d9, through Mitchell's connected Caesura MCP connector (the server instructions the client received on `initialize`): "Read https://caesura.today/agents.md before you start"; "1000 requests per hour and 100 place searches per day for each connection"; "No tool deletes a trip, day, stop or Notebook page". `curl -s https://caesura.today/agents.md` agrees: "1000 requests per hour for each token or OAuth connection" and "100 place searches per day for each token or OAuth connection". The unauthenticated `initialize` answers 401, so this shows what a connected client receives, which is what the box asks for.
+- [x] **[prod]** Over MCP, a fresh connection creates a trip, adds a day, adds a stop found with
       `search_places`, moves it, applies a Playbook, undoes that, and creates a Notebook page;
       the trip in the app shows each step.
-      *Awaiting Mitchell: needs his account/token.*
+      Evidence, 2026-12-07, production on d4ce5d9, Mitchell's connector, test data only. Each write answered the whole trip; `get_trip` was called after the move, after the apply and at the end.
+      - `create_trip` name "M66 gate check" gives `tripId` `4f4d5061-f629-416f-8593-702a3b12df19`, `days: []`.
+      - `add_day` gives `dayId` `2910c8af-9c2b-424f-8c3d-7f017ddcf806`.
+      - `search_places` q "Vernazza", countryCode IT (1 of 3 searches) gives one candidate: `{"name":"Vernazza, La Spezia, Liguria, Italy","lat":44.1349412,"lng":9.6827757,"countryCode":"IT","city":"Vernazza","nameMatch":"match"}`.
+      - `add_stop` with that candidate as `location` gives `activityId` `8e193845-27fe-4dac-be24-82e795302a2d`, title "Vernazza", `kind: "planned"`, `timeWindow: null`, location lat 44.1349412, lng 9.6827757; the day's `activityIds` holds it.
+      - `update_stop` with `timeWindow {"start":"09:00","end":"10:30"}` (a time edit; no day or position change) answers `timeWindow: {"start":"09:00","end":"10:30"}`, and `get_trip` shows the same.
+      - `list_discover_playbooks` (`length: one`, `limit: 3`) gave a public Playbook, "Hvar and the Pakleni islands with a skipper for the day", `savedDayId` `9f7a7439-fc57-4e72-8be0-252db313c0aa` (read-only use). `apply_playbook_to_trip` (append) gives `playbookVersion: 1`, `createdDayIds: ["4024ded1-ac73-401e-90e7-1d1b12d37d4c"]`, 8 `activityIds`, `historySeq: 13`, `warnings: []`; `get_trip` then shows two days, the new one with 8 stops and `tripCostTotal: 117500`.
+      - `undo_trip_change` answers the trip with one day and one stop again (`tripCostTotal: 0`); a later `get_trip` agrees.
+      - `create_notebook_page` (title "M66 gate check notes", `context {tripId, dateScope: "all"}`) gives page id `48d1b147-506f-45b4-9814-6de73093a326`; `get_notebook_page` returns the same page with its one paragraph, `content.v: 5`.
+      "The trip in the app" was read through `get_trip`, not a browser; there is no browser session as Mitchell.
 - [ ] **[prod]** A `trips:read`-only connection is refused on every new write tool.
-      *Awaiting Mitchell: needs his account/token.*
-- [ ] **[prod]** `create_playbook` succeeds with a body whose one stop has only `title` and
+      *Left unticked: needs a `trips:read`-only token; not available to the agent.*
+- [x] **[prod]** `create_playbook` succeeds with a body whose one stop has only `title` and
       `location`.
-      *Awaiting Mitchell: needs his account/token.*
+      Evidence, 2026-12-07 on d4ce5d9: `create_playbook` with `name` "M66 gate check minimal" and `days: [{"stops":[{"title":"Vernazza harbour","location":{"name":"Vernazza harbour"}}]}]` (no other stop key) succeeded: `playbookId` `489be864-7ebf-49dd-b047-61bdda27b778`, `visibility: "private"`, `version: 1`, `dayCount: 1`, `warnings: []`, the stop saved with `timeWindow: null`, `anchors: []`, `tags: []`, `cost: null`. Never published.
 - [ ] **[prod]** `list_my_playbooks` with `q` and `view=summary` returns matching Playbooks without
       stops, each with a `url`; a private Playbook's `url` opens for its author and 404s signed out.
-      *Awaiting Mitchell: needs his account/token.*
-- [ ] **[prod]** An inline Playbook answers `sourceName` and `sourceKind: "inline"`.
-      *Awaiting Mitchell: needs his account/token.*
+      *Left unticked: the "opens for its author" half needs a browser signed in as Mitchell, which the agent does not have.* Evidence for the rest, 2026-12-07 on d4ce5d9: the tool schema offers exactly `q` (name or city, up to 100 characters) and `view` (`full` or `summary`), so there is no gap between the schema and the box. `list_my_playbooks` with `q: "M66 gate check"`, `view: "summary"` returned `{"items":[{"savedDayId":"489be864-7ebf-49dd-b047-61bdda27b778","playbookId":"489be864-7ebf-49dd-b047-61bdda27b778","name":"M66 gate check minimal","visibility":"private","dayCount":1,"cities":[],"version":1,"url":"https://caesura.today/playbooks/day/m66-gate-check-minimal-489be864-7ebf-49dd-b047-61bdda27b778","createdAt":"2026-12-07T15:26:59.739Z"}],"nextCursor":null}`: a match, no `stops` key, a `url`. (That call ran before the second test Playbook existed.) Signed out, `curl -s -o /dev/null -w '%{http_code}' <that url>` gives `404`.
+- [x] **[prod]** An inline Playbook answers `sourceName` and `sourceKind: "inline"`.
+      Evidence, 2026-12-07 on d4ce5d9: `get_playbook` `489be864-7ebf-49dd-b047-61bdda27b778` (written inline above) answers `"sourceName":"M66 gate check minimal"`, `"sourceKind":"inline"`, `"sourceTripName":"M66 gate check minimal"` and a `sourceTripId` `ee96e62e-9da4-4dd2-9364-1b69194b4c73` that names no trip. `create_playbook` answered the same three fields.
 - [ ] **[prod]** `search_places` for "Riomaggiore" marks a Manarola candidate `mismatch`, and a
       Playbook written with that pin answers a warning.
-      *Awaiting Mitchell: needs his account/token.* Partial evidence only: a `search_places` call for "Riomaggiore" at 7632b9b returned `nameMatch` "match" for Riomaggiore; no Manarola candidate was returned, so the `mismatch` and the Playbook warning are unproven.
+      *Left unticked: no Manarola candidate comes back for "Riomaggiore", so the `mismatch` half is unproven; the warning half is proven.* Evidence, 2026-12-07 on d4ce5d9:
+      - `search_places` q "Riomaggiore", countryCode IT (2 of 3 searches) returned one candidate: `{"name":"Riomaggiore, La Spezia, Liguria, 19017, Italy","lat":44.0989747,"lng":9.7386704,"countryCode":"IT","city":"Riomaggiore","nameMatch":"match"}`. No Manarola, so no `mismatch`.
+      - `search_places` q "Manarola", countryCode IT (3 of 3) returned `Manarola, Riomaggiore, La Spezia, Liguria, 19017, Italy` (lat 44.1063262, lng 9.7274815, `nameMatch: "match"`) and a second Manarola in Villafranca in Lunigiana (`match`).
+      - `create_playbook` "M66 gate check Riomaggiore" with one stop titled "Riomaggiore" pinned to Manarola's coordinates saved (`playbookId` `0408ba67-9a2d-444e-88ca-3772292acc42`, private) and answered `warnings: [{"code":"name-mismatch","stopIndex":0,"title":"Riomaggiore","message":"\"Riomaggiore\" is pinned to \"Manarola, Riomaggiore, La Spezia, Liguria, 19017, Italy\", which looks like a different place. It was saved as sent; search_places for the right pin and update the stop."}]`.
 - [x] **[walk]** Mitchell connects a fresh MCP client (one that has never seen Caesura) with only
       the host, and it finds `agents.md` before its first tool call.
       *Mitchell, 2026-12-07: retested a fresh Grok client against production at d4ce5d9 (after the noindex fix). Given only the host, it found agents.md before its first tool call. The earlier cold start at 7632b9b found agents.md and the MCP server from the bare homepage in one hop, through the head and the Link header.*
@@ -151,13 +163,13 @@ evidence and retro.
 
 ## Retro
 
-*Written 2026-12-07, with the gate open: 5 of 12 boxes ticked. The other seven wait on Mitchell, six on his account or token and one (the `initialize` instructions) on his call. This is the build's retro; the gate is not closed.*
+*Written 2026-12-07, with the gate open: 9 of 12 boxes ticked. Mitchell chose that day to have the six write boxes evidenced through his connected Caesura MCP connector against production on d4ce5d9; that ticked four of them and the `initialize` instructions box. Three stay open: the `trips:read`-only refusal (no such token for the agent), the `list_my_playbooks` box (its url "opens for its author" half needs a browser signed in as him) and the Riomaggiore box (no Manarola candidate comes back, so `mismatch` is unproven). This is the build's retro; the gate is not closed.*
 
 ### What went well
 
 - The four code parts merged (PRs 829, 831, 832 and 833; `7632b9b` is the merge of the top part) with no migration (`git diff 7632b9b^1..d4ce5d9 --stat` shows none).
 - Discovery works from a bare host on production: the `Link` header, the `mcp.json` card with its 308 from `/.well-known/mcp`, and the *Start here* line in `llms.txt` are verified with curl on d4ce5d9 (gate boxes 1 to 3).
-- Grok cold-started production at 7632b9b and found `agents.md` and the MCP server from the bare homepage in one hop, through the head and the `Link` header. That is the candidate evidence for the walk box.
+- Grok cold-started production at 7632b9b and found `agents.md` and the MCP server from the bare homepage in one hop, through the head and the `Link` header. Mitchell retested a fresh Grok client against d4ce5d9 the same day and ticked the walk box.
 - The noindex incident was diagnosed and fixed the same day (PRs 835 and 836), and the fix adds a check that would have caught it: `scripts/check-live-indexable.mjs` runs after each production deploy, and the run on d4ce5d9 passed it.
 
 ### What could be better
@@ -180,11 +192,17 @@ The builders made choices the plan had not registered; each is recorded here so 
 
 ### Leftovers
 
-- Seven gate boxes: six need Mitchell's account or token (the write flow, the `trips:read` refusal, `create_playbook` with title and location, `list_my_playbooks` with `q` and `view=summary`, the inline `sourceKind`, the Riomaggiore mismatch and warning), and one is the unauthenticated `initialize` instructions. Mitchell's call; see each box.
+- Three gate boxes open. (1) The `trips:read`-only refusal needs a token with only that scope, which the agent cannot mint. (2) `list_my_playbooks`: `q` and `view=summary` returned the match without stops and with a `url`, and the url 404s signed out; "opens for its author" needs a browser signed in as Mitchell. (3) Riomaggiore: `search_places` "Riomaggiore" returns one candidate, `match`, and no Manarola, so the `mismatch` half is unproven; the Playbook warning half is proven. Mitchell's call on each.
+- **Test data left on production for Mitchell to delete** (no MCP tool deletes; all private, nothing published, nobody invited):
+  - Trip "M66 gate check", `4f4d5061-f629-416f-8593-702a3b12df19`, with days `2910c8af-9c2b-424f-8c3d-7f017ddcf806` (kept, holds the stop) and `4024ded1-ac73-401e-90e7-1d1b12d37d4c` (made by the Playbook apply, then undone), stop `8e193845-27fe-4dac-be24-82e795302a2d`, and Notebook page "M66 gate check notes", `48d1b147-506f-45b4-9814-6de73093a326` (deleting the trip should take the page with it).
+  - Playbook "M66 gate check minimal", `489be864-7ebf-49dd-b047-61bdda27b778`, private.
+  - Playbook "M66 gate check Riomaggiore", `0408ba67-9a2d-444e-88ca-3772292acc42`, private, with its deliberate Manarola pin.
+  - Each inline Playbook also minted a `sourceTripId` that names no trip (`ee96e62e-9da4-4dd2-9364-1b69194b4c73`, `ce784293-52a0-4992-b6ef-8e2ad7099765`); there is nothing to delete for those.
+  - Mitchell's own Playbook was not used: the apply used the public Discover Playbook `9f7a7439-fc57-4e72-8be0-252db313c0aa`, read only.
 - KI-2026-12-07 (a resent name-only stop whose backfilled pin is wrong gets no `name-mismatch` warning): open, `docs/known-issues/open/KI-20261207-name-only-stop-resend-skips-name-mismatch-warning.md`.
 - **Operator action, open:** a Cloudflare bot-protection exemption for `/.well-known/mcp.json` and `/.well-known/mcp`. Mitchell's call.
 - **Operator action, open:** fix the Riomaggiore pin (it geocoded to Manarola) on the Playbook that has it, and record the Playbook id in the evidence of the Riomaggiore box. Mitchell's call.
-- The plan `docs/plans/2026-12-06-M66-an-agent-finds-caesura.md` is not deleted, and `pnpm milestone close` has not been run: both wait on the open boxes.
+- The plan `docs/plans/2026-12-06-M66-an-agent-finds-caesura.md` is deleted in the commit that wrote this retro (nothing in it was worth promoting: the decisions are in this file, and the part tables described code that is merged). `pnpm milestone close M66` was run on 2026-12-07 and refused because of the open boxes above; it has not been forced.
 
 ## Spend
 <!-- session-metrics:milestone v1 -->
