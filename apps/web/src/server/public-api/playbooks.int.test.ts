@@ -570,6 +570,25 @@ describe("a pin whose name is another place's (M66 part 4, D12)", () => {
     expect(((await second.json()) as Written).warnings.map((w) => w.stopIndex)).toEqual([0]);
   });
 
+  // The pin backfill adds coordinates to a stop written with a name and city, so
+  // the stored stop has lat/lng the agent's own copy never did.
+  it("does not warn again on a name-only stop whose stored pin gained coordinates", async () => {
+    const secret = await tokenFor(await entitled());
+    const stored = { ...MANAROLA, lat: 44.1, lng: 9.7 };
+    const { playbook } = await inline(secret, {
+      name: "Backfilled",
+      days: [{ stops: [inlineStop("Riomaggiore", { location: stored })] }],
+    });
+
+    const res = await patch(secret, playbook.savedDayId, {
+      days: [{ stops: [inlineStop("Riomaggiore", { location: MANAROLA })] }],
+      expectedVersion: 1,
+    });
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Written).warnings).toEqual([]);
+  });
+
   it("does not warn of a pin on a Playbook kept from a trip, whatever its owner titled the stop", async () => {
     const owner = await entitled();
     const secret = await tokenFor(owner);

@@ -276,7 +276,6 @@ describe("the category-suffix equivalence is one-directional, deliberately", () 
   });
 });
 
-
 // D12: a Playbook stop's title is free text ("Dinner at Gonpachi"), not a
 // search, so the rule is the reverse of placeNameVerdict's: one shared
 // identifying word is enough, and a title that names nothing is not judged.
@@ -298,6 +297,9 @@ describe("titleNameVerdict", () => {
     ["Meiji Jingu", "明治神宮", "not-comparable"],
     ["Walk along the Arno", "Ponte Vecchio", "mismatch"],
     ["Walk along the Arno", "Arno", "match"],
+    ["Free time", "Sensoji", "not-comparable"],
+    ["Cinque Terre hike", "Manarola", "not-comparable"],
+    ["Kyoto Gion walk", "Kennin-ji", "not-comparable"],
   ];
   it.each(cases)("%s pinned to %s is %s", (title, pin, verdict) => {
     expect(titleNameVerdict(title, pin)).toBe(verdict);

@@ -233,7 +233,12 @@ const TITLE_FILLER = new Set([
   "visit", "tour", "walk", "hike", "explore", "stroll", "trip", "day", "stay",
   "check", "checkin", "checkout", "out", "arrive", "arrival", "depart", "departure", "transfer",
   "sunrise", "sunset", "morning", "afternoon", "evening", "night",
+  "free", "time", "rest", "shopping", "packing", "flight",
 ]);
+
+// A title that is a route or an area ("Cinque Terre hike", "Kyoto Gion walk")
+// names a stretch of ground, not the one place a pin names.
+const ROUTE_WORDS = new Set(["walk", "hike", "stroll", "tour"]);
 
 // Whether a stop's pin is named for the place its TITLE names (D12) — the
 // reverse of `placeNameVerdict`'s rule, because a title is prose, not a search.
@@ -265,5 +270,8 @@ export function titleNameVerdict(title: string, pinName: string): NameVerdict {
     ? titleTokens
     : titleTokens.filter((t) => !isCategoryToken(t) && !TITLE_FILLER.has(t) && !geography.has(t));
   if (named.length === 0) return "not-comparable";
-  return named.some((token) => runs.has(token)) ? "match" : "mismatch";
+  if (named.some((token) => runs.has(token))) return "match";
+  // Two or more place words with a route word is an area, not a pin's name; one
+  // ("Walk along the Arno") still names a single place and is judged.
+  return named.length >= 2 && titleTokens.some((t) => ROUTE_WORDS.has(t)) ? "not-comparable" : "mismatch";
 }

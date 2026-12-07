@@ -191,8 +191,11 @@ export function nameMismatchWarnings(
       before !== undefined &&
       before.title === stop.title &&
       before.location?.name === stop.location?.name &&
-      before.location?.lat === stop.location?.lat &&
-      before.location?.lng === stop.location?.lng;
+      // The pin backfill adds coordinates to a stored stop written as a name and
+      // city, so a resent name-only stop differs in lat/lng without being changed.
+      (stop.location?.lat === undefined && stop.location?.lng === undefined
+        ? true
+        : before.location?.lat === stop.location?.lat && before.location?.lng === stop.location?.lng);
     if (unchanged || stop.location == null || titleNameVerdict(stop.title, stop.location.name) !== "mismatch") return [];
     return [
       {

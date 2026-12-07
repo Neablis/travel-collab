@@ -209,6 +209,14 @@ export const Location = z
 export type Location = z.infer<typeof Location>;
 
 /**
+ * Whether a place-search candidate's own name is the place its query asked for.
+ * `not-comparable` is a name the check cannot read (a local-script name for a
+ * romanised query), which is not a mismatch.
+ */
+export const NameMatch = z.enum(["match", "mismatch", "not-comparable"]);
+export type NameMatch = z.infer<typeof NameMatch>;
+
+/**
  * `Location` as a public API write accepts it: a key it does not know is a 400,
  * where `Location` drops it without a word.
  *
@@ -224,19 +232,12 @@ export type Location = z.infer<typeof Location>;
  *
  * The nested `address` is strict for the same reason (`zip` for `postalCode`).
  * Every refinement of `Location` is kept (`safeExtend`).
+ *
+ * `nameMatch` is the one key a candidate carries beyond a `Location`. It is
+ * declared so a candidate can be sent back unchanged without tripping the
+ * strictness above; the write drops it (the command's own `Location` does not
+ * know it).
  */
-/**
- * Whether a place-search candidate's own name is the place its query asked for.
- * `not-comparable` is a name the check cannot read (a local-script name for a
- * romanised query), which is not a mismatch.
- */
-export const NameMatch = z.enum(["match", "mismatch", "not-comparable"]);
-export type NameMatch = z.infer<typeof NameMatch>;
-
-// `nameMatch` is the one key a candidate carries beyond a `Location`. It is
-// declared so a candidate can be sent back unchanged without tripping the
-// strictness above; the write drops it (the command's own `Location` does not
-// know it).
 export const LocationWrite = Location.safeExtend({
   address: PostalAddress.strict().optional(),
   nameMatch: NameMatch.optional().describe("Accepted so a place-search candidate can be sent back unchanged; ignored."),
