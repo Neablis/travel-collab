@@ -203,6 +203,37 @@ describe("create_playbook", () => {
   });
 });
 
+describe("every Playbook answer carries its url", () => {
+  it("create, get, update, a full list and a summary list, each from the one dayPath", async () => {
+    const call = await connect();
+    const { playbook } = (await call("create_playbook", TWO_DAYS)).json();
+    const url = `${deploymentOrigin()}${dayPath(playbook)}`;
+    expect(playbook.url).toBe(url);
+    expect((await call("get_playbook", { playbookId: playbook.playbookId })).json().url).toBe(url);
+    const edit = await call("update_playbook", { playbookId: playbook.playbookId, expectedVersion: 1, name: `${TWO_DAYS.name} (v2)` });
+    expect(edit.json().url).toMatch(/\/playbooks\/day\/two-days-in-lisbon-.*-v2-/);
+    const unpublished = await call("unpublish_playbook", { playbookId: playbook.playbookId });
+    expect(unpublished.json().url).toBe(unpublished.json().playbook.url);
+    const full = await call("list_my_playbooks", {});
+    expect(full.json().items.every((p: { url?: string }) => typeof p.url === "string")).toBe(true);
+    const summary = await call("list_my_playbooks", { q: "lisbon", view: "summary" });
+    expect(summary.isError, summary.text).toBe(false);
+    const found = summary.json().items.find((p: { savedDayId: string }) => p.savedDayId === playbook.playbookId);
+    expect(found).toMatchObject({ dayCount: 2, cities: ["Lisbon"], version: 2 });
+    expect(found).not.toHaveProperty("stops");
+  });
+
+  it("creates from a stop holding only a title and a location", async () => {
+    const call = await connect();
+    const made = await call("create_playbook", {
+      name: `Bare ${randomUUID().slice(0, 6)}`,
+      days: [{ stops: [{ title: "Belém Tower", location: { name: "Belém Tower", city: "Lisbon", countryCode: "PT" } }] }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    expect(made.json().playbook.sourceKind).toBe("inline");
+  });
+});
+
 describe("update_playbook", () => {
   it("answers a published Playbook's new days with unpublish, edit, republish", async () => {
     const call = await connect();

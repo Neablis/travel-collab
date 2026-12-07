@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { TOOLS } from "@/app/api/mcp/tools";
+import { CreatePlaybookBody } from "@/server/public-api/playbooks";
 import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
 import { inputSchemaFor, PAGING, toolSchemaOf } from "./schemas";
 import { listedTools } from "./server";
@@ -227,6 +228,24 @@ describe("the MCP tools", () => {
   it("offer publish nothing but the Playbook it publishes", () => {
     const publish = inputSchemaFor(TOOLS.find((t) => t.name === "publish_playbook")!);
     expect(Object.keys(publish.properties ?? {})).toEqual(["playbookId"]);
+  });
+
+  it("serve a stop whose only required field is title, and the create example the description carries", () => {
+    const create = TOOLS.find((t) => t.name === "create_playbook")!;
+    const schema = inputSchemaFor(create) as unknown as {
+      anyOf: { properties?: { days?: { items: { properties: { stops: { items: { required: string[] } } } } } } }[];
+    };
+    // The body is one of two; the second is the inline one.
+    const stop = schema.anyOf[1]!.properties!.days!.items.properties.stops.items;
+    expect(stop.required.sort()).toEqual(["title"]);
+    // The body in the description parses against the route's own schema.
+    const example = /Smallest body: (\{.*\})\. /.exec(create.description)?.[1];
+    expect(CreatePlaybookBody.safeParse(JSON.parse(example!)).success).toBe(true);
+  });
+
+  it("offer list_my_playbooks q and view", () => {
+    const list = inputSchemaFor(TOOLS.find((t) => t.name === "list_my_playbooks")!);
+    expect(Object.keys(list.properties ?? {})).toEqual(expect.arrayContaining(["visibility", "q", "view"]));
   });
 
   it("serve schemas every client can read: each says what it accepts, with one type per schema", () => {

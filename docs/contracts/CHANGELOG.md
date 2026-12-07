@@ -13,6 +13,14 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-06 — Playbooks: optional stop fields, `q` and `view=summary`, `url`, `sourceName`, `sourceKind` (public API 2.12.0, M66 part 3)
+- `POST /v1/playbooks` and `PATCH /v1/playbooks/{playbookId}` (`StopInput`, `apps/web/src/server/public-api/playbooks.ts`): a stop's `timeWindow`, `location`, `notes` and `cost` default to null, `anchors` and `tags` to `[]` and `kind` to `planned`, so the published input schema lists them as optional. A stop with only a `title` is now accepted; every body that was accepted still is.
+- `GET /v1/playbooks` gains `q` (a Playbook's name or a city contains it, ignoring case) and `view=summary`, which answers each Playbook as `PlaybookSummary` (`savedDayId`, `playbookId`, `name`, `visibility`, `dayCount`, `cities`, `version`, `url`, `createdAt`) with no stops. Both filter before paging. `/v1/library` is unchanged.
+- The v1 `Playbook` gains `url` (the app's page for it, from `dayPath`), `sourceName` (the same value as `sourceTripName`) and `sourceKind` (`trip` or `inline`, derived: `inline` when `sourceTripId` names no trip, as on every Playbook written in a request or imported from a file). The MCP Playbook tools answer the `url` on every Playbook, lists and `{ playbook, warnings }` included.
+- Why: M66 decisions D8 to D11.
+- Consumers updated: `apps/web` (`server/mcp/publishUrl.ts` `withUrl`, `app/api/mcp/tools.ts`, `app/api/v1/openapi.json`); `packages/contracts` is untouched.
+- Breaking? no: additive fields and optional input.
+
 ## 2026-11-29 — `POST /api/trips` takes an optional `source` (M65 part 3)
 - The app's own `POST /api/trips` body (`CreateTripBody`, `apps/web/src/app/api/trips/route.ts`) gains an optional `source`: `blank`, `picker`, `playbook` or `assistant`. It names where the trip was started, for the `trip-created` analytics event, and nothing else reads it. Absent reads as `blank`; any other value (including the `/api/v1` sources `api` and `import`) is a 400. Not part of `packages/contracts` and not in `openapi.json`: `/api/trips` is the browser's route, not the public API.
 - Why: M65 decision 7.

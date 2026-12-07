@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Caesura API",
-    "version": "2.11.0",
+    "version": "2.12.0",
     "description": "The public REST API. Every endpoint takes an account API token as\n`Authorization: Bearer tc_...`, minted in Account settings, or an OAuth access token.\nThe endpoints marked with an empty security requirement are public reads, which a Personal Agent\nmay also call signed out, with a `Poppy-Session` header and no token, including one nobody has\nallowed. Past its per-address share of lookups the answer is 429 with `Retry-After`, not a refused Session.\n\nScopes:\n- `trips:read` — See your trips, their days and stops, costs, history, and existing share links. Reading or listing your trips needs this scope, though current:read also reads the trips under way now or starting within three days; without either, your trips stay hidden, though public Discover playbooks can still be browsed.\n- `trips:write` — Create, change and delete trips, days and stops; undo, redo and revert. Creating or changing a trip needs this scope, though current:write also changes the days and stops of a trip under way now or starting within three days; without either, trips can only be read.\n- `notebook:read` — Read the Notebook pages on a trip. Opening a Notebook page needs this scope, though current:read also opens the pages on a trip under way now or starting within three days; without either, trip tasks still work but Notebook content stays hidden.\n- `notebook:write` — Create, change and delete the Notebook pages on a trip. Writing a Notebook page needs this scope; without it, Notebook pages can only be read.\n- `library:read` — Read your saved-days library and your Playbooks (a Playbook is a view over saved days), and browse published Playbooks. Reading your saved days or your Playbooks needs this scope or current:read; without either, trip tasks still work, and only published Playbooks can be browsed.\n- `library:write` — Create, edit, import and delete saved days and Playbooks, and publish or unpublish them to Discover. Changing the library needs this scope; without it, saved days and Playbooks can only be read.\n- `sharing:write` — Invite people to a trip and revoke invites, and create or revoke share links. Inviting someone or sharing a trip needs this scope; without it, trips can be managed but not shared.\n- `account:read` — See who you are and what plan you hold. Checking your account or plan needs this scope or current:read; without either, trip and library tasks still work.\n- `places:read` — Look up real places by name, outside any trip. Every search counts against your daily geocoding allowance (the one the app's own place search uses) and a daily budget shared by every account; one token may make at most 100 a day. Finding a place by name outside a trip needs this scope, while a trip's own place search takes trips:write instead; without either, stops can still be added with coordinates, but not found by name.\n- `current:read` — See the trips under way now or starting within three days, with their days and stops, costs, history and share links, and the Notebook pages on those trips, plus your saved-days library, Playbooks and account. Reading a current trip needs this scope or trips:read; without either, your trips stay hidden, though public Discover playbooks can still be browsed.\n- `current:write` — Change the days and stops of the trips under way now or starting within three days, and undo, redo or revert those changes. Those changes need this scope or trips:write, while editing the trip itself (its name, dates or cover, or deleting or restoring it) still needs trips:write; without either, current trips can only be read."
   },
   "servers": [
@@ -5536,7 +5536,7 @@
             "source": "import requests\n\nresponse = requests.request(\n    \"GET\",\n    \"https://caesura.today/api/v1/playbooks/YOUR_PLAYBOOK_ID\",\n    headers={\"Authorization\": \"Bearer tc_YOUR_TOKEN\"},\n)\ndata = response.json()"
           }
         ],
-        "description": "Requires the `library:read` scope, or `current:read`. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back.",
+        "description": "Requires the `library:read` scope, or `current:read`. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back. `sourceKind` says what `sourceTripId` is: `trip` for a Playbook kept from a trip, `inline` for one written in a request or imported from a file, whose `sourceTripId` is minted and names no trip; `sourceName` is the credit either way.",
         "security": [
           {
             "bearerAuth": [
@@ -6113,6 +6113,24 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Where the Playbook lives in the app: its public page once published, yours alone before."
+                    },
+                    "sourceName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "The same value as `sourceTripName`: what the Playbook credits as its source."
+                    },
+                    "sourceKind": {
+                      "type": "string",
+                      "enum": [
+                        "trip",
+                        "inline"
+                      ],
+                      "description": "`trip`: `sourceTripId` is a trip kept from. `inline`: written in a request or imported, and `sourceTripId` names no trip."
                     }
                   },
                   "required": [
@@ -6126,7 +6144,10 @@
                     "sourceTripId",
                     "sourceTripName",
                     "createdAt",
-                    "playbookId"
+                    "playbookId",
+                    "url",
+                    "sourceName",
+                    "sourceKind"
                   ],
                   "additionalProperties": false
                 }
@@ -6157,7 +6178,7 @@
             "source": "import requests\n\nresponse = requests.request(\n    \"PATCH\",\n    \"https://caesura.today/api/v1/playbooks/YOUR_PLAYBOOK_ID\",\n    headers={\"Authorization\": \"Bearer tc_YOUR_TOKEN\"},\n    json={},\n)\ndata = response.json()"
           }
         ],
-        "description": "Requires the `library:write` scope. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back.",
+        "description": "Requires the `library:write` scope. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back. `sourceKind` says what `sourceTripId` is: `trip` for a Playbook kept from a trip, `inline` for one written in a request or imported from a file, whose `sourceTripId` is minted and names no trip; `sourceName` is the credit either way.",
         "security": [
           {
             "bearerAuth": [
@@ -6234,7 +6255,8 @@
                                   "end"
                                 ],
                                 "additionalProperties": false,
-                                "nullable": true
+                                "nullable": true,
+                                "default": null
                               },
                               "location": {
                                 "type": "object",
@@ -6341,12 +6363,14 @@
                                   "name"
                                 ],
                                 "additionalProperties": false,
-                                "nullable": true
+                                "nullable": true,
+                                "default": null
                               },
                               "notes": {
                                 "type": "string",
                                 "maxLength": 2000,
-                                "nullable": true
+                                "nullable": true,
+                                "default": null
                               },
                               "anchors": {
                                 "type": "array",
@@ -6464,7 +6488,8 @@
                                       "additionalProperties": false
                                     }
                                   ]
-                                }
+                                },
+                                "default": []
                               },
                               "kind": {
                                 "type": "string",
@@ -6472,7 +6497,8 @@
                                   "planned",
                                   "pending",
                                   "transit"
-                                ]
+                                ],
+                                "default": "planned"
                               },
                               "tags": {
                                 "type": "array",
@@ -6494,7 +6520,8 @@
                                     "wellness",
                                     "sports"
                                   ]
-                                }
+                                },
+                                "default": []
                               },
                               "cost": {
                                 "type": "object",
@@ -6513,7 +6540,8 @@
                                   "currency"
                                 ],
                                 "additionalProperties": false,
-                                "nullable": true
+                                "nullable": true,
+                                "default": null
                               },
                               "mode": {
                                 "type": "string",
@@ -6668,14 +6696,7 @@
                               }
                             },
                             "required": [
-                              "title",
-                              "timeWindow",
-                              "location",
-                              "notes",
-                              "anchors",
-                              "kind",
-                              "tags",
-                              "cost"
+                              "title"
                             ],
                             "additionalProperties": false
                           }
@@ -7256,6 +7277,24 @@
                           "type": "string",
                           "format": "uuid",
                           "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "Where the Playbook lives in the app: its public page once published, yours alone before."
+                        },
+                        "sourceName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "description": "The same value as `sourceTripName`: what the Playbook credits as its source."
+                        },
+                        "sourceKind": {
+                          "type": "string",
+                          "enum": [
+                            "trip",
+                            "inline"
+                          ],
+                          "description": "`trip`: `sourceTripId` is a trip kept from. `inline`: written in a request or imported, and `sourceTripId` names no trip."
                         }
                       },
                       "required": [
@@ -7269,7 +7308,10 @@
                         "sourceTripId",
                         "sourceTripName",
                         "createdAt",
-                        "playbookId"
+                        "playbookId",
+                        "url",
+                        "sourceName",
+                        "sourceKind"
                       ],
                       "additionalProperties": false
                     },
@@ -9106,6 +9148,24 @@
                           "type": "string",
                           "format": "uuid",
                           "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "Where the Playbook lives in the app: its public page once published, yours alone before."
+                        },
+                        "sourceName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "description": "The same value as `sourceTripName`: what the Playbook credits as its source."
+                        },
+                        "sourceKind": {
+                          "type": "string",
+                          "enum": [
+                            "trip",
+                            "inline"
+                          ],
+                          "description": "`trip`: `sourceTripId` is a trip kept from. `inline`: written in a request or imported, and `sourceTripId` names no trip."
                         }
                       },
                       "required": [
@@ -9119,7 +9179,10 @@
                         "sourceTripId",
                         "sourceTripName",
                         "createdAt",
-                        "playbookId"
+                        "playbookId",
+                        "url",
+                        "sourceName",
+                        "sourceKind"
                       ],
                       "additionalProperties": false
                     },
@@ -9220,7 +9283,7 @@
             "source": "import requests\n\nresponse = requests.request(\n    \"GET\",\n    \"https://caesura.today/api/v1/playbooks\",\n    headers={\"Authorization\": \"Bearer tc_YOUR_TOKEN\"},\n)\ndata = response.json()"
           }
         ],
-        "description": "Requires the `library:read` scope, or `current:read`. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back.",
+        "description": "Requires the `library:read` scope, or `current:read`. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back. `sourceKind` says what `sourceTripId` is: `trip` for a Playbook kept from a trip, `inline` for one written in a request or imported from a file, whose `sourceTripId` is minted and names no trip; `sourceName` is the credit either way.",
         "security": [
           {
             "bearerAuth": [
@@ -9265,6 +9328,30 @@
                 "public"
               ]
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Only Playbooks whose name or a city contains this text, ignoring case."
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "summary"
+              ],
+              "description": "`summary` answers each Playbook without its stops: id, name, visibility, day count, cities, version and url."
+            }
           }
         ],
         "responses": {
@@ -9282,570 +9369,655 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "savedDayId": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "ownerId": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "name": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
-                          },
-                          "stops": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "title": {
-                                  "type": "string"
-                                },
-                                "timeWindow": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "savedDayId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "ownerId": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "stops": {
+                                "type": "array",
+                                "items": {
                                   "type": "object",
                                   "properties": {
-                                    "start": {
-                                      "type": "string",
-                                      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                    "title": {
+                                      "type": "string"
                                     },
-                                    "end": {
-                                      "type": "string",
-                                      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
-                                    }
-                                  },
-                                  "required": [
-                                    "start",
-                                    "end"
-                                  ],
-                                  "additionalProperties": false,
-                                  "nullable": true
-                                },
-                                "location": {
-                                  "type": "object",
-                                  "properties": {
-                                    "name": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "lat": {
-                                      "type": "number",
-                                      "minimum": -90,
-                                      "maximum": 90,
-                                      "description": "Send with lng, or omit both. When omitted on a v1 write, the server geocodes `address`, then `name`."
-                                    },
-                                    "lng": {
-                                      "type": "number",
-                                      "minimum": -180,
-                                      "maximum": 180,
-                                      "description": "Send with lat, or omit both."
-                                    },
-                                    "countryCode": {
-                                      "type": "string",
-                                      "pattern": "^[A-Z]{2}$"
-                                    },
-                                    "city": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "area": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "precision": {
-                                      "type": "string",
-                                      "enum": [
-                                        "venue",
-                                        "area",
-                                        "city"
-                                      ],
-                                      "description": "What the coordinates describe: a `venue`, an `area` or a `city`. Requires `lat` and `lng` — sent without them it is refused (\"precision requires coordinates\")."
-                                    },
-                                    "verified": {
-                                      "type": "boolean",
-                                      "enum": [
-                                        false
-                                      ],
-                                      "description": "`false` when no geocoder confirmed the coordinates (an assistant's guess). Absent = unknown. Requires `lat` and `lng`."
-                                    },
-                                    "address": {
+                                    "timeWindow": {
                                       "type": "object",
                                       "properties": {
-                                        "countryCode": {
+                                        "start": {
                                           "type": "string",
-                                          "pattern": "^[A-Z]{2}$",
-                                          "description": "ISO 3166-1 alpha-2, uppercase. Decides how the other fields are read."
+                                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
                                         },
-                                        "lines": {
-                                          "minItems": 1,
-                                          "maxItems": 4,
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string",
-                                            "minLength": 1,
-                                            "maxLength": 200
-                                          },
-                                          "description": "Street-level part, in the country's own order, e.g. [\"Hauptstraße 5\"] or [\"1-2-3 Nishi-Azabu\"]."
-                                        },
-                                        "dependentLocality": {
+                                        "end": {
                                           "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200,
-                                          "description": "District, neighbourhood or suburb when it is part of the postal address."
-                                        },
-                                        "locality": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200,
-                                          "description": "City, town or post town."
-                                        },
-                                        "administrativeArea": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200,
-                                          "description": "State, province, prefecture or region."
-                                        },
-                                        "postalCode": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 20,
-                                          "description": "A string: keeps leading zeros and letters."
+                                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
                                         }
                                       },
                                       "required": [
-                                        "countryCode",
-                                        "lines"
+                                        "start",
+                                        "end"
                                       ],
-                                      "additionalProperties": false
-                                    }
-                                  },
-                                  "required": [
-                                    "name"
-                                  ],
-                                  "additionalProperties": false,
-                                  "nullable": true
-                                },
-                                "notes": {
-                                  "type": "string",
-                                  "nullable": true
-                                },
-                                "anchors": {
-                                  "type": "array",
-                                  "items": {
-                                    "anyOf": [
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "kind": {
-                                            "type": "string",
-                                            "enum": [
-                                              "dayOfWeek"
-                                            ]
-                                          },
-                                          "days": {
-                                            "minItems": 1,
-                                            "type": "array",
-                                            "items": {
+                                      "additionalProperties": false,
+                                      "nullable": true
+                                    },
+                                    "location": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "lat": {
+                                          "type": "number",
+                                          "minimum": -90,
+                                          "maximum": 90,
+                                          "description": "Send with lng, or omit both. When omitted on a v1 write, the server geocodes `address`, then `name`."
+                                        },
+                                        "lng": {
+                                          "type": "number",
+                                          "minimum": -180,
+                                          "maximum": 180,
+                                          "description": "Send with lat, or omit both."
+                                        },
+                                        "countryCode": {
+                                          "type": "string",
+                                          "pattern": "^[A-Z]{2}$"
+                                        },
+                                        "city": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "area": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "precision": {
+                                          "type": "string",
+                                          "enum": [
+                                            "venue",
+                                            "area",
+                                            "city"
+                                          ],
+                                          "description": "What the coordinates describe: a `venue`, an `area` or a `city`. Requires `lat` and `lng` — sent without them it is refused (\"precision requires coordinates\")."
+                                        },
+                                        "verified": {
+                                          "type": "boolean",
+                                          "enum": [
+                                            false
+                                          ],
+                                          "description": "`false` when no geocoder confirmed the coordinates (an assistant's guess). Absent = unknown. Requires `lat` and `lng`."
+                                        },
+                                        "address": {
+                                          "type": "object",
+                                          "properties": {
+                                            "countryCode": {
                                               "type": "string",
-                                              "enum": [
-                                                "mon",
-                                                "tue",
-                                                "wed",
-                                                "thu",
-                                                "fri",
-                                                "sat",
-                                                "sun"
-                                              ]
+                                              "pattern": "^[A-Z]{2}$",
+                                              "description": "ISO 3166-1 alpha-2, uppercase. Decides how the other fields are read."
+                                            },
+                                            "lines": {
+                                              "minItems": 1,
+                                              "maxItems": 4,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "description": "Street-level part, in the country's own order, e.g. [\"Hauptstraße 5\"] or [\"1-2-3 Nishi-Azabu\"]."
+                                            },
+                                            "dependentLocality": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200,
+                                              "description": "District, neighbourhood or suburb when it is part of the postal address."
+                                            },
+                                            "locality": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200,
+                                              "description": "City, town or post town."
+                                            },
+                                            "administrativeArea": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200,
+                                              "description": "State, province, prefecture or region."
+                                            },
+                                            "postalCode": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 20,
+                                              "description": "A string: keeps leading zeros and letters."
                                             }
-                                          }
-                                        },
-                                        "required": [
-                                          "kind",
-                                          "days"
-                                        ],
-                                        "additionalProperties": false
+                                          },
+                                          "required": [
+                                            "countryCode",
+                                            "lines"
+                                          ],
+                                          "additionalProperties": false
+                                        }
                                       },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "kind": {
-                                            "type": "string",
-                                            "enum": [
-                                              "dateRange"
-                                            ]
-                                          },
-                                          "from": {
-                                            "type": "string",
-                                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-                                          },
-                                          "to": {
-                                            "type": "string",
-                                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-                                          }
-                                        },
-                                        "required": [
-                                          "kind",
-                                          "from",
-                                          "to"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "kind": {
-                                            "type": "string",
-                                            "enum": [
-                                              "timeOfDay"
-                                            ]
-                                          },
-                                          "window": {
+                                      "required": [
+                                        "name"
+                                      ],
+                                      "additionalProperties": false,
+                                      "nullable": true
+                                    },
+                                    "notes": {
+                                      "type": "string",
+                                      "nullable": true
+                                    },
+                                    "anchors": {
+                                      "type": "array",
+                                      "items": {
+                                        "anyOf": [
+                                          {
                                             "type": "object",
                                             "properties": {
-                                              "start": {
+                                              "kind": {
                                                 "type": "string",
-                                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                                "enum": [
+                                                  "dayOfWeek"
+                                                ]
                                               },
-                                              "end": {
-                                                "type": "string",
-                                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                              "days": {
+                                                "minItems": 1,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "mon",
+                                                    "tue",
+                                                    "wed",
+                                                    "thu",
+                                                    "fri",
+                                                    "sat",
+                                                    "sun"
+                                                  ]
+                                                }
                                               }
                                             },
                                             "required": [
-                                              "start",
-                                              "end"
+                                              "kind",
+                                              "days"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "dateRange"
+                                                ]
+                                              },
+                                              "from": {
+                                                "type": "string",
+                                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                              },
+                                              "to": {
+                                                "type": "string",
+                                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "from",
+                                              "to"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "timeOfDay"
+                                                ]
+                                              },
+                                              "window": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "start": {
+                                                    "type": "string",
+                                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                                  },
+                                                  "end": {
+                                                    "type": "string",
+                                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "start",
+                                                  "end"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "window"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "publicHoliday"
+                                                ]
+                                              },
+                                              "country": {
+                                                "type": "string",
+                                                "pattern": "^[A-Z]{2}$"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "country"
                                             ],
                                             "additionalProperties": false
                                           }
-                                        },
-                                        "required": [
-                                          "kind",
-                                          "window"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "kind": {
-                                            "type": "string",
-                                            "enum": [
-                                              "publicHoliday"
-                                            ]
-                                          },
-                                          "country": {
-                                            "type": "string",
-                                            "pattern": "^[A-Z]{2}$"
-                                          }
-                                        },
-                                        "required": [
-                                          "kind",
-                                          "country"
-                                        ],
-                                        "additionalProperties": false
+                                        ]
                                       }
-                                    ]
-                                  }
-                                },
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "planned",
-                                    "pending",
-                                    "transit"
-                                  ]
-                                },
-                                "tags": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string",
-                                    "enum": [
-                                      "meal",
-                                      "lodging",
-                                      "ticketed",
-                                      "outdoors",
-                                      "drinks",
-                                      "nightlife",
-                                      "museum",
-                                      "sight",
-                                      "beach",
-                                      "shopping",
-                                      "show",
-                                      "tour",
-                                      "wellness",
-                                      "sports"
-                                    ]
-                                  }
-                                },
-                                "cost": {
-                                  "type": "object",
-                                  "properties": {
-                                    "amountMinor": {
-                                      "type": "integer",
-                                      "minimum": 0
                                     },
-                                    "currency": {
-                                      "type": "string",
-                                      "pattern": "^[A-Z]{3}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "amountMinor",
-                                    "currency"
-                                  ],
-                                  "additionalProperties": false,
-                                  "nullable": true
-                                },
-                                "dayIndex": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "default": 0
-                                },
-                                "mode": {
-                                  "type": "string",
-                                  "enum": [
-                                    "walk",
-                                    "bus",
-                                    "train",
-                                    "flight",
-                                    "ferry",
-                                    "car",
-                                    "bike"
-                                  ],
-                                  "nullable": true,
-                                  "default": null
-                                },
-                                "endLocation": {
-                                  "type": "object",
-                                  "properties": {
-                                    "name": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "lat": {
-                                      "type": "number",
-                                      "minimum": -90,
-                                      "maximum": 90,
-                                      "description": "Send with lng, or omit both. When omitted on a v1 write, the server geocodes `address`, then `name`."
-                                    },
-                                    "lng": {
-                                      "type": "number",
-                                      "minimum": -180,
-                                      "maximum": 180,
-                                      "description": "Send with lat, or omit both."
-                                    },
-                                    "countryCode": {
-                                      "type": "string",
-                                      "pattern": "^[A-Z]{2}$"
-                                    },
-                                    "city": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "area": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "precision": {
+                                    "kind": {
                                       "type": "string",
                                       "enum": [
-                                        "venue",
-                                        "area",
-                                        "city"
-                                      ],
-                                      "description": "What the coordinates describe: a `venue`, an `area` or a `city`. Requires `lat` and `lng` — sent without them it is refused (\"precision requires coordinates\")."
+                                        "planned",
+                                        "pending",
+                                        "transit"
+                                      ]
                                     },
-                                    "verified": {
-                                      "type": "boolean",
-                                      "enum": [
-                                        false
-                                      ],
-                                      "description": "`false` when no geocoder confirmed the coordinates (an assistant's guess). Absent = unknown. Requires `lat` and `lng`."
+                                    "tags": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "enum": [
+                                          "meal",
+                                          "lodging",
+                                          "ticketed",
+                                          "outdoors",
+                                          "drinks",
+                                          "nightlife",
+                                          "museum",
+                                          "sight",
+                                          "beach",
+                                          "shopping",
+                                          "show",
+                                          "tour",
+                                          "wellness",
+                                          "sports"
+                                        ]
+                                      }
                                     },
-                                    "address": {
+                                    "cost": {
                                       "type": "object",
                                       "properties": {
-                                        "countryCode": {
-                                          "type": "string",
-                                          "pattern": "^[A-Z]{2}$",
-                                          "description": "ISO 3166-1 alpha-2, uppercase. Decides how the other fields are read."
+                                        "amountMinor": {
+                                          "type": "integer",
+                                          "minimum": 0
                                         },
-                                        "lines": {
-                                          "minItems": 1,
-                                          "maxItems": 4,
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string",
-                                            "minLength": 1,
-                                            "maxLength": 200
-                                          },
-                                          "description": "Street-level part, in the country's own order, e.g. [\"Hauptstraße 5\"] or [\"1-2-3 Nishi-Azabu\"]."
-                                        },
-                                        "dependentLocality": {
+                                        "currency": {
                                           "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200,
-                                          "description": "District, neighbourhood or suburb when it is part of the postal address."
-                                        },
-                                        "locality": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200,
-                                          "description": "City, town or post town."
-                                        },
-                                        "administrativeArea": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200,
-                                          "description": "State, province, prefecture or region."
-                                        },
-                                        "postalCode": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 20,
-                                          "description": "A string: keeps leading zeros and letters."
+                                          "pattern": "^[A-Z]{3}$"
                                         }
                                       },
                                       "required": [
-                                        "countryCode",
-                                        "lines"
+                                        "amountMinor",
+                                        "currency"
                                       ],
-                                      "additionalProperties": false
-                                    }
-                                  },
-                                  "required": [
-                                    "name"
-                                  ],
-                                  "additionalProperties": false,
-                                  "nullable": true,
-                                  "default": null
-                                },
-                                "pendingReason": {
-                                  "type": "string",
-                                  "enum": [
-                                    "book",
-                                    "maybe"
-                                  ],
-                                  "nullable": true,
-                                  "default": null
-                                },
-                                "flightNumber": {
-                                  "type": "string",
-                                  "nullable": true,
-                                  "default": null
-                                },
-                                "booking": {
-                                  "type": "object",
-                                  "properties": {
-                                    "provider": {
-                                      "type": "string",
+                                      "additionalProperties": false,
                                       "nullable": true
+                                    },
+                                    "dayIndex": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "default": 0
+                                    },
+                                    "mode": {
+                                      "type": "string",
+                                      "enum": [
+                                        "walk",
+                                        "bus",
+                                        "train",
+                                        "flight",
+                                        "ferry",
+                                        "car",
+                                        "bike"
+                                      ],
+                                      "nullable": true,
+                                      "default": null
+                                    },
+                                    "endLocation": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "lat": {
+                                          "type": "number",
+                                          "minimum": -90,
+                                          "maximum": 90,
+                                          "description": "Send with lng, or omit both. When omitted on a v1 write, the server geocodes `address`, then `name`."
+                                        },
+                                        "lng": {
+                                          "type": "number",
+                                          "minimum": -180,
+                                          "maximum": 180,
+                                          "description": "Send with lat, or omit both."
+                                        },
+                                        "countryCode": {
+                                          "type": "string",
+                                          "pattern": "^[A-Z]{2}$"
+                                        },
+                                        "city": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "area": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "precision": {
+                                          "type": "string",
+                                          "enum": [
+                                            "venue",
+                                            "area",
+                                            "city"
+                                          ],
+                                          "description": "What the coordinates describe: a `venue`, an `area` or a `city`. Requires `lat` and `lng` — sent without them it is refused (\"precision requires coordinates\")."
+                                        },
+                                        "verified": {
+                                          "type": "boolean",
+                                          "enum": [
+                                            false
+                                          ],
+                                          "description": "`false` when no geocoder confirmed the coordinates (an assistant's guess). Absent = unknown. Requires `lat` and `lng`."
+                                        },
+                                        "address": {
+                                          "type": "object",
+                                          "properties": {
+                                            "countryCode": {
+                                              "type": "string",
+                                              "pattern": "^[A-Z]{2}$",
+                                              "description": "ISO 3166-1 alpha-2, uppercase. Decides how the other fields are read."
+                                            },
+                                            "lines": {
+                                              "minItems": 1,
+                                              "maxItems": 4,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "description": "Street-level part, in the country's own order, e.g. [\"Hauptstraße 5\"] or [\"1-2-3 Nishi-Azabu\"]."
+                                            },
+                                            "dependentLocality": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200,
+                                              "description": "District, neighbourhood or suburb when it is part of the postal address."
+                                            },
+                                            "locality": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200,
+                                              "description": "City, town or post town."
+                                            },
+                                            "administrativeArea": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200,
+                                              "description": "State, province, prefecture or region."
+                                            },
+                                            "postalCode": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 20,
+                                              "description": "A string: keeps leading zeros and letters."
+                                            }
+                                          },
+                                          "required": [
+                                            "countryCode",
+                                            "lines"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "name"
+                                      ],
+                                      "additionalProperties": false,
+                                      "nullable": true,
+                                      "default": null
+                                    },
+                                    "pendingReason": {
+                                      "type": "string",
+                                      "enum": [
+                                        "book",
+                                        "maybe"
+                                      ],
+                                      "nullable": true,
+                                      "default": null
+                                    },
+                                    "flightNumber": {
+                                      "type": "string",
+                                      "nullable": true,
+                                      "default": null
+                                    },
+                                    "booking": {
+                                      "type": "object",
+                                      "properties": {
+                                        "provider": {
+                                          "type": "string",
+                                          "nullable": true
+                                        }
+                                      },
+                                      "required": [
+                                        "provider"
+                                      ],
+                                      "additionalProperties": false,
+                                      "nullable": true,
+                                      "default": null
                                     }
                                   },
                                   "required": [
-                                    "provider"
+                                    "title",
+                                    "timeWindow",
+                                    "location",
+                                    "notes",
+                                    "anchors",
+                                    "kind",
+                                    "tags",
+                                    "cost"
                                   ],
-                                  "additionalProperties": false,
-                                  "nullable": true,
-                                  "default": null
+                                  "additionalProperties": false
                                 }
                               },
-                              "required": [
-                                "title",
-                                "timeWindow",
-                                "location",
-                                "notes",
-                                "anchors",
-                                "kind",
-                                "tags",
-                                "cost"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "dayCount": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "default": 1
-                          },
-                          "cities": {
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "visibility": {
-                            "type": "string",
-                            "enum": [
-                              "private",
-                              "public"
-                            ]
-                          },
-                          "authorKind": {
-                            "type": "string",
-                            "enum": [
-                              "human",
-                              "ai"
+                              "dayCount": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "default": 1
+                              },
+                              "cities": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "visibility": {
+                                "type": "string",
+                                "enum": [
+                                  "private",
+                                  "public"
+                                ]
+                              },
+                              "authorKind": {
+                                "type": "string",
+                                "enum": [
+                                  "human",
+                                  "ai"
+                                ],
+                                "default": "human"
+                              },
+                              "adds": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "sourceTripId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "sourceTripName": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "default": 1
+                              },
+                              "summary": {
+                                "type": "string",
+                                "maxLength": 500,
+                                "nullable": true,
+                                "default": null
+                              },
+                              "playbookId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                              },
+                              "url": {
+                                "type": "string",
+                                "description": "Where the Playbook lives in the app: its public page once published, yours alone before."
+                              },
+                              "sourceName": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "The same value as `sourceTripName`: what the Playbook credits as its source."
+                              },
+                              "sourceKind": {
+                                "type": "string",
+                                "enum": [
+                                  "trip",
+                                  "inline"
+                                ],
+                                "description": "`trip`: `sourceTripId` is a trip kept from. `inline`: written in a request or imported, and `sourceTripId` names no trip."
+                              }
+                            },
+                            "required": [
+                              "savedDayId",
+                              "ownerId",
+                              "name",
+                              "stops",
+                              "cities",
+                              "visibility",
+                              "adds",
+                              "sourceTripId",
+                              "sourceTripName",
+                              "createdAt",
+                              "playbookId",
+                              "url",
+                              "sourceName",
+                              "sourceKind"
                             ],
-                            "default": "human"
+                            "additionalProperties": false
                           },
-                          "adds": {
-                            "type": "integer",
-                            "minimum": 0
-                          },
-                          "sourceTripId": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "sourceTripName": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
-                          },
-                          "createdAt": {
-                            "type": "string"
-                          },
-                          "version": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "default": 1
-                          },
-                          "summary": {
-                            "type": "string",
-                            "maxLength": 500,
-                            "nullable": true,
-                            "default": null
-                          },
-                          "playbookId": {
-                            "type": "string",
-                            "format": "uuid",
-                            "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                          {
+                            "type": "object",
+                            "properties": {
+                              "savedDayId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "playbookId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "visibility": {
+                                "type": "string",
+                                "enum": [
+                                  "private",
+                                  "public"
+                                ]
+                              },
+                              "dayCount": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "default": 1
+                              },
+                              "cities": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "default": 1
+                              },
+                              "url": {
+                                "type": "string",
+                                "description": "Where the Playbook lives in the app: its public page once published, yours alone before."
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "savedDayId",
+                              "playbookId",
+                              "name",
+                              "visibility",
+                              "cities",
+                              "url",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
-                        },
-                        "required": [
-                          "savedDayId",
-                          "ownerId",
-                          "name",
-                          "stops",
-                          "cities",
-                          "visibility",
-                          "adds",
-                          "sourceTripId",
-                          "sourceTripName",
-                          "createdAt",
-                          "playbookId"
-                        ],
-                        "additionalProperties": false
+                        ]
                       }
                     },
                     "nextCursor": {
@@ -9881,7 +10053,7 @@
             "source": "import requests\n\nresponse = requests.request(\n    \"POST\",\n    \"https://caesura.today/api/v1/playbooks\",\n    headers={\"Authorization\": \"Bearer tc_YOUR_TOKEN\"},\n    json={\"name\": \"string\", \"source\": {\"tripId\": \"00000000-0000-4000-8000-000000000000\", \"days\": []}},\n)\ndata = response.json()"
           }
         ],
-        "description": "Requires the `library:write` scope. Requires at least the `viewer` role on the trip the body names, if it names one. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back.",
+        "description": "Requires the `library:write` scope. Requires at least the `viewer` role on the trip the body names, if it names one. A Playbook is a view over saved days: the record is the same one `/v1/library` serves, and its id key is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, `days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus `dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back. `sourceKind` says what `sourceTripId` is: `trip` for a Playbook kept from a trip, `inline` for one written in a request or imported from a file, whose `sourceTripId` is minted and names no trip; `sourceName` is the credit either way.",
         "security": [
           {
             "bearerAuth": [
@@ -10022,7 +10194,8 @@
                                       "end"
                                     ],
                                     "additionalProperties": false,
-                                    "nullable": true
+                                    "nullable": true,
+                                    "default": null
                                   },
                                   "location": {
                                     "type": "object",
@@ -10129,12 +10302,14 @@
                                       "name"
                                     ],
                                     "additionalProperties": false,
-                                    "nullable": true
+                                    "nullable": true,
+                                    "default": null
                                   },
                                   "notes": {
                                     "type": "string",
                                     "maxLength": 2000,
-                                    "nullable": true
+                                    "nullable": true,
+                                    "default": null
                                   },
                                   "anchors": {
                                     "type": "array",
@@ -10252,7 +10427,8 @@
                                           "additionalProperties": false
                                         }
                                       ]
-                                    }
+                                    },
+                                    "default": []
                                   },
                                   "kind": {
                                     "type": "string",
@@ -10260,7 +10436,8 @@
                                       "planned",
                                       "pending",
                                       "transit"
-                                    ]
+                                    ],
+                                    "default": "planned"
                                   },
                                   "tags": {
                                     "type": "array",
@@ -10282,7 +10459,8 @@
                                         "wellness",
                                         "sports"
                                       ]
-                                    }
+                                    },
+                                    "default": []
                                   },
                                   "cost": {
                                     "type": "object",
@@ -10301,7 +10479,8 @@
                                       "currency"
                                     ],
                                     "additionalProperties": false,
-                                    "nullable": true
+                                    "nullable": true,
+                                    "default": null
                                   },
                                   "mode": {
                                     "type": "string",
@@ -10456,14 +10635,7 @@
                                   }
                                 },
                                 "required": [
-                                  "title",
-                                  "timeWindow",
-                                  "location",
-                                  "notes",
-                                  "anchors",
-                                  "kind",
-                                  "tags",
-                                  "cost"
+                                  "title"
                                 ],
                                 "additionalProperties": false
                               }
@@ -11053,6 +11225,24 @@
                           "type": "string",
                           "format": "uuid",
                           "description": "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`."
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "Where the Playbook lives in the app: its public page once published, yours alone before."
+                        },
+                        "sourceName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "description": "The same value as `sourceTripName`: what the Playbook credits as its source."
+                        },
+                        "sourceKind": {
+                          "type": "string",
+                          "enum": [
+                            "trip",
+                            "inline"
+                          ],
+                          "description": "`trip`: `sourceTripId` is a trip kept from. `inline`: written in a request or imported, and `sourceTripId` names no trip."
                         }
                       },
                       "required": [
@@ -11066,7 +11256,10 @@
                         "sourceTripId",
                         "sourceTripName",
                         "createdAt",
-                        "playbookId"
+                        "playbookId",
+                        "url",
+                        "sourceName",
+                        "sourceKind"
                       ],
                       "additionalProperties": false
                     },

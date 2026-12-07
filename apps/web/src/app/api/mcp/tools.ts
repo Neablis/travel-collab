@@ -15,7 +15,7 @@ import { GET as listPages, POST as createPage } from "@/app/api/v1/trips/[tripId
 import { POST as applyPlaybook } from "@/app/api/v1/trips/[tripId]/playbook-applications/route";
 import { GET as getTrip, PATCH as patchTrip } from "@/app/api/v1/trips/[tripId]/route";
 import { GET as listTrips, POST as createTrip } from "@/app/api/v1/trips/route";
-import { withPublicUrl } from "@/server/mcp/publishUrl";
+import { withUrl } from "@/server/mcp/publishUrl";
 import type { McpTool } from "@/server/mcp/tools";
 import { mcpToolScopes } from "@/server/mcp/toolScopes";
 
@@ -93,9 +93,13 @@ export const TOOLS: readonly McpTool[] = [
   {
     name: "list_my_playbooks",
     title: "List my Playbooks",
-    description: `List the Playbooks this account has made or kept, newest first, optionally only public or private ones. ${PLAYBOOK}`,
+    description:
+      "List the Playbooks this account has made or kept, newest first, optionally only public or private ones. " +
+      "`q` keeps those whose name or a city contains the text; `view` = `summary` leaves out the stops " +
+      `(id, name, visibility, day count, cities, version, url). ${PLAYBOOK}`,
     handler: listPlaybooks,
     path: "/api/v1/playbooks",
+    answer: withUrl,
     annotations: READ,
   },
   {
@@ -104,6 +108,7 @@ export const TOOLS: readonly McpTool[] = [
     description: `Read one Playbook (yours, or anyone's published one) with every day and stop in order. ${PLAYBOOK}`,
     handler: getPlaybook,
     path: "/api/v1/playbooks/{playbookId}",
+    answer: withUrl,
     annotations: READ,
   },
   {
@@ -112,9 +117,13 @@ export const TOOLS: readonly McpTool[] = [
     description:
       `Create a private Playbook, written inline as days of stops, or kept from days of one of your trips. ${PLAYBOOK} ` +
       "It starts private: call publish_playbook to put it in Discover. Calling again with the same input " +
-      "within a day returns the Playbook already made rather than a second one.",
+      "within a day returns the Playbook already made rather than a second one. " +
+      "Smallest body: " +
+      '{"name":"A day in Lisbon","days":[{"stops":[{"title":"Belém Tower","location":{"name":"Belém Tower","city":"Lisbon","countryCode":"PT"}}]}]}. ' +
+      "Take each `location` from search_places; a stop needs only a title, and may leave out the rest.",
     handler: createPlaybook,
     path: "/api/v1/playbooks",
+    answer: withUrl,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -128,6 +137,7 @@ export const TOOLS: readonly McpTool[] = [
     handler: patchPlaybook,
     path: "/api/v1/playbooks/{playbookId}",
     offers: ["name", "summary", "days", "expectedVersion"],
+    answer: withUrl,
     // Days replace what was there, as setting a cover or a page does.
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
@@ -141,7 +151,7 @@ export const TOOLS: readonly McpTool[] = [
     path: "/api/v1/playbooks/{playbookId}",
     offers: [],
     fixed: { visibility: "public" },
-    answer: withPublicUrl,
+    answer: withUrl,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
@@ -152,6 +162,7 @@ export const TOOLS: readonly McpTool[] = [
     path: "/api/v1/playbooks/{playbookId}",
     offers: [],
     fixed: { visibility: "private" },
+    answer: withUrl,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {

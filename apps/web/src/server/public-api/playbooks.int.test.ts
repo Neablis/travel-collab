@@ -392,6 +392,61 @@ async function inline(secret: string, body: unknown): Promise<Written> {
   return (await res.json()) as Written;
 }
 
+describe("what an agent writing and listing Playbooks needs (M66 part 3)", () => {
+  it("accepts a stop holding only a title and a location, and fills the rest", async () => {
+    const secret = await tokenFor(await entitled());
+    const { playbook } = await inline(secret, {
+      name: "Minimal",
+      days: [{ stops: [{ title: "Fushimi Inari", location: { name: "Fushimi Inari", city: "Kyoto", countryCode: "JP" } }] }],
+    });
+    expect(playbook.stops[0]).toMatchObject({ timeWindow: null, notes: null, cost: null, anchors: [], tags: [] });
+  });
+
+  it("answers an inline Playbook with a url, its sourceName and sourceKind inline", async () => {
+    const secret = await tokenFor(await entitled());
+    const { playbook } = await inline(secret, { name: "Own words", sourceName: "My notes", days: [{ stops: [inlineStop("A")] }] });
+    expect(playbook).toMatchObject({ sourceName: "My notes", sourceKind: "inline" });
+    expect((playbook as unknown as { url: string }).url).toMatch(/\/playbooks\/day\/own-words-/);
+    const read = (await (await GET_PLAYBOOK(req(secret), P({ playbookId: playbook.savedDayId }))).json()) as typeof playbook;
+    expect(read).toMatchObject({ sourceKind: "inline", url: (playbook as unknown as { url: string }).url });
+  });
+
+  it("answers a Playbook kept from a trip with sourceKind trip", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner);
+    const trip = await sourceTrip(owner);
+    const { playbook } = await inline(secret, fromTrip(trip.tripId, "Kept one", [trip.dayIds[0]]));
+    expect(playbook).toMatchObject({ sourceKind: "trip", sourceName: "Source", sourceTripId: trip.tripId });
+  });
+
+  it("lists matches of q, by name or city and any case, as a summary without stops, before paging", async () => {
+    const secret = await tokenFor(await entitled());
+    const kyoto = (await inline(secret, { name: "Quiet mornings", days: [{ stops: [inlineStop("A")] }] })).playbook;
+    await inline(secret, {
+      name: "Lisbon trams",
+      days: [{ stops: [inlineStop("B", { location: { name: "B", city: "Lisbon", countryCode: "PT" } })] }],
+    });
+    const list = async (query: string) =>
+      (await (await LIST_PLAYBOOKS(new Request(`http://localhost/x?${query}`, { headers: { authorization: `Bearer ${secret}` } }), NO_PARAMS)).json()) as {
+        items: Record<string, unknown>[];
+        nextCursor: string | null;
+      };
+
+    const byCity = await list("q=KYOT&view=summary&limit=1");
+    expect(byCity.items).toEqual([
+      expect.objectContaining({ savedDayId: kyoto.savedDayId, name: "Quiet mornings", visibility: "private", dayCount: 1, cities: ["Kyoto"], version: 1 }),
+    ]);
+    expect(byCity.items[0]).not.toHaveProperty("stops");
+    expect(byCity.items[0]!["url"]).toMatch(/\/playbooks\/day\/quiet-mornings-/);
+    // Filtered before paging: one match fills a page of one, and the next page is empty.
+    expect(byCity.nextCursor).not.toBeNull();
+    expect((await list(`q=KYOT&view=summary&limit=1&cursor=${byCity.nextCursor}`)).items).toEqual([]);
+
+    expect((await list("q=lisbon%20trams")).items.map((d) => d["name"])).toEqual(["Lisbon trams"]);
+    expect((await list("view=summary")).items.every((d) => !("stops" in d))).toBe(true);
+  });
+});
+
 describe("POST /v1/playbooks from part of a trip", () => {
   /** Three days, three stops a day — enough for "some, out of order" to mean something. */
   async function wideTrip(owner: string) {
@@ -603,7 +658,8 @@ describe("PATCH /v1/playbooks/{playbookId}", () => {
     const res = await patch(secret, before.savedDayId, { name: "Kyoto, slowly", expectedVersion: 1 });
     expect(res.status).toBe(200);
     const { playbook: after } = (await res.json()) as Written;
-    expect(after).toEqual({ ...before, name: "Kyoto, slowly", version: 2 });
+    // The url's slug follows the name, so it is the one other thing that moves.
+    expect(after).toEqual({ ...before, name: "Kyoto, slowly", version: 2, url: expect.stringMatching(/\/kyoto-slowly-/) });
 
     // A visibility flip is not a content change: no version needed, none bumped.
     const published = await patch(secret, before.savedDayId, { visibility: "public" });
