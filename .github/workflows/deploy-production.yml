@@ -151,9 +151,14 @@ jobs:
           tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
           build-args: |
             SOURCE_COMMIT=${{ github.sha }}
+            CACHE_KEY_APP_ENV=production
+            CACHE_KEY_PUBLIC_ORIGIN=https://caesura.today
           secrets: ${{ steps.secrets.outputs.secrets }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Its own scope: a cache shared with the preview workflow let the
+          # preview's `next build` layer (noindex, preview canonical) be reused
+          # for production on 2026-12-07.
+          cache-from: type=gha,scope=production
+          cache-to: type=gha,scope=production,mode=max
 
       - name: Deploy caesura-web and wait for it
         if: steps.head.outputs.current == 'true'
@@ -175,6 +180,13 @@ jobs:
           if [ "$live" != "$GITHUB_SHA" ]; then
             echo "::warning::caesura.today reports version ${live}, not ${GITHUB_SHA}."
           fi
+
+      # A gate, unlike the report above: production once served the preview
+      # build (noindex, a preview canonical) under the right commit. Retries
+      # because the old container can answer for a while after the deploy.
+      - name: Production is indexable
+        if: steps.head.outputs.current == 'true'
+        run: node scripts/check-live-indexable.mjs https://caesura.today
 
       # A release marker for the Search charts (M65 decision 17): a deploy whose
       # PR carries the `seo` label leaves an annotation in Umami, titled with the
