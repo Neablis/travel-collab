@@ -7,10 +7,13 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { agentDigest } from "@/app/api/mcp/agentsMd";
 import { TOOLS } from "@/app/api/mcp/tools";
+import { CreatePlaybookBody } from "@/server/public-api/playbooks";
 import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
 import { inputSchemaFor, PAGING, toolSchemaOf } from "./schemas";
 import { listedTools } from "./server";
+import { mcpToolScopes } from "./toolScopes";
 import { pathParams, type McpTool } from "./tools";
 
 // The tools import v1 route modules, which reach `next-auth`; nothing here calls it.
@@ -118,7 +121,7 @@ function portabilityProblems(schema: unknown, at: string): string[] {
 }
 
 describe("the MCP tools", () => {
-  it("are the tools D4 names, once each, and nothing that deletes", () => {
+  it("are the tools D4 and D6 name, once each, and nothing that deletes", () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual(
       [
         "whoami",
@@ -135,13 +138,32 @@ describe("the MCP tools", () => {
         "move_playbook_cover",
         "list_trips",
         "get_trip",
+        "create_trip",
+        "update_trip",
+        "add_day",
+        "add_stop",
+        "update_stop",
+        "apply_playbook_to_trip",
+        "undo_trip_change",
         "set_trip_cover",
         "move_trip_cover",
         "list_notebook_pages",
         "get_notebook_page",
+        "create_notebook_page",
         "update_notebook_page",
       ].sort(),
     );
+  });
+
+  it("tell a model reading whoami first where the rules are: /agents.md", () => {
+    expect(TOOLS.find((t) => t.name === "whoami")!.description).toMatch(/^[^.]*\/agents\.md/);
+  });
+
+  it("are the only tools the agent digest names", () => {
+    const named = [...agentDigest("https://example.test").matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((m) => m[1]!);
+    const known = new Set(TOOLS.map((t) => t.name));
+    expect(named.filter((name) => !known.has(name))).toEqual([]);
+    expect(named.length).toBeGreaterThan(0);
   });
 
   it("each adapt a handler declared through route(), with hints that match its method", () => {
@@ -173,6 +195,18 @@ describe("the MCP tools", () => {
     ]);
   });
 
+  it("name current:write in a description exactly when the handler accepts it", () => {
+    // A description is the promise a client mints its token from; one that
+    // names a scope the handler refuses sends the client a token that fails.
+    const scopes = new Map(mcpToolScopes(TOOLS).map((row) => [row.name, row]));
+    const problems = TOOLS.flatMap((tool) => {
+      const named = tool.description.includes("current:write");
+      const accepted = scopes.get(tool.name)!.orScope === "current:write";
+      return named === accepted ? [] : [`${tool.name}: description ${named ? "names" : "omits"} current:write, handler ${accepted ? "accepts" : "refuses"} it`];
+    });
+    expect(problems).toEqual([]);
+  });
+
   it("serve each route's own schema, from tools/list", () => {
     const served = new Map(listedTools(TOOLS).map((t) => [t.name, t.inputSchema as Record<string, unknown>]));
     expect(TOOLS.flatMap((tool) => schemaProblems(tool, served.get(tool.name)!))).toEqual([]);
@@ -202,6 +236,24 @@ describe("the MCP tools", () => {
   it("offer publish nothing but the Playbook it publishes", () => {
     const publish = inputSchemaFor(TOOLS.find((t) => t.name === "publish_playbook")!);
     expect(Object.keys(publish.properties ?? {})).toEqual(["playbookId"]);
+  });
+
+  it("serve a stop whose only required field is title, and the create example the description carries", () => {
+    const create = TOOLS.find((t) => t.name === "create_playbook")!;
+    const schema = inputSchemaFor(create) as unknown as {
+      anyOf: { properties?: { days?: { items: { properties: { stops: { items: { required: string[] } } } } } } }[];
+    };
+    // The body is one of two; the second is the inline one.
+    const stop = schema.anyOf[1]!.properties!.days!.items.properties.stops.items;
+    expect(stop.required.sort()).toEqual(["title"]);
+    // The body in the description parses against the route's own schema.
+    const example = /Smallest body: (\{.*\})\. /.exec(create.description)?.[1];
+    expect(CreatePlaybookBody.safeParse(JSON.parse(example!)).success).toBe(true);
+  });
+
+  it("offer list_my_playbooks q and view", () => {
+    const list = inputSchemaFor(TOOLS.find((t) => t.name === "list_my_playbooks")!);
+    expect(Object.keys(list.properties ?? {})).toEqual(expect.arrayContaining(["visibility", "q", "view"]));
   });
 
   it("serve schemas every client can read: each says what it accepts, with one type per schema", () => {

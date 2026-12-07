@@ -21,11 +21,41 @@ import { placeSearchTokenQuota } from "@/server/quota";
 // it imports `server/**`, which only `app/api/**` may (the lint wall); the route
 // is a thin wrapper over it.
 
+// The rules the digest repeats, held once so a reworded rule changes both documents.
+const ASK_FIRST = "Never publish, delete or invite without asking the person first.";
+const READ_BEFORE_WRITE =
+  "Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again";
+export const NO_DELETE = "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the latest change to a trip.";
+
+/** What `/agents.md` says about the two limits, one sentence each, so the digest and the document cannot differ. */
+function limits() {
+  return {
+    hourly: `${API_TOKEN_QUOTA.perUser} requests per hour`,
+    placeSearchDaily: `${placeSearchTokenQuota()[0]!.perUser} place searches per day`,
+  };
+}
+
+/**
+ * **The short form of this document, for the MCP `initialize` answer** (M66 D5):
+ * a client that reads no document still learns the limits and the rules that
+ * cost most to learn by failing, and where the rest is. Built from the same
+ * constants as `agentsMd()`, never a second hand-typed copy.
+ */
+export function agentDigest(origin: string): string {
+  const { hourly, placeSearchDaily } = limits();
+  return [
+    `Caesura acts for the person who connected you, and can do no more than they can. Read ${origin}/agents.md before you start: it is the full guide.`,
+    `Limits: ${hourly} and ${placeSearchDaily} for each connection; on HTTP 429 wait \`Retry-After\` seconds, never loop.`,
+    `${READ_BEFORE_WRITE}.`,
+    ASK_FIRST,
+    NO_DELETE,
+  ].join("\n");
+}
+
 /** The agents.md document for `origin`, links absolute. */
 export function agentsMd(origin: string): string {
   const at = (path: string) => `${origin}${path}`;
-  const hourly = API_TOKEN_QUOTA.perUser;
-  const placeSearchDaily = placeSearchTokenQuota()[0]!.perUser;
+  const { hourly, placeSearchDaily } = limits();
   const scopes = API_SCOPES.map((scope) => `- \`${scope}\` — ${SCOPE_CATALOGUE[scope].title}. ${SCOPE_CATALOGUE[scope].description}`);
   const tools = mcpToolScopes(TOOLS).map(
     (tool) =>
@@ -63,9 +93,9 @@ export function agentsMd(origin: string): string {
     "",
     "## Limits",
     "",
-    `- ${hourly} requests per hour for each token or OAuth connection (an OAuth connection keeps one allowance across its refreshed access tokens). Past it you get HTTP 429 with a \`Retry-After\` header: wait that many seconds.`,
+    `- ${hourly} for each token or OAuth connection (an OAuth connection keeps one allowance across its refreshed access tokens). Past it you get HTTP 429 with a \`Retry-After\` header: wait that many seconds.`,
     "- A Poppy session that is not signed in has its own, separate read limits; the same 429 and `Retry-After` apply.",
-    `- ${placeSearchDaily} place searches per day for each token or OAuth connection (\`search_places\`, \`GET /api/v1/geocode\`). Search once per place.`,
+    `- ${placeSearchDaily} for each token or OAuth connection (\`search_places\`, \`GET /api/v1/geocode\`). Search once per place.`,
     "- Some writes that create something accept an `Idempotency-Key` header, so a retry after a timeout does not make a second one.",
     "",
     "## MCP tools",
@@ -74,11 +104,15 @@ export function agentsMd(origin: string): string {
     "|---|---|---|",
     ...tools,
     "",
+    "If your tool list lacks tools named here, it was cached before a deploy: disconnect and reconnect the connector.",
+    "",
+    NO_DELETE,
+    "",
     "## What never to do",
     "",
-    "- **Never publish, delete or invite without asking the person first.** Say what you are about to do, to what, and wait for a yes. Publishing puts a Playbook in front of everyone; an invite or a share link puts a trip in front of someone else.",
+    `- **${ASK_FIRST}** Say what you are about to do, to what, and wait for a yes. Publishing puts a Playbook in front of everyone; an invite or a share link puts a trip in front of someone else.`,
     "- **Never ask for more scope than the task needs.** If a read is enough, do not request the write scope.",
-    "- **Never overwrite what you have not read.** Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again rather than forcing it. A notebook page has no version check, so read it first and send only the fields you mean to change.",
+    `- **Never overwrite what you have not read.** ${READ_BEFORE_WRITE} rather than forcing it. A notebook page has no version check, so read it first and send only the fields you mean to change.`,
     "- **Never retry in a loop.** On a 429, wait for `Retry-After`; on a 4xx, change the request.",
     "- **Never store or repeat the person's token.** Do not put it in a trip, a Playbook or a message.",
     "",

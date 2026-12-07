@@ -1,6 +1,7 @@
 import {
   GEOCODE_OUTCOME_END_HEADER,
   GEOCODE_OUTCOME_HEADER,
+  type GeocodeCandidate,
   type GeocodeOutcome,
   type Location,
   type TripDetail,
@@ -9,7 +10,7 @@ import { getGeocoder, type BoundingBox, type Geocoder, type GeocodeResult, type 
 import { countryAtPoint } from "@/server/geocoding/countryAt";
 import { countryFilterFor, plausibleCoords, tripCountriesOf, tripRegionOf, withinBox } from "@/server/geocoding/region";
 import { nameTokens } from "@/server/ai/geocodeNameMatch";
-import { judgeMatch, nameQueryOf } from "@/server/ai/placeAcceptance";
+import { judgeMatch, nameQueryOf, nameVerdictOf } from "@/server/ai/placeAcceptance";
 import { consumeQuota, geocodeQuota, type QuotaDecision } from "@/server/quota";
 import { PublicApiError } from "./commands";
 
@@ -390,10 +391,18 @@ export function lookupRefusal(decision: QuotaDecision, responseHeaders: Headers,
 
 /**
  * A vendor result as a candidate `Location` — complete, so a caller can send it
- * back as a stop's `location` unchanged and that write costs no second lookup.
+ * back as a stop's `location` unchanged and that write costs no second lookup —
+ * plus `nameMatch`, whether its own name is the place `query` asked for (D12),
+ * judged by the same rule a stop write's name lookup is (`nameVerdictOf`).
  */
-export function candidateLocation(result: GeocodeResult): Location {
+export function candidateLocation(query: string, result: GeocodeResult): GeocodeCandidate {
+  // A query is one string, and agents put the city beside the venue ("Colosseum
+  // Rome"). The candidate's own name never holds its city, so that city is
+  // context, not a word the name must carry. Every other word still must be.
+  const asked = nameQueryOf({ name: query });
+  const geography = result.canonicalName.split(",").slice(1).map((part) => part.trim());
   return {
+    nameMatch: nameVerdictOf({ ...asked, context: [...asked.context, ...geography] }, result.canonicalName),
     // A vendor's full label routinely runs past `Location.name`'s 200, and an
     // over-long name fails the response schema on the way out — i.e. a 500 for
     // a lookup that actually worked.

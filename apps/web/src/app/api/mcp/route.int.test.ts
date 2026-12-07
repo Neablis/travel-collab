@@ -298,7 +298,11 @@ describe("POST /api/mcp on MCP 2025-11-25, after the handshake", () => {
     );
     expect(init.status).toBe(200);
     expect(init.headers.get("mcp-session-id")).toBeNull();
-    expect((await oneEvent(init)).result.protocolVersion).toBe("2025-11-25");
+    const { result: handshake } = await oneEvent(init);
+    expect(handshake.protocolVersion).toBe("2025-11-25");
+    // M66 D5: the digest rides on initialize, so a client that reads no document still learns where to.
+    expect(handshake.instructions).toContain("/agents.md");
+    expect(handshake.instructions).toContain("expectedVersion");
 
     const res = await mcp(rpc("tools/list", {}), bearer(access));
     expect(res.status).toBe(200);

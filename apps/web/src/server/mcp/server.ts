@@ -40,11 +40,13 @@ export function listedTools(tools: readonly McpTool[]): Tool[] {
 
 /**
  * The server for one request, whose calls spend `caller`'s bearer. `tools` is
- * passed in because the table imports v1 routes, which this folder may not.
+ * passed in because the table imports v1 routes, which this folder may not;
+ * so are `instructions`, whose digest reads the same constants `agents.md` does.
  */
-export function buildServer(tools: readonly McpTool[], caller: McpCaller): Server {
+export function buildServer(tools: readonly McpTool[], caller: McpCaller, instructions: string): Server {
   const server = new Server(SERVER_INFO, {
     capabilities: { tools: { listChanged: false } },
+    instructions,
     cacheHints: { "tools/list": TOOLS_LIST_CACHE },
   });
   // The 2025 transport's own refusals, such as a 406, and a failed send or

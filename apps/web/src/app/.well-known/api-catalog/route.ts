@@ -1,6 +1,6 @@
 // **RFC 9727 API catalog: `GET /.well-known/api-catalog`.** The standard place a
-// crawler or agent looks to find what APIs a host publishes. One linkset, one
-// item: its `service-desc` is the OpenAPI document (for a program) and its
+// crawler or agent looks to find what APIs a host publishes. One linkset, two
+// items (the REST API, then the MCP server whose `service-desc` is its card). The first item: its `service-desc` is the OpenAPI document (for a program) and its
 // `service-doc` is `/developers/reference` (for a person) — the two RFC 8631
 // relations RFC 9727 names for exactly this.
 //
@@ -29,6 +29,11 @@ export function GET(_request?: Request) {
         "service-doc": [{ href: `${origin}/developers/reference`, type: "text/html" }],
         // the IANA `describedby` relation: how an agent should behave on this API, beside what it is.
         describedby: [{ href: `${origin}/agents.md`, type: "text/markdown" }],
+      },
+      {
+        // the MCP server is its own API: its card is the machine-readable description.
+        anchor: `${origin}/api/mcp`,
+        "service-desc": [{ href: `${origin}/.well-known/mcp.json`, type: "application/json" }],
       },
     ],
   };

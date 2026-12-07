@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import { AddActivity, SavedDay, SavedDayVisibility, SavedStop } from "@tc/contracts";
 import {
@@ -16,9 +17,13 @@ import {
   withoutDateAnchors,
   type RemovedDateAnchor,
 } from "@/server/savedDays";
+import { deploymentOrigin } from "@/lib/deploymentOrigin";
+import { dayPath } from "@/lib/playbookUrls";
+import { db } from "@/server/db/client";
+import { tripSummaries } from "@/server/db/schema";
 import type { Actor } from "./actor";
 import { PublicApiError } from "./commands";
-import { PlaybookWarning, sourceTrip, warningsFor } from "./library";
+import { nameMismatchWarnings, PlaybookWarning, sourceTrip, warningsFor } from "./library";
 import type { HandlerContext, ResourceDef } from "./route";
 
 // **What `/v1/playbooks` does that `/v1/library` does not** (ADR-050, Pass A):
@@ -46,7 +51,9 @@ export const PLAYBOOK_SHAPE_DOC =
   "is `savedDayId` (that value is the `playbookId` in these paths). Every Playbook record here also " +
   "carries `playbookId`, the same value, so either key works. Writes take stops grouped by day, " +
   "`days[].stops[]`; reads return them flat, `stops[]` in order with a 0-based `dayIndex` on each, plus " +
-  "`dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back.";
+  "`dayCount` — deliberately (ADR-048, ADR-050). Group by `dayIndex` to get days back. `sourceKind` says " +
+  "what `sourceTripId` is: `trip` for a Playbook kept from a trip, `inline` for one written in a request or " +
+  "imported from a file, whose `sourceTripId` is minted and names no trip; `sourceName` is the credit either way.";
 
 /**
  * **A Playbook as `/v1/playbooks` answers it: the saved-day record plus
@@ -60,12 +67,68 @@ export const Playbook = SavedDay.extend({
   playbookId: SavedDay.shape.savedDayId.describe(
     "The same value as `savedDayId`: the id in `/v1/playbooks/{playbookId}`.",
   ),
+  url: z.string().describe("Where the Playbook lives in the app: its public page once published, yours alone before."),
+  sourceName: SavedDay.shape.sourceTripName.describe("The same value as `sourceTripName`: what the Playbook credits as its source."),
+  sourceKind: z
+    .enum(["trip", "inline"])
+    .describe("`trip`: `sourceTripId` is a trip kept from. `inline`: written in a request or imported, and `sourceTripId` names no trip."),
 });
 export type Playbook = z.infer<typeof Playbook>;
 
+/** A Playbook as `GET /v1/playbooks?view=summary` lists it: everything but the stops, plus `createdAt` for the cursor. */
+export const PlaybookSummary = z.object({
+  savedDayId: Playbook.shape.savedDayId,
+  playbookId: Playbook.shape.playbookId,
+  name: SavedDay.shape.name,
+  visibility: SavedDayVisibility,
+  dayCount: SavedDay.shape.dayCount,
+  cities: SavedDay.shape.cities,
+  version: SavedDay.shape.version,
+  url: Playbook.shape.url,
+  // The keyset cursor's position; the list is newest first on it.
+  createdAt: SavedDay.shape.createdAt,
+});
+export type PlaybookSummary = z.infer<typeof PlaybookSummary>;
+
+/** Where a Playbook lives in the app, from the one function the app's links use. */
+function urlOf(day: SavedDay): string {
+  return `${deploymentOrigin()}${dayPath(day)}`;
+}
+
+/**
+ * Saved days, answered as Playbooks.
+ *
+ * `sourceKind` is derived, with no column: an inline write and a file import
+ * mint `sourceTripId`, and a keep names a trip, so a source id with a trip
+ * behind it is `trip`. A kept-from trip that has since been deleted still reads
+ * `trip`: a delete is soft (`TripDeleted` sets `status`), so its summary row stays.
+ * One query for the lot.
+ */
+export async function asPlaybooks(days: readonly SavedDay[]): Promise<Playbook[]> {
+  const ids = [...new Set(days.map((d) => d.sourceTripId))];
+  const real =
+    ids.length === 0
+      ? []
+      : await db.select({ id: tripSummaries.tripId }).from(tripSummaries).where(inArray(tripSummaries.tripId, ids));
+  const trips = new Set(real.map((r) => r.id));
+  return days.map((day) => ({
+    ...day,
+    playbookId: day.savedDayId,
+    url: urlOf(day),
+    sourceName: day.sourceTripName,
+    sourceKind: trips.has(day.sourceTripId) ? "trip" : "inline",
+  }));
+}
+
 /** A saved day, answered as a Playbook. */
-export function asPlaybook(day: SavedDay): Playbook {
-  return { ...day, playbookId: day.savedDayId };
+export async function asPlaybook(day: SavedDay): Promise<Playbook> {
+  return (await asPlaybooks([day]))[0]!;
+}
+
+/** A Playbook as `view=summary` lists it: everything but the stops. */
+export function asSummary(playbook: Playbook): PlaybookSummary {
+  const { savedDayId, playbookId, name, visibility, dayCount, cities, version, url, createdAt } = playbook;
+  return { savedDayId, playbookId, name, visibility, dayCount, cities, version, url, createdAt };
 }
 
 /** 1..366 — the bound `CreateSavedDayInput.dayIds` already chose, and why is written there. */
@@ -84,7 +147,15 @@ const MAX_DAYS = 366;
  */
 const StopInput = SavedStop.omit({ dayIndex: true }).extend({
   title: AddActivity.shape.title,
-  notes: AddActivity.shape.notes.unwrap().nullable(),
+  notes: AddActivity.shape.notes.unwrap().nullable().default(null),
+  // Defaulted, so the served input schema lists them as optional (M66 D8): a
+  // stop needs a `title` and, to be useful, a `location`; the rest is empty.
+  timeWindow: SavedStop.shape.timeWindow.default(null),
+  location: SavedStop.shape.location.default(null),
+  cost: SavedStop.shape.cost.default(null),
+  anchors: SavedStop.shape.anchors.default([]),
+  tags: SavedStop.shape.tags.default([]),
+  kind: SavedStop.shape.kind.default("planned"),
 });
 
 /** The days of an inline Playbook, in order. A day with no stops is a rest day. */
@@ -266,7 +337,15 @@ async function createPlaybook(ctx: HandlerContext): Promise<PlaybookWritten> {
     context: { route: "POST /v1/playbooks", tripId: "source" in body ? source.tripId : null },
   });
   if (!saved.ok) throw new PublicApiError(400, saved.error.message);
-  return { playbook: asPlaybook(saved.value), warnings: warningsFor(stripped.removed) };
+  return {
+    playbook: await asPlaybook(saved.value),
+    warnings: [
+      ...warningsFor(stripped.removed),
+      // Only a pin the caller wrote: a kept trip's stops carry the titles and
+      // places its owner chose, which are not the agent's search to check.
+      ...("source" in body ? [] : nameMismatchWarnings(stripped.stops)),
+    ],
+  };
 }
 
 export const createPlaybookDef: ResourceDef = {
@@ -323,10 +402,15 @@ export const patchPlaybookDef: ResourceDef = {
     const body = ctx.body as PatchPlaybookBody;
     let days: { stops: SavedStop[]; dayCount: number } | undefined;
     let removed: RemovedDateAnchor[] = [];
+    let mismatched: ReturnType<typeof nameMismatchWarnings> = [];
     if (body.days !== undefined) {
       const stripped = withoutDateAnchors(inlineStops(body.days));
       days = { stops: stripped.stops, dayCount: body.days.length };
       removed = stripped.removed;
+      // Days are replaced whole, so every kept stop arrives again; only a new or
+      // re-pinned one is the caller's own search to check.
+      const stored = await readableSavedDay(playbookId(ctx), ctx.actor.userId);
+      mismatched = nameMismatchWarnings(stripped.stops, stored?.stops);
     }
     const outcome = await updatePlaybookContent(playbookId(ctx), ctx.actor.userId, {
       name: body.name,
@@ -335,7 +419,7 @@ export const patchPlaybookDef: ResourceDef = {
       visibility: body.visibility,
       expectedVersion: body.expectedVersion,
     });
-    if (outcome.ok) return { playbook: asPlaybook(outcome.value), warnings: warningsFor(removed) };
+    if (outcome.ok) return { playbook: await asPlaybook(outcome.value), warnings: [...warningsFor(removed), ...mismatched] };
     switch (outcome.reason) {
       case "not-found":
         throw new PublicApiError(404, "No such playbook of yours.");
@@ -470,14 +554,16 @@ async function importPlaybook(actor: Actor, bundle: PlaybookImportBundle): Promi
   });
   if (!saved.ok) throw new PublicApiError(400, saved.error.message);
 
-  const warnings: PlaybookImported["warnings"] = warningsFor(stripped.removed);
+  // Unlike an edit, every stop of an import is new to the caller, and a file an
+  // agent wrote carries the same wrong pins an inline create does, so it is judged.
+  const warnings: PlaybookImported["warnings"] = [...warningsFor(stripped.removed), ...nameMismatchWarnings(stripped.stops)];
   if (file.visibility === SavedDayVisibility.enum.public) {
     warnings.push({
       code: "visibility-reset",
       message: "The file said this playbook is public. An imported playbook starts private; publish it with PATCH { visibility: \"public\" }.",
     });
   }
-  return { playbook: asPlaybook(saved.value), warnings, sourceVersion: file.version ?? null };
+  return { playbook: await asPlaybook(saved.value), warnings, sourceVersion: file.version ?? null };
 }
 
 export const importPlaybookDef: ResourceDef = {
