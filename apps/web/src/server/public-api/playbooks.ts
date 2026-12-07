@@ -75,7 +75,7 @@ export const Playbook = SavedDay.extend({
 });
 export type Playbook = z.infer<typeof Playbook>;
 
-/** The key beside `savedDayId` that a Playbook list in `view=summary` answers, with no stops. */
+/** A Playbook as `GET /v1/playbooks?view=summary` lists it: everything but the stops, plus `createdAt` for the cursor. */
 export const PlaybookSummary = z.object({
   savedDayId: Playbook.shape.savedDayId,
   playbookId: Playbook.shape.playbookId,
@@ -100,8 +100,9 @@ function urlOf(day: SavedDay): string {
  *
  * `sourceKind` is derived, with no column: an inline write and a file import
  * mint `sourceTripId`, and a keep names a trip, so a source id with a trip
- * behind it is `trip`. A kept-from trip that has since been deleted reads
- * `inline`, which is true to what the id now names. One query for the lot.
+ * behind it is `trip`. A kept-from trip that has since been deleted still reads
+ * `trip`: a delete is soft (`TripDeleted` sets `status`), so its summary row stays.
+ * One query for the lot.
  */
 export async function asPlaybooks(days: readonly SavedDay[]): Promise<Playbook[]> {
   const ids = [...new Set(days.map((d) => d.sourceTripId))];
