@@ -25,7 +25,7 @@ import { placeSearchTokenQuota } from "@/server/quota";
 const ASK_FIRST = "Never publish, delete or invite without asking the person first.";
 const READ_BEFORE_WRITE =
   "Before changing a Playbook, read it and send the version you read back as `expectedVersion`; if it is refused as stale, read again";
-const NO_DELETE = "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the latest change to a trip.";
+export const NO_DELETE = "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the latest change to a trip.";
 
 /** What `/agents.md` says about the two limits, one sentence each, so the digest and the document cannot differ. */
 function limits() {
@@ -103,6 +103,10 @@ export function agentsMd(origin: string): string {
     "| Tool | What it does | Scope |",
     "|---|---|---|",
     ...tools,
+    "",
+    "If your tool list lacks tools named here, it was cached before a deploy: disconnect and reconnect the connector.",
+    "",
+    NO_DELETE,
     "",
     "## What never to do",
     "",

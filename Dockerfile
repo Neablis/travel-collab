@@ -59,6 +59,12 @@ ARG APP_ENV
 # as its canonical address. `scripts/check-public-origin.mjs` refuses a
 # production build that lacks it.
 ARG PUBLIC_ORIGIN
+# Not read by the build. BuildKit leaves secret values out of a layer's cache
+# key, so two builds of one tree with different APP_ENV secrets shared a layer
+# and production shipped the preview's noindex (2026-12-07). These two non-secret
+# ARGs differ per environment, and the RUN below echoes them, so they key it.
+ARG CACHE_KEY_APP_ENV
+ARG CACHE_KEY_PUBLIC_ORIGIN
 ARG NEXT_PUBLIC_UMAMI_WEBSITE_ID
 ARG NEXT_PUBLIC_UMAMI_SRC
 ARG NEXT_PUBLIC_SENTRY_DSN
@@ -99,6 +105,7 @@ RUN --mount=type=secret,id=DATABASE_URL,required=false \
     --mount=type=secret,id=NEXT_PUBLIC_VERCEL_ENV,required=false \
     --mount=type=secret,id=NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA,required=false \
     set -eu; \
+    echo "[docker] cache key: ${CACHE_KEY_APP_ENV:-unset} ${CACHE_KEY_PUBLIC_ORIGIN:-unset}"; \
     for name in DATABASE_URL APP_ENV PUBLIC_ORIGIN NEXT_PUBLIC_UMAMI_WEBSITE_ID NEXT_PUBLIC_UMAMI_SRC NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE NEXT_PUBLIC_VERCEL_ENV NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA; do \
       if [ -s "/run/secrets/$name" ]; then export "$name=$(cat "/run/secrets/$name")"; echo "[docker] $name: from build secret"; \
       elif [ -n "$(printenv "$name" || true)" ]; then echo "[docker] $name: from build arg"; \
