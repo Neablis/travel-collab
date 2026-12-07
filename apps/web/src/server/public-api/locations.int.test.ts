@@ -443,6 +443,7 @@ describe("GET /v1/trips/{tripId}/geocode", () => {
       lng: 8.69,
       countryCode: "DE",
       city: "Heidelberg",
+      nameMatch: expect.any(String),
     });
     expect(forward).toHaveBeenCalledWith(
       "Heidelberg",
@@ -452,6 +453,21 @@ describe("GET /v1/trips/{tripId}/geocode", () => {
     const stop = await ADD_STOP(req(secret, { title: "Castle", location: results[0] }, "POST"), P({ tripId }));
     expect(stop.status).toBe(201);
     expect(stop.headers.get("Geocode-Outcome")).toBe("provided");
+    // `nameMatch` is the search's verdict, not part of the place: it is not stored.
+    const written = Object.values((await stop.json()).activities).find((a) => (a as { title: string }).title === "Castle");
+    expect((written as { location: Record<string, unknown> }).location).not.toHaveProperty("nameMatch");
+  });
+
+  // D12 on the trip-scoped route: the same `candidateLocation` as the tripless search.
+  it("says whether each candidate is the place asked for, as the tripless search does", async () => {
+    forward.mockResolvedValueOnce([
+      { lat: 44.12, lng: 9.71, canonicalName: "Manarola, Riomaggiore, La Spezia, Liguria, Italy", countryCode: "IT" },
+    ]);
+
+    const res = await GEOCODE(geocodeReq(secret, "q=Riomaggiore"), P({ tripId }));
+
+    const { results } = await res.json();
+    expect(results.map((r: { nameMatch: string }) => r.nameMatch)).toEqual(["mismatch"]);
   });
 
   it("works with a trip-scoped token (the kind an agent is usually handed)", async () => {

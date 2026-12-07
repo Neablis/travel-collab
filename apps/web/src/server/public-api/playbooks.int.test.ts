@@ -392,6 +392,222 @@ async function inline(secret: string, body: unknown): Promise<Written> {
   return (await res.json()) as Written;
 }
 
+describe("what an agent writing and listing Playbooks needs (M66 part 3)", () => {
+  it("accepts a stop holding only a title and a location, and fills the rest", async () => {
+    const secret = await tokenFor(await entitled());
+    const { playbook } = await inline(secret, {
+      name: "Minimal",
+      days: [{ stops: [{ title: "Fushimi Inari", location: { name: "Fushimi Inari", city: "Kyoto", countryCode: "JP" } }] }],
+    });
+    expect(playbook.stops[0]).toMatchObject({ timeWindow: null, notes: null, cost: null, anchors: [], tags: [], kind: "planned" });
+  });
+
+  it("answers an inline Playbook with a url, its sourceName and sourceKind inline", async () => {
+    const secret = await tokenFor(await entitled());
+    const { playbook } = await inline(secret, { name: "Own words", sourceName: "My notes", days: [{ stops: [inlineStop("A")] }] });
+    expect(playbook).toMatchObject({ sourceName: "My notes", sourceKind: "inline" });
+    expect((playbook as unknown as { url: string }).url).toMatch(/\/playbooks\/day\/own-words-/);
+    const read = (await (await GET_PLAYBOOK(req(secret), P({ playbookId: playbook.savedDayId }))).json()) as typeof playbook;
+    expect(read).toMatchObject({ sourceKind: "inline", url: (playbook as unknown as { url: string }).url });
+  });
+
+  it("answers a Playbook kept from a trip with sourceKind trip", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner);
+    const trip = await sourceTrip(owner);
+    const { playbook } = await inline(secret, fromTrip(trip.tripId, "Kept one", [trip.dayIds[0]]));
+    expect(playbook).toMatchObject({ sourceKind: "trip", sourceName: "Source", sourceTripId: trip.tripId });
+  });
+
+  it("still answers sourceKind trip once the trip it was kept from is deleted, as a delete is soft", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner);
+    const trip = await sourceTrip(owner);
+    const { playbook } = await inline(secret, fromTrip(trip.tripId, "Kept then orphaned", [trip.dayIds[0]]));
+    expect((await executeTripCommand({ type: "DeleteTrip", tripId: trip.tripId }, owner)).ok).toBe(true);
+    const read = (await (await GET_PLAYBOOK(req(secret), P({ playbookId: playbook.savedDayId }))).json()) as typeof playbook;
+    expect(read).toMatchObject({ sourceKind: "trip", sourceTripId: trip.tripId });
+  });
+
+  it("finds a city by q without its accents, as Discover does", async () => {
+    const secret = await tokenFor(await entitled());
+    const made = (
+      await inline(secret, {
+        name: "Beaches",
+        days: [{ stops: [inlineStop("A", { location: { name: "A", city: "São Paulo", countryCode: "BR" } })] }],
+      })
+    ).playbook;
+    const res = await LIST_PLAYBOOKS(
+      new Request("http://localhost/x?q=sao%20paulo", { headers: { authorization: `Bearer ${secret}` } }),
+      NO_PARAMS,
+    );
+    expect(((await res.json()) as { items: { savedDayId: string }[] }).items.map((d) => d.savedDayId)).toEqual([made.savedDayId]);
+  });
+
+  it("finds a word past the 60th character of a long name by q", async () => {
+    const secret = await tokenFor(await entitled());
+    const name = "A long weekend of food, trams and viewpoints in Lisbon and Sintra";
+    const made = (await inline(secret, { name, days: [{ stops: [inlineStop("A")] }] })).playbook;
+    const res = await LIST_PLAYBOOKS(
+      new Request("http://localhost/x?q=sintra", { headers: { authorization: `Bearer ${secret}` } }),
+      NO_PARAMS,
+    );
+    expect(((await res.json()) as { items: { savedDayId: string }[] }).items.map((d) => d.savedDayId)).toEqual([made.savedDayId]);
+  });
+
+  it("finds a city with no ASCII word by q, and keeps the non-ASCII part of a mixed q", async () => {
+    const secret = await tokenFor(await entitled());
+    const tokyo = (
+      await inline(secret, {
+        name: "Neon nights",
+        days: [{ stops: [inlineStop("A", { location: { name: "A", city: "東京", countryCode: "JP" } })] }],
+      })
+    ).playbook;
+    await inline(secret, { name: "A trip elsewhere", days: [{ stops: [inlineStop("B")] }] });
+    const ids = async (q: string) =>
+      (
+        (await (
+          await LIST_PLAYBOOKS(new Request(`http://localhost/x?q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${secret}` } }), NO_PARAMS)
+        ).json()) as { items: { savedDayId: string }[] }
+      ).items.map((d) => d.savedDayId);
+    expect(await ids("東京")).toEqual([tokyo.savedDayId]);
+    // Folded alone this q is "trip" and would list the other Playbook.
+    expect(await ids("東京 trip")).toEqual([]);
+  });
+
+  it("lists matches of q, by name or city and any case, as a summary without stops, before paging", async () => {
+    const secret = await tokenFor(await entitled());
+    const kyoto = (await inline(secret, { name: "Quiet mornings", days: [{ stops: [inlineStop("A")] }] })).playbook;
+    await inline(secret, {
+      name: "Lisbon trams",
+      days: [{ stops: [inlineStop("B", { location: { name: "B", city: "Lisbon", countryCode: "PT" } })] }],
+    });
+    const list = async (query: string) =>
+      (await (await LIST_PLAYBOOKS(new Request(`http://localhost/x?${query}`, { headers: { authorization: `Bearer ${secret}` } }), NO_PARAMS)).json()) as {
+        items: Record<string, unknown>[];
+        nextCursor: string | null;
+      };
+
+    const byCity = await list("q=KYOT&view=summary&limit=1");
+    expect(byCity.items).toEqual([
+      expect.objectContaining({ savedDayId: kyoto.savedDayId, name: "Quiet mornings", visibility: "private", dayCount: 1, cities: ["Kyoto"], version: 1 }),
+    ]);
+    expect(byCity.items[0]).not.toHaveProperty("stops");
+    expect(byCity.items[0]!["url"]).toMatch(/\/playbooks\/day\/quiet-mornings-/);
+    // Filtered before paging: one match fills a page of one, and the next page is empty.
+    expect(byCity.nextCursor).not.toBeNull();
+    expect((await list(`q=KYOT&view=summary&limit=1&cursor=${byCity.nextCursor}`)).items).toEqual([]);
+
+    expect((await list("q=lisbon%20trams")).items.map((d) => d["name"])).toEqual(["Lisbon trams"]);
+    expect((await list("view=summary")).items.every((d) => !("stops" in d))).toBe(true);
+  });
+});
+
+describe("a pin whose name is another place's (M66 part 4, D12)", () => {
+  const MANAROLA = { name: "Manarola, Riomaggiore, La Spezia, Liguria, Italy", city: "Riomaggiore", countryCode: "IT" };
+  const GONPACHI = { name: "Gonpachi Nishiazabu, Minato, Tokyo, Japan", city: "Tokyo", countryCode: "JP" };
+
+  it("saves the Playbook and warns once per stop pinned to a different place on create", async () => {
+    const secret = await tokenFor(await entitled());
+    const days = [
+      {
+        stops: [
+          inlineStop("Riomaggiore", { location: MANAROLA }),
+          inlineStop("Manarola", { location: MANAROLA }),
+          // A local-script name is not comparable, so it passes without a warning.
+          inlineStop("Meiji Jingu", { location: { name: "明治神宮, 渋谷区, Tokyo, Japan" } }),
+        ],
+      },
+    ];
+
+    const { playbook, warnings } = await inline(secret, { name: "Cinque Terre", days });
+
+    expect(playbook.stops).toHaveLength(3);
+    expect(warnings).toEqual([expect.objectContaining({ code: "name-mismatch", stopIndex: 0, title: "Riomaggiore" })]);
+    expect(warnings[0]!.message).toContain("Manarola");
+
+    // The same wrong pin resent untouched is not the caller's change, so it is
+    // not warned about again.
+    const res = await patch(secret, playbook.savedDayId, { days, expectedVersion: 1 });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Written).warnings).toEqual([]);
+  });
+
+  // The title is free text, not a search: a descriptive one beside the right pin
+  // is the common case and must not warn.
+  it("does not warn on a descriptive title beside the right pin", async () => {
+    const secret = await tokenFor(await entitled());
+    const stops = [
+      inlineStop("Dinner at Gonpachi", { location: GONPACHI }),
+      inlineStop("Visit the Colosseum", { location: { name: "Colosseum, Rome, Lazio, Italy" } }),
+      inlineStop("Check in", { location: { name: "Hotel Granvia Kyoto, Shimogyo, Kyoto, Japan" } }),
+    ];
+
+    const { warnings } = await inline(secret, { name: "Descriptive", days: [{ stops }] });
+
+    expect(warnings).toEqual([]);
+  });
+
+  it("on update warns only for a stop that is new or whose title or location changed", async () => {
+    const secret = await tokenFor(await entitled());
+    const { playbook } = await inline(secret, {
+      name: "Edited",
+      days: [{ stops: [inlineStop("Riomaggiore", { location: MANAROLA })] }],
+    });
+
+    const resent = [
+      inlineStop("Riomaggiore", { location: MANAROLA, notes: "Now with a note." }),
+      inlineStop("Vernazza", { location: MANAROLA }),
+    ];
+    const first = await patch(secret, playbook.savedDayId, { days: [{ stops: resent }], expectedVersion: 1 });
+    expect(((await first.json()) as Written).warnings).toEqual([
+      expect.objectContaining({ code: "name-mismatch", stopIndex: 1, title: "Vernazza" }),
+    ]);
+
+    // Retitling a stop is a change to it, so it is judged again.
+    const retitled = [inlineStop("Corniglia", { location: MANAROLA }), resent[1]];
+    const second = await patch(secret, playbook.savedDayId, { days: [{ stops: retitled }], expectedVersion: 2 });
+    expect(((await second.json()) as Written).warnings.map((w) => w.stopIndex)).toEqual([0]);
+  });
+
+  // The pin backfill adds coordinates to a stop written with a name and city, so
+  // the stored stop has lat/lng the agent's own copy never did.
+  it("does not warn again on a name-only stop whose stored pin gained coordinates", async () => {
+    const secret = await tokenFor(await entitled());
+    const stored = { ...MANAROLA, lat: 44.1, lng: 9.7 };
+    const { playbook } = await inline(secret, {
+      name: "Backfilled",
+      days: [{ stops: [inlineStop("Riomaggiore", { location: stored })] }],
+    });
+
+    const res = await patch(secret, playbook.savedDayId, {
+      days: [{ stops: [inlineStop("Riomaggiore", { location: MANAROLA })] }],
+      expectedVersion: 1,
+    });
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Written).warnings).toEqual([]);
+  });
+
+  it("does not warn of a pin on a Playbook kept from a trip, whatever its owner titled the stop", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner);
+    const tripId = await emptyTrip(owner);
+    const dayId = randomUUID();
+    expect((await executeTripCommand({ type: "AddDay", tripId, dayId }, owner)).ok).toBe(true);
+    const added = await executeTripCommand(
+      { type: "AddActivity", tripId, activityId: randomUUID(), dayId, title: "Riomaggiore", location: MANAROLA },
+      owner,
+    );
+    expect(added.ok).toBe(true);
+
+    const res = await keep(secret, fromTrip(tripId, "Kept", [dayId]));
+
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as Written).warnings).toEqual([]);
+  });
+});
+
 describe("POST /v1/playbooks from part of a trip", () => {
   /** Three days, three stops a day — enough for "some, out of order" to mean something. */
   async function wideTrip(owner: string) {
@@ -603,7 +819,8 @@ describe("PATCH /v1/playbooks/{playbookId}", () => {
     const res = await patch(secret, before.savedDayId, { name: "Kyoto, slowly", expectedVersion: 1 });
     expect(res.status).toBe(200);
     const { playbook: after } = (await res.json()) as Written;
-    expect(after).toEqual({ ...before, name: "Kyoto, slowly", version: 2 });
+    // The url's slug follows the name, so it is the one other thing that moves.
+    expect(after).toEqual({ ...before, name: "Kyoto, slowly", version: 2, url: expect.stringMatching(/\/kyoto-slowly-/) });
 
     // A visibility flip is not a content change: no version needed, none bumped.
     const published = await patch(secret, before.savedDayId, { visibility: "public" });

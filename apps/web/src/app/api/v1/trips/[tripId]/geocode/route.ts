@@ -64,7 +64,7 @@ export const { GET } = route({
         throw new PublicApiError(503, GEOCODE_UNAVAILABLE, "service-unavailable");
       }
 
-      return { results: results.map(candidateLocation) };
+      return { results: results.map((r) => candidateLocation(q, r)) };
     },
   },
 });

@@ -202,6 +202,8 @@ const nextConfig: NextConfig = {
       permanent: true,
     })),
     { source: "/welcome", destination: "/", permanent: true },
+    // The card is `mcp.json`; the extensionless path is the one a person guesses (M66 D4).
+    { source: "/.well-known/mcp", destination: "/.well-known/mcp.json", permanent: true },
     // The meal tag's display word is "Food" (TAG_LABEL.meal), so the food
     // slug is the one a person guesses — but the tag's URL slug is the enum,
     // `meal`, and `food` fails tag validation and 404s. Redirect it on every
@@ -218,6 +220,27 @@ const nextConfig: NextConfig = {
   ],
   headers: async () => [
     { source: "/:path*", headers: securityHeaders },
+    // Where an agent handed only the host finds the rest (M66 D3): RFC 9727's
+    // `api-catalog`, RFC 8631's `service-desc`, the markdown pages as `alternate`,
+    // and `llms-txt` and `mcp`, neither of which is a registered relation: the
+    // first is the one agents look for, the second a name for the endpoint that
+    // a reader who does not know it ignores. `/` only: the landing is what a bare host answers.
+    {
+      source: "/",
+      headers: [
+        {
+          key: "Link",
+          value: [
+            '</.well-known/api-catalog>; rel="api-catalog"',
+            '</api/v1/openapi>; rel="service-desc"; type="application/json"',
+            '</llms.txt>; rel="alternate"; type="text/markdown"',
+            '</llms.txt>; rel="llms-txt"',
+            '</agents.md>; rel="alternate"; type="text/markdown"',
+            '</api/mcp>; rel="mcp"',
+          ].join(", "),
+        },
+      ],
+    },
     // The console embeds Umami's boards (M65 decision 9), so `/admin` alone may
     // frame Umami's origin; every other route keeps `frame-src 'none'`. Next
     // applies each matching entry and a later one wins per header key, so this

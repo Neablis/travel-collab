@@ -100,6 +100,7 @@ Mitchell adds (CDN/WAF → a bypass rule per path):
 | Path | Exemption | Why |
 |---|---|---|
 | `/.well-known/api-catalog` | **required** | The standard entry point; a crawler that gets a challenge page finds nothing |
+| `/.well-known/mcp.json`, `/.well-known/mcp` | **required** | The MCP server card (M66 D4) and its redirect; challenged, an agent handed only the host never learns there is a connector |
 | `/.well-known/poppy.json` | **required** | Poppy spec 3: a Personal Agent reads it before anything else; challenged, it finds nothing (M60) |
 | `/llms.txt` | **required** | Read by agents before anything else |
 | `/developers`, `/developers/reference` | **recommended** | An agent following `service-doc` or `llms.txt` reads these too. `/developers/reference` is a client-rendered page, so a crawler gets the header and must fetch `/api/v1/openapi` for the content; `/developers` is static HTML and fully readable |

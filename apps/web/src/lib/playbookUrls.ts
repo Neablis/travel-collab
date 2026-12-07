@@ -28,17 +28,23 @@ const LATIN_LETTERS: Record<string, string> = {
 };
 const LATIN_LETTER = new RegExp(`[${Object.keys(LATIN_LETTERS).join("")}]`, "g");
 
-/** Lowercase ASCII words joined by hyphens, at most 60 characters; empty when the text has none. */
-export function slugify(text: string): string {
+/**
+ * `slugify` without the length cut. For matching free text (the public API's
+ * `q`), where cutting a long name at 60 would hide a word past it.
+ */
+export function foldToSlug(text: string): string {
   return text
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .replace(LATIN_LETTER, (letter) => LATIN_LETTERS[letter]!)
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, MAX_SLUG_LENGTH)
-    .replace(/-+$/, "");
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Lowercase ASCII words joined by hyphens, at most 60 characters; empty when the text has none. */
+export function slugify(text: string): string {
+  return foldToSlug(text).slice(0, MAX_SLUG_LENGTH).replace(/-+$/, "");
 }
 
 /**

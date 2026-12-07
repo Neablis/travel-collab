@@ -101,12 +101,54 @@ describe("GET /v1/geocode", () => {
           countryCode: "JP",
           city: "Kyoto",
           area: "Shimogyo",
+          nameMatch: "match",
         },
       ],
     });
     expect(forward).toHaveBeenCalledWith("Kyoto Station", { limit: 5, countryCode: "JP" });
     expect(await geocodeUsed(owner)).toBe(1);
     expect(await tokenUsed(tokenId)).toBe(1);
+  });
+
+  // D12: the answer says whether each candidate is the place asked for, so an
+  // agent can drop a wrong-venue pin before it writes one.
+  it("marks a candidate whose own name is another place's a mismatch, and a local-script name not comparable", async () => {
+    const owner = await entitled();
+    const { secret } = await tokenFor(owner, ["places:read"]);
+    forward.mockResolvedValue([
+      { lat: 44.12, lng: 9.71, canonicalName: "Manarola, Riomaggiore, La Spezia, Liguria, Italy", countryCode: "IT" },
+      { lat: 35.67, lng: 139.69, canonicalName: "明治神宮, 渋谷区, Tokyo, Japan", countryCode: "JP" },
+    ]);
+
+    const res = await search(secret, "q=Riomaggiore");
+
+    const { results } = (await res.json()) as { results: { nameMatch: string }[] };
+    expect(results.map((r) => r.nameMatch)).toEqual(["mismatch", "not-comparable"]);
+  });
+
+  // Agents append the city to a venue. The candidate's own name never holds its
+  // city, so the city must not count as a word that name has to carry.
+  it("calls the right place a match when the query carries its city", async () => {
+    const owner = await entitled();
+    const { secret } = await tokenFor(owner, ["places:read"]);
+    const label = (query: string, canonicalName: string) => {
+      forward.mockResolvedValueOnce([{ lat: 1, lng: 2, canonicalName }]);
+      return search(secret, `q=${encodeURIComponent(query)}`);
+    };
+
+    const verdicts: string[] = [];
+    for (const [query, name] of [
+      ["Colosseum Rome", "Colosseum, Rome, Lazio, Italy"],
+      ["Meiji Jingu Tokyo", "Meiji Jingu, Shibuya, Tokyo, Japan"],
+      ["Gonpachi Tokyo", "Gonpachi Nishiazabu, Minato, Tokyo, Japan"],
+      // A wrong venue in the right city is still caught.
+      ["Gonpachi Tokyo", "Hotel Okura, Minato, Tokyo, Japan"],
+    ] as const) {
+      const { results } = (await (await label(query, name)).json()) as { results: { nameMatch: string }[] };
+      verdicts.push(results[0]!.nameMatch);
+    }
+
+    expect(verdicts).toEqual(["match", "match", "match", "mismatch"]);
   });
 
   // ADR-083 §7: an MCP client's searches spend its grant's day, as a token's

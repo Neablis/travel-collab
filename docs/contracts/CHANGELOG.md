@@ -13,6 +13,28 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-07 — Pins: `nameMatch` on place-search candidates, `name-mismatch` Playbook warning (public API 2.13.0, M66 part 4)
+- `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode`: each candidate is a `Location` plus `nameMatch` (`match`, `mismatch` or `not-comparable`): whether its own name is the place `q` asked for, by the rule a stop write's name lookup uses. `GeocodeCandidates.results` is now `GeocodeCandidate[]` (`packages/contracts/src/publicApi.ts`); `Location` is unchanged, and a candidate sent back as a stop's `location` still writes (see `LocationWrite` below).
+- `LocationWrite` (a stop's `location` and `endLocation` on the activity writes) accepts an optional `nameMatch` and drops it, so a candidate can be sent back unchanged: the schema is strict, and without this a candidate was a 400.
+- `nameMatch` allows for a city in `q`: the candidate's own geography is context, so "Colosseum Rome" matches "Colosseum, Rome, Lazio, Italy". Every other word of `q` must still be in the candidate's own name.
+- `PlaybookWarning.code` gains `name-mismatch`: `POST /v1/playbooks` (a Playbook written inline, not one kept from a trip), `PATCH /v1/playbooks/{playbookId}` and `POST /v1/playbooks/import` add one warning per stop whose `location` name is a `mismatch` for its `title`. The write is never refused; `not-comparable` passes silently. `warnings` was already an array answered on these writes.
+- A title is prose, so it is judged more loosely than a search: one identifying word in common with the pin's own name is a `match`, and a title naming no place ("Check in", "Dinner in Rome") is not judged. "Dinner at Gonpachi" on "Gonpachi Nishiazabu" does not warn; "Riomaggiore" on Manarola does.
+- On PATCH, only a stop that is new, or whose `title` or `location` differs from the stored stop at that index, can warn; days resent unchanged do not. Import warns for every stop, as each is new to the caller and the file is the caller's to have checked.
+- `POST /v1/library` answers the same `PlaybookWarning` schema, so its `code` enum lists `name-mismatch` too; it never emits one there (a keep copies a trip's own stops).
+- The MCP `search_places` description names `nameMatch`.
+- Why: M66 decision D12.
+- Consumers updated: `apps/web` (`server/ai/geocodeNameMatch.ts`, `server/public-api/locations.ts`, `library.ts`, `playbooks.ts`, both geocode routes, `app/api/mcp/tools.ts`, `app/api/v1/openapi.json`).
+- Breaking? no: an additive response field and an additive enum value (a client that switches exhaustively on `code` should add a case).
+
+## 2026-12-06 — Playbooks: optional stop fields, `q` and `view=summary`, `url`, `sourceName`, `sourceKind` (public API 2.12.0, M66 part 3)
+- `POST /v1/playbooks` and `PATCH /v1/playbooks/{playbookId}` (`StopInput`, `apps/web/src/server/public-api/playbooks.ts`): a stop's `timeWindow`, `location`, `notes` and `cost` default to null, `anchors` and `tags` to `[]` and `kind` to `planned`, so the published input schema lists them as optional. A stop with only a `title` is now accepted; every body that was accepted still is.
+- `GET /v1/playbooks` gains `q` (a Playbook's name or a city contains it, ignoring case and accents: `sao paulo` finds "São Paulo") and `view=summary`, which answers each Playbook as `PlaybookSummary` (`savedDayId`, `playbookId`, `name`, `visibility`, `dayCount`, `cities`, `version`, `url`, `createdAt`) with no stops. Both filter before paging. `/v1/library` is unchanged.
+- The v1 `Playbook` gains `url` (the app's page for it, from `dayPath`), `sourceName` (the same value as `sourceTripName`) and `sourceKind` (`trip` or `inline`, derived: `inline` when `sourceTripId` names no trip, as on every Playbook written in a request or imported from a file). The MCP Playbook tools answer the `url` on every Playbook, lists and `{ playbook, warnings }` included.
+- The `GET /v1/playbooks` list item schema is now a union (`anyOf` `Playbook`, `PlaybookSummary`), so a client generated from it must narrow on `view` (or on the presence of `stops`) before reading stops, even if it never sends `view`. The default view's wire shape only gains fields.
+- Why: M66 decisions D8 to D11.
+- Consumers updated: `apps/web` (`server/mcp/publishUrl.ts` `withUrl`, `app/api/mcp/tools.ts`, `app/api/v1/openapi.json`); `packages/contracts` is untouched.
+- Breaking? no: additive fields and optional input.
+
 ## 2026-11-29 — `POST /api/trips` takes an optional `source` (M65 part 3)
 - The app's own `POST /api/trips` body (`CreateTripBody`, `apps/web/src/app/api/trips/route.ts`) gains an optional `source`: `blank`, `picker`, `playbook` or `assistant`. It names where the trip was started, for the `trip-created` analytics event, and nothing else reads it. Absent reads as `blank`; any other value (including the `/api/v1` sources `api` and `import`) is a 400. Not part of `packages/contracts` and not in `openapi.json`: `/api/trips` is the browser's route, not the public API.
 - Why: M65 decision 7.
