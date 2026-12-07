@@ -254,6 +254,14 @@ const TITLE_FILLER = new Set([
 // a bare place name, and the vendor's label for Manarola does carry its comune.
 // Dropping it would leave nothing and pass the very pin D12 exists to catch. A
 // title with any other word ("Dinner in Rome") still names no place and passes.
+/**
+ * Whether the pin's name agrees with the place the stop's title names:
+ * "match" when they share an identifying token, "mismatch" when the title
+ * names a place the pin's name does not, and "not-comparable" when either side
+ * names nothing to judge (a title of only filler, or a pin with no own name).
+ * Route-word titles ("A to B walk") are deliberately not exempt: D12 warns on
+ * a doubtful pin and never refuses it.
+ */
 export function titleNameVerdict(title: string, pinName: string): NameVerdict {
   const ownName = ownNameOf(pinName);
   const pin = ownName === undefined ? [] : nameTokens(ownName);
