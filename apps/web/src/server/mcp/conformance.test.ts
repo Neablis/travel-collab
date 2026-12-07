@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { agentDigest } from "@/app/api/mcp/agentsMd";
 import { TOOLS } from "@/app/api/mcp/tools";
 import { CreatePlaybookBody } from "@/server/public-api/playbooks";
 import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
@@ -156,6 +157,13 @@ describe("the MCP tools", () => {
 
   it("tell a model reading whoami first where the rules are: /agents.md", () => {
     expect(TOOLS.find((t) => t.name === "whoami")!.description).toMatch(/^[^.]*\/agents\.md/);
+  });
+
+  it("are the only tools the agent digest names", () => {
+    const named = [...agentDigest("https://example.test").matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((m) => m[1]!);
+    const known = new Set(TOOLS.map((t) => t.name));
+    expect(named.filter((name) => !known.has(name))).toEqual([]);
+    expect(named.length).toBeGreaterThan(0);
   });
 
   it("each adapt a handler declared through route(), with hints that match its method", () => {

@@ -549,6 +549,17 @@ export const GEOCODE_OUTCOME_HEADER = "Geocode-Outcome";
  */
 export const GEOCODE_OUTCOME_END_HEADER = "Geocode-Outcome-End";
 
-/** `GET /v1/trips/{tripId}/geocode` — each result is a `Location` a caller can send back as a stop's `location` unchanged. */
-export const GeocodeCandidates = z.object({ results: z.array(Location) });
+/**
+ * `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode` — each result is a `Location` a caller can send
+ * back as a stop's `location` unchanged (the extra `nameMatch` is dropped by the write), plus whether
+ * its own name is the place `q` asked for. `not-comparable` is a name the check cannot read (a
+ * local-script name for a romanised query), which is not a mismatch.
+ */
+export const NameMatch = z.enum(["match", "mismatch", "not-comparable"]);
+export type NameMatch = z.infer<typeof NameMatch>;
+export const GeocodeCandidate = Location.extend({
+  nameMatch: NameMatch.describe("Whether this candidate's own name is the place `q` asked for. Treat a `mismatch` as a different place."),
+});
+export type GeocodeCandidate = z.infer<typeof GeocodeCandidate>;
+export const GeocodeCandidates = z.object({ results: z.array(GeocodeCandidate) });
 export type GeocodeCandidates = z.infer<typeof GeocodeCandidates>;

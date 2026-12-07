@@ -94,7 +94,7 @@ describe("public API geocode vocabulary", () => {
   });
 
   it("geocode results are Locations, so a candidate is a valid stop location as-is", () => {
-    const body = { results: [{ name: "Colosseum, Rome, Italy", lat: 41.89, lng: 12.49, countryCode: "IT", city: "Rome" }] };
+    const body = { results: [{ name: "Colosseum, Rome, Italy", lat: 41.89, lng: 12.49, countryCode: "IT", city: "Rome", nameMatch: "match" }] };
     const parsed = GeocodeCandidates.parse(body);
     expect(Location.safeParse(parsed.results[0]).success).toBe(true);
   });

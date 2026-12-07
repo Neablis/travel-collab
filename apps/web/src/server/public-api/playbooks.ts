@@ -23,7 +23,7 @@ import { db } from "@/server/db/client";
 import { tripSummaries } from "@/server/db/schema";
 import type { Actor } from "./actor";
 import { PublicApiError } from "./commands";
-import { PlaybookWarning, sourceTrip, warningsFor } from "./library";
+import { nameMismatchWarnings, PlaybookWarning, sourceTrip, warningsFor } from "./library";
 import type { HandlerContext, ResourceDef } from "./route";
 
 // **What `/v1/playbooks` does that `/v1/library` does not** (ADR-050, Pass A):
@@ -336,7 +336,15 @@ async function createPlaybook(ctx: HandlerContext): Promise<PlaybookWritten> {
     context: { route: "POST /v1/playbooks", tripId: "source" in body ? source.tripId : null },
   });
   if (!saved.ok) throw new PublicApiError(400, saved.error.message);
-  return { playbook: await asPlaybook(saved.value), warnings: warningsFor(stripped.removed) };
+  return {
+    playbook: await asPlaybook(saved.value),
+    warnings: [
+      ...warningsFor(stripped.removed),
+      // Only a pin the caller wrote: a kept trip's stops carry the titles and
+      // places its owner chose, which are not the agent's search to check.
+      ...("source" in body ? [] : nameMismatchWarnings(stripped.stops)),
+    ],
+  };
 }
 
 export const createPlaybookDef: ResourceDef = {
@@ -393,10 +401,12 @@ export const patchPlaybookDef: ResourceDef = {
     const body = ctx.body as PatchPlaybookBody;
     let days: { stops: SavedStop[]; dayCount: number } | undefined;
     let removed: RemovedDateAnchor[] = [];
+    let mismatched: ReturnType<typeof nameMismatchWarnings> = [];
     if (body.days !== undefined) {
       const stripped = withoutDateAnchors(inlineStops(body.days));
       days = { stops: stripped.stops, dayCount: body.days.length };
       removed = stripped.removed;
+      mismatched = nameMismatchWarnings(stripped.stops);
     }
     const outcome = await updatePlaybookContent(playbookId(ctx), ctx.actor.userId, {
       name: body.name,
@@ -405,7 +415,7 @@ export const patchPlaybookDef: ResourceDef = {
       visibility: body.visibility,
       expectedVersion: body.expectedVersion,
     });
-    if (outcome.ok) return { playbook: await asPlaybook(outcome.value), warnings: warningsFor(removed) };
+    if (outcome.ok) return { playbook: await asPlaybook(outcome.value), warnings: [...warningsFor(removed), ...mismatched] };
     switch (outcome.reason) {
       case "not-found":
         throw new PublicApiError(404, "No such playbook of yours.");
@@ -540,7 +550,7 @@ async function importPlaybook(actor: Actor, bundle: PlaybookImportBundle): Promi
   });
   if (!saved.ok) throw new PublicApiError(400, saved.error.message);
 
-  const warnings: PlaybookImported["warnings"] = warningsFor(stripped.removed);
+  const warnings: PlaybookImported["warnings"] = [...warningsFor(stripped.removed), ...nameMismatchWarnings(stripped.stops)];
   if (file.visibility === SavedDayVisibility.enum.public) {
     warnings.push({
       code: "visibility-reset",

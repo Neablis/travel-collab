@@ -66,6 +66,7 @@ export const TOOLS: readonly McpTool[] = [
     title: "Search places",
     description:
       "Search for a real place by name and get up to five locations, each ready to use as a stop's `location`. " +
+      "Each carries `nameMatch`: `mismatch` means its name is a different place's than you searched for, so do not use it; `not-comparable` means the name cannot be checked (a local-script name), which is not a mismatch. " +
       "Each call spends the account's daily place-search allowance, so search once per place.",
     handler: searchPlaces,
     path: "/api/v1/geocode",

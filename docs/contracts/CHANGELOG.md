@@ -13,6 +13,14 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-07 — Pins: `nameMatch` on place-search candidates, `name-mismatch` Playbook warning (public API 2.13.0, M66 part 4)
+- `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode`: each candidate is a `Location` plus `nameMatch` (`match`, `mismatch` or `not-comparable`): whether its own name is the place `q` asked for, by the rule a stop write's name lookup uses. `GeocodeCandidates.results` is now `GeocodeCandidate[]` (`packages/contracts/src/publicApi.ts`); `Location` is unchanged, and a candidate sent back as a stop's `location` still writes (the extra key is dropped).
+- `PlaybookWarning.code` gains `name-mismatch`: `POST /v1/playbooks` (a Playbook written inline, not one kept from a trip), `PATCH /v1/playbooks/{playbookId}` and `POST /v1/playbooks/import` add one warning per stop whose `location` name is a `mismatch` for its `title`. The write is never refused; `not-comparable` passes silently. `warnings` was already an array answered on these writes.
+- The MCP `search_places` description names `nameMatch`.
+- Why: M66 decision D12.
+- Consumers updated: `apps/web` (`server/public-api/locations.ts`, `library.ts`, `playbooks.ts`, both geocode routes, `app/api/mcp/tools.ts`, `app/api/v1/openapi.json`).
+- Breaking? no: an additive response field and an additive enum value (a client that switches exhaustively on `code` should add a case).
+
 ## 2026-12-06 — Playbooks: optional stop fields, `q` and `view=summary`, `url`, `sourceName`, `sourceKind` (public API 2.12.0, M66 part 3)
 - `POST /v1/playbooks` and `PATCH /v1/playbooks/{playbookId}` (`StopInput`, `apps/web/src/server/public-api/playbooks.ts`): a stop's `timeWindow`, `location`, `notes` and `cost` default to null, `anchors` and `tags` to `[]` and `kind` to `planned`, so the published input schema lists them as optional. A stop with only a `title` is now accepted; every body that was accepted still is.
 - `GET /v1/playbooks` gains `q` (a Playbook's name or a city contains it, ignoring case) and `view=summary`, which answers each Playbook as `PlaybookSummary` (`savedDayId`, `playbookId`, `name`, `visibility`, `dayCount`, `cities`, `version`, `url`, `createdAt`) with no stops. Both filter before paging. `/v1/library` is unchanged.

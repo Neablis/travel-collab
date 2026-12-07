@@ -447,6 +447,36 @@ describe("what an agent writing and listing Playbooks needs (M66 part 3)", () =>
   });
 });
 
+describe("a pin whose name is another place's (M66 part 4, D12)", () => {
+  const MANAROLA = { name: "Manarola, Riomaggiore, La Spezia, Liguria, Italy", city: "Riomaggiore", countryCode: "IT" };
+
+  it("saves the Playbook and warns once per stop pinned to a different place, on create and on update", async () => {
+    const secret = await tokenFor(await entitled());
+    const days = [
+      {
+        stops: [
+          inlineStop("Riomaggiore", { location: MANAROLA }),
+          inlineStop("Manarola", { location: MANAROLA }),
+          // A local-script name is not comparable, so it passes without a warning.
+          inlineStop("Meiji Jingu", { location: { name: "明治神宮, 渋谷区, Tokyo, Japan" } }),
+        ],
+      },
+    ];
+
+    const { playbook, warnings } = await inline(secret, { name: "Cinque Terre", days });
+
+    expect(playbook.stops).toHaveLength(3);
+    expect(warnings).toEqual([expect.objectContaining({ code: "name-mismatch", stopIndex: 0, title: "Riomaggiore" })]);
+    expect(warnings[0]!.message).toContain("Manarola");
+
+    const res = await patch(secret, playbook.savedDayId, { days, expectedVersion: 1 });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Written).warnings).toEqual([
+      expect.objectContaining({ code: "name-mismatch", stopIndex: 0 }),
+    ]);
+  });
+});
+
 describe("POST /v1/playbooks from part of a trip", () => {
   /** Three days, three stops a day — enough for "some, out of order" to mean something. */
   async function wideTrip(owner: string) {

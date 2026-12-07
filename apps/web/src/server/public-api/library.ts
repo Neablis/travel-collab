@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SavedDay, SavedDayVisibility, type TripDetail } from "@tc/contracts";
+import { SavedDay, SavedDayVisibility, type Location, type TripDetail } from "@tc/contracts";
+import { nameQueryOf, nameVerdictOf } from "@/server/ai/placeAcceptance";
 import {
   captureDays,
   deleteSavedDay,
@@ -146,7 +147,7 @@ export function sourceTrip({ trip }: HandlerContext): TripDetail {
  * API 1.26.0 `POST /v1/library` (KI-2026-09-25-b).
  */
 export const PlaybookWarning = z.object({
-  code: z.literal("date-anchor-removed"),
+  code: z.enum(["date-anchor-removed", "name-mismatch"]),
   /** The stop's index in `stops`. */
   stopIndex: z.number().int().nonnegative(),
   title: z.string(),
@@ -161,6 +162,30 @@ export function warningsFor(removed: readonly RemovedDateAnchor[]): z.infer<type
     title: r.title,
     message: `"${r.title}" was anchored to ${r.from} to ${r.to}. A Playbook has no dates, so that anchor was removed; its other anchors were kept.`,
   }));
+}
+
+/**
+ * One warning per stop whose `location` is named for a different place than its
+ * `title` (D12): a pin from the wrong search, such as Manarola on "Riomaggiore".
+ * Warn, never refuse — a `not-comparable` name (a local-script one) passes
+ * silently, and the stop is saved as sent. Judged by the same rule the place
+ * search's `nameMatch` is, with the title as the query.
+ */
+export function nameMismatchWarnings(
+  stops: readonly { title: string; location?: Location | null }[],
+): z.infer<typeof PlaybookWarning>[] {
+  return stops.flatMap((stop, stopIndex) =>
+    stop.location != null && nameVerdictOf(nameQueryOf({ name: stop.title }), stop.location.name) === "mismatch"
+      ? [
+          {
+            code: "name-mismatch" as const,
+            stopIndex,
+            title: stop.title,
+            message: `"${stop.title}" is pinned to "${stop.location.name}", which looks like a different place. It was saved as sent; search_places for the right pin and update the stop.`,
+          },
+        ]
+      : [],
+  );
 }
 
 /**

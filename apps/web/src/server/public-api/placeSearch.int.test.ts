@@ -101,12 +101,29 @@ describe("GET /v1/geocode", () => {
           countryCode: "JP",
           city: "Kyoto",
           area: "Shimogyo",
+          nameMatch: "match",
         },
       ],
     });
     expect(forward).toHaveBeenCalledWith("Kyoto Station", { limit: 5, countryCode: "JP" });
     expect(await geocodeUsed(owner)).toBe(1);
     expect(await tokenUsed(tokenId)).toBe(1);
+  });
+
+  // D12: the answer says whether each candidate is the place asked for, so an
+  // agent can drop a wrong-venue pin before it writes one.
+  it("marks a candidate whose own name is another place's a mismatch, and a local-script name not comparable", async () => {
+    const owner = await entitled();
+    const { secret } = await tokenFor(owner, ["places:read"]);
+    forward.mockResolvedValue([
+      { lat: 44.12, lng: 9.71, canonicalName: "Manarola, Riomaggiore, La Spezia, Liguria, Italy", countryCode: "IT" },
+      { lat: 35.67, lng: 139.69, canonicalName: "明治神宮, 渋谷区, Tokyo, Japan", countryCode: "JP" },
+    ]);
+
+    const res = await search(secret, "q=Riomaggiore");
+
+    const { results } = (await res.json()) as { results: { nameMatch: string }[] };
+    expect(results.map((r) => r.nameMatch)).toEqual(["mismatch", "not-comparable"]);
   });
 
   // ADR-083 §7: an MCP client's searches spend its grant's day, as a token's

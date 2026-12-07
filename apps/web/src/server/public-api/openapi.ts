@@ -40,8 +40,8 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * fingerprint the failure printed into `API_FINGERPRINT`, and add a line to
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
-export const API_VERSION = "2.12.0";
-export const API_FINGERPRINT = "c118d2e3a3e757b03f1887f1c0f432a5f6639f06b64050847d7db17f7e6feb09";
+export const API_VERSION = "2.13.0";
+export const API_FINGERPRINT = "634cff6400e6ce1de0ee28eca43cf8b80f7d43e46fd5d7bec0f59b1df2b299be";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every

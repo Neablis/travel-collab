@@ -35,7 +35,7 @@ describe("agentDigest", () => {
     expect(digest).toMatch(/never publish[^.]*without asking/i);
     // Exact, so it is held true against part 2's `undo_trip_change`, which reverses an add.
     expect(digest).toContain(
-      "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the last change.",
+      "No tool deletes a trip, day, stop or Notebook page; `undo_trip_change` reverses the latest change to a trip.",
     );
     expect(digest).toContain("https://example.test/agents.md");
   });
