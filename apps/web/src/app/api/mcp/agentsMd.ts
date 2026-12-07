@@ -104,6 +104,8 @@ export function agentsMd(origin: string): string {
     "|---|---|---|",
     ...tools,
     "",
+    "If your tool list lacks tools named here, it was cached before a deploy: disconnect and reconnect the connector.",
+    "",
     NO_DELETE,
     "",
     "## What never to do",

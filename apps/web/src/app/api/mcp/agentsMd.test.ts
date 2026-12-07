@@ -23,6 +23,13 @@ describe("agents.md and decision D7 (no deletes over MCP)", () => {
     expect(full.indexOf(NO_DELETE)).toBeGreaterThan(full.indexOf("## MCP tools"));
     expect(full.indexOf(NO_DELETE)).toBeLessThan(full.indexOf("## What never to do"));
   });
+
+  it("tells a client with a stale tool list to disconnect and reconnect, inside the MCP tools section", () => {
+    // MCP clients cache the tool list from connect time, so after a deploy that adds tools they keep the old list.
+    const full = agentsMd("https://example.test");
+    const section = full.slice(full.indexOf("## MCP tools"), full.indexOf("## What never to do"));
+    expect(section).toContain("disconnect and reconnect the connector");
+  });
 });
 
 describe("agentDigest", () => {

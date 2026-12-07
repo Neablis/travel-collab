@@ -85,6 +85,15 @@ describe("API discovery", () => {
     expect(served(doc.pathname), doc.pathname).toBe(true);
   });
 
+  it("/.well-known/api-catalog has an MCP entry whose service-desc is the server card", async () => {
+    const response = catalog(new Request("http://0.0.0.0:3000/.well-known/api-catalog"));
+    const body = (await response.json()) as {
+      linkset: { anchor: string; "service-desc"?: { href: string; type: string }[] }[];
+    };
+    const entry = body.linkset.find((item) => item.anchor === "https://example.test/api/mcp");
+    expect(entry?.["service-desc"]).toEqual([{ href: "https://example.test/.well-known/mcp.json", type: "application/json" }]);
+  });
+
   it("/.well-known/api-catalog links /agents.md as the item's describedby", async () => {
     const response = catalog(new Request("http://0.0.0.0:3000/.well-known/api-catalog"));
     const body = (await response.json()) as { linkset: { describedby: { href: string; type: string }[] }[] };
