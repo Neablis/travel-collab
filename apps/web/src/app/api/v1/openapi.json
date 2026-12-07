@@ -9350,7 +9350,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 100,
-              "description": "Only Playbooks whose name or a city contains this text, ignoring case."
+              "description": "Only Playbooks whose name or a city contains this text, ignoring case and accents."
             }
           },
           {

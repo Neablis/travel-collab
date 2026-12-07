@@ -399,7 +399,7 @@ describe("what an agent writing and listing Playbooks needs (M66 part 3)", () =>
       name: "Minimal",
       days: [{ stops: [{ title: "Fushimi Inari", location: { name: "Fushimi Inari", city: "Kyoto", countryCode: "JP" } }] }],
     });
-    expect(playbook.stops[0]).toMatchObject({ timeWindow: null, notes: null, cost: null, anchors: [], tags: [] });
+    expect(playbook.stops[0]).toMatchObject({ timeWindow: null, notes: null, cost: null, anchors: [], tags: [], kind: "planned" });
   });
 
   it("answers an inline Playbook with a url, its sourceName and sourceKind inline", async () => {
@@ -417,6 +417,31 @@ describe("what an agent writing and listing Playbooks needs (M66 part 3)", () =>
     const trip = await sourceTrip(owner);
     const { playbook } = await inline(secret, fromTrip(trip.tripId, "Kept one", [trip.dayIds[0]]));
     expect(playbook).toMatchObject({ sourceKind: "trip", sourceName: "Source", sourceTripId: trip.tripId });
+  });
+
+  it("still answers sourceKind trip once the trip it was kept from is deleted, as a delete is soft", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner);
+    const trip = await sourceTrip(owner);
+    const { playbook } = await inline(secret, fromTrip(trip.tripId, "Kept then orphaned", [trip.dayIds[0]]));
+    expect((await executeTripCommand({ type: "DeleteTrip", tripId: trip.tripId }, owner)).ok).toBe(true);
+    const read = (await (await GET_PLAYBOOK(req(secret), P({ playbookId: playbook.savedDayId }))).json()) as typeof playbook;
+    expect(read).toMatchObject({ sourceKind: "trip", sourceTripId: trip.tripId });
+  });
+
+  it("finds a city by q without its accents, as Discover does", async () => {
+    const secret = await tokenFor(await entitled());
+    const made = (
+      await inline(secret, {
+        name: "Beaches",
+        days: [{ stops: [inlineStop("A", { location: { name: "A", city: "São Paulo", countryCode: "BR" } })] }],
+      })
+    ).playbook;
+    const res = await LIST_PLAYBOOKS(
+      new Request("http://localhost/x?q=sao%20paulo", { headers: { authorization: `Bearer ${secret}` } }),
+      NO_PARAMS,
+    );
+    expect(((await res.json()) as { items: { savedDayId: string }[] }).items.map((d) => d.savedDayId)).toEqual([made.savedDayId]);
   });
 
   it("lists matches of q, by name or city and any case, as a summary without stops, before paging", async () => {

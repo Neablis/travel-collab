@@ -41,7 +41,7 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
 export const API_VERSION = "2.13.0";
-export const API_FINGERPRINT = "634cff6400e6ce1de0ee28eca43cf8b80f7d43e46fd5d7bec0f59b1df2b299be";
+export const API_FINGERPRINT = "e809ac3925a246597e641ebf6e096fc79f44f601eed6d871ffe84bdc3f51cfce";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every

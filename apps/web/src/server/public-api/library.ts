@@ -12,6 +12,7 @@ import {
   type RemovedDateAnchor,
 } from "@/server/savedDays";
 import { PublicApiError } from "./commands";
+import { slugify } from "@/lib/playbookUrls";
 import {
   decodeKeyedCursor,
   keyedCursor,
@@ -53,7 +54,7 @@ const PlaybookListQuery = z.object({
     .min(1)
     .max(100)
     .optional()
-    .describe("Only Playbooks whose name or a city contains this text, ignoring case."),
+    .describe("Only Playbooks whose name or a city contains this text, ignoring case and accents."),
   view: z
     .enum(["full", "summary"])
     .optional()
@@ -96,15 +97,17 @@ export function savedDayCollection(
     },
     handle: async ({ actor, page, query }) => {
       const { visibility, q, view: shown } = (query as z.infer<typeof PlaybookListQuery> | undefined) ?? {};
-      const needle = q?.toLowerCase();
+      // Folded the way Discover matches a city (`slugify`, KI-2026-10-05-d), so
+      // "sao paulo" finds "São Paulo". Text with no ASCII word ("東京") has no
+      // slug and is matched by its lowercase spelling instead.
+      const needle = q === undefined ? undefined : slugify(q) || q.toLowerCase();
+      const folded = (text: string) => (slugify(q ?? "") === "" ? text.toLowerCase() : slugify(text));
       // Filtered before paging, so a page is `limit` matching items and the
       // cursor stays a position in the filtered list.
       const all = (await listSavedDays(actor.userId)).filter(
         (d) =>
           (visibility === undefined || d.visibility === visibility) &&
-          (needle === undefined ||
-            d.name.toLowerCase().includes(needle) ||
-            d.cities.some((c) => c.toLowerCase().includes(needle))),
+          (needle === undefined || folded(d.name).includes(needle) || d.cities.some((c) => folded(c).includes(needle))),
       );
       const after = decodeKeyedCursor(page.after);
       // `listSavedDays` is newest first with `savedDayId` breaking ties, so
