@@ -110,6 +110,9 @@ type Filters = DiscoverUrlState & { budget: BudgetBand };
 
 const NO_FILTERS: Filters = { ...DISCOVER_URL_DEFAULTS, budget: "any" };
 
+/** Every server answer a Discover has mounted with, so a second mount of one is known as Back restoring it. */
+const SERVED_ANSWERS = new WeakSet<DiscoverResponse>();
+
 /** The question half of the state — what `discoverFilters` counts and clears. */
 const questionsOf = (f: Filters): FilterState => ({
   visibility: f.visibility,
@@ -379,6 +382,22 @@ export function DiscoverScreen({
     signature,
     initialData && { ...initialData, forSearch: seed.key, askedFor: seed.askedFor },
   );
+  // **Back restores the server's answer from the router's cache, not a new
+  // one.** So a day published or withdrawn on its own page came back still
+  // listed under the filter it had just left (*Private*), as if the press had
+  // not worked (Mitchell, 2026-12-09). The same `initialData` object mounting
+  // a second time is that restore; it reads again, silently, because the
+  // difference is the reader's own edit and not somebody else's.
+  const { refreshWithoutComparing } = feed;
+  const restoreChecked = useRef(false);
+  useEffect(() => {
+    if (restoreChecked.current || initialData === undefined) return;
+    restoreChecked.current = true;
+    if (SERVED_ANSWERS.has(initialData)) refreshWithoutComparing();
+    else SERVED_ANSWERS.add(initialData);
+    // Once per mount: what it asks is whether this mount is a restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // The answer to the search on screen, or null while it is still the last one's.
   const answer = feed.data?.forSearch === searchKey ? feed.data : null;
 
@@ -425,10 +444,20 @@ export function DiscoverScreen({
   // `server/playbooks.ts` over the CANDIDATES, before the budget predicate is
   // applied. So it does not depend on the budget value, and clearing the budget
   // cannot change the currency that caused the clear. No oscillation.
+  //
+  // **Offerability is judged against `prev`, not this render's `filterOptions`.**
+  // Back from a day restores this screen with the props it was first rendered
+  // with (`scope: "everyone"` for a Discover entered as `/playbooks`), and the
+  // URL read above queues *Yours, Private* in the same commit as this effect.
+  // Judged on the render's closure, the queued update ran against *Everyone*
+  // and wiped *Private*, so Back from a day opened under *Yours, Private* came
+  // back to *Yours, All* (Mitchell, 2026-12-09).
+  const budgetCurrency = feed.data?.budgetCurrency ?? null;
   useEffect(() => {
     setFilters((prev) => {
+      const ctx = { budgetCurrency, scope: signedOut ? ("everyone" as const) : prev.scope };
       const cleared = FILTER_DEFS.reduce(
-        (acc, def) => (filterOptions.get(def.id) == null ? def.apply(acc, def.none) : acc),
+        (acc, def) => (def.options(ctx) == null ? def.apply(acc, def.none) : acc),
         questionsOf(prev),
       );
       // Returning `prev` unchanged is what keeps this effect from looping:
@@ -437,7 +466,7 @@ export function DiscoverScreen({
       if (FILTER_DEFS.every((def) => def.value(cleared) === def.value(prev))) return prev;
       return { ...prev, ...cleared };
     });
-  }, [filterOptions, setFilters]);
+  }, [budgetCurrency, scope, signedOut, setFilters]);
 
   const questions: FilterState = { visibility, rating, budget, length, tag };
   const activeCount = activeFilterCount(questions);
