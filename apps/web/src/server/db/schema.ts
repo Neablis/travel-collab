@@ -2250,8 +2250,8 @@ export const tierWeekly = pgTable(
 // trip's `TripCreated.createdBy` at write time, because the owner has no
 // `trip_memberships` row — without it the owner could never see their own
 // trip's days back).
-const vector1536 = customType<{ data: number[] | null; driverData: string | null }>({
-  dataType: () => "vector(1536)",
+const vector384 = customType<{ data: number[] | null; driverData: string | null }>({
+  dataType: () => "vector(384)",
   // node-postgres has no idea what a vector is: hand it the text form
   // pgvector accepts (`[0.1,0.2,...]`).
   toDriver: (value) => (value === null ? null : `[${value.join(",")}]`),
@@ -2279,7 +2279,11 @@ export const dayEmbeddings = pgTable(
     // Day title + stop titles + stop notes + tags + city/country, built at
     // embed time (Part 2). What the model sees when this day is retrieved.
     chunkText: text("chunk_text").notNull(),
-    embedding: vector1536("embedding"),
+    embedding: vector384("embedding"),
+    // Which model made `embedding` (`EMBEDDING_MODEL`). Vectors from two models
+    // are not comparable even at the same width, so retrieval reads only rows
+    // stamped with the configured one and the sweep re-embeds the rest.
+    embeddingModel: text("embedding_model"),
     fts: tsvector("fts"),
     city: text("city"),
     countryCode: text("country_code"),
@@ -2300,8 +2304,8 @@ export const dayEmbeddings = pgTable(
     // HNSW with cosine, not IVFFlat: approximate recall without the
     // training step IVFFlat needs before it answers (lists must be built
     // from data), which fits a corpus that grows one day at a time. Cosine,
-    // because OpenAI's embeddings are compared by angle in the corpus we
-    // evaluated against. The opclass is explicit: pgvector has no default
+    // because the bge and e5 models are trained to be compared by angle.
+    // The opclass is explicit: pgvector has no default
     // opclass for HNSW, so omitting it is a migration-time error, not a
     // slower index.
     index("day_embeddings_embedding").using("hnsw", t.embedding.op("vector_cosine_ops")),

@@ -17,10 +17,10 @@ import { backfillDayEmbeddings } from "../../../scripts/backfill-day-embeddings.
 // PROVIDER is faked — the integration lane forbids third-party calls, and the
 // provider is `embeddings.test.ts`'s subject, not this file's.
 
-const DIMS = 1536;
+const DIMS = 384;
 const run = randomUUID().slice(0, 8);
 
-/** Deterministic 1536-dim vector; the values never matter here, only that one lands. */
+/** Deterministic 384-dim vector; the values never matter here, only that one lands. */
 const fakeEmbed = async (text: string): Promise<number[] | null> => {
   const v = new Array(DIMS).fill(0);
   v[0] = (text.length % 97) / 97;
@@ -277,8 +277,10 @@ describe("runEmbedSweep", () => {
     expect(day0.chunkText).toContain("Fushimi Inari");
     expect(day0).toMatchObject({ visibility: "private", ownerId: owner, city: "Kyoto", countryCode: "JP" });
     expect(day0.tags).toEqual(["sight"]);
-    // The vector really landed: 1536 dims, and the FTS leg can see the text.
-    expect(day0.embedding).toHaveLength(1536);
+    // The vector really landed: 384 dims, and the FTS leg can see the text.
+    expect(day0.embedding).toHaveLength(384);
+    // Stamped, so a later model change can find the vectors that are now stale.
+    expect(day0.embeddingModel).toBe(serverConfig.embeddingModel);
     const fts = await db.execute<{ rank: number }>(sql`
       SELECT ts_rank(fts, plainto_tsquery('english', 'Fushimi')) AS rank
       FROM day_embeddings WHERE id = ${day0.id}
@@ -385,6 +387,35 @@ describe("runEmbedSweep", () => {
     expect(after).toMatchObject({ embedded: 1, unchanged: 0 });
   });
 
+  it("re-embeds a day whose vector another model made, even though its text has not changed", async () => {
+    await drainQueue();
+    const owner = `sweep-kim-${run}`;
+    const playbook = await createPlaybook(owner, "Kyoto Stroll", [stop("Fushimi Inari", 0)], 1);
+    let calls = 0;
+    const countingEmbed = async (text: string) => {
+      calls++;
+      return fakeEmbed(text);
+    };
+    await runEmbedSweep({ embed: countingEmbed });
+    expect(calls).toBe(1);
+
+    // The deployment moves to another model: the stored vector is now foreign,
+    // and the same text must not be taken for "unchanged".
+    await db.execute(sql`
+      UPDATE day_embeddings SET embedding_model = 'someone/else-model'
+      WHERE source_type = 'playbook' AND source_id = ${playbook.savedDayId}
+    `);
+    await setPendingStatus("playbook", playbook.savedDayId, "pending");
+    const summary = await runEmbedSweep({ embed: countingEmbed });
+    expect(calls).toBe(2);
+    expect(summary).toMatchObject({ claimed: 1, embedded: 1, unchanged: 0 });
+    const [row] = await db
+      .select()
+      .from(dayEmbeddings)
+      .where(and(eq(dayEmbeddings.sourceType, "playbook"), eq(dayEmbeddings.sourceId, playbook.savedDayId)));
+    expect(row!.embeddingModel).toBe(serverConfig.embeddingModel);
+  });
+
   it("reports how many rows are still pending after the run", async () => {
     await drainQueue();
     const owner = `sweep-hal-${run}`;
@@ -403,16 +434,16 @@ describe("runEmbedSweep", () => {
     expect(rows.every((r) => r.status === "pending" && r.attempts === 0)).toBe(true);
   });
 
-  it("claims nothing and burns no attempts when the OpenAI key is not set", async () => {
+  it("claims nothing and burns no attempts when EMBEDDING_URL is not set", async () => {
     await drainQueue();
     const owner = `sweep-jan-${run}`;
     const playbook = await createPlaybook(owner, "Kyoto Stroll", [stop("Fushimi Inari", 0)], 1);
     // No injected embed: the production path. serverConfig reads the env once at
-    // import, so a developer's .env.local key would otherwise leak in; blank it here.
-    const keyed = serverConfig.openaiApiKey;
-    serverConfig.openaiApiKey = "";
+    // import, so a developer's .env.local URL would otherwise leak in; blank it here.
+    const configured = serverConfig.embeddingUrl;
+    serverConfig.embeddingUrl = "";
     const summary = await runEmbedSweep().finally(() => {
-      serverConfig.openaiApiKey = keyed;
+      serverConfig.embeddingUrl = configured;
     });
     expect(summary).toMatchObject({ claimed: 0, dead: 0, pending: 1 });
     expect((await pendingRows("playbook", playbook.savedDayId))[0]).toMatchObject({ status: "pending", attempts: 0 });

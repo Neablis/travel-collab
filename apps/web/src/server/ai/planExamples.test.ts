@@ -117,6 +117,8 @@ describe("getPlanExamples", () => {
     const examples = await getPlanExamples({ question: "plan a food trip to Tokyo", userId: "u1" });
 
     expect(examples).toEqual([chunk]);
+    // The question is a query, not a passage: the model prefixes the two differently.
+    expect(mocks.embedText).toHaveBeenCalledWith("plan a food trip to Tokyo", "query");
     expect(mocks.retrieveDayChunks).toHaveBeenCalledWith({
       queryEmbedding: [0.5],
       queryText: "plan a food trip to Tokyo",

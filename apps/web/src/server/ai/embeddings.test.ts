@@ -2,71 +2,47 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // `serverConfig` reads process.env once at module load, so every case here
 // stubs the env and re-imports — the same pattern as gateway.test.ts.
-// DATABASE_URL and API_TOKEN_PEPPER are set by vitest.setup.ts; only the
-// OPENAI_API_KEY and embedding knobs are stubbed per case.
-
-// The whole point of this seam: the network never gets touched. The fake
-// below stands in for OpenAI's embedding model, so the REAL `embed`
-// from the `ai` package still runs against it — including its retry logic —
-// while no request leaves the process (the network guard would fail one).
+// DATABASE_URL and API_TOKEN_PEPPER are set by vitest.setup.ts.
 //
-// `vi.hoisted`: a mock factory runs before the module body, so the knobs it
-// reads must be hoisted too — a plain `let` here is a runtime error.
+// TEI cannot run in the unit lane (networkGuard allows loopback only, and
+// nothing listens), so `fetch` is stubbed and the request it receives is what
+// the cases read: the URL, the body, and the prefix each kind carries.
+
+const TEI = "http://127.0.0.1:8080";
+const BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
+
+type FetchStub = (url: string, init: RequestInit) => Promise<Response>;
+
 const seam = vi.hoisted(() => ({
-  behavior: "ok" as "ok" | "throw" | "hang" | "wrong-dims",
-  receivedModelId: undefined as string | undefined,
+  calls: [] as { url: string; body: { inputs: string[]; normalize: boolean; truncate: boolean } }[],
 }));
 
-vi.mock("@ai-sdk/openai", () => ({
-  createOpenAI: () => ({
-    embedding: (modelId: string) => {
-      seam.receivedModelId = modelId;
-      return {
-        specificationVersion: "v3",
-        provider: "test-openai",
-        modelId,
-        doEmbed: async ({
-          values,
-          abortSignal,
-        }: {
-          values: string[];
-          abortSignal?: AbortSignal;
-        }) => {
-          // Plain Errors are not retried by the AI SDK (only APICallError /
-          // provider errors with isRetryable are), so this path is fast.
-          if (seam.behavior === "throw") throw new Error("provider exploded");
-          if (seam.behavior === "hang") {
-            // Never resolves; the AbortSignal.timeout in embedText is what
-            // ends it. Honours the signal so the test does not leak a timer.
-            await new Promise<never>((_, reject) => {
-              abortSignal?.addEventListener(
-                "abort",
-                () => reject(new DOMException("the operation was aborted", "AbortError")),
-                { once: true },
-              );
-            });
-          }
-          const dims = seam.behavior === "wrong-dims" ? 10 : 1536;
-          return {
-            embeddings: values.map((_, i) =>
-              Array.from({ length: dims }, (_, j) => (i + j + 1) / dims),
-            ),
-          };
-        },
-      };
-    },
-  }),
-}));
+function vector(dims: number): number[] {
+  return Array.from({ length: dims }, (_, j) => (j + 1) / dims);
+}
+
+/** Install a fetch that records each request and answers with `respond`. */
+function stubFetch(respond: FetchStub) {
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    seam.calls.push({ url, body: JSON.parse(String(init.body)) });
+    return respond(url, init);
+  });
+}
+
+const okVector = (dims = 384): FetchStub => async () => Response.json([vector(dims)]);
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.resetModules();
-  seam.behavior = "ok";
-  seam.receivedModelId = undefined;
+  seam.calls = [];
 });
 
 async function embedTextWithEnv(env: Record<string, string | undefined>) {
-  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key];
+    else vi.stubEnv(key, value);
+  }
   // Both imports come AFTER the stubs: `serverConfig` reads the env once at
   // module load, and importing it first would cache a config built from the
   // real environment.
@@ -76,58 +52,92 @@ async function embedTextWithEnv(env: Record<string, string | undefined>) {
 }
 
 describe("embedText", () => {
-  it("returns a 1536-dim embedding for text", async () => {
-    const { embedText, serverConfig } = await embedTextWithEnv({
-      OPENAI_API_KEY: "test-key",
-    });
-    const embedding = await embedText("a food day in Tokyo");
-    expect(embedding).not.toBeNull();
-    expect(embedding).toHaveLength(1536);
-    expect(embedding!.every((n) => typeof n === "number")).toBe(true);
-    // The model id comes from config, never from kernel code (ADR-019); the
-    // provider is handed the bare name, without the `openai/` prefix.
-    expect(seam.receivedModelId).toBe(serverConfig.embeddingModel.replace(/^openai\//, ""));
+  it("posts to TEI's /embed and returns the 384-dim vector", async () => {
+    stubFetch(okVector());
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: `${TEI}/` });
+    const embedding = await embedText("a food day in Tokyo", "passage");
+    expect(embedding).toHaveLength(384);
+    expect(seam.calls).toHaveLength(1);
+    // The trailing slash on the env value must not double up in the path.
+    expect(seam.calls[0]!.url).toBe(`${TEI}/embed`);
+    expect(seam.calls[0]!.body).toMatchObject({ normalize: true, truncate: true });
   });
 
-  it("honours AI_EMBEDDING_MODEL when set, leaving the default alone otherwise", async () => {
-    const { embedText, serverConfig } = await embedTextWithEnv({
-      OPENAI_API_KEY: "test-key",
-      AI_EMBEDDING_MODEL: "openai/other-embeddings",
-    });
-    await embedText("hello");
-    expect(serverConfig.embeddingModel).toBe("openai/other-embeddings");
-    expect(seam.receivedModelId).toBe("other-embeddings");
-  });
-
-  it("returns null when the provider throws (fail-open)", async () => {
-    seam.behavior = "throw";
-    const { embedText } = await embedTextWithEnv({ OPENAI_API_KEY: "test-key" });
-    await expect(embedText("a food day in Tokyo")).resolves.toBeNull();
-  });
-
-  it("returns null when the provider hangs past the timeout (fail-open)", async () => {
-    seam.behavior = "hang";
+  it("prefixes a query with the model's instruction", async () => {
+    stubFetch(okVector());
     const { embedText } = await embedTextWithEnv({
-      OPENAI_API_KEY: "test-key",
-      AI_EMBEDDING_TIMEOUT_MS: "50",
+      EMBEDDING_URL: TEI,
+      EMBEDDING_MODEL: "BAAI/bge-small-en-v1.5",
     });
-    await expect(embedText("a food day in Tokyo")).resolves.toBeNull();
+    await embedText("quiet day in Kyoto", "query");
+    expect(seam.calls[0]!.body.inputs).toEqual([`${BGE_QUERY_PREFIX}quiet day in Kyoto`]);
+  });
+
+  it("sends a bge passage bare, and an e5 passage with its own prefix", async () => {
+    stubFetch(okVector());
+    const bge = await embedTextWithEnv({ EMBEDDING_URL: TEI, EMBEDDING_MODEL: "BAAI/bge-small-en-v1.5" });
+    await bge.embedText("a food day in Tokyo", "passage");
+    expect(seam.calls[0]!.body.inputs).toEqual(["a food day in Tokyo"]);
+
+    vi.resetModules();
+    const e5 = await embedTextWithEnv({ EMBEDDING_URL: TEI, EMBEDDING_MODEL: "intfloat/multilingual-e5-small" });
+    await e5.embedText("a food day in Tokyo", "passage");
+    await e5.embedText("food in Tokyo", "query");
+    expect(seam.calls[1]!.body.inputs).toEqual(["passage: a food day in Tokyo"]);
+    expect(seam.calls[2]!.body.inputs).toEqual(["query: food in Tokyo"]);
+  });
+
+  it("returns null when TEI answers 5xx (fail-open)", async () => {
+    // A valid-looking body, so only the status check can turn this into null.
+    stubFetch(async () => Response.json([vector(384)], { status: 503 }));
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("a food day in Tokyo", "query")).resolves.toBeNull();
+  });
+
+  it("returns null when the connection is refused (fail-open)", async () => {
+    stubFetch(async () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    });
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("a food day in Tokyo", "query")).resolves.toBeNull();
+  });
+
+  it("returns null when TEI hangs past the timeout (fail-open)", async () => {
+    stubFetch(
+      (_url, init) =>
+        // Never resolves; the AbortSignal.timeout in embedText is what ends it.
+        new Promise<Response>((_, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("the operation was aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI, AI_EMBEDDING_TIMEOUT_MS: "50" });
+    await expect(embedText("a food day in Tokyo", "query")).resolves.toBeNull();
   }, 10_000);
 
-  it("returns null when the provider answers with the wrong dimensions", async () => {
-    seam.behavior = "wrong-dims";
-    const { embedText } = await embedTextWithEnv({ OPENAI_API_KEY: "test-key" });
-    await expect(embedText("a food day in Tokyo")).resolves.toBeNull();
+  it("returns null when the vector has the wrong dimension", async () => {
+    stubFetch(okVector(10));
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("a food day in Tokyo", "passage")).resolves.toBeNull();
+  });
+
+  it("returns null when the body is not an array of vectors", async () => {
+    stubFetch(async () => Response.json({ error: "nope" }));
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("a food day in Tokyo", "passage")).resolves.toBeNull();
   });
 
   it("throws on empty text — a programmer error, not a provider failure", async () => {
-    const { embedText } = await embedTextWithEnv({ OPENAI_API_KEY: "test-key" });
-    await expect(embedText("")).rejects.toThrow("empty");
-    await expect(embedText("   ")).rejects.toThrow("empty");
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("", "query")).rejects.toThrow("empty");
+    await expect(embedText("   ", "passage")).rejects.toThrow("empty");
   });
 
-  it("throws when OPENAI_API_KEY is unset, like aiModel does for its key", async () => {
-    const { embedText } = await embedTextWithEnv({ OPENAI_API_KEY: "" });
-    await expect(embedText("hello")).rejects.toThrow("OPENAI_API_KEY not set");
+  it("throws when EMBEDDING_URL is unset — a deployment misconfiguration", async () => {
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: undefined });
+    await expect(embedText("hello", "query")).rejects.toThrow("EMBEDDING_URL not set");
   });
 });

@@ -6,6 +6,7 @@ import type { SavedStop } from "@tc/contracts";
 import { dayEmbeddings, events, pendingEmbeddings, savedDays, tripDetails, tripMemberships, tripSummaries } from "@/server/db/schema";
 import { deleteSavedDay, setSavedDayVisibility, storeSavedDay } from "@/server/savedDays";
 import { executeTripCommand } from "@/server/commands";
+import { serverConfig } from "@/server/config";
 import { retrieveDayChunks, PUBLIC_LIBRARY_OWNER_ID } from "./retrieval";
 
 // Hybrid retrieval against REAL pgvector (integration lane): the HNSW index,
@@ -14,7 +15,7 @@ import { retrieveDayChunks, PUBLIC_LIBRARY_OWNER_ID } from "./retrieval";
 // extension — CI's service image is `pgvector/pgvector:pg17` for exactly
 // this; the local dev DB gets `CREATE EXTENSION vector` by hand.
 
-const DIMS = 1536;
+const DIMS = 384;
 const run = randomUUID().slice(0, 8);
 const READER = `rag-reader-${run}`;
 const OTHER = `rag-other-${run}`;
@@ -24,7 +25,7 @@ const ids: string[] = [];
 const playbookIds: string[] = [];
 const tripIds: string[] = [];
 
-/** A 1536-dim vector with the first two components set, for exact distance control. */
+/** A 384-dim vector with the first two components set, for exact distance control. */
 const vec = (a: number, b = 0): number[] => {
   const v = new Array(DIMS).fill(0);
   v[0] = a;
@@ -41,6 +42,8 @@ async function chunk(opts: {
   embedding?: number[] | null;
   visibility?: string;
   ownerId?: string | null;
+  /** Defaults to the configured model: retrieval reads only vectors that model made. */
+  embeddingModel?: string;
 }): Promise<string> {
   const id = randomUUID();
   await db.insert(dayEmbeddings).values({
@@ -50,6 +53,7 @@ async function chunk(opts: {
     dayIndex: opts.dayIndex ?? 0,
     chunkText: opts.chunkText,
     embedding: opts.embedding === undefined ? null : opts.embedding,
+    embeddingModel: opts.embeddingModel ?? serverConfig.embeddingModel,
     fts: null,
     city: null,
     countryCode: null,
@@ -250,6 +254,27 @@ async function livePlaybook(ownerId: string): Promise<string> {
 }
 
 describe("retrieveDayChunks", () => {
+  it("never ranks a vector another embedding model made, so a half-migrated corpus does not mix", async () => {
+    // Nearest possible to the query (distance 0) and public, so only the
+    // model filter can keep it out of the dense leg.
+    const foreign = await chunk({
+      sourceType: "playbook",
+      sourceId: randomUUID(),
+      chunkText: "glacier fjord kayak",
+      embedding: QUERY_VEC,
+      visibility: "public",
+      ownerId: READER,
+      embeddingModel: "someone/else-model",
+    });
+    try {
+      const chunks = await retrieveDayChunks({ queryEmbedding: QUERY_VEC, queryText: QUERY, userId: READER, k: 10 });
+      expect(chunks.map((c) => c.id)).not.toContain(foreign);
+      expect(chunks.map((c) => c.id)).toContain(both);
+    } finally {
+      await db.delete(dayEmbeddings).where(eq(dayEmbeddings.id, foreign));
+    }
+  });
+
   it("fuses dense and sparse with RRF: both-legs first, then by leg rank", async () => {
     const chunks = await retrieveDayChunks({
       queryEmbedding: QUERY_VEC,

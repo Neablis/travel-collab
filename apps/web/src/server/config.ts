@@ -51,7 +51,6 @@ export const serverConfig = {
   // Direct provider keys (M59 part 4; the Vercel AI Gateway key is gone). Trimmed:
   // a pasted secret can carry a newline.
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
-  openaiApiKey: (process.env.OPENAI_API_KEY ?? "").trim(),
   aiModel: process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
   // The pre-turn intent classifier's model (askIntent.ts). Falls through to
   // AI_MODEL, not to the literal: setting AI_MODEL alone must move both, so
@@ -61,15 +60,16 @@ export const serverConfig = {
   // the small one is a tuning call to make against live records, not a default
   // to guess at.
   aiClassifierModel: process.env.AI_CLASSIFIER_MODEL ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-  // The embedding model for plan-retrieval RAG (`server/ai/embeddings.ts`),
-  // reached straight through OpenAI (`OPENAI_API_KEY`). One
-  // named slot with a built-in default — ADR-019's rule, same as the
-  // classifier above: no model id as a literal in kernel code, overrideable
-  // with an env var. `text-embedding-3-small` (1536 dims) is the size the
-  // `day_embeddings` column is built for; changing the model means changing
-  // the column AND re-embedding the corpus, so this is not a dial to turn
-  // casually — that pairing is the point of stating the default here.
-  embeddingModel: process.env.AI_EMBEDDING_MODEL ?? "openai/text-embedding-3-small",
+  // Our own text-embeddings-inference box (ADR-094), for plan-retrieval RAG
+  // (`server/ai/embeddings.ts`). Unset means no embedding: the sweep skips and
+  // the query side fails open. Trimmed, and a trailing slash dropped, because
+  // a pasted value carries either and the path is appended to it.
+  embeddingUrl: (process.env.EMBEDDING_URL ?? "").trim().replace(/\/+$/, ""),
+  // The model TEI serves, named here so the app knows its prefixes and stamps
+  // `day_embeddings.embedding_model`. It must match TEI's `--model-id`: a
+  // different id means a re-embed, which the sweep does by itself on the
+  // mismatch. The ids the app can speak for live in `ai/embeddingModels.ts`.
+  embeddingModel: (process.env.EMBEDDING_MODEL ?? "BAAI/bge-small-en-v1.5").trim(),
   // The ceiling for one embedding call before it counts as a failure (Part 1
   // of the RAG stack). The turn-level budget belongs to the caller (Part 4),
   // but a single embed must never hang a request: past this it is fail-open,

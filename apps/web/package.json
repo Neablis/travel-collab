@@ -43,7 +43,6 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.114",
-    "@ai-sdk/openai": "^4.0.129",
     "@atlaskit/pragmatic-drag-and-drop": "^3.1.0",
     "@atlaskit/pragmatic-drag-and-drop-auto-scroll": "3.2.0",
     "@modelcontextprotocol/server": "2.4.0",

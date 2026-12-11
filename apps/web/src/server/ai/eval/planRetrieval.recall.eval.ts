@@ -346,7 +346,7 @@ describe("gate 1: offline recall@5", () => {
 
       for (const q of queries) {
         const labels = resolvedLabels.get(q.id) ?? [];
-        const queryEmbedding = await embedText(q.query);
+        const queryEmbedding = await embedText(q.query, "query");
         if (queryEmbedding === null) {
           throw new Error(`${q.id}: the query would not embed — scoring it 0 would be the optimistic lie; re-run.`);
         }
