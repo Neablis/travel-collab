@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_SCOPES, API_TOKEN_MAX_LIFETIME_DAYS, type ApiToken } from "@tc/contracts";
@@ -147,7 +147,7 @@ describe("what mandatory expiry owes the person looking at this", () => {
       ],
     });
     render(<TokensSection entitled />);
-    await screen.findByTestId("tokens-list");
+    fireEvent.click(await screen.findByTestId("tokens-show-all"));
     const expired = screen.getByTestId("token-a").textContent ?? "";
     const revoked = screen.getByTestId("token-b").textContent ?? "";
     expect(expired).toContain("Expired");
@@ -169,7 +169,7 @@ describe("what mandatory expiry owes the person looking at this", () => {
       ],
     });
     render(<TokensSection entitled />);
-    await screen.findByTestId("tokens-list");
+    fireEvent.click(await screen.findByTestId("tokens-show-all"));
     const [moved, mine] = screen.getAllByTestId("token-expiry").map((cell) => cell.textContent);
     expect(moved).toBe("Revoked when token storage changed — mint a new one.");
     expect(mine).toBe("Revoked. It stopped working immediately.");
@@ -192,7 +192,8 @@ describe("what mandatory expiry owes the person looking at this", () => {
   it("offers Revoke only on a live token", async () => {
     serve({ tokens: [token({ tokenId: "dead", revokedAt: new Date().toISOString() })] });
     render(<TokensSection entitled />);
-    await screen.findByTestId("tokens-list");
+    fireEvent.click(await screen.findByTestId("tokens-show-all"));
+    expect(screen.getByTestId("token-dead")).toBeTruthy();
     expect(screen.queryByTestId("token-revoke")).toBeNull();
   });
 });
@@ -642,5 +643,59 @@ describe("what the list says about reach and urgency", () => {
     expect(reachLine(token({ tripIds: ["a", "b"] }))).toBe("Read trips · 2 trips");
     expect(reachLine(token({ tripIds: ["a"] }))).not.toContain("trip(s)");
     expect(reachLine(token({ scopes: [] }))).toContain("can do nothing");
+  });
+});
+
+describe("active tokens only, until asked", () => {
+  // Revoked and expired tokens stay listed so each can say which kind of dead,
+  // and after a few months they outnumber the live ones (Mitchell, 2026-12-09).
+  it("lists the live token and offers the rest behind Show all", async () => {
+    serve({
+      tokens: [
+        token({ tokenId: "live" }),
+        token({ tokenId: "old", revokedAt: new Date(Date.now() - DAY).toISOString() }),
+        token({ tokenId: "lapsed", expiresAt: new Date(Date.now() - DAY).toISOString() }),
+      ],
+    });
+    render(<TokensSection entitled />);
+    await screen.findByTestId("token-live");
+    expect(screen.queryByTestId("token-old")).toBeNull();
+    expect(screen.queryByTestId("token-lapsed")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all (2 inactive)" }));
+    expect(screen.getByTestId("token-old")).toBeTruthy();
+    expect(screen.getByTestId("token-lapsed")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show active only" }));
+    expect(screen.queryByTestId("token-old")).toBeNull();
+  });
+
+  it("says no token is active when every one is dead, rather than that there are none", async () => {
+    serve({ tokens: [token({ tokenId: "old", revokedAt: new Date().toISOString() })] });
+    render(<TokensSection entitled />);
+    expect(await screen.findByText("You have no active tokens.")).toBeTruthy();
+  });
+});
+
+describe("a long list of permissions", () => {
+  it("names the first three and the rest on a press, and never cuts the trips it reaches", async () => {
+    serve({
+      tokens: [token({ scopes: ["trips:read", "trips:write", "notebook:read", "notebook:write", "library:read"] })],
+    });
+    render(<TokensSection entitled />);
+    const summary = await screen.findByTestId("scope-summary");
+    expect(summary.textContent).toBe("Read trips, Change trips, Read the Notebook +2 more · all trips");
+
+    fireEvent.click(within(summary).getByRole("button", { name: "+2 more" }));
+    expect(summary.textContent).toContain("Write the Notebook, Read your library");
+    expect(within(summary).getByRole("button", { name: "Show fewer" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("does not cut a list to hide only one", async () => {
+    serve({ tokens: [token({ scopes: ["trips:read", "trips:write", "notebook:read", "notebook:write"] })] });
+    render(<TokensSection entitled />);
+    const summary = await screen.findByTestId("scope-summary");
+    expect(within(summary).queryByRole("button")).toBeNull();
+    expect(summary.textContent).toContain("Write the Notebook");
   });
 });

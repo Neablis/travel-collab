@@ -927,6 +927,41 @@ describe("Discover", () => {
     expect(window.location.search).toBe(`?scope=yours&after=${last}`);
   });
 
+  // The same Back, with *Yours* narrowed to Private: the URL read put *Yours,
+  // Private* back, and in the same commit the clearing of unofferable filters,
+  // judged against the props' *Everyone*, took Private off again (Mitchell,
+  // 2026-12-09: "filter by unpublished, click published, hit back and add the
+  // filter by unpublished again").
+  it("comes back to Yours narrowed to Private when its URL says so", async () => {
+    session = { id: "dev-alice" };
+    window.history.replaceState(null, "", "/playbooks?scope=yours&visibility=private");
+    render(<DiscoverScreen initial={{}} />);
+    await waitFor(() =>
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scope: "yours", visibility: "private" }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ visibility: "private" }));
+    expect(window.location.search).toBe("?scope=yours&visibility=private");
+  });
+
+  // Back restores the server's answer it was first rendered with: a day the
+  // reader has just published still sat under Private. The second mount of
+  // the same answer reads again.
+  it("reads again when Back restores an answer it has already shown", async () => {
+    session = { id: "dev-alice" };
+    const served = response();
+    window.history.replaceState(null, "", "/playbooks");
+    const first = render(<DiscoverScreen initial={{}} initialData={served} />);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(searchPlaybooksMock).not.toHaveBeenCalled();
+    first.unmount();
+
+    render(<DiscoverScreen initial={{}} initialData={served} />);
+    await waitFor(() => expect(searchPlaybooksMock).toHaveBeenCalledTimes(1));
+  });
+
   // The server seeds a stranger with Everyone whatever the URL says, and hands
   // over its list; the URL read must agree with that seed, or it sets the
   // state again and sends the first search the list exists to save
