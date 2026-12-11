@@ -363,8 +363,8 @@ so `FLAG_AI_LIVE` stays the sole source of truth.
 ## Which models the assistant runs, and paying for them
 
 Since M59 Part 4 the assistant calls Anthropic directly, on our own
-`ANTHROPIC_API_KEY`, and embeddings go straight to OpenAI on `OPENAI_API_KEY`:
-no AI Gateway sits between. The models are four environment variables, set in each
+`ANTHROPIC_API_KEY`, and embeddings come from our own TEI service on `EMBEDDING_URL` and
+`EMBEDDING_MODEL` (ADR-094): no AI Gateway sits between. The models are four environment variables, set in each
 Coolify application's environment (`caesura-web` and `caesura-preview`): `AI_MODEL_CHEAP`, `AI_MODEL_MID`,
 `AI_MODEL_STRONG` and `AI_CLASSIFIER_MODEL` (`apps/web/src/server/config.ts`).
 Each holds an id of the form `anthropic/<model>`; `resolveChatModel`
@@ -396,8 +396,8 @@ The switch, in order:
    the eval once (`EVAL_CONFIRM=1 pnpm --filter web eval`, M33) to check
    quality and cost on the new models.
 
-Plan retrieval needs an `OPENAI_API_KEY` for embeddings; until one exists
-`RAG_PLAN_RETRIEVAL=0` (`docs/ops/coolify-vps.md`).
+Plan retrieval needs the TEI service (`EMBEDDING_URL`, `EMBEDDING_MODEL`); until it answers
+`RAG_PLAN_RETRIEVAL=0` (`docs/ops/coolify-vps.md`, *TEI*).
 
 ## Debug-only routes
 

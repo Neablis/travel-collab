@@ -1,0 +1,83 @@
+name: recall-eval
+
+# The gate 1 recall eval (ADR-094, D3) against a TEI container, for one
+# candidate embedding model per run. Dispatch it once per candidate, read the
+# macro recall@5 in the job summary, and record both in the milestone's Recall
+# box. It costs CPU minutes, not API money, so it is dispatched by hand and
+# never runs on a push.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Embedding model id TEI serves and the app embeds with"
+        required: true
+        type: choice
+        default: BAAI/bge-small-en-v1.5
+        options:
+          - BAAI/bge-small-en-v1.5
+          - intfloat/multilingual-e5-small
+
+permissions:
+  contents: read
+
+jobs:
+  recall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        credentials:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: travel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 15
+      embeddings:
+        # The CPU image, pinned to the tag docker-compose.yml uses. A service
+        # container cannot take command arguments, so the model goes in as
+        # MODEL_ID, which the router reads in place of `--model-id`.
+        image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2
+        env:
+          MODEL_ID: ${{ inputs.model }}
+        ports: ["8080:80"]
+    env:
+      EMBEDDING_URL: http://localhost:8080
+      EMBEDDING_MODEL: ${{ inputs.model }}
+      RECALL_EVAL_CONFIRM: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+      # TEI downloads the model on start, so the container is up before it can
+      # answer. Poll /health instead of guessing a sleep.
+      - name: Wait for TEI
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/health >/dev/null; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::TEI did not become healthy within 5 minutes"
+          exit 1
+      # `eval` is `with-test-db.mjs pnpm run eval:run`: a private database
+      # cloned from a migrated template on the service container's Postgres.
+      - name: Run the recall eval
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel
+        run: pnpm --filter web eval -- planRetrieval.recall
+      - name: Summarise
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in apps/web/eval-results/recall-gate1-*.json; do
+            jq '{model, macroRecall, verdict, corpusChunks}' "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: recall-eval-${{ github.run_id }}
+          path: apps/web/eval-results/
+          if-no-files-found: warn

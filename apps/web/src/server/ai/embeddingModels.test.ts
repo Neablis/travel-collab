@@ -21,6 +21,6 @@ describe("embeddingModelSpec", () => {
   });
 
   it("throws for a model the column was not sized for", () => {
-    expect(() => embeddingModelSpec("openai/text-embedding-3-small")).toThrow(/Unsupported embedding model/);
+    expect(() => embeddingModelSpec("openai/ada-002")).toThrow(/Unsupported embedding model/);
   });
 });

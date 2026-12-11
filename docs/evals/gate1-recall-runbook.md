@@ -28,20 +28,19 @@ The steps below are what it would do. The SQL runs in the Postgres resource's
 Coolify *Terminal* (`psql -U caesura -d caesura`); the sweep is the `curl`
 below, which needs no database access.
 
-Prerequisites: branch `sunny/rag-part3-gate1`, Node 22, pnpm, and
-`TRAVEL_COLLAB_EVAL_KEY` (an Anthropic key) and, for the embedding calls,
-`TRAVEL_COLLAB_EVAL_OPENAI_KEY` (an OpenAI key).
+Prerequisites: Node 22, pnpm, and `EMBEDDING_URL` / `EMBEDDING_MODEL` pointing at a TEI
+service serving the same model (*Fixture mode*, below). No API key is needed.
 
 **Step 0 — backfill the corpus.** The eval measures against `day_embeddings`;
 production mode does not embed anything itself. Two steps, because the
-backfill script only *queues* rows — the sweep does the paid embedding:
+backfill script only *queues* rows — the sweep does the embedding:
 
 ```sh
 # 1. Queue every playbook/trip day for embedding:
 DATABASE_URL=<production-url> pnpm --filter web db:backfill-embeddings
 
 # 2. Drain the queue through the production sweep. Either wait for the
-#    daily 04:00 UTC Coolify scheduled task, or trigger it manually (repeat until the queue
+#    `*/15` Coolify scheduled task, or trigger it manually (repeat until the queue
 #    is empty):
 curl -H "Authorization: Bearer $CRON_SECRET" https://<your-prod-url>/api/cron/embed-days
 ```
@@ -68,7 +67,7 @@ non-local hosts); `eval:run` reads the exported `DATABASE_URL` directly.
 
 ```sh
 RECALL_EVAL_PRODUCTION=1 RECALL_EVAL_USER_ID=<your-user-id> \
-  RECALL_EVAL_CONFIRM=1 TRAVEL_COLLAB_EVAL_KEY=<your-key> \
+  RECALL_EVAL_CONFIRM=1 \
   RECALL_EVAL_JAPAN_TRIP_ID=<your-japan-trip-id> \
   DATABASE_URL=<production-url> \
   pnpm --filter web eval:run -- planRetrieval.recall
@@ -93,16 +92,16 @@ What happens: the eval verifies `day_embeddings` is non-empty (fails loud
 otherwise — an empty corpus would score a lying 0), resolves all 25 labels
 by name against your live `saved_days` / `trip_details` (fails loud on any
 missing or ambiguous name), then embeds and retrieves each query. Only the
-25 query embeds are paid in this mode.
+25 query embeds are made in this mode.
 
 Expected output:
 
 ```
-recall eval plan (production mode): 25 querie(s) x embed+retrieve@5, corpus = live database, ≈25 paid embedding calls ...
+recall eval plan (production mode): 25 querie(s) x embed+retrieve@5, corpus = live database, ≈25 embedding calls on <model> via TEI
     production corpus: 231 embedded day-chunk(s)
     q-01 recall@5 1.00 (3/3): plan a 6-day food trip to Tokyo
     ...
-recall eval: 25 queries, macro recall@5 = 0.84 — PASS (bar 0.7)
+recall eval [BAAI/bge-small-en-v1.5]: 25 queries, macro recall@5 = <score> — PASS (bar 0.7)
 report: apps/web/eval-results/recall-gate1-<timestamp>.json
 ```
 
@@ -122,10 +121,16 @@ excluded at startup; an empty list is normal.
 
 ## Fixture mode (default)
 
-**What it costs.** 187 embedding calls on `openai/text-embedding-3-small`
-(162 chunk embeds + 25 query embeds, ~150k tokens total — on the order of
-cents at the published rate). Nothing else is paid: retrieval is local
-Postgres, and the database is a throwaway the lane provisions and drops.
+**The usual way: the `recall-eval` workflow.** In Actions, dispatch `recall-eval` from the branch
+you want measured and choose the `model` (`BAAI/bge-small-en-v1.5` or
+`intfloat/multilingual-e5-small`). It starts pgvector Postgres and a pinned TEI CPU container as
+service containers, runs `pnpm --filter web eval -- planRetrieval.recall` with
+`RECALL_EVAL_CONFIRM=1`, prints the model id and the score in the job summary and the verdict line,
+and uploads the report as an artifact. Run it once per candidate and keep the better one (ADR-094).
+
+**What it costs.** 187 embedding calls (162 chunk embeds + 25 query embeds) against TEI: CPU
+minutes, no API spend. Retrieval is local Postgres, and the database is a throwaway the lane
+provisions and drops.
 
 ### Prerequisites
 
@@ -147,11 +152,11 @@ Postgres, and the database is a throwaway the lane provisions and drops.
   the repo's default port). The lane refuses non-local hosts — this never
   touches production.
 
-- `TRAVEL_COLLAB_EVAL_KEY` — an Anthropic key kept for evals, so eval
-  spend never lands on production's key (the eval lane's convention;
-  `vitest.eval.config.ts` maps it to `ANTHROPIC_API_KEY` for the run).
-  `TRAVEL_COLLAB_EVAL_OPENAI_KEY` is the same for embeddings (`OPENAI_API_KEY`);
-  unset, the embedding calls fail rather than use your real key.
+- **TEI.** `docker compose up -d embeddings` starts the repo's pinned CPU image on
+  `localhost:8080` with `EMBEDDING_MODEL` (default `BAAI/bge-small-en-v1.5`). Export
+  `EMBEDDING_URL=http://localhost:8080` and the same `EMBEDDING_MODEL`. The eval lane's network
+  guard admits only that host, plus `api.anthropic.com`. No Anthropic key is needed for the recall
+  eval alone.
 
 ### Step 1 — install
 
@@ -166,12 +171,12 @@ a throwaway copy per run, then drops it.
 ### Step 2 — run the eval
 
 ```sh
-RECALL_EVAL_CONFIRM=1 TRAVEL_COLLAB_EVAL_KEY=<your-key> \
+RECALL_EVAL_CONFIRM=1 \
   pnpm --filter web eval -- planRetrieval.recall
 ```
 
 What happens, in order: the wrapper provisions the throwaway DB; the eval
-prints its plan (query count, corpus size, paid-call estimate) and refuses to
+prints its plan (query count, corpus size, embedding-call estimate) and refuses to
 spend without `RECALL_EVAL_CONFIRM=1`; it seeds the corpus (the 19 bundles
 under `content/playbooks/` through the importer's own server-side writers,
 plus the 14-day Japan fixture trip); it drains the embed queue through the
@@ -186,7 +191,7 @@ recall eval plan (fixture mode): 25 querie(s) x embed+retrieve@5, corpus ~162 da
     sweep pass 1: claimed 162, embedded 162, retried 0, dead 0, tombstoned 0
     q-01 recall@5 1.00 (3/3): plan a 6-day food trip to Tokyo
     ...
-recall eval: 25 queries, macro recall@5 = 0.84 — PASS (bar 0.7)
+recall eval [BAAI/bge-small-en-v1.5]: 25 queries, macro recall@5 = <score> — PASS (bar 0.7)
 report: apps/web/eval-results/recall-gate1-<timestamp>.json
 ```
 
@@ -198,7 +203,7 @@ To debug one query without paying for the corpus twice on a re-run (each run
 re-embeds — the throwaway DB is dropped):
 
 ```sh
-RECALL_EVAL_CONFIRM=1 RECALL_EVAL_ONLY=q-07 TRAVEL_COLLAB_EVAL_KEY=<key> \
+RECALL_EVAL_CONFIRM=1 RECALL_EVAL_ONLY=q-07 \
   pnpm --filter web eval -- planRetrieval.recall
 ```
 
@@ -215,9 +220,9 @@ misses from the report either way.
   `pgvector/pgvector:pg17`; the repo's `docker-compose.yml` postgres is plain
   `postgres:17` and will not work. (The box's Postgres is the
   pgvector image and migration 0054 creates the extension.)
-- **`TRAVEL_COLLAB_EVAL_KEY is not set.`** The lane refuses before anything is
-  sent — set the key and re-run. (An *invalid* key surfaces later: every
-  query "would not embed" and the run fails loudly rather than scoring zeros.)
+- **`EMBEDDING_URL not set`, or every query "would not embed".** TEI is not reachable from the
+  eval. The network guard admits only `EMBEDDING_URL`'s host; check `curl $EMBEDDING_URL/health`,
+  and that `EMBEDDING_MODEL` is the model TEI serves.
 - **Production: `day_embeddings is empty`.** Run the Part 2 backfill first
   (Step 0 above). The eval refuses to measure recall on an empty corpus.
 - **Production: `label resolution failed`.** A named playbook/trip isn't in

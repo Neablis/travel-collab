@@ -118,13 +118,14 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `AUTH_SECRET`, `AUTH_URL` | runtime | runtime | Auth.js. Off Vercel, Auth.js trusts no host unless `AUTH_URL` (the public origin) or `AUTH_TRUST_HOST=true` is set, and every visitor then reads as signed out. **`AUTH_URL` must equal the public origin** (`https://caesura.today` in production, the same as `PUBLIC_ORIGIN`): without it Auth.js builds its origin from the container's bind address and sends `https://0.0.0.0:3000/api/auth/callback/google` as the OAuth callback, which Google refuses (found at the cutover). With `AUTH_URL` set, `proxy.ts` must build its rewrites from the request's own URL, not Auth.js's copy of it (fixed 2026-11-09) |
 | `API_TOKEN_PEPPER`, `API_TOKEN_PEPPER_PREVIOUS`, `COVER_PROXY_SECRET`, `INVITE_SUPER_CODE`, `CRON_SECRET` | runtime | runtime | Secrets the app signs or checks with |
 | `ADMIN_USER_IDS` | runtime | runtime | |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_LIVE`, `AI_MODEL`, `AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`, `AI_CLASSIFIER_MODEL`, `AI_EMBEDDING_MODEL` | runtime | runtime | The assistant |
+| `ANTHROPIC_API_KEY`, `AI_LIVE`, `AI_MODEL`, `AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`, `AI_CLASSIFIER_MODEL` | runtime | runtime | The assistant |
+| `EMBEDDING_URL`, `EMBEDDING_MODEL` | runtime | runtime | The TEI service's internal URL (port 80, no trailing slash) and the model it serves; they must name the same model (*TEI*, ADR-094). Unset `EMBEDDING_URL` means no embedding: the sweep skips and retrieval returns nothing |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; `STRIPE_TEST_SECRET_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` | runtime | test keys only | |
 | `RESEND_API_KEY`, `RESEND_EMAIL_DOMAIN` | runtime | runtime | Sign-in email |
 | `LOCATIONIQ_API_KEY`, `UNSPLASH_ACCESS_KEY` | runtime | runtime | Geocoding, cover photos |
 | `CACHE_DRIVER`, `KV_REST_API_URL`, `KV_REST_API_TOKEN` | runtime | runtime | Cache through serverless-redis-http on the box. The URL is the private service address, never public |
 | `FLAG_AI_LIVE` | runtime | runtime | The `ai-live` flag; `true` is the only value that turns it on. See `environments-and-deploys.md`, *Feature flags* |
-| `RAG_PLAN_RETRIEVAL` | `0` | `0` | **Plan retrieval is paused** until `OPENAI_API_KEY` exists (Anthropic has no embedding model). To restore: add the key, set this back to `1`, run `/api/cron/embed-days` once by hand |
+| `RAG_PLAN_RETRIEVAL` | `0` | `0` | Plan retrieval stays `0` until TEI answers and `embed-days` has drained `pending` to 0 (*TEI*). Then set `1` and redeploy |
 
 There is no `VERCEL_AUTOMATION_BYPASS_SECRET`: previews are public and NOINDEX, so
 there is nothing to bypass. A `VERCEL_*` variable left on the application does
@@ -136,7 +137,26 @@ delete them.
 `LOCATIONIQ_API_KEY` and `UNSPLASH_ACCESS_KEY`); they are to be deleted (`KI-20261109-b`).
 
 **Embeddings live in the app's own Postgres.** `day_embeddings` is a pgvector table in it
-(the `vector` extension, migration `0054`). There is no Upstash Vector, and no index to move.
+(the `vector` extension, migration `0054`; `vector(384)` since `0080`). There is no Upstash Vector, and no index to move. The vectors come from the TEI service below.
+
+## TEI
+
+Embeddings are computed on the box (ADR-094), not by a hosted API. One Coolify service,
+shared by production and previews (it is stateless):
+
+- **Image:** `ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2`, the tag `docker-compose.yml` and
+  `.github/workflows/recall-eval.yml` use. Bump all three together.
+- **Command:** `--model-id <winner>`, one of `BAAI/bge-small-en-v1.5` or `intfloat/multilingual-e5-small`,
+  whichever `recall-eval` scored higher. Mount a volume at `/data` so a restart does not download the model again.
+- **Network:** no public port. The internal URL is `http://<service-hostname>:80`, which is `EMBEDDING_URL`;
+  `EMBEDDING_MODEL` is the same model id.
+- **Memory:** limit 1 GB. After the first drain record `free -m` and `docker stats` next to the box's budget (*The box*).
+- **Health:** `GET /health` answers 200 once the model is loaded. If TEI is down, retrieval degrades to no examples and
+  the sweep leaves rows `pending`; nothing else breaks.
+- **Changing the model:** change `--model-id` and `EMBEDDING_MODEL` together. The sweep re-embeds every row whose
+  `embedding_model` differs, in `embed-days` batches.
+- **Choosing it:** dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the 0.7 bar
+  (`docs/evals/gate1-recall-runbook.md`).
 
 ## Deploy
 
@@ -542,7 +562,7 @@ route with `Authorization: Bearer $CRON_SECRET` (the app checks it,
 
 | Route | When (UTC) | Does |
 |---|---|---|
-| `/api/cron/embed-days` | 04:00 daily | Embeds changed days into pgvector. A no-op while `RAG_PLAN_RETRIEVAL=0` has nothing to read |
+| `/api/cron/embed-days` | `*/15 * * * *` | Embeds changed days into pgvector through TEI. Run it with *Execute now* after a model change and read `pending` fall to 0 |
 | `/api/cron/tier-rollup` | 04:30 daily | Rewrites this week's plan-tier rollup rows (daily, so a missed day heals) |
 | `/api/cron/discover-rank` | 04:17 daily (`17 4 * * *`) | Rewrites every public day's Discover rank row (ADR-090: the score decays) and clears the `discover-rank` cache tag only when the order a visitor sees moved; its answer's `cleared` says which. Was hourly until 2026-11-18 (ADR-090's amendment): every run woke Postgres |
 

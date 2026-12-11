@@ -7,12 +7,15 @@ import path from "node:path";
 //
 // It is not in CI and not in `pnpm check`: every turn is a paid model call.
 // It refuses to start without `TRAVEL_COLLAB_EVAL_KEY`, an Anthropic key kept for
-// evals so their spend never lands on production's key.
+// evals so their spend never lands on production's key. The recall eval alone
+// calls no chat model (its embeddings are our own TEI box, ADR-094), so a run
+// naming only it needs no key.
 const envLocalPath = path.resolve(__dirname, ".env.local");
 if (existsSync(envLocalPath)) process.loadEnvFile(envLocalPath);
 
 const evalKey = process.env.TRAVEL_COLLAB_EVAL_KEY ?? "";
-if (!evalKey) {
+const recallOnly = process.argv.some((arg) => arg.includes("planRetrieval.recall"));
+if (!evalKey && !recallOnly) {
   throw new Error("TRAVEL_COLLAB_EVAL_KEY is not set. The eval calls a real model and uses its own Anthropic key.");
 }
 
@@ -41,9 +44,6 @@ export default defineConfig({
     env: {
       AI_LIVE: "true",
       ANTHROPIC_API_KEY: evalKey,
-      // Embeddings are OpenAI's: its own eval key, or empty so an embedding eval
-      // fails loudly instead of spending the developer's real key from .env.local.
-      OPENAI_API_KEY: process.env.TRAVEL_COLLAB_EVAL_OPENAI_KEY ?? "",
       AI_MODEL_CHEAP: modelFor("cheap"),
       AI_MODEL_MID: modelFor("mid"),
       AI_MODEL_STRONG: modelFor("strong"),

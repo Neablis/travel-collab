@@ -1,5 +1,5 @@
-// **The eval lane's network rule** (M33): this machine, the database, and the
-// two model providers. Nothing else.
+// **The eval lane's network rule** (M33): this machine, the database, the chat
+// model provider and our own embedding box. Nothing else.
 //
 // The eval exists to call a real model, so the integration lane's guard (which
 // refuses every third party) cannot be used as it is. What it still has to
@@ -10,13 +10,18 @@
 // searches still gets an answer.
 import { blockedRequestMessage, isLocalUrl } from "./networkGuard";
 
-export const EVAL_ALLOWED_HOSTS = new Set(["api.anthropic.com", "api.openai.com"]);
+export const EVAL_ALLOWED_HOSTS = new Set(["api.anthropic.com"]);
 
 /** True when `url` is this machine or a host the eval may reach. */
 export function evalMayFetch(url: string): boolean {
   if (isLocalUrl(url)) return true;
   try {
-    return EVAL_ALLOWED_HOSTS.has(new URL(url).hostname);
+    const { hostname } = new URL(url);
+    if (EVAL_ALLOWED_HOSTS.has(hostname)) return true;
+    // The embedding box (ADR-094), read per call so a test or a CI service
+    // container's hostname is honoured. Unset allows no extra host.
+    const embedding = process.env.EMBEDDING_URL?.trim();
+    return embedding ? new URL(embedding).hostname === hostname : false;
   } catch {
     return false;
   }

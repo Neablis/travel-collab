@@ -13,5 +13,14 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+  embeddings:
+    # Our own embedding box (ADR-094): hugging-face text-embeddings-inference,
+    # CPU build, pinned. Same tag as .github/workflows/recall-eval.yml. Point
+    # EMBEDDING_URL at http://localhost:8080 and EMBEDDING_MODEL at the id below.
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2
+    command: ["--model-id", "${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}"]
+    ports: ["${EMBEDDING_PORT:-8080}:80"]
+    volumes: ["tei-models:/data"]
 volumes:
   pgdata:
+  tei-models:
