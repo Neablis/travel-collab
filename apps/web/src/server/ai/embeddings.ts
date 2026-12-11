@@ -2,7 +2,7 @@
 // text-embeddings-inference (TEI) box, for the plan-retrieval RAG stack
 // (ADR-094). No provider key: the box is reachable only on the internal network.
 import { serverConfig } from "@/server/config";
-import { embeddingModelSpec } from "./embeddingModels";
+import { embeddingModelSpec, normalizeEmbeddingModelId } from "./embeddingModels";
 
 /**
  * Embed one text into a 384-dimension vector, or null when TEI cannot be
@@ -73,5 +73,43 @@ export async function embedText(text: string, kind: "query" | "passage"): Promis
       error,
     });
     return null;
+  }
+}
+
+/**
+ * Whether the embedding box is fit to write vectors from: the configured model
+ * has a table entry, TEI answers, and TEI is serving that same model.
+ *
+ * The sweep calls this once per run, before claiming anything. Without it a
+ * typo'd `EMBEDDING_MODEL` or a TEI that is still loading would spend an
+ * attempt on every re-queued row and dead-letter the corpus in five runs, and
+ * a model switch applied to only one of the two services (TEI, `caesura-web`)
+ * would stamp rows with a model that did not embed them. Returns the reason
+ * rather than throwing: the caller logs it and skips the run.
+ */
+export async function checkEmbeddingBox(): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let modelId: string;
+  try {
+    embeddingModelSpec(serverConfig.embeddingModel);
+    modelId = normalizeEmbeddingModelId(serverConfig.embeddingModel);
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  try {
+    const response = await fetch(`${serverConfig.embeddingUrl}/info`, {
+      signal: AbortSignal.timeout(serverConfig.embeddingTimeoutMs),
+    });
+    if (!response.ok) {
+      return { ok: false, reason: `TEI /info answered ${response.status}` };
+    }
+    const info: unknown = await response.json();
+    const served =
+      typeof info === "object" && info !== null && "model_id" in info ? (info as { model_id: unknown }).model_id : undefined;
+    if (served !== modelId) {
+      return { ok: false, reason: `TEI serves ${String(served)} but EMBEDDING_MODEL is ${modelId}` };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: `TEI /info unreachable: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

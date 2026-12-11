@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SavedStop } from "@tc/contracts";
 import { db } from "@/server/db/client";
@@ -447,6 +447,49 @@ describe("runEmbedSweep", () => {
     });
     expect(summary).toMatchObject({ claimed: 0, dead: 0, pending: 1 });
     expect((await pendingRows("playbook", playbook.savedDayId))[0]).toMatchObject({ status: "pending", attempts: 0 });
+  });
+
+  describe("when the embedding box is not ready", () => {
+    // Each case is the production path (no injected embed) with EMBEDDING_URL
+    // set: the run must claim nothing, so the re-queued corpus keeps its
+    // attempts instead of dead-lettering while the operator waits on `pending`.
+    async function sweepWithBox(model: string, respond: () => Promise<Response>) {
+      await drainQueue();
+      const playbook = await createPlaybook(`sweep-box-${randomUUID()}`, "Kyoto Stroll", [stop("Fushimi Inari", 0)], 1);
+      const configured = { url: serverConfig.embeddingUrl, model: serverConfig.embeddingModel };
+      serverConfig.embeddingUrl = "http://127.0.0.1:8080";
+      serverConfig.embeddingModel = model;
+      vi.stubGlobal("fetch", respond);
+      try {
+        return { summary: await runEmbedSweep(), playbook };
+      } finally {
+        vi.unstubAllGlobals();
+        serverConfig.embeddingUrl = configured.url;
+        serverConfig.embeddingModel = configured.model;
+      }
+    }
+
+    it("skips on a model id the table does not know", async () => {
+      const { summary, playbook } = await sweepWithBox("bge-small-en-v1.5", async () => Response.json({}));
+      expect(summary).toMatchObject({ claimed: 0, dead: 0, pending: 1 });
+      expect((await pendingRows("playbook", playbook.savedDayId))[0]).toMatchObject({ status: "pending", attempts: 0 });
+    });
+
+    it("skips while TEI is down", async () => {
+      const { summary, playbook } = await sweepWithBox("BAAI/bge-small-en-v1.5", async () => {
+        throw new TypeError("fetch failed");
+      });
+      expect(summary).toMatchObject({ claimed: 0, dead: 0, pending: 1 });
+      expect((await pendingRows("playbook", playbook.savedDayId))[0]).toMatchObject({ status: "pending", attempts: 0 });
+    });
+
+    it("skips when TEI serves a different model than the config names", async () => {
+      const { summary, playbook } = await sweepWithBox("intfloat/multilingual-e5-small", async () =>
+        Response.json({ model_id: "BAAI/bge-small-en-v1.5" }),
+      );
+      expect(summary).toMatchObject({ claimed: 0, dead: 0, pending: 1 });
+      expect((await pendingRows("playbook", playbook.savedDayId))[0]).toMatchObject({ status: "pending", attempts: 0 });
+    });
   });
 
   it("retries a failed row and dead-letters it after 5 attempts", async () => {

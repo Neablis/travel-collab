@@ -30,10 +30,14 @@ export const EMBEDDING_MODELS: Record<string, EmbeddingModelSpec> = {
   },
 };
 
+/** A configured id without the whitespace or literal `\n` a pasted env value can carry (see modelId.ts). */
+export function normalizeEmbeddingModelId(rawId: string): string {
+  return rawId.trim().replace(/(\\n|\s)+$/, "");
+}
+
 /** The spec for a configured model id; throws for one the column was not sized for. */
 export function embeddingModelSpec(rawId: string): EmbeddingModelSpec {
-  // A pasted env value can carry whitespace or a literal `\n` (see modelId.ts).
-  const id = rawId.trim().replace(/(\\n|\s)+$/, "");
+  const id = normalizeEmbeddingModelId(rawId);
   const spec = EMBEDDING_MODELS[id];
   if (spec === undefined) {
     throw new Error(
