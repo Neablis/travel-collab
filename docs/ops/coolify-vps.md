@@ -146,10 +146,11 @@ shared by production and previews (it is stateless):
 
 - **Image:** `ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2`, the tag `docker-compose.yml` and
   `.github/workflows/recall-eval.yml` use. Bump all three together.
-- **Command:** `--model-id <winner>`, one of `BAAI/bge-small-en-v1.5` or `intfloat/multilingual-e5-small`,
-  whichever `recall-eval` scored higher. Mount a volume at `/data` so a restart does not download the model again.
+- **Command:** `--model-id BAAI/bge-small-en-v1.5`, the winner of the D3 recall eval (recall-eval run 48869413165):
+  macro recall@5 0.827 against 0.820 for `intfloat/multilingual-e5-small`, bar 0.7 (OpenAI scored 0.84). Mount a
+  volume at `/data` so a restart does not download the model again.
 - **Network:** no public port. The internal URL is `http://<service-hostname>:80`, which is `EMBEDDING_URL`;
-  `EMBEDDING_MODEL` is the same model id.
+  `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5`, the same model id.
 - **Memory:** limit 1 GB. After the first drain record `free -m` and `docker stats` next to the box's budget (*The box*).
 - **Health:** `GET /health` answers 200 once the model is loaded. If TEI is down, retrieval degrades to no examples and
   the sweep leaves rows `pending`; nothing else breaks.

@@ -36,8 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Only read on a push; a dispatch runs the one model it names.
-        model: [BAAI/bge-small-en-v1.5, intfloat/multilingual-e5-small]
+        # A dispatch runs only the model it names; a push runs both.
+        model: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.model)) || fromJSON('["BAAI/bge-small-en-v1.5","intfloat/multilingual-e5-small"]') }}
     services:
       postgres:
         image: pgvector/pgvector:pg17
