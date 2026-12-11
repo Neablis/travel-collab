@@ -131,6 +131,13 @@ describe("embedText", () => {
     await expect(embedText("a food day in Tokyo", "passage")).resolves.toBeNull();
   });
 
+  it("returns null when the body is an object that merely has a valid vector at key 0", async () => {
+    // Indexable like an array, so only the Array.isArray(body) guard turns it into null.
+    stubFetch(async () => Response.json({ "0": vector(384) }));
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("a food day in Tokyo", "passage")).resolves.toBeNull();
+  });
+
   it("returns null when a vector of the right length holds a non-number", async () => {
     // Right width, wrong element: only the element check can turn this into null.
     stubFetch(async () => Response.json([["a", ...vector(383)]]));
