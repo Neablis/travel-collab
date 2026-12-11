@@ -124,7 +124,7 @@ excluded at startup; an empty list is normal.
 **The usual way: the `recall-eval` workflow.** In Actions, dispatch `recall-eval` from the branch
 you want measured and choose the `model` (`BAAI/bge-small-en-v1.5` or
 `intfloat/multilingual-e5-small`). It starts pgvector Postgres and a pinned TEI CPU container as
-service containers, runs `pnpm --filter web eval -- planRetrieval.recall` with
+service containers, runs `vitest run` on the recall file alone (via `with-test-db.mjs`) with
 `RECALL_EVAL_CONFIRM=1`, prints the model id and the score in the job summary and the verdict line,
 and uploads the report as an artifact. Run it once per candidate and keep the better one (ADR-094).
 
@@ -164,7 +164,7 @@ a throwaway copy per run, then drops it.
 
 ```sh
 RECALL_EVAL_CONFIRM=1 \
-  pnpm --filter web eval -- planRetrieval.recall
+  pnpm --filter web exec node scripts/with-test-db.mjs vitest run -c vitest.eval.config.ts src/server/ai/eval/planRetrieval.recall.eval.ts
 ```
 
 What happens, in order: the wrapper provisions the throwaway DB; the eval
@@ -196,7 +196,7 @@ re-embeds — the throwaway DB is dropped):
 
 ```sh
 RECALL_EVAL_CONFIRM=1 RECALL_EVAL_ONLY=q-07 \
-  pnpm --filter web eval -- planRetrieval.recall
+  pnpm --filter web exec node scripts/with-test-db.mjs vitest run -c vitest.eval.config.ts src/server/ai/eval/planRetrieval.recall.eval.ts
 ```
 
 ## Step 3 — report the number back

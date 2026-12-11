@@ -82,7 +82,7 @@ jobs:
       - name: Run the recall eval
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel
-        run: pnpm --filter web eval -- planRetrieval.recall
+        run: pnpm --filter web exec node scripts/with-test-db.mjs vitest run -c vitest.eval.config.ts src/server/ai/eval/planRetrieval.recall.eval.ts
       - name: Summarise
         if: always()
         run: |
