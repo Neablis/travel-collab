@@ -134,18 +134,10 @@ provisions and drops.
 
 ### Prerequisites
 
-- Node 22, pnpm (the repo's pinned versions), on branch `sunny/rag-part3-gate1`.
-- **Local Postgres 17 with pgvector.** The repo's `docker-compose.yml` ships
-  plain `postgres:17`, which is NOT enough — migration 0054 runs
-  `CREATE EXTENSION IF NOT EXISTS vector;`, which fails without the extension
-  files. Run pgvector's image instead (a separate container, so the compose
-  DB is untouched):
-
-  ```sh
-  docker run -d --name travel-pgvector \
-    -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=travel \
-    -p 5433:5432 pgvector/pgvector:pg17
-  ```
+- Node 22, pnpm (the repo's pinned versions).
+- **Local Postgres 17 with pgvector.** The repo's `docker-compose.yml` postgres is already the
+  `pgvector/pgvector:pg17` image (port 5433), which migration 0054's `CREATE EXTENSION vector` needs:
+  `docker compose up -d postgres embeddings`.
 
   Point `DATABASE_URL` at it (the lane reads `.env.local` first, then the
   environment; `postgresql://postgres:postgres@127.0.0.1:5433/travel` matches
@@ -215,11 +207,8 @@ misses from the report either way.
 
 ## Troubleshooting
 
-- **`CREATE EXTENSION vector` fails / migration 0054 errors.** The local
-  Postgres is not the pgvector image. `docker ps` should show
-  `pgvector/pgvector:pg17`; the repo's `docker-compose.yml` postgres is plain
-  `postgres:17` and will not work. (The box's Postgres is the
-  pgvector image and migration 0054 creates the extension.)
+- **`CREATE EXTENSION vector` fails / migration 0054 errors.** The local Postgres is not the pgvector
+  image. `docker ps` should show `pgvector/pgvector:pg17`.
 - **`EMBEDDING_URL not set`, or every query "would not embed".** TEI is not reachable from the
   eval. The network guard admits only `EMBEDDING_URL`'s host; check `curl $EMBEDDING_URL/health`,
   and that `EMBEDDING_MODEL` is the model TEI serves.

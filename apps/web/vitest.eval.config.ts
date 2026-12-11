@@ -14,7 +14,14 @@ const envLocalPath = path.resolve(__dirname, ".env.local");
 if (existsSync(envLocalPath)) process.loadEnvFile(envLocalPath);
 
 const evalKey = process.env.TRAVEL_COLLAB_EVAL_KEY ?? "";
-const recallOnly = process.argv.some((arg) => arg.includes("planRetrieval.recall"));
+// Every positional filter must name the recall eval: vitest ORs filters, so
+// `eval -- live planRetrieval.recall` would otherwise slip past without a key.
+// `-c <file>` and `--exclude <glob>` are skipped with their values, which are not filters.
+const filters = process.argv.slice(2).filter((arg, i, all) => {
+  if (arg.startsWith("-") || arg === "run") return false;
+  return !["-c", "--config", "--exclude"].includes(all[i - 1] ?? "");
+});
+const recallOnly = filters.length > 0 && filters.every((arg) => arg.includes("planRetrieval.recall"));
 if (!evalKey && !recallOnly) {
   throw new Error("TRAVEL_COLLAB_EVAL_KEY is not set. The eval calls a real model and uses its own Anthropic key.");
 }
@@ -43,6 +50,9 @@ export default defineConfig({
     reporters: ["default"],
     env: {
       AI_LIVE: "true",
+      // Empty when unset, on purpose: it overrides `.env.local` and the shell, so
+      // a run that got past the check above without a key fails at the gateway
+      // instead of spending production's key.
       ANTHROPIC_API_KEY: evalKey,
       AI_MODEL_CHEAP: modelFor("cheap"),
       AI_MODEL_MID: modelFor("mid"),

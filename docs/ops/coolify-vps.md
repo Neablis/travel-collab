@@ -155,7 +155,11 @@ shared by production and previews (it is stateless):
   the sweep leaves rows `pending`; nothing else breaks.
 - **Changing the model:** change `--model-id` and `EMBEDDING_MODEL` together. The sweep re-embeds every row whose
   `embedding_model` differs, in `embed-days` batches.
-- **Choosing it:** dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the 0.7 bar
+- **Before the top PR (M67) merges:** confirm `OPENAI_API_KEY` is absent from `caesura-web` (production and
+  previews); embeddings no longer use it. After the first `embed-days` run read `dead` as well as `pending`: `pending`
+  falling to 0 with `dead` above 0 means rows gave up, not that the drain finished.
+- **Choosing it:** until the stack is on main `recall-eval` runs from its temporary `push` trigger (both models,
+  the run's job summaries are the Recall evidence); after, dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the 0.7 bar
   (`docs/evals/gate1-recall-runbook.md`).
 
 ## Deploy
