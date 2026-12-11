@@ -14,7 +14,7 @@ const BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passage
 type FetchStub = (url: string, init: RequestInit) => Promise<Response>;
 
 const seam = vi.hoisted(() => ({
-  calls: [] as { url: string; body: { inputs: string[]; normalize: boolean; truncate: boolean } }[],
+  calls: [] as { url: string; body: { inputs: string[]; normalize: boolean; truncate: boolean } | null }[],
 }));
 
 function vector(dims: number): number[] {
@@ -24,7 +24,8 @@ function vector(dims: number): number[] {
 /** Install a fetch that records each request and answers with `respond`. */
 function stubFetch(respond: FetchStub) {
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-    seam.calls.push({ url, body: JSON.parse(String(init.body)) });
+    // `/info` is a GET with no body.
+    seam.calls.push({ url, body: init.body === undefined ? null : JSON.parse(String(init.body)) });
     return respond(url, init);
   });
 }
@@ -70,21 +71,21 @@ describe("embedText", () => {
       EMBEDDING_MODEL: "BAAI/bge-small-en-v1.5",
     });
     await embedText("quiet day in Kyoto", "query");
-    expect(seam.calls[0]!.body.inputs).toEqual([`${BGE_QUERY_PREFIX}quiet day in Kyoto`]);
+    expect(seam.calls[0]!.body?.inputs).toEqual([`${BGE_QUERY_PREFIX}quiet day in Kyoto`]);
   });
 
   it("sends a bge passage bare, and an e5 passage with its own prefix", async () => {
     stubFetch(okVector());
     const bge = await embedTextWithEnv({ EMBEDDING_URL: TEI, EMBEDDING_MODEL: "BAAI/bge-small-en-v1.5" });
     await bge.embedText("a food day in Tokyo", "passage");
-    expect(seam.calls[0]!.body.inputs).toEqual(["a food day in Tokyo"]);
+    expect(seam.calls[0]!.body?.inputs).toEqual(["a food day in Tokyo"]);
 
     vi.resetModules();
     const e5 = await embedTextWithEnv({ EMBEDDING_URL: TEI, EMBEDDING_MODEL: "intfloat/multilingual-e5-small" });
     await e5.embedText("a food day in Tokyo", "passage");
     await e5.embedText("food in Tokyo", "query");
-    expect(seam.calls[1]!.body.inputs).toEqual(["passage: a food day in Tokyo"]);
-    expect(seam.calls[2]!.body.inputs).toEqual(["query: food in Tokyo"]);
+    expect(seam.calls[1]!.body?.inputs).toEqual(["passage: a food day in Tokyo"]);
+    expect(seam.calls[2]!.body?.inputs).toEqual(["query: food in Tokyo"]);
   });
 
   it("returns null when TEI answers 5xx (fail-open)", async () => {
@@ -130,6 +131,13 @@ describe("embedText", () => {
     await expect(embedText("a food day in Tokyo", "passage")).resolves.toBeNull();
   });
 
+  it("returns null when a vector of the right length holds a non-number", async () => {
+    // Right width, wrong element: only the element check can turn this into null.
+    stubFetch(async () => Response.json([["a", ...vector(383)]]));
+    const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
+    await expect(embedText("a food day in Tokyo", "passage")).resolves.toBeNull();
+  });
+
   it("throws on empty text — a programmer error, not a provider failure", async () => {
     const { embedText } = await embedTextWithEnv({ EMBEDDING_URL: TEI });
     await expect(embedText("", "query")).rejects.toThrow("empty");
@@ -141,3 +149,54 @@ describe("embedText", () => {
     await expect(embedText("hello", "query")).rejects.toThrow("EMBEDDING_URL not set");
   });
 });
+
+describe("checkEmbeddingBox", () => {
+  const info = (modelId: string): FetchStub => async () => Response.json({ model_id: modelId });
+
+  it("passes when TEI serves the configured model", async () => {
+    stubFetch(info("BAAI/bge-small-en-v1.5"));
+    const { checkEmbeddingBox } = await embedBoxWithEnv({ EMBEDDING_URL: `${TEI}/` });
+    await expect(checkEmbeddingBox()).resolves.toEqual({ ok: true });
+    expect(seam.calls[0]!.url).toBe(`${TEI}/info`);
+  });
+
+  it("refuses a model id with no entry in the table, without calling TEI", async () => {
+    stubFetch(info("bge-small-en-v1.5"));
+    const { checkEmbeddingBox } = await embedBoxWithEnv({
+      EMBEDDING_URL: TEI,
+      EMBEDDING_MODEL: "bge-small-en-v1.5",
+    });
+    const result = await checkEmbeddingBox();
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("Unsupported embedding model") });
+    expect(seam.calls).toHaveLength(0);
+  });
+
+  it("refuses when TEI serves a different model than the app is configured for", async () => {
+    // The two-service model switch: caesura-web moved to e5, the TEI box has not.
+    stubFetch(info("BAAI/bge-small-en-v1.5"));
+    const { checkEmbeddingBox } = await embedBoxWithEnv({
+      EMBEDDING_URL: TEI,
+      EMBEDDING_MODEL: "intfloat/multilingual-e5-small",
+    });
+    const result = await checkEmbeddingBox();
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("BAAI/bge-small-en-v1.5") });
+  });
+
+  it("refuses when TEI is down or still loading, rather than spending rows' attempts", async () => {
+    stubFetch(async () => new Response("loading", { status: 503 }));
+    const { checkEmbeddingBox } = await embedBoxWithEnv({ EMBEDDING_URL: TEI });
+    await expect(checkEmbeddingBox()).resolves.toMatchObject({ ok: false });
+    stubFetch(async () => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(checkEmbeddingBox()).resolves.toMatchObject({ ok: false });
+  });
+});
+
+async function embedBoxWithEnv(env: Record<string, string | undefined>) {
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key];
+    else vi.stubEnv(key, value);
+  }
+  return import("./embeddings");
+}

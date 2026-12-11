@@ -2,6 +2,11 @@
 -- 384-wide, not OpenAI's 1536. A vector cannot be cast between widths, and a
 -- vector from one model is meaningless to another, so the corpus is emptied
 -- and every live day is queued to be embedded again.
+--
+-- Safe against the old code in the build window (or after a failed deploy)
+-- only while (a) RAG_PLAN_RETRIEVAL is off and (b) OPENAI_API_KEY is absent on
+-- caesura-web: with a key, the old sweep would embed the re-queued rows at 1536
+-- and every upsert would fail on the new width, dead-lettering the corpus.
 DROP INDEX "day_embeddings_embedding";--> statement-breakpoint
 DELETE FROM "day_embeddings";--> statement-breakpoint
 ALTER TABLE "day_embeddings" ALTER COLUMN "embedding" SET DATA TYPE vector(384);--> statement-breakpoint

@@ -15,7 +15,7 @@ import { dayEmbeddings, savedDays } from "@/server/db/schema";
 import { parseSavedDayColumns } from "@/server/savedDayRow";
 import { getTripDetail } from "@/server/projections";
 import { buildPlaybookDayChunks, buildTripDayChunks, type BuiltDayChunk } from "./chunks";
-import { embedText } from "./embeddings";
+import { checkEmbeddingBox, embedText } from "./embeddings";
 
 /** Rows claimed per sweep run: 50 embeddings at ~1-2s each fits a cron invocation with room. */
 export const SWEEP_BATCH_SIZE = 50;
@@ -105,12 +105,18 @@ export async function runEmbedSweep(
     pending: 0,
   };
 
-  // Without a TEI box every row would burn an attempt and dead-letter, so stop
-  // before claiming any (an injected `embed` is a test's).
-  if (!options.embed && !serverConfig.embeddingUrl) {
-    console.error("rag: embed sweep skipped, EMBEDDING_URL is not set");
-    summary.pending = await countPendingRows();
-    return summary;
+  // Without a usable TEI box every row would burn an attempt and dead-letter,
+  // and `pending` would read 0 while the corpus stayed empty. So stop before
+  // claiming any: the rows wait, attempts intact (an injected `embed` is a test's).
+  if (!options.embed) {
+    const box = serverConfig.embeddingUrl
+      ? await checkEmbeddingBox()
+      : ({ ok: false, reason: "EMBEDDING_URL is not set" } as const);
+    if (!box.ok) {
+      console.error("rag: embed sweep skipped", { reason: box.reason });
+      summary.pending = await countPendingRows();
+      return summary;
+    }
   }
 
   summary.recovered = await recoverOrphanedRows();
