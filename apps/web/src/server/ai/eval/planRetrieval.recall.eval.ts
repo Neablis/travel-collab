@@ -21,7 +21,7 @@
 // Japan title).
 //
 //   RECALL_EVAL_PRODUCTION=1 RECALL_EVAL_USER_ID=<your-user-id> \
-//     RECALL_EVAL_CONFIRM=1 TRAVEL_COLLAB_EVAL_KEY=<your-key> \
+//     RECALL_EVAL_CONFIRM=1 \
 //     RECALL_EVAL_JAPAN_TRIP_ID=<your-japan-trip-id> \
 //     DATABASE_URL=<database> \
 //     pnpm --filter web eval:run -- planRetrieval.recall
@@ -44,15 +44,13 @@
 // user id (Mitchell's) or trip-day labels will be invisible to the privacy
 // filter and recall will silently cap.
 //
-// **The money.** A fixture run embeds the corpus once and the 25 queries
-// once: 162 chunk embeds + 25 query embeds = 187 `embedText` calls on
-// `openai/text-embedding-3-small` (short texts — a day's stops — so a few
-// hundred thousand tokens total, cents at the published rate). A production
-// run pays only the 25 query embeds (the corpus is already backfilled).
-// Like the live lane, the run refuses to start without its key
-// (`TRAVEL_COLLAB_EVAL_KEY`, required by `vitest.eval.config.ts` for the
-// whole lane) and without `RECALL_EVAL_CONFIRM=1`, and it prints the plan
-// first.
+// **The cost.** A fixture run embeds the corpus once and the 25 queries
+// once: 162 chunk embeds + 25 query embeds = 187 `embedText` calls against our
+// own TEI box (ADR-094), so it costs CPU time, not money. A production run
+// embeds only the 25 queries (the corpus is already backfilled). The run needs
+// `EMBEDDING_URL` and `EMBEDDING_MODEL` (the model TEI serves) and refuses to
+// start without `RECALL_EVAL_CONFIRM=1`; it prints the plan first. No Anthropic
+// key is needed. The `recall-eval` workflow runs it for a chosen model.
 //
 // **The verdict.** Macro-averaged recall@5 across the 25 queries. PASS ≥ 0.7
 // (the stack resumes); FAIL < 0.7 (the stack STOPS — a failing expect exits
@@ -76,6 +74,7 @@ import { planningStart } from "./trips";
 import { enqueueDayChunksForEmbedding } from "@/server/ai/queue";
 import { runEmbedSweep } from "@/server/ai/sweep";
 import { embedText } from "@/server/ai/embeddings";
+import { serverConfig } from "@/server/config";
 import { retrieveDayChunks, type DayChunk } from "@/server/ai/retrieval";
 import { JAPAN_TRIP_ID, JAPAN_TRIP_NAME, RECALL_DATASET } from "./planRetrieval.recall.dataset";
 import { resolveLabelIds, resolveTestSourceIds } from "./planRetrieval.recall.resolve";
@@ -95,9 +94,9 @@ const queries = RECALL_DATASET.filter((q) => only.length === 0 || only.includes(
 const plan =
   `recall eval plan (${PRODUCTION ? "production" : "fixture"} mode): ${queries.length} querie(s) x embed+retrieve@${K}, ` +
   (PRODUCTION
-    ? `corpus = live database, ≈25 paid embedding calls on openai/text-embedding-3-small`
+    ? `corpus = live database, ≈25 embedding calls on ${serverConfig.embeddingModel} via TEI`
     : `corpus ~162 day-chunks (148 bundle playbooks + 14 Japan trip days), ` +
-      `≈187 paid embedding calls on openai/text-embedding-3-small`);
+      `≈187 embedding calls on ${serverConfig.embeddingModel} via TEI`);
 
 interface QueryRow {
   id: string;
@@ -286,12 +285,12 @@ afterAll(() => {
   const verdict = macroRecall >= GATE ? "PASS" : "FAIL";
   writeFileSync(
     file,
-    `${JSON.stringify({ gate: GATE, k: K, corpusChunks, macroRecall, verdict, mode: PRODUCTION ? "production" : "fixture", rows }, null, 2)}\n`,
+    `${JSON.stringify({ gate: GATE, k: K, model: serverConfig.embeddingModel, corpusChunks, macroRecall, verdict, mode: PRODUCTION ? "production" : "fixture", rows }, null, 2)}\n`,
   );
   console.log(
     [
       "",
-      `recall eval: ${rows.length} queries, macro recall@${K} = ${macroRecall.toFixed(3)} — ${verdict} (bar ${GATE})`,
+      `recall eval [${serverConfig.embeddingModel}]: ${rows.length} queries, macro recall@${K} = ${macroRecall.toFixed(3)} — ${verdict} (bar ${GATE})`,
       ...rows.map(
         (row) =>
           `  ${row.recall >= GATE ? "✓" : "✗"} ${row.id}  recall@${K} ${row.recall.toFixed(2)} ` +
@@ -346,7 +345,7 @@ describe("gate 1: offline recall@5", () => {
 
       for (const q of queries) {
         const labels = resolvedLabels.get(q.id) ?? [];
-        const queryEmbedding = await embedText(q.query);
+        const queryEmbedding = await embedText(q.query, "query");
         if (queryEmbedding === null) {
           throw new Error(`${q.id}: the query would not embed — scoring it 0 would be the optimistic lie; re-run.`);
         }

@@ -23,11 +23,11 @@
 // the operator saying "try those again". (The write hooks in
 // `server/ai/queue.ts` reset `done` too, because there the content changed.)
 //
-// Forcing a FULL re-embed (e.g. the embedding model changed) is a separate,
-// deliberate act: `TRUNCATE day_embeddings, pending_embeddings;` then re-run
-// this. The model id and the column width are paired in
-// `server/config.ts` — changing one without the other corrupts the corpus,
-// so the truncate is the honest version of that decision.
+// A changed embedding model needs no truncate: every `day_embeddings` row
+// records `embedding_model`, and the sweep re-embeds a day whose vector another
+// model made. This script only has to re-queue the days, and a `done` row is
+// left alone, so reset it by hand first when the whole corpus must move:
+// `UPDATE pending_embeddings SET status = 'pending', attempts = 0;`.
 //
 // --- Why the SQL is inline ---
 // Like its sibling `backfill-saved-day-cities.mjs`, this script runs under

@@ -15,7 +15,7 @@ import { dayEmbeddings, savedDays } from "@/server/db/schema";
 import { parseSavedDayColumns } from "@/server/savedDayRow";
 import { getTripDetail } from "@/server/projections";
 import { buildPlaybookDayChunks, buildTripDayChunks, type BuiltDayChunk } from "./chunks";
-import { embedText } from "./embeddings";
+import { checkEmbeddingBox, embedText } from "./embeddings";
 
 /** Rows claimed per sweep run: 50 embeddings at ~1-2s each fits a cron invocation with room. */
 export const SWEEP_BATCH_SIZE = 50;
@@ -83,7 +83,7 @@ type ResolvedChunk =
  */
 export async function runEmbedSweep(
   options: {
-    embed?: (text: string) => Promise<number[] | null>;
+    embed?: (text: string, kind: "passage") => Promise<number[] | null>;
     batchSize?: number;
     maxAttempts?: number;
     budgetMs?: number;
@@ -105,12 +105,18 @@ export async function runEmbedSweep(
     pending: 0,
   };
 
-  // Chat and embeddings are two keys now. Without this one every row would burn
-  // an attempt and dead-letter, so stop before claiming any (an injected `embed` is a test's).
-  if (!options.embed && !serverConfig.openaiApiKey) {
-    console.error("rag: embed sweep skipped, OPENAI_API_KEY is not set");
-    summary.pending = await countPendingRows();
-    return summary;
+  // Without a usable TEI box every row would burn an attempt and dead-letter,
+  // and `pending` would read 0 while the corpus stayed empty. So stop before
+  // claiming any: the rows wait, attempts intact (an injected `embed` is a test's).
+  if (!options.embed) {
+    const box = serverConfig.embeddingUrl
+      ? await checkEmbeddingBox()
+      : ({ ok: false, reason: "EMBEDDING_URL is not set" } as const);
+    if (!box.ok) {
+      console.error("rag: embed sweep skipped", { reason: box.reason });
+      summary.pending = await countPendingRows();
+      return summary;
+    }
   }
 
   summary.recovered = await recoverOrphanedRows();
@@ -145,7 +151,7 @@ export async function runEmbedSweep(
         summary.unchanged++;
         continue;
       }
-      const vector = await embed(resolved.chunk.text);
+      const vector = await embed(resolved.chunk.text, "passage");
       if (vector === null) {
         await failRow(row, maxAttempts, "embedding provider returned null");
         summary[row.attempts + 1 >= maxAttempts ? "dead" : "retried"]++;
@@ -189,12 +195,11 @@ async function countPendingRows(): Promise<number> {
 
 /**
  * When the stored chunk for this day already has this exact text and a
- * vector, write the fresh metadata (visibility, owner, city, tags) and report
- * true — no provider call. False means the day needs embedding.
- *
- * Rows do not record which model made their vector, so after changing the
- * embedding model, null `day_embeddings.embedding` before the backfill or
- * every row takes this path and keeps the old model's vectors (ADR-075).
+ * vector from the configured model, write the fresh metadata (visibility,
+ * owner, city, tags) and report true — no provider call. False means the day
+ * needs embedding: new text, or a vector another model made, which is how a
+ * change of `EMBEDDING_MODEL` re-embeds the corpus as the queue is re-fed
+ * (the backfill script) without anyone nulling a column (ADR-094).
  */
 async function refreshIfUnchanged(
   row: ClaimedRow,
@@ -215,6 +220,7 @@ async function refreshIfUnchanged(
         eq(dayEmbeddings.sourceId, row.source_id),
         eq(dayEmbeddings.dayIndex, row.day_index),
         eq(dayEmbeddings.chunkText, resolved.chunk.text),
+        eq(dayEmbeddings.embeddingModel, serverConfig.embeddingModel),
         isNotNull(dayEmbeddings.embedding),
       ),
     )
@@ -365,6 +371,7 @@ async function upsertDayEmbedding({
       dayIndex,
       chunkText: chunk.text,
       embedding,
+      embeddingModel: serverConfig.embeddingModel,
       fts,
       city: chunk.city,
       countryCode: chunk.countryCode,
@@ -378,6 +385,7 @@ async function upsertDayEmbedding({
       set: {
         chunkText: chunk.text,
         embedding,
+        embeddingModel: serverConfig.embeddingModel,
         fts,
         city: chunk.city,
         countryCode: chunk.countryCode,
