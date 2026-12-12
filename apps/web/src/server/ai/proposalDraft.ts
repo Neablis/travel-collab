@@ -30,6 +30,7 @@ export interface AppliedDraft {
 // sentence tells the person where their changes went.
 const DROPPED = "Your earlier changes could not be carried over, because the trip no longer fits them";
 
+/** Replays the person's earlier edits (`raw`) onto `detail`; a draft that no longer fits comes back dropped, with the sentence for the card. */
 export function applyDraft(detail: TripDetail, tripId: string, raw: RawDraft | undefined): AppliedDraft {
   const none: AppliedDraft = { detail, commands: [], inserts: [], changes: [], dropped: null };
   if (raw === undefined || (raw.commands.length === 0 && (raw.inserts ?? []).length === 0)) return none;
