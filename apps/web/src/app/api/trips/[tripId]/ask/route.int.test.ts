@@ -2,6 +2,7 @@ import { ASK_FAILED_MESSAGE, ASK_INTERNAL_ERROR_MESSAGE, ASK_PROPOSAL_FAILED_MES
 import { MACRO_NAMES, getMacro } from "@tc/pages";
 import { APICallError, ToolLoopAgent } from "ai";
 import { randomUUID } from "node:crypto";
+import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
 import { handleStopTurnRequest } from "@/server/ai/handleAskRequest";
@@ -2312,6 +2313,158 @@ describe("POST /api/trips/:id/ask", () => {
       const res = await ask(tripId, { messages: [userMessage("what's planned?")], scope: { kind: "trip" } });
       expect(res.headers.get(SIMULATED_HEADER)).toBe("true");
       await res.text();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // M68 decision 3 (ADR-095): a waiting proposal is the next turn's draft
+  // -------------------------------------------------------------------------
+  describe("a turn sent with a waiting draft", () => {
+    // A stop the first turn proposed and nobody approved: its commands, as the
+    // card holds them.
+    async function draftOn(tripId: string, title: string) {
+      const detail = await getTripDetail(tripId);
+      return {
+        activityId: randomUUID(),
+        command: (activityId: string) => ({ type: "AddActivity", tripId, activityId, dayId: detail!.days[0]!.dayId, title }),
+      };
+    }
+
+    const finishOf = (chunks: Record<string, unknown>[]) =>
+      (chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined)?.messageMetadata;
+
+    it("reads the trip with the draft applied, and keeps the draft's changes in what it proposes", async () => {
+      const tripId = await seedTrip();
+      const before = await getTripDetail(tripId);
+      const { activityId, command } = await draftOn(tripId, "Museum visit");
+      const { model } = scriptedPageModel("edit", [
+        [toolCall("read_day", { days: 1 }), toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })],
+        "Added ramen on day 2.",
+      ]);
+      const chunks = await chunksOf(
+        await handleAskRequest(
+          req(tripId, {
+            messages: [userMessage("add ramen on day 2")],
+            scope: { kind: "trip" },
+            draft: { commands: [command(activityId)] },
+          }),
+          tripId,
+          model,
+          () => {},
+        ),
+      );
+
+      // The model's read shows the stop nobody has approved.
+      const readCall = chunks.find((c) => c.type === "tool-input-available" && c.toolName === "read_day");
+      const read = chunks.find((c) => c.type === "tool-output-available" && c.toolCallId === readCall?.toolCallId) as
+        | { output?: unknown }
+        | undefined;
+      expect(JSON.stringify(read?.output)).toContain("Museum visit");
+      // Two commands, so the turn is stored as one suggestion, holding the draft's first.
+      const outcome = finishOf(chunks);
+      expect(outcome?.suggested).toMatchObject({ changeCount: 2 });
+      const listed = await listSuggestionChanges(tripId, ACTOR_ID);
+      const titles = (listed.ok ? listed.value.changes : []).map((c) => (c.commands[0] as { title?: string }).title);
+      expect(titles).toEqual(["Museum visit", "Ramen"]);
+      // And, as ever, the trip itself did not move.
+      expect(JSON.stringify(await getTripDetail(tripId))).toBe(JSON.stringify(before));
+    });
+
+    it("drops a draft that no longer fits the trip, and says so, rather than failing the turn", async () => {
+      const tripId = await seedTrip();
+      const stale = { type: "RemoveActivity", tripId, activityId: randomUUID() };
+      const { model } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("add ramen on day 2")], scope: { kind: "trip" }, draft: { commands: [stale, { nonsense: true }] } }),
+        tripId,
+        model,
+        () => {},
+      );
+      expect(res.status).toBe(200);
+      const outcome = finishOf(await chunksOf(res));
+      const proposal = outcome?.proposal as { commands: { title?: string }[]; skipped: string[] };
+      expect(proposal.commands.map((c) => c.title)).toEqual(["Ramen"]);
+      expect(proposal.skipped.join(" ")).toMatch(/earlier changes/i);
+      // So the client leaves the old card waiting: it is the only place those changes live.
+      expect(outcome?.draftDropped).toBe(true);
+    });
+
+    it("flags a dropped draft on a stored suggestion too, and flags nothing when the draft was carried", async () => {
+      const tripId = await seedTrip();
+      const stale = { type: "RemoveActivity", tripId, activityId: randomUUID() };
+      const { model } = scriptedPageModel("edit", [
+        [toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" }), toolCall("AddActivity", { title: "Udon", dayRef: "day 2" })],
+        "Added both.",
+      ]);
+      const dropped = finishOf(
+        await chunksOf(
+          await handleAskRequest(
+            req(tripId, { messages: [userMessage("add ramen and udon")], scope: { kind: "trip" }, draft: { commands: [stale] } }),
+            tripId,
+            model,
+            () => {},
+          ),
+        ),
+      );
+      expect(dropped?.suggested).toBeDefined();
+      expect(dropped?.draftDropped).toBe(true);
+
+      const { activityId, command } = await draftOn(tripId, "Museum visit");
+      const { model: again } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const carried = finishOf(
+        await chunksOf(
+          await handleAskRequest(
+            req(tripId, { messages: [userMessage("add ramen")], scope: { kind: "trip" }, draft: { commands: [command(activityId)] } }),
+            tripId,
+            again,
+            () => {},
+          ),
+        ),
+      );
+      expect(carried?.draftDropped).toBeUndefined();
+    });
+
+    // The apply door refuses a card of more than MAX_PROPOSAL_INSERTS days,
+    // commands included, so the cap has to hold at proposal time over the
+    // draft's inserts and the turn's own together. The simulated model adds the
+    // library's one published day to a trip.
+    const addLibraryDay = (tripId: string, inserts: { savedDayId: string; name: string }[]) =>
+      ask(tripId, { messages: [userMessage("add a day from the playbook library")], scope: { kind: "trip" }, draft: { commands: [], inserts } }).then(
+        chunksOf,
+      );
+    const heldDays = (count: number) => Array.from({ length: count }, () => ({ savedDayId: randomUUID(), name: "Held day" }));
+
+    it("counts the draft's library days toward the cap: the last one fits, one more is refused", async () => {
+      const { tripId, savedDayId } = await tripAndPublishedDay();
+      const fits = finishOf(await addLibraryDay(tripId, heldDays(MAX_PROPOSAL_INSERTS - 1)))?.proposal as { inserts: { savedDayId: string }[] };
+      expect(fits.inserts).toHaveLength(MAX_PROPOSAL_INSERTS);
+      expect(fits.inserts.at(-1)?.savedDayId).toBe(savedDayId);
+
+      // The ninth day is not queued, so the turn proposed nothing of its own and the old card keeps waiting.
+      const over = finishOf(await addLibraryDay(tripId, heldDays(MAX_PROPOSAL_INSERTS)));
+      expect(over?.proposal).toBeUndefined();
+    });
+
+    it("does not carry a library day twice when the draft already holds it", async () => {
+      const { tripId, savedDayId } = await tripAndPublishedDay();
+      const outcome = finishOf(await addLibraryDay(tripId, [{ savedDayId, name: "A day in Kyoto" }]));
+      expect(outcome?.proposal).toBeUndefined();
+    });
+
+    it("drops a draft of more library days than one approval may carry, and still answers", async () => {
+      const tripId = await seedTrip();
+      const { model } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("add ramen on day 2")], scope: { kind: "trip" }, draft: { commands: [], inserts: heldDays(MAX_PROPOSAL_INSERTS + 1) } }),
+        tripId,
+        model,
+        () => {},
+      );
+      expect(res.status).toBe(200);
+      const outcome = finishOf(await chunksOf(res));
+      // The turn still proposes its own change; the old card stays waiting.
+      expect((outcome?.proposal as { commands: unknown[] }).commands).toHaveLength(1);
+      expect(outcome?.draftDropped).toBe(true);
     });
   });
 

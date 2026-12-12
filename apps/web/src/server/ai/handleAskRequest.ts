@@ -88,6 +88,7 @@ import {
   parseApprovedCommands,
 } from "@/server/ai/writeTools";
 import { pageInsertsMetadata, pageOutcomeOf } from "@/server/ai/pageTools";
+import { applyDraft, withDraft } from "@/server/ai/proposalDraft";
 import { retractTextBesideTools } from "@/server/ai/finalStepText";
 import {
   detectUsedExamples,
@@ -360,7 +361,13 @@ export async function handleAskRequest(
   });
   if (!admission.ok) return admission.refusal.response;
   const { grant } = admission;
-  const { userId, detail, scope, page, messages, question, turn, classification } = grant;
+  const { userId, scope, page, messages, question, turn, classification } = grant;
+  // **The trip this turn reads and proposes against is the saved one with the
+  // waiting card's changes applied** (M68 decision 3), so a follow-up plans on
+  // what the person is looking at. `grant.detail` stays the saved trip, which
+  // is what an approval commits against.
+  const draft = applyDraft(grant.detail, tripId, grant.draft ?? undefined);
+  const detail = draft.detail;
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -403,12 +410,14 @@ export async function handleAskRequest(
   const placeCache = newPlaceCache();
   // The dry run is the one the proposal is built with, so a write tool's
   // answer and the card cannot disagree about what the trip refuses.
-  const proposalBuffer = newProposalBuffer((intents) =>
-    droppedWrites(intents, detail, { tripId, actorId: userId, placeCache }).map(({ index, noOp, call }) => ({
-      index,
-      noOp,
-      message: call.message,
-    })),
+  const proposalBuffer = newProposalBuffer(
+    (intents) =>
+      droppedWrites(intents, detail, { tripId, actorId: userId, placeCache }).map(({ index, noOp, call }) => ({
+        index,
+        noOp,
+        message: call.message,
+      })),
+    draft.inserts.map((insert) => insert.savedDayId),
   );
   const pageBuffer = newPageBuffer();
   // **The turn's escalation latch** (M9 design §1b). Minted whether or not the
@@ -1140,11 +1149,9 @@ export async function handleAskRequest(
       if (!proposesPlan()) return undefined;
       let proposal: AssistantProposal | null;
       try {
-        proposal = buildProposal(
-          proposalBuffer.collected(),
-          detail,
-          { tripId, actorId: userId, placeCache },
-          proposalBuffer.inserts(),
+        proposal = withDraft(
+          buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts()),
+          draft,
         );
       } catch (error) {
         // KI-2026-09-24-w: a throw here used to error the response body — the
@@ -1162,7 +1169,9 @@ export async function handleAskRequest(
       }
       if (proposal === null) return notAppliedMetadata(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache });
       finalProposal = proposal;
-      return { proposal };
+      // The old card is the only place a dropped draft's changes still live, so
+      // the client is told to keep it waiting (`WITH_SIBLINGS`, contracts).
+      return { proposal, ...(draft.dropped === null ? {} : { draftDropped: true as const }) };
     };
     const stream = result.toUIMessageStream({
       originalMessages: validated.data,
@@ -1762,13 +1771,14 @@ function suggestOnFinish(
       record(proposal, outcome);
       // Where the turn takes you, and which turn it was, are not part of what
       // was stored, so both stay.
-      const { paletteCommands, turnId } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
+      const { paletteCommands, turnId, draftDropped } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
       controller.enqueue({
         ...chunk,
         messageMetadata: {
           ...metadata,
           ...(paletteCommands === undefined ? {} : { paletteCommands }),
           ...(turnId === undefined ? {} : { turnId }),
+          ...(draftDropped === undefined ? {} : { draftDropped }),
         },
       });
     },

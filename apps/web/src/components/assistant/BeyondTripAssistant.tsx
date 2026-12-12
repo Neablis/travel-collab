@@ -166,7 +166,7 @@ function OpenablePlaybookAssistant({ page, contextLine }: { page: PlaybookAskPag
   const approve = async (turnId: string) => {
     const turn = ask.thread.find((candidate) => candidate.id === turnId);
     if (turn?.role !== "assistant" || turn.proposal == null) return;
-    if (turn.proposal.status === "applying" || turn.proposal.status === "applied") return;
+    if (turn.proposal.status === "applying" || turn.proposal.status === "applied" || turn.proposal.status === "replaced") return;
     const { target, inserts } = turn.proposal.proposal;
     const insert = inserts[0];
     if (target === undefined || insert === undefined) return;

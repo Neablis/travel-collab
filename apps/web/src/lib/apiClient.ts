@@ -1850,6 +1850,8 @@ export type AskEvent =
   | { type: "meta"; simulated: boolean }
   /** The server's id for this turn (M57), on the final chunk beside whatever outcome it has. */
   | { type: "turn"; turnId: string }
+  /** The waiting card sent as this turn's draft was dropped, so it stays waiting (M68 part 5); precedes the outcome. */
+  | { type: "draft-dropped" }
   /** The turn's proposal, carried on the stream's final chunk. At most one. */
   | { type: "proposal"; proposal: AssistantProposal }
   /**
@@ -2048,6 +2050,7 @@ export function askEventsFromFrame(frame: string): (AskEvent | AskRetractFrame)[
     const outcome = outcomeEvent(metadata.data);
     return [
       ...(metadata.data.turnId === undefined ? [] : [{ type: "turn" as const, turnId: metadata.data.turnId }]),
+      ...(metadata.data.draftDropped === true ? [{ type: "draft-dropped" as const }] : []),
       ...(outcome === null ? [] : [outcome]),
       ...(commands.length === 0 ? [] : [{ type: "palette" as const, commands }]),
     ];
@@ -2096,6 +2099,12 @@ function pageInsertsEvent(content: PageDoc, dropped: DroppedInsert[]): AskEvent 
 }
 
 /**
+ * A waiting card's changes, sent beside the thread as the next turn's draft
+ * (M68 decision 3). Derived from the proposal, never a second shape of it.
+ */
+export type ProposalDraft = Pick<AssistantProposal, "commands" | "inserts">;
+
+/**
  * Asks one turn. `messages` is the WHOLE thread — conversation state is
  * client-held (Ruling R1, no migration), so turn N+1 is the same POST with a
  * longer array and the server keeps nothing.
@@ -2108,6 +2117,7 @@ export async function askAssistant(
   messages: AskWireMessage[],
   onEvent: (event: AskEvent) => void = () => {},
   signal?: AbortSignal,
+  draft?: ProposalDraft,
 ): Promise<ApiResult<{ text: string }>> {
   try {
     const res = await fetch(apiUrl(askPath(where)), {
@@ -2115,7 +2125,7 @@ export async function askAssistant(
       headers: { "Content-Type": "application/json" },
       // The device's zone: a trip day with none of its own is read on it, as
       // Home's badge reads it (ADR-080 decision 1).
-      body: JSON.stringify({ messages, scope: where.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({ messages, scope: where.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(draft !== undefined && { draft }) }),
       signal,
     });
     if (!res.ok) {
