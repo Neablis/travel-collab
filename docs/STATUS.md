@@ -23,7 +23,7 @@ general setup.
 
 **M65 is the current milestone** (*Umami knows who a visitor became, and what they paid*), gate 0 of 10, part 0 PR 807 (`claude/m65-plan`) open; see `docs/milestones/M65-umami-knows-who-a-visitor-became.md`.
 
-**M67 started 2026-12-11 beside M65** (*Plan retrieval embeds on our own box*), scoped the same day, every decision answered; gate 0 of 10, part 0 on `claude/happy-bohr-otd1pa`; see `docs/milestones/M67-plan-retrieval-embeds-on-our-own-box.md` and ADR-094. Two code parts as one stack, then an ops track in Coolify (a TEI service, `EMBEDDING_URL`, `embed-days` every 15 minutes, `RAG_PLAN_RETRIEVAL=1`).
+**M67 closed 2026-12-12, gate 10 of 10** (*Plan retrieval embeds on our own box*, started 2026-12-11 beside M65; decisions, evidence, retro and spend in `docs/milestones/M67-plan-retrieval-embeds-on-our-own-box.md`, ADR-094). Code on `main` through PR 841 (1ecb058), PR 842 (gate evidence), PR 843 (`recall-eval` dispatch-only, cd29f9a) and PR 844 (retro, plan deleted); `0080_tei_embeddings_384` applied. Production embeds through the TEI service `caesura-embeddings` (`BAAI/bge-small-en-v1.5`, recall 0.827 against a 0.7 bar), `embed-days` every 15 minutes, `RAG_PLAN_RETRIEVAL=1`; KI-2026-11-09-a resolved. Memory was ticked on a bar Mitchell amended (TEI under its 1536 MB limit), and the [walk] on his report, not read from logs. Open question: the first planning turn retrieved 5 examples and used none; Gate 2 (`TODO.md`) is the follow-up.
 
 **M68 minted 2026-12-12, placed after M67, not scoped** (*The assistant plans a whole trip, and you see it before you take it*), from Mitchell's dogfood of an AI-planned trip; ten recommended decisions wait on him; see `docs/milestones/M68-the-assistant-plans-a-whole-trip.md`.
 
@@ -67,6 +67,7 @@ issue exists for that ordering yet. Part 0 is PR 722 (`ccr-229c0104-j14ya5`, pro
 for Mitchell to merge.
 
 **Next action:**
+000000. **M67:** closed 2026-12-12, gate 10 of 10. Mitchell merges the close PR (`claude/m67-milestone-close`, prose only). Then remove the PR 842 preview (`coolify-preview`, pr 842, `remove` ticked) and run Gate 2 when he wants it (`TODO.md`).
 00000. **M66:** closed 2026-12-07, gate 12 of 12 (three boxes ticked on Mitchell's call with partial production evidence). Mitchell merges PR 828 (part 0, prose only, last). He also deletes the test data listed in the milestone's retro (Leftovers) and does the two operator actions (a Cloudflare bot-protection exemption for `/.well-known/mcp.json` and `/.well-known/mcp`; fix the Riomaggiore pin on the Playbook that has it). Nothing is left to build.
 0000. **M63:** Mitchell merges PR 783 (part 0, prose only; every code part is on `main` in `ded937e`, so no lower draft is open and no migration is due). Then remove the orchestrator's `tc-orchestrator` guard file. Optional: file the task to shorten the sitemap cache or purge it on deploy.
 000. **M62:** closed and merged (5db7b06). Optional: walk remove-a-factor and turn-off on production, and an iPhone when one is at hand.
