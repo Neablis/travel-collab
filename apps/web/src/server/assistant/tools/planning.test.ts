@@ -143,6 +143,10 @@ describe("the planning tools", () => {
     const mode = (add["mode"] as ZodTypeAny).description ?? "";
     expect(kind).toContain("Omitted = `pending`");
     expect(kind).not.toContain("Omitted = `planned`");
+    // The contract's warning about the retired kinds stays: without it a model
+    // sends `booked` or `travel` and spends a step on the refusal.
+    expect(kind).toContain("`idea`, `hold`, `booked` — are refused on write");
+    expect(kind).toContain("There is no `travel` kind");
     expect(mode).not.toMatch(/omitted `kind` is `planned`/);
   });
 

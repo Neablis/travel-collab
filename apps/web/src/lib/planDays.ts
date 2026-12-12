@@ -26,16 +26,26 @@ const MAX_DAY = 366;
 const CONTINUE = /^continue with days? (\d+(?:\s*[–-]\s*\d+)?(?:\s*,\s*\d+(?:\s*[–-]\s*\d+)?)*)\.?$/i;
 // "day 3", "days 2 and 3", "days 4-6, and day 9", "day 1 to day 3": a day list
 // or range, wherever it sits in the request. Any verb may ask for it ("add
-// activities to days 4-6", "days 2–3: museums"), so the list alone is the scope.
+// activities to days 4-6", "days 2–3: museums"). A bare comma does not join a
+// second "day N": in "plan day 2, day 3 is off" that one has its own subject.
 const DAY_LIST =
-  /\bdays?\s+(\d+(?:(?:\s*(?:[–-]|&)\s*|\s*,\s*(?:and\s+)?|\s+(?:and|to|through)\s+)(?:days?\s+)?\d+)*)/gi;
+  /\bdays?\s+(\d+(?:(?:\s*(?:[–-]|&)\s*(?:days?\s+)?|\s*,\s*and\s+(?:days?\s+)?|\s*,\s*|\s+(?:and|to|through)\s+(?:days?\s+)?)\d+)*)/gi;
+// Words that make a message about the whole trip: "the trip", "our Kyoto
+// trip", "our 14 days", "the rest", "everything". In such a message a day named
+// in passing is a fixed point ("on day 3 we have a concert"), not the scope.
+const WHOLE_TRIP =
+  /\b(?:(?:the|our|my|this|whole|entire)\s+(?:[\w'’]+\s+)?(?:trip|itinerary|holiday|vacation|stay)|\d+\s+days|all\s+(?:the\s+)?days|every\s+day|the\s+rest|everything)\b/i;
+// A plan verb within three words before a list, with no punctuation between:
+// "plan days 2 to 4 of our trip", "make the itinerary for days 2-3".
+const PLAN_VERB_BEFORE =
+  /\b(?:plan|add|build|make|suggest|fill|do|schedule|organi[sz]e|continue)\b(?:\s+[\w'’]+){0,3}\s+$/i;
 // What makes a list something other than days: a time of day as its last
 // number or after it ("day 2 to 3pm", "day 2 to 15:00", "day 2 to noon"), or a
 // choice ("day 2 or 3").
 const NOT_A_DAY_AFTER = /^\s*(?:[:.]\d|am\b|pm\b|h\b|o'?clock\b|or\b|(?:to|until|till)\s+(?:noon|midnight)\b)/i;
 // What makes a list days the person keeps out of the plan: "keep day 3 free",
-// "leave days 2 and 3 empty", "day 5 off", "day 4 is free".
-const KEPT_FREE_AFTER = /^\s*(?:(?:is|are|stays?)\s+)?(?:free|empty|off|unplanned)\b/i;
+// "leave days 2 and 3 empty", "day 5 off", "day 4 is free", "keep day 3 open".
+const KEPT_FREE_AFTER = /^\s*(?:(?:is|are|stays?)\s+)?(?:free|empty|off|open|unplanned)\b/i;
 
 /**
  * The days a list such as `3, 5–6` or `2 and 3` names, ascending, or null when
@@ -64,24 +74,30 @@ export function continueDaysOf(message: string): number[] | null {
  * Every day list in a message, split into the days it asks for and the days
  * it keeps free. A list that names a time of day or a choice is neither, and a
  * malformed one (a reversed range, a day 0) makes the whole message doubtful.
+ * In a message about the whole trip, a list asks for days only when a plan verb
+ * governs it.
  */
 function dayMentionsOf(message: string): { named: Set<number>; kept: Set<number>; doubtful: boolean } {
   const named = new Set<number>();
   const kept = new Set<number>();
+  const wholeTrip = WHOLE_TRIP.test(message);
   for (const match of message.matchAll(DAY_LIST)) {
     const after = message.slice(match.index + match[0].length);
     if (NOT_A_DAY_AFTER.test(after)) continue;
     const days = daysOfList(match[1]!);
     if (days === null) return { named, kept, doubtful: true };
-    for (const day of days) (KEPT_FREE_AFTER.test(after) ? kept : named).add(day);
+    const keptFree = KEPT_FREE_AFTER.test(after);
+    if (!keptFree && wholeTrip && !PLAN_VERB_BEFORE.test(message.slice(0, match.index))) continue;
+    for (const day of days) (keptFree ? kept : named).add(day);
   }
   return { named, kept, doubtful: false };
 }
 
 /**
  * The days a plan request names in its own words ("plan days 2 and 3", "days
- * 2–3: museums"), less any it keeps free, or null when it names none, which
- * makes the turn about the whole trip. A malformed mention also gives null: the
+ * 2–3: museums"), less any it keeps free, or null when it names none, or only
+ * in passing in a message about the whole trip; null makes the turn about the
+ * whole trip. A malformed mention also gives null: the
  * turn is then checked against every day, which the person sees on the card,
  * rather than against a guess.
  */
