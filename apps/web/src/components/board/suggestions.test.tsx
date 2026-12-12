@@ -652,14 +652,28 @@ describe("a waiting proposal on the board", () => {
   function Card({ proposal, sheet = false }: { proposal: AssistantProposal; sheet?: boolean }) {
     const [status, setStatus] = useState<ProposalState["status"]>("pending");
     const [open, setOpen] = useState(true);
-    if (!open) return null;
-    return (
+    // New conversation drops the thread, and the card with it, whatever the sheet did.
+    const [cleared, setCleared] = useState(false);
+    if (cleared) return null;
+    const card = open ? (
       <ProposalCard
         state={{ proposal, status, note: null }}
         onApprove={() => setStatus("applied")}
         onReject={() => setStatus("rejected")}
         {...(sheet ? { touch: true, onGlance: () => setOpen(false) } : {})}
       />
+    ) : null;
+    if (!sheet) return card;
+    return (
+      <>
+        {card}
+        <button type="button" onClick={() => setOpen(true)}>
+          Reopen the sheet
+        </button>
+        <button type="button" onClick={() => setCleared(true)}>
+          New conversation
+        </button>
+      </>
     );
   }
 
@@ -791,6 +805,29 @@ describe("a waiting proposal on the board", () => {
     expect(screen.queryByRole("group", { name: "Suggested change" })).toBeNull();
     const ghost = await screen.findByRole("button", { name: "Proposed: Add “Gelato” to day 2" });
     await waitFor(() => expect(ghost.matches(":focus")).toBe(true));
+  });
+
+  // The tap kept the proposal when the sheet unmounted its card; once the card
+  // is back, the next unmount is an ordinary one, and nothing is left to settle
+  // the ghosts it would strand.
+  it("takes the ghosts off with New conversation, even after a tap on the sheet", async () => {
+    await mountWith((t) => [gelato(t)], ["Add “Gelato” to day 2"], undefined, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Add “Gelato” to day 2" }));
+    expect(await screen.findByRole("button", { name: "Proposed: Add “Gelato” to day 2" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reopen the sheet" }));
+    await screen.findByRole("group", { name: "Suggested change" });
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    expect(screen.queryByRole("button", { name: /^Proposed:/ })).toBeNull();
+  });
+
+  it("speaks in the collaborator's words where they move the stop and the proposal only retimes it", async () => {
+    const retime = (t: string): BatchableCommand => ({ type: "UpdateActivity", tripId: t, activityId: COLOSSEUM, timeWindow: { start: "10:00", end: "12:00" } });
+    await mountWith((t) => [retime(t)], ["Move Colosseum tour to 10:00"], (t) => [
+      change(t, "Moved Colosseum tour to Day 2", [{ type: "MoveActivity", tripId: t, activityId: COLOSSEUM, toDayId: DAY_2, position: 0 }]),
+    ]);
+    await screen.findByRole("button", { name: /^Edit Colosseum tour,.*, suggested to move to Day 2 and a proposed change$/ });
+    const source = (await screen.findAllByTestId(/^activity-card-/)).find((el) => within(el).queryByText("Moving to Day 2") !== null);
+    expect(source?.getAttribute("data-provisional")).toBe("suggested");
   });
 
   // On Approve the card settles and its batch lands, so the stops are the
