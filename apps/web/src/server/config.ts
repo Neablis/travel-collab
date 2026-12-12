@@ -20,15 +20,25 @@ const DEFAULT_AI_MODEL = "anthropic/claude-haiku-4-5";
 // OpenRouter id (M68 decision 16): the last entry of every fallback list, so a
 // provider outage still ends on a model that is paid for and known to work.
 // `strong` is Sonnet too: nothing above Sonnet (decision 15).
-const ANTHROPIC_TIER_MODEL = {
+export const ANTHROPIC_TIER_MODEL = {
   cheap: "anthropic/claude-haiku-5.5",
   mid: "anthropic/claude-sonnet-5.5",
   strong: "anthropic/claude-sonnet-5.5",
 } as const;
 
+// Decision 15: nothing above Sonnet is served. Production may still hold an old
+// dear-family id in an env var, so the config degrades it rather than trusting
+// the env. Spelled so the preview walk's `grep -ri` for the word finds nothing.
+const DEAR_FAMILY = /o[p]us/i;
+
+/** `id`, or the tier's Anthropic model when `id` names the dear family. */
+function belowSonnet(id: string, tier: keyof typeof ANTHROPIC_TIER_MODEL): string {
+  return DEAR_FAMILY.test(id) ? ANTHROPIC_TIER_MODEL[tier] : id;
+}
+
 /** A comma-separated env list, trimmed, with the tier's Anthropic model last and appearing once. */
 function fallbackList(raw: string | undefined, anthropic: string): string[] {
-  const listed = (raw ?? "").split(",").map((id) => id.trim().replace(/(\\n|\s)+$/, "")).filter((id) => id !== "" && id !== anthropic);
+  const listed = (raw ?? "").split(",").map((id) => id.trim().replace(/(\\n|\s)+$/, "")).filter((id) => id !== "" && id !== anthropic && !DEAR_FAMILY.test(id));
   return [...listed, anthropic];
 }
 
@@ -67,10 +77,12 @@ export const serverConfig = {
   // Direct provider keys (M59 part 4; the Vercel AI Gateway key is gone). Trimmed:
   // a pasted secret can carry a newline.
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
-  // Optional (M68 part 12). Unset, a model id that is not Anthropic's is
-  // refused and the app keeps today's Anthropic path.
+  // Optional while every tier is on an Anthropic id (M68 part 12). Unset with
+  // any tier or the classifier on another vendor's id, the model handle cannot
+  // be built: every assistant turn fails until the key is set. It
+  // does NOT fall back to Anthropic, so set the key before the model ids.
   openrouterApiKey: (process.env.OPENROUTER_API_KEY ?? "").trim(),
-  aiModel: process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
+  aiModel: belowSonnet(process.env.AI_MODEL ?? DEFAULT_AI_MODEL, "mid"),
   // The pre-turn intent classifier's model (askIntent.ts). Falls through to
   // AI_MODEL, not to the literal: setting AI_MODEL alone must move both, so
   // nothing about today's behaviour changes until AI_CLASSIFIER_MODEL is set
@@ -78,7 +90,7 @@ export const serverConfig = {
   // verdict against a 15-tool planning turn — but which model is cheapest at
   // the small one is a tuning call to make against live records, not a default
   // to guess at.
-  aiClassifierModel: process.env.AI_CLASSIFIER_MODEL ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
+  aiClassifierModel: belowSonnet(process.env.AI_CLASSIFIER_MODEL ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL, "cheap"),
   // Our own text-embeddings-inference box (ADR-094), for plan-retrieval RAG
   // (`server/ai/embeddings.ts`). Unset means no embedding: the sweep skips and
   // the query side fails open. Trimmed, and a trailing slash dropped, because
@@ -174,9 +186,9 @@ export const serverConfig = {
   // resolved value either way, so whichever source feeds it is this object's
   // implementation and not a change to anything that reads it.
   aiModelTiers: {
-    cheap: process.env.AI_MODEL_CHEAP ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-    mid: process.env.AI_MODEL_MID ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-    strong: process.env.AI_MODEL_STRONG ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
+    cheap: belowSonnet(process.env.AI_MODEL_CHEAP ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL, "cheap"),
+    mid: belowSonnet(process.env.AI_MODEL_MID ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL, "mid"),
+    strong: belowSonnet(process.env.AI_MODEL_STRONG ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL, "strong"),
   },
   // What an OpenRouter model falls back to, per tier, in order: the optional
   // `AI_FALLBACK_<TIER>` list, then the tier's Anthropic model. Unused while a

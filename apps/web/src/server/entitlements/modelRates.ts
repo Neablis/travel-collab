@@ -144,8 +144,10 @@ export const MODEL_RATES: readonly ModelRate[] = [
     cacheReadInputMicroUsdPerMTok: 140_000,
   },
   // **The Anthropic tiers, through the Gateway on our own key** (BYOK, decided
-  // 2026-10-10): classifier and cheap on Haiku 5.5, mid on Sonnet 5.5, and
-  // strong on Sonnet 5.5 too since M68. With BYOK the request is billed by Anthropic, not by the
+  // 2026-10-10): classifier and cheap on Haiku 5.5, mid on Sonnet 5.5, strong
+  // on Opus 5.5 until M68 moved it to Sonnet 5.5 (the Opus row below stays: it
+  // is history, and every step served on it before that is still priceable).
+  // With BYOK the request is billed by Anthropic, not by the
   // Gateway, so these are ANTHROPIC'S list prices (base, not the Gateway's US
   // regional +10%), read 2026-10-10. Cache writes are 1.25x input and cached
   // reads 0.1x, as Anthropic prices them. One disagreement, resolved to the
@@ -170,6 +172,14 @@ export const MODEL_RATES: readonly ModelRate[] = [
     outputMicroUsdPerMTok: 10_000_000,
     cacheReadInputMicroUsdPerMTok: 200_000,
     cacheWriteInputMicroUsdPerMTok: 2_500_000,
+  },
+  {
+    model: "anthropic/claude-opus-5.5",
+    effectiveFrom: "2026-10-10",
+    inputMicroUsdPerMTok: 4_000_000,
+    outputMicroUsdPerMTok: 20_000_000,
+    cacheReadInputMicroUsdPerMTok: 200_000,
+    cacheWriteInputMicroUsdPerMTok: 5_000_000,
   },
   // **The bake-off candidates, on OpenRouter** (M68 part 12), priced before
   // anyone runs them so the eval's cap holds. Input and output per MTok at
@@ -325,3 +335,11 @@ export function microUsdFor(
  * the reservation (`stepQuotaUnits` in quota.ts).
  */
 export const STEP_QUOTA_MICRO_USD = 15_000;
+
+/**
+ * What a model with no rate is charged as: Sonnet 5.5, the dearest model the
+ * app routes to (M68 decision 15). A step served by an id nobody priced (an
+ * OpenRouter fallback under another slug) weighs its tokens at this rate, not
+ * one flat step, so the quota never makes the unknown the cheapest to meter.
+ */
+export const UNRATED_MODEL_STAND_IN = "anthropic/claude-sonnet-5.5";

@@ -771,9 +771,23 @@ describe("the step quota is charged in dollars", () => {
     expect(Math.ceil(units)).toBe(3);
   });
 
-  // Unmeasured stays the conservative charge: a step nobody can price is one step.
-  it("charges a step it cannot price as one", () => {
-    expect(stepQuotaUnits({ stepSpend: [step("nobody/unpriced")], classifier: null, steps: 1 }, at)).toBe(1);
+  // An unrated model is not a cheap one: it is charged at Sonnet's rate, the
+  // dearest the app routes to, rather than as one flat step. Only a step with no
+  // measured tokens, or none recorded at all, weighs one whole step.
+  it("charges a model with no rate at Sonnet's rate for the tokens it used", () => {
+    const sonnet = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier: null, steps: 1 }, at);
+    expect(sonnet).toBeGreaterThan(1);
+    expect(stepQuotaUnits({ stepSpend: [step("nobody/unpriced")], classifier: null, steps: 1 }, at)).toBe(sonnet);
+  });
+
+  it("charges a model with no rate at least one step, even for a step that reported no tokens", () => {
+    const empty = { model: "nobody/unpriced", tokensIn: 0, tokensOut: 0, cacheReadTokens: null, cacheWriteTokens: null };
+    expect(stepQuotaUnits({ stepSpend: [empty], classifier: null, steps: 1 }, at)).toBe(1);
+  });
+
+  it("charges a step with no measured tokens, or no record, as one", () => {
+    const unmeasured = { model: "anthropic/claude-sonnet-5.5", tokensIn: null, tokensOut: null, cacheReadTokens: null, cacheWriteTokens: null };
+    expect(stepQuotaUnits({ stepSpend: [unmeasured], classifier: null, steps: 1 }, at)).toBe(1);
     expect(stepQuotaUnits({ stepSpend: [], classifier: null, steps: 2 }, at)).toBe(2);
   });
 });
