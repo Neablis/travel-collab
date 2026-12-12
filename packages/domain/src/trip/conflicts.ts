@@ -46,6 +46,7 @@ export const TRANSIT_INTERCITY_OVERHEAD_MINUTES = 30;
 // A transit stop's `mode` between two stops decides the speed; no such stop
 // means transit. Bike rides at transit pace here, there being no bike speed.
 // `flight` is not a transfer at all, so it returns null and the pair is skipped.
+/** The speed class a transfer by `mode` travels at, or null when the mode is not a transfer (a flight). */
 export function transferSpeed(mode: ActivityMode | null): TransferSpeed | null {
   switch (mode) {
     case "walk":
