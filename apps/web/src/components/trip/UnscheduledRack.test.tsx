@@ -218,13 +218,16 @@ describe("UnscheduledRack — a day's untimed stops", () => {
 
       const lit = screen.getByRole("group", { name: "Day 3 · Kyoto" });
       expect(lit.getAttribute("data-revealed")).toBe("true");
-      // The attribute alone is invisible: the flash is this variant's tint.
-      expect(lit.getAttribute("class")).toContain("data-[revealed=true]:bg-brand-tint");
+      // The attribute alone is invisible: the flash is the tint class, and
+      // it must go with the highlight.
+      expect(lit.classList.contains("bg-brand-tint")).toBe(true);
+      expect(screen.getByRole("group", { name: "Day 4 · Osaka" }).classList.contains("bg-brand-tint")).toBe(false);
       expect(screen.queryByRole("group", { name: "Day 4 · Osaka" })!.getAttribute("data-revealed")).toBeNull();
       act(() => {
         vi.advanceTimersByTime(3000);
       });
       expect(screen.queryByRole("group", { name: "Day 3 · Kyoto" })!.getAttribute("data-revealed")).toBeNull();
+      expect(screen.getByRole("group", { name: "Day 3 · Kyoto" }).classList.contains("bg-brand-tint")).toBe(false);
     } finally {
       vi.useRealTimers();
     }
