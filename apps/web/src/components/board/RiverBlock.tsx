@@ -231,7 +231,7 @@ export function RiverBlock({
    * change ids its card's sentences find the stop by, and whether it removes
    * it, which strikes the title through. It is on the confirmed plan still.
    */
-  proposed?: { changeIds: readonly string[]; removing: boolean };
+  proposed?: { changeIds: readonly string[]; removing: boolean; alsoSuggested: boolean };
   /**
    * A pending change moves this stop to another day, where it is drawn as a
    * dashed block: that day's name. This block stays solid, because it is still
@@ -377,8 +377,13 @@ export function RiverBlock({
     addedBy !== null ? `added by ${addedBy}` : null,
     hasConflict ? "has conflicts" : null,
     suggestion
-      ? proposed?.removing
-        ? "proposed to be removed"
+      ? proposed !== undefined
+        ? [
+            proposed.removing ? "proposed to be removed" : movingTo === undefined ? "has a proposed change" : `proposed to move to ${movingTo}`,
+            proposed.alsoSuggested ? "and a suggested change" : null,
+          ]
+            .filter((part) => part !== null)
+            .join(" ")
         : movingTo === undefined
           ? "has a suggested change"
           : `suggested to move to ${movingTo}`
@@ -470,7 +475,7 @@ export function RiverBlock({
       // shadow is `[data-river-block]::before`, which fades in (M54).
       data-lifted={lifted ? true : undefined}
       data-provisional={provisional?.hook}
-      data-proposal-ghost={proposed?.changeIds.join(" ")}
+      data-proposal-ghost={proposed === undefined || proposed.changeIds.length === 0 ? undefined : proposed.changeIds.join(" ")}
       className={cn("group absolute hover:z-10 focus-within:z-10", !readOnly && "cursor-grab", lifted && "z-10")}
       onAnimationEnd={(e) => {
         if (e.target === e.currentTarget) delete e.currentTarget.dataset.settling;

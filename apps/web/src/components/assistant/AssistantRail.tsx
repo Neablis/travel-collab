@@ -1248,6 +1248,7 @@ export function AssistantRail({
               answering={answerShut}
               approvalBlockedReason={approvalBlockedReason}
               touch={isSheet}
+              {...(isSheet && onHide !== undefined ? { onGlance: onHide } : {})}
               {...(debugOn
                 ? {
                     renderTurnFooter: (turn: AssistantTurn) =>
