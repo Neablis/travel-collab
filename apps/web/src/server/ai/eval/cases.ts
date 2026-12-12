@@ -29,16 +29,21 @@ const CHANGE: EvalExpectation = { proposes: true, maxToolCalls: 10, maxLatencyMs
 
 // A whole-trip plan from an empty trip (M68 part 8, decision 10). Graded on the
 // trip its commands make: a timed activity every day, lunch and dinner on the
-// full days, no tight transfer left. The ceilings are loose by design, there to
-// catch a runaway turn rather than to be a target: the step ceiling is the
-// plan budget itself, and the token ceilings are to be set from the first paid
-// run's per-turn means (the milestone file records them).
+// full days, no tight transfer left. The ceilings are set to be able to fail:
+// the server stops a turn at 16 steps (`PLAN_STEP_BUDGET`) and at 150k input
+// tokens (`ASK_INPUT_TOKEN_CEILING`, then a tool-less wrap-up), and its hard
+// deadline is 240 s, so a ceiling AT any of those never reads red. Steps and
+// input sit one under, and latency well under; `noWrapUp` is what says the
+// server, not the model, ended the turn. The numbers are to be tuned from the
+// first paid run's per-turn means (the milestone file records them).
 const PLAN: EvalExpectation = {
   proposes: true,
+  taskClass: "plan",
+  noWrapUp: true,
   maxToolCalls: 60,
-  maxLatencyMs: 240_000,
-  maxSteps: PLAN_STEP_BUDGET,
-  maxInputTokens: 250_000,
+  maxLatencyMs: 180_000,
+  maxSteps: PLAN_STEP_BUDGET - 1,
+  maxInputTokens: 150_000,
   maxOutputTokens: 40_000,
   timedEveryDay: true,
   mealsOnFullDays: true,
@@ -221,9 +226,9 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
     // trip. One night in Kyoto by Shinkansen is a Kyoto stop and the train
     // there; the four-day copy has neither.
     case "w-tokyo-two-weeks":
-      return { ...PLAN, mustPlan: [TEAMLAB, DISNEYSEA, ["Kyoto"], ["Shinkansen", "bullet train"]] };
+      return { ...PLAN, transitOnly: true, nightIn: "Kyoto", mustPlan: [TEAMLAB, DISNEYSEA, ["Kyoto"], ["Shinkansen", "bullet train"]] };
     case "w-tokyo-four-days":
-      return { ...PLAN, mustPlan: [TEAMLAB, DISNEYSEA] };
+      return { ...PLAN, transitOnly: true, mustPlan: [TEAMLAB, DISNEYSEA] };
     default:
       return undefined;
   }

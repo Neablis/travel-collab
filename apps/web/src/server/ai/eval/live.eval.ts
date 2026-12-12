@@ -4,6 +4,9 @@
 //   EVAL_CONFIRM=1 pnpm --filter web eval          every prompt, once (paid; capped at $0.10)
 //   EVAL_CONFIRM=1 EVAL_ONLY=q-most-free,q-busiest pnpm --filter web eval
 //   EVAL_CONFIRM=1 EVAL_REPEAT=3 EVAL_MAX_USD=0.25 pnpm --filter web eval
+// The two whole-trip plan cases are last in the set, so the default $0.10 cap
+// skips them. Run them alone, with a cap sized to two 16-step turns per repeat:
+//   EVAL_CONFIRM=1 EVAL_ONLY=w-tokyo-two-weeks,w-tokyo-four-days EVAL_MAX_USD=<n> pnpm --filter web eval
 //
 // How to compare main and part 4 (M57): the same prompts on both builds.
 //   1. git worktree add ../tc-main main, then copy this directory over it:
@@ -462,7 +465,9 @@ describe.skipIf(!confirmed)("the live set, on production's models", () => {
           expected = expectationFor(prompt.id, detail);
         } else {
           const { tripId, detail } = await seedTripFor(prompt);
-          turn = await runTurn(prompt, tripId, undefined, "ask", detail);
+          // Only a plan case reads its proposal back: every other trip prompt
+          // would parse a stored suggestion it never graded, and print a plan line.
+          turn = await runTurn(prompt, tripId, undefined, "ask", prompt.id.startsWith("w-") ? detail : undefined);
           expected = expectationFor(prompt.id, detail);
         }
         const { microUsd, estimated } = turn.spend;
