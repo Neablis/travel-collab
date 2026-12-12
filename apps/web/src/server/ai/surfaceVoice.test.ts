@@ -3,8 +3,10 @@
 // playbook-page turns build their own instructions, so a line added to one of
 // the three reaches neither of the others unless something checks.
 import { describe, expect, it } from "vitest";
-import { accountInstructionBlocks, instructionsFor, playbookInstructionBlocks } from "@/server/ai/handleAskRequest";
-import { renderPrompt } from "@/server/assistant/prompt";
+import { tripDetailFactory } from "@tc/factories";
+import { accountInstructionBlocks, instructionsFor, playbookInstructionBlocks, turnContextBlocks } from "@/server/ai/handleAskRequest";
+import { clockTimesLine, nowBlocks, turnNowOf } from "@/server/assistant/context";
+import { renderMessage, renderPrompt } from "@/server/assistant/prompt";
 
 const VOICE = "Talk like a friend who has been there, plain, specific, no filler.";
 // Personas are the assistant's own business (Mitchell, 2026-11-01): the person never chooses one or is asked to.
@@ -34,7 +36,7 @@ describe("the assistant's voice", () => {
 // model times by hand, which is the 200-token-a-stop path the tool replaces.
 describe("the plan turn's instruction", () => {
   const planInstruction = () =>
-    instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, undefined, [], [], undefined, undefined, true);
+    instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, undefined, undefined, true);
 
   it("tells the model to order the places and call schedule_day, and not to time them", () => {
     const text = planInstruction();
@@ -46,5 +48,55 @@ describe("the plan turn's instruction", () => {
 
   it("leaves the edit turn's instruction without schedule_day, which it does not hold", () => {
     expect(instructionsFor({ kind: "trip" }, 3, "propose")).not.toContain("schedule_day");
+  });
+});
+
+// M68 part 10: the provider caches the request's prefix, and the instruction is
+// the front of it. Anything that differs between two turns of the same trip and
+// sits in the instruction makes the second turn's cache a miss, so the clock
+// the person reads, where the trip is now and the retrieved examples ride in a
+// message after the history instead.
+describe("what a turn brings that the instruction must not hold", () => {
+  const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 1, startDate: "2026-11-03" } });
+  const example = {
+    id: "chunk-1", sourceType: "playbook" as const, sourceId: "pb-1", dayIndex: 0, city: "Tokyo", countryCode: "JP", tags: ["food"], score: 1,
+    chunkText: "Morning at the Tsukiji outer market, then ramen near the station.",
+  };
+  const turnAt = (time: string, clock: "12h" | "24h", examples: (typeof example)[]) => {
+    const now = nowBlocks(turnNowOf(trip, null, Date.parse(`2026-11-03T${time}:00Z`), "UTC"), trip);
+    return {
+      instruction: instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, undefined, undefined, true),
+      message: renderMessage(turnContextBlocks(clock, now, examples)),
+    };
+  };
+
+  it("keeps the same instruction on two turns at different times, clocks and examples", () => {
+    const morning = turnAt("09:00", "12h", []);
+    const evening = turnAt("20:30", "24h", [example]);
+
+    expect(evening.instruction).toBe(morning.instruction);
+    expect(evening.message).not.toBe(morning.message);
+  });
+
+  it("holds no clock line, now line or example in the instruction of any surface", () => {
+    for (const text of [
+      instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, undefined, undefined, true),
+      renderPrompt(accountInstructionBlocks({ kind: "trip" })),
+      renderPrompt(playbookInstructionBlocks({ kind: "trip" }, "playbook-day")),
+    ]) {
+      expect(text).not.toContain(clockTimesLine("12h"));
+      expect(text).not.toContain(clockTimesLine("24h"));
+      expect(text).not.toContain("Now: ");
+      expect(text).not.toContain("Example days");
+    }
+  });
+
+  it("carries them in the message instead", () => {
+    const message = turnAt("20:30", "24h", [example]).message!;
+
+    expect(message).toContain(clockTimesLine("24h"));
+    expect(message).not.toContain(clockTimesLine("12h"));
+    expect(message).toContain('Now: {"date":"2026-11-03","time":"20:30"');
+    expect(message).toContain("Tsukiji outer market");
   });
 });

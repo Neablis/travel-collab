@@ -37,6 +37,7 @@ import {
   instructionsFor,
   playbookInstructionBlocks,
   type PageBrief,
+  turnContextBlocks,
 } from "@/server/ai/handleAskRequest";
 import type { TaskClass } from "@/server/assistant/taskClass";
 import type { AskScope } from "@/server/assistant/context";
@@ -45,8 +46,8 @@ import { TURN_DEP_KEYS, type TurnDeps } from "@/server/assistant/deps";
 import { withheldByClass } from "@/server/assistant/admission";
 import { grantForPersona, postureFor, toolsFor, type EffectCaps } from "@/server/assistant/grants";
 import { switchedBlock } from "@/server/assistant/capabilities";
-import { ENTRY, type PersonaId } from "@/server/assistant/personas";
-import { renderPrompt } from "@/server/assistant/prompt";
+import { ENTRY, entryFor, type PersonaId } from "@/server/assistant/personas";
+import { renderMessage, renderPrompt } from "@/server/assistant/prompt";
 import { ASSISTANT_TOOLS, aiToolsFor } from "@/server/assistant/registry";
 import { SWITCH_INTENT_TOOL_NAME } from "@/server/assistant/tools/intent";
 import { SWITCH_PERSONA_TOOL_NAME } from "@/server/assistant/tools/switchPersona";
@@ -130,7 +131,6 @@ const SHAPES: Record<string, Shape> = {
   // a turn's cost before and after the split reads off one file.
   "trip · question · switched to discover": { caps: { surface: "trip", ...editor, classifier: "read" }, narrowBy: "question", prompt: "board", switchedTo: "discover" },
   "trip · edit · switched to discover": { caps: { surface: "trip", ...editor, classifier: "propose" }, narrowBy: "edit", prompt: "board", switchedTo: "discover" },
-  "trip · plan · switched to discover": { caps: { surface: "trip", ...editor, classifier: "propose" }, narrowBy: "plan", prompt: "board", switchedTo: "discover" },
   "page · compose": { caps: { surface: "page", ...editor, classifier: "propose" }, narrowBy: "compose", prompt: "page" },
   "page · question": { caps: { surface: "page", ...editor, classifier: "propose" }, narrowBy: "question", prompt: "page" },
   // M45 and M45 D9, at the account door, with the caps `grantTools` resolves
@@ -174,16 +174,33 @@ async function wireCharsOf(names: readonly string[]): Promise<Record<string, num
   return out;
 }
 
-const personaOf = (shape: Shape): PersonaId => shape.switchedTo ?? ENTRY[shape.caps.surface];
+// A plan turn enters Discover (M68 part 10), so "trip · plan" is measured as the
+// persona it is served as, and there is no plan turn that switches into it.
+const personaOf = (shape: Shape): PersonaId =>
+  shape.switchedTo ?? entryFor(shape.caps.surface, shape.narrowBy ?? "question", {
+    role: shape.caps.role,
+    plan: shape.caps.plan,
+    classifier: shape.caps.classifier,
+  });
+
+/**
+ * What a turn of this shape sends besides the tools on every step: the
+ * instruction, and for a trip the per-turn message that rides after the history
+ * (`turnContextBlocks`), so moving a line between the two moves no total.
+ */
+function instructionOf(shape: Shape, posture: ReturnType<typeof postureFor>, classWithheld: boolean): string {
+  const message = shape.prompt === "page" ? null : renderMessage(turnContextBlocks("12h", shape.underway ? UNDERWAY_NOW : [], []));
+  return `${systemOf(shape, posture, classWithheld)}${message === null ? "" : `\n${message}`}`;
+}
 
 /** The system instruction a turn of this shape is sent, rendered. */
-function instructionOf(shape: Shape, posture: ReturnType<typeof postureFor>, classWithheld: boolean): string {
+function systemOf(shape: Shape, posture: ReturnType<typeof postureFor>, classWithheld: boolean): string {
   switch (shape.prompt) {
     case "board":
       return shape.switchedTo === undefined
-        ? instructionsFor({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, undefined, shape.underway ? UNDERWAY_NOW : [], undefined, personaOf(shape), shape.narrowBy === "plan")
+        ? instructionsFor({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, personaOf(shape), shape.narrowBy === "plan")
         : renderPrompt([
-            ...instructionBlocks({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, undefined, shape.underway ? UNDERWAY_NOW : [], undefined, shape.switchedTo, shape.narrowBy === "plan"),
+            ...instructionBlocks({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, shape.switchedTo, shape.narrowBy === "plan"),
             ...switchedBlock(shape.switchedTo),
           ]);
     case "page":
@@ -205,7 +222,9 @@ async function measure() {
     const posture = postureFor(shape.caps);
     const phase = shape.underway ? ("underway" as const) : undefined;
     // Spent by getting to a switched persona; and a persona with no edge out has none to offer.
-    const unspent = (tool: { name: string }) => shape.switchedTo === undefined || tool.name !== SWITCH_PERSONA_TOOL_NAME;
+    // A plan turn that entered Discover is offered no switch either: it is there already.
+    const unspent = (tool: { name: string }) =>
+      (shape.switchedTo === undefined && personaOf(shape) === ENTRY[shape.caps.surface]) || tool.name !== SWITCH_PERSONA_TOOL_NAME;
     const offerable = toolsFor(grants, undefined, posture, "ask", phase).filter(unspent);
     const held = toolsFor(grants, shape.narrowBy, posture, "ask", phase)
       // admission drops the pivot when a page has nowhere to pivot to; every

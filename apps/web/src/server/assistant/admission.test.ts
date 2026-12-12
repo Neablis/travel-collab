@@ -65,6 +65,8 @@ const CLASSIFIED_AS_WRITE: AskIntentRecord = {
   usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
 };
 
+const CLASSIFIED_AS_PLAN: AskIntentRecord = { ...CLASSIFIED_AS_WRITE, taskClass: "plan", verdict: '{"result":"plan"}' };
+
 function detailFor(role: TripRole, userId: string): TripDetail {
   return tripDetailFactory.build(
     { tripId: TRIP_ID, members: [tripMemberFactory.build({ userId, role })] },
@@ -433,6 +435,44 @@ describe("the ai.grant record", () => {
     expect(admission.grant.taskClass).toBe("edit");
     expect(admission.grant.tools.map((tool) => tool.name)).not.toContain("schedule_day");
     expect(admission.grant.classWithheld).toBe(false);
+  });
+
+  // M68 part 10: a plan turn enters Discover, so its first step already holds the
+  // search tools and the turn never spends a step (and the cached prefix) on
+  // `switch_persona`. An edit turn on the same page still enters Schedule.
+  it("enters a plan turn in Discover with the plan set, and offers no switch_persona", async () => {
+    const { ports } = spyPorts({ classify: async () => CLASSIFIED_AS_PLAN });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    const names = admission.grant.tools.map((tool) => tool.name);
+    expect(admission.grant.taskClass).toBe("plan");
+    expect(admission.grant.persona).toBe("discover");
+    expect(names).toContain("search_places");
+    expect(names).toContain("schedule_day");
+    expect(names).not.toContain("switch_persona");
+    expect(admission.grant.switches).toEqual({});
+  });
+
+  it("keeps a plan nobody determined in Schedule, with the whole set", async () => {
+    const { ports } = spyPorts({ classify: async () => ({ ...CLASSIFIED_AS_PLAN, certainty: "unsure" }) });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    expect(admission.grant.persona).toBe("schedule");
+    expect(admission.grant.tools.map((tool) => tool.name)).toContain("switch_persona");
+  });
+
+  it("keeps an edit turn's entry in Schedule", async () => {
+    const { ports } = spyPorts({ classify: async () => CLASSIFIED_AS_WRITE });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    expect(admission.grant.persona).toBe("schedule");
+    expect(admission.grant.tools.map((tool) => tool.name)).toContain("switch_persona");
   });
 
   // A viewer's turn is read-only, and the record says so in the same field an

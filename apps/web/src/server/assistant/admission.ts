@@ -59,7 +59,7 @@ import type { AnyAssistantTool, EffectLevel, TurnOrigin } from "./defineTool";
 import { PERMITS_EVERYTHING, type EntitlementCeilings, type ResolvedEntitlements } from "./entitlements";
 import { capTier, tierFor, type ModelTier, type TaskClass, type TierModels } from "./taskClass";
 import { reachableIntents } from "./intents";
-import { ENTRY, reachable as reachablePersonas, type PersonaId, type TurnCaps } from "./personas";
+import { ENTRY, entryFor, reachable as reachablePersonas, type PersonaId, type TurnCaps } from "./personas";
 import { SWITCH_INTENT_TOOL_NAME } from "./tools/intent";
 import { SWITCH_PERSONA_TOOL_NAME } from "./tools/switchPersona";
 import {
@@ -1376,17 +1376,27 @@ const grantTools: AdmissionStage = {
     // so every set below and the instruction agree on one instant.
     const now = detail !== null && draft.input.now ? draft.input.now(detail, timeZone) : null;
     const phase = now?.phase;
-    const offerable = toolsFor(grants, undefined, posture, origin, phase);
+    // **Where the turn enters** (M68 part 10): a plan turn on a trip page starts
+    // in Discover, so the places it must look up are in its first step and it
+    // never spends one on `switch_persona`. The set it holds is that persona's
+    // grant under this turn's caps, narrowed by the class as every set is.
+    const personaCaps = { role: caps.role, plan: caps.plan, classifier: caps.classifier };
+    // By the class the set is narrowed by, so a `plan` nobody determined (an
+    // affirmation, an unsure or failed-open verdict) enters where it always did.
+    const entry = narrowBy === undefined ? ENTRY[surface] : entryFor(surface, narrowBy, personaCaps);
+    const entryGrants = entry === ENTRY[surface] ? grants : grantForPersona(entry, personaCaps);
+    const offerable = toolsFor(entryGrants, undefined, posture, origin, phase);
     // The page's intents, each resolved to the set it would hold. The pivot
     // tool is in a set only when there is somewhere to pivot TO.
     const reachable = pageReachable ?? [taskClass];
     const canPivot = page !== null && reachable.length > 1;
     const setFor = (intent: TaskClass) =>
-      toolsFor(grants, intent, posture, origin, phase).filter((tool) => canPivot || tool.name !== SWITCH_INTENT_TOOL_NAME);
+      toolsFor(entryGrants, intent, posture, origin, phase).filter((tool) => canPivot || tool.name !== SWITCH_INTENT_TOOL_NAME);
     // `switch_persona` is in a set only where an edge leaves the persona under
     // this turn's caps, as the page's pivot is only where there is an intent.
-    const personaCaps = { role: caps.role, plan: caps.plan, classifier: caps.classifier };
-    const switchable = reachablePersonas(ENTRY[surface], personaCaps, false).filter((id) => id !== ENTRY[surface]);
+    // None on a turn that entered Discover for its plan: the way back to
+    // Schedule buys it nothing, and the step it costs resets the cached prefix.
+    const switchable = entry !== ENTRY[surface] ? [] : reachablePersonas(entry, personaCaps, false).filter((id) => id !== entry);
     const canSwitch = switchable.length > 0;
     const personaTools = (set: readonly AnyAssistantTool[]) => set.filter((tool) => canSwitch || tool.name !== SWITCH_PERSONA_TOOL_NAME);
     const tools = personaTools(narrowBy === undefined ? offerable : setFor(narrowBy));
@@ -1498,12 +1508,12 @@ const grantTools: AdmissionStage = {
       userId,
       detail,
       surface,
-      persona: ENTRY[surface],
+      persona: entry,
       turnCaps: personaCaps,
       scope,
       page,
       now,
-      grants,
+      grants: entryGrants,
       tools,
       posture,
       escalation,

@@ -12,15 +12,15 @@ import type { PersonaId } from "@/server/assistant/personas";
 const PAGE_ID = "11111111-1111-4111-8111-111111111111";
 
 const INSTRUCTION: Readonly<Record<SurfaceKind, (limit: ChangeLimit) => string>> = {
-  trip: (limit) => instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, "12h", [], [], limit),
-  day: (limit) => instructionsFor({ kind: "day", dayIndex: 0 }, 3, "propose", null, false, undefined, "12h", [], [], limit),
-  page: (limit) => instructionsFor({ kind: "page", pageId: PAGE_ID }, 3, "propose", { title: "Food" }, false, undefined, "12h", [], [], limit),
-  account: (limit) => renderPrompt(accountInstructionBlocks({ kind: "account" }, "12h", limit)),
-  "playbook-day": (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "playbook-day", "12h", limit)),
-  playbook: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "playbook", "12h", limit)),
-  discover: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "discover", "12h", limit)),
-  city: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "city", "12h", limit)),
-  tag: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "tag", "12h", limit)),
+  trip: (limit) => instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, limit),
+  day: (limit) => instructionsFor({ kind: "day", dayIndex: 0 }, 3, "propose", null, false, undefined, limit),
+  page: (limit) => instructionsFor({ kind: "page", pageId: PAGE_ID }, 3, "propose", { title: "Food" }, false, undefined, limit),
+  account: (limit) => renderPrompt(accountInstructionBlocks({ kind: "account" }, limit)),
+  "playbook-day": (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "playbook-day", limit)),
+  playbook: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "playbook", limit)),
+  discover: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "discover", limit)),
+  city: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "city", limit)),
+  tag: (limit) => renderPrompt(playbookInstructionBlocks({ kind: "account" }, "tag", limit)),
 };
 
 const SURFACE_KINDS = Object.keys(SURFACES) as SurfaceKind[];
@@ -105,7 +105,7 @@ describe("the capability block", () => {
 // split moved loses the behaviour the rule bought.
 describe("the instruction of a step served as a trip persona", () => {
   const asPersona = (persona?: PersonaId) =>
-    instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, "12h", [], [], null, persona);
+    instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, null, persona);
 
   // Schedule holds no search, so the citation rule it lost ("call search_places
   // first for a named place") is replaced by the only route to one: a switch.

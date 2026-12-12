@@ -214,7 +214,7 @@ const {
   ASK_INPUT_TOKEN_CEILING,
 } = await import("@/server/ai/handleAskRequest");
 const { SIMULATED_HEADER } = await import("@tc/contracts");
-const { grantFor, minimumRoleFor, postureFor, toolsFor } = await import("@/server/assistant/grants");
+const { grantFor, grantForPersona, minimumRoleFor, postureFor, toolsFor } = await import("@/server/assistant/grants");
 const { validateComposedPage } = await import("@/server/ai/pageTools");
 
 // The three sets a turn can be offered, each computed the way the handler
@@ -263,7 +263,16 @@ const PLANNING_TOOL_NAMES = planningTools.map((t) => t.name);
 // planning turn that cannot name the trip it just planned is the headline flow
 // failing to finish the job it advertises.
 const WITHHELD_FROM_PLAN = ["SetTripCurrency", "SetTripBudget", "DismissConflict"];
-const PLAN_TURN_TOOL_NAMES = PLANNING_TOOL_NAMES.filter((n) => !WITHHELD_FROM_PLAN.includes(n));
+// A plan turn enters Discover (M68 part 10): its first step holds that persona's
+// plan set, which has the searches and no `switch_persona` to reach them.
+// The full set it would hold, less what the class withholds (spelled out above).
+const PLAN_TURN_TOOL_NAMES = toolsFor(
+  grantForPersona("discover", { role: "propose", plan: "propose", classifier: "propose" }),
+  undefined,
+  "propose",
+)
+  .map((t) => t.name)
+  .filter((n) => n !== "switch_persona" && !WITHHELD_FROM_PLAN.includes(n));
 const PAGE_TURN_TOOL_NAMES = pageTurnTools.map((t) => t.name);
 // The ui widgets (ADR-084), on every surface and so in every set above.
 const UI_TOOL_NAMES: readonly string[] = ["ask_user", "show_options", "hand_off"];
@@ -431,6 +440,9 @@ function req(tripId: string, body: unknown, signal?: AbortSignal) {
  */
 function recordingModel() {
   const systems: string[] = [];
+  // The user messages too: the clock, the trip's *now* and plan examples ride in
+  // one of them, not in the instruction (M68 part 10).
+  const users: string[] = [];
   const providerOptions: unknown[] = [];
   const reasoning: unknown[] = [];
   const maxOutputTokens: unknown[] = [];
@@ -449,6 +461,11 @@ function recordingModel() {
         .map((m) => m.content as string)
         .join("\n"),
     );
+    for (const message of prompt) {
+      if (message.role !== "user") continue;
+      const parts = typeof message.content === "string" ? [message.content] : (message.content as { type: string; text?: string }[]).map((part) => part.text ?? "");
+      users.push(...parts);
+    }
   };
   const model = {
     specificationVersion: "v4",
@@ -467,7 +484,8 @@ function recordingModel() {
   // The agent's own instruction, not the classifier's — the classification
   // call is a system message too, and it is not what this is about.
   const turnInstruction = () => systems.find((text) => text.includes("travel-collab trip assistant")) ?? "";
-  return { model, turnInstruction, providerOptions: () => providerOptions, reasoning: () => reasoning, maxOutputTokens: () => maxOutputTokens };
+  const turnContext = () => users.find((text) => text.startsWith("Turn context:")) ?? "";
+  return { model, turnInstruction, turnContext, providerOptions: () => providerOptions, reasoning: () => reasoning, maxOutputTokens: () => maxOutputTokens };
 }
 
 /**
@@ -1346,7 +1364,7 @@ describe("POST /api/trips/:id/ask", () => {
       await writePreferences(CLOCK_READER_ID, { timeFormat: "24h" });
       await grantViewer(tripId, CLOCK_READER_ID);
       currentUserId = CLOCK_READER_ID;
-      const { model, turnInstruction } = recordingModel();
+      const { model, turnInstruction, turnContext } = recordingModel();
       const res = await handleAskRequest(
         req(tripId, { messages: [userMessage("when does day 1 start?")], scope: { kind: "trip" } }),
         tripId,
@@ -1355,13 +1373,14 @@ describe("POST /api/trips/:id/ask", () => {
       );
       await res.text();
 
-      expect(turnInstruction()).toContain(clockTimesLine("24h"));
-      expect(turnInstruction()).not.toContain(clockTimesLine("12h"));
+      expect(turnContext()).toContain(clockTimesLine("24h"));
+      expect(turnContext()).not.toContain(clockTimesLine("12h"));
+      expect(turnInstruction()).not.toContain(clockTimesLine("24h"));
     });
 
     it("tells the model the 12-hour clock for an asker who never changed it", async () => {
       const tripId = await seedTrip();
-      const { model, turnInstruction } = recordingModel();
+      const { model, turnContext } = recordingModel();
       const res = await handleAskRequest(
         req(tripId, { messages: [userMessage("when does day 1 start?")], scope: { kind: "trip" } }),
         tripId,
@@ -1370,8 +1389,8 @@ describe("POST /api/trips/:id/ask", () => {
       );
       await res.text();
 
-      expect(turnInstruction()).toContain(clockTimesLine("12h"));
-      expect(turnInstruction()).not.toContain(clockTimesLine("24h"));
+      expect(turnContext()).toContain(clockTimesLine("12h"));
+      expect(turnContext()).not.toContain(clockTimesLine("24h"));
     });
 
     // M52 decision 14a, through the route: the turn's *now* is read with the
@@ -1405,7 +1424,7 @@ describe("POST /api/trips/:id/ask", () => {
           NOW_ASKER_ID,
         );
         const records: AskAnalyticsRecord[] = [];
-        const { model, turnInstruction } = recordingModel();
+        const { model, turnContext } = recordingModel();
         const res = await handleAskRequest(
           req(tripId, { messages: [userMessage("find coffee near here")], scope: { kind: "trip" }, timeZone: "America/New_York" }),
           tripId,
@@ -1419,10 +1438,10 @@ describe("POST /api/trips/:id/ask", () => {
         // reaches it.
         expect(records[0]!.offeredTools).toContain("switch_persona");
         expect(records[0]!.offeredTools).not.toContain("find_places_near_now");
-        const line = turnInstruction()
+        const line = turnContext()
           .split("\n")
           .find((text) => text.startsWith("Now: "));
-        expect(line, "the instruction carries a Now line").toBeDefined();
+        expect(line, "the turn's context carries a Now line").toBeDefined();
         expect(JSON.parse(line!.slice("Now: ".length))).toMatchObject({
           date: "2027-06-10",
           time: "20:30",

@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // import inside a test's timeout. The flag is read by `getPlanExamples` at
 // call time through `serverConfig`, so the per-case env stubs below still
 // govern it for the dynamically re-imported planExamples module.
-import { instructionBlocks } from "@/server/ai/handleAskRequest";
-import { renderPrompt } from "@/server/assistant/prompt";
+import { instructionBlocks, turnContextBlocks } from "@/server/ai/handleAskRequest";
+import { renderMessage, renderPrompt } from "@/server/assistant/prompt";
 import type { DayChunk } from "./planExamples";
 
 // The two I/O seams `getPlanExamples` chains: the embedding provider and the
@@ -238,31 +238,24 @@ describe("selectPromptExamples", () => {
   });
 });
 
-describe("instructionBlocks with examples", () => {
-  it("is byte-identical with examples=[] as without, and carries no example content", async () => {
-    const standing = { planned: true, dated: true };
+describe("the examples in a turn's context", () => {
+  it("sends none when there are none, and carries no example content", async () => {
+    const { formatExampleBlocks } = await planExamplesWithFlag("1");
 
-    const without = instructionBlocks({ kind: "trip" }, 3, "read-only", null, false, standing, "12h");
-    const withEmpty = instructionBlocks({ kind: "trip" }, 3, "read-only", null, false, standing, "12h", []);
-
-    expect(withEmpty).toEqual(without);
-    // The flag-off guarantee in one line: no example content reaches the prompt.
-    // (The toEqual above alone cannot see a bug in formatExampleBlocks's own
-    // empty case — both sides share it — so this pins the observable promise.)
-    expect(renderPrompt(withEmpty)).not.toMatch(/Example days/);
+    expect(formatExampleBlocks([])).toEqual([]);
+    expect(renderMessage(turnContextBlocks("12h", [], []))).not.toMatch(/Example days/);
   });
 
-  it("appends the example blocks after the existing rules when examples exist", async () => {
+  it("puts the example blocks in the turn's message, never in the instruction", async () => {
     const { formatExampleBlocks } = await planExamplesWithFlag("1");
     const standing = { planned: true, dated: true };
     const examples = [dayChunk()];
 
-    const blocks = instructionBlocks({ kind: "trip" }, 3, "read-only", null, false, standing, "12h", examples);
-    const baseline = instructionBlocks({ kind: "trip" }, 3, "read-only", null, false, standing, "12h");
-
-    expect(blocks.slice(0, baseline.length)).toEqual(baseline);
-    expect(blocks.slice(baseline.length)).toEqual(formatExampleBlocks(examples));
-    expect(blocks.slice(baseline.length).map((b) => b.kind)).toEqual(["rule", "data"]);
+    const context = turnContextBlocks("12h", [], examples);
+    expect(context.slice(-2)).toEqual(formatExampleBlocks(examples));
+    expect(context.slice(-2).map((b) => b.kind)).toEqual(["rule", "data"]);
+    expect(renderMessage(context)).toContain("Tsukiji outer market");
+    expect(renderPrompt(instructionBlocks({ kind: "trip" }, 3, "read-only", null, false, standing))).not.toContain("Tsukiji outer market");
   });
 });
 

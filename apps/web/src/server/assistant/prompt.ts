@@ -60,6 +60,28 @@ export function renderPrompt(blocks: readonly PromptBlock[]): string {
 }
 
 /**
+ * What opens the per-turn message, so it is plainly the app's context and not
+ * the person's words. Short because it is sent on every step and the gate on an
+ * edit step's size (`contextBudget.test.ts`) has little room.
+ */
+const TURN_CONTEXT_HEADER = "Turn context:";
+
+/**
+ * The blocks that change from turn to turn, as the user message that carries
+ * them, or null when there are none.
+ *
+ * **The instruction's twin, and the reason there are two renderers** (M68
+ * part 10): the provider caches a request's prefix, so a clock line, the trip's
+ * *now* or retrieved examples in the instruction made every turn's instruction
+ * new text and every turn's cache a miss. They ride here instead, in a message
+ * placed after the history, and the instruction is the same text on every turn.
+ * The fence is the instruction's own: `data` blocks are one JSON line each.
+ */
+export function renderMessage(blocks: readonly PromptBlock[]): string | null {
+  return blocks.length === 0 ? null : `${TURN_CONTEXT_HEADER}\n${renderPrompt(blocks)}`;
+}
+
+/**
  * One block as its line, and the only place the two kinds diverge: a `rule` is
  * its own text, a `data` block is a label and JSON.
  */
