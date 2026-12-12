@@ -80,29 +80,37 @@ Two code parts as one stack, then an ops track on the box. Details are in the pl
 
 ## Exit gate
 
-- [ ] **No OpenAI:** `@ai-sdk/openai` is not a dependency, and no code, script, workflow or
+- [x] **No OpenAI:** `@ai-sdk/openai` is not a dependency, and no code, script, workflow or
   `.env.example` names `OPENAI_API_KEY` or `TRAVEL_COLLAB_EVAL_OPENAI_KEY` (historical docs
   aside). This is checked by grep, with the command and its empty output recorded.
-- [ ] **TEI call, fail-open:** `embedText` posts to `${EMBEDDING_URL}/embed` with the model's
+  *Evidence (2026-12-12, main at 1ecb058):* `git grep -n -E "@ai-sdk/openai|OPENAI_API_KEY|TRAVEL_COLLAB_EVAL_OPENAI_KEY" -- . ':!docs/**' ':!*.md'` prints one line, a comment in the immutable migration `apps/web/drizzle/0080_tei_embeddings_384.sql:7` stating the deploy precondition (historical); no dependency, code, script, workflow or `.env.example` hit.
+- [x] **TEI call, fail-open:** `embedText` posts to `${EMBEDDING_URL}/embed` with the model's
   prefix for `query` and for `passage`. It returns `null` on a timeout, a 5xx, a refused connection
   and a wrong-sized vector (unit tests, each seen red).
-- [ ] **Migration:** after `0080`, `day_embeddings.embedding` is `vector(384)`, the HNSW index
+  *Evidence:* `apps/web/src/server/ai/embeddings.test.ts:56` to `:141` (post to `/embed`, prefix per kind, null on 5xx, refused, timeout, wrong dimension, bad body); each seen red in PR 840's body (*Red-first*), e.g. dropping the length check fails with `expected [ 0.1, … ] to be null`. Green in CI on PR 841's head f57d000, run 48878226919.
+- [x] **Migration:** after `0080`, `day_embeddings.embedding` is `vector(384)`, the HNSW index
   exists, every row has `embedding_model`, and every live day is queued. The sweep re-embeds a row
   whose `embedding_model` differs from the configured one (integration tests, seen red).
-- [ ] **Recall:** the `recall-eval` workflow ran gate 1 against TEI for both candidates. Both
+  *Evidence:* `apps/web/drizzle/0080_tei_embeddings_384.sql:12-29` (`vector(384)`, `embedding_model`, the HNSW index, every playbook and trip day re-queued); `sweep.int.test.ts:390` re-embeds a foreign-model row, seen red in PR 840 (`expected 1 to be 2` without the `embedding_model` condition). Applied in production by `deploy-production` on 1ecb058 (81 of 81), and the re-queue drained 833 days (*Queue drained*).
+- [x] **Recall:** the `recall-eval` workflow ran gate 1 against TEI for both candidates. Both
   scores are recorded here, and the winner is ≥ 0.7 macro recall@5. The winner is the model
   configured in production.
+  *Evidence:* `recall-eval` run 48869413165: `BAAI/bge-small-en-v1.5` 0.827, `intfloat/multilingual-e5-small` 0.820 (bar 0.7, OpenAI 0.84), so bge ships. Run 48911654999, dispatched on main: `recall eval [BAAI/bge-small-en-v1.5]: 25 queries, macro recall@5 = 0.827 — PASS (bar 0.7)` (job 150428287707 log). Production `caesura-embeddings` serves `MODEL_ID=BAAI/bge-small-en-v1.5` and `caesura-web` has `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5` (Coolify API).
 - [ ] **Memory:** with TEI, production and one preview running, `free -m` and `docker stats` are
   recorded here, TEI's resident memory is under 600 MB, and the box is not swapping.
-- [ ] **Queue drained:** the first hand run of `embed-days` on production and the next scheduled
+  *Not met as written (2026-12-12):* read by Mitchell ~00:50Z with production only, no preview, TEI still at its 1 GB limit: `free -m` total 7945, used 3428, available 4516, swap 450 of 2047; `docker stats` TEI 1015 MiB of 1024 (99%), web 405.9 MiB, Coolify 500 MiB, Umami 258.7 MiB, the rest under 120. TEI is far over the 600 MB bar, so the limit went to 1536 MB on Mitchell's call. Owed: a reading with a preview up at the new limit, and Mitchell's word on the bar.
+- [x] **Queue drained:** the first hand run of `embed-days` on production and the next scheduled
   run read `pending: 0`. The Coolify schedule reads `*/15 * * * *`, and both execution logs are
   recorded.
+  *Evidence:* Coolify scheduled task `4d5397ccec94df965c02bce0` on `caesura-web`, executions read over the API: the first hand run started the drain, and 17 hand runs in all embedded 833 and tombstoned 26, ending `dead` 0, `pending` 0. Schedule changed from `0 4 * * *` to `*/15 * * * *`; the scheduled run at 2026-12-12T01:00:08Z claimed 0, `dead` 0, `pending` 0.
 - [ ] **Retrieval on:** production runs with `RAG_PLAN_RETRIEVAL=1`, and an `ai.ask` log line
   for a planning question shows examples retrieved (`docs/guidelines/observability-and-telemetry.md`).
+  *Half (2026-12-12):* `RAG_PLAN_RETRIEVAL=1` is set and `caesura-web` redeployed healthy. No `rag: plan examples` line (`apps/web/src/server/ai/handleAskRequest.ts:804`) is in the container log yet: no planning question has been asked since the redeploy.
 - [ ] **Previews:** a preview of the top part embeds through the shared TEI. Its `embed-days`
   run reads `embedded` above 0.
 - [ ] **[walk]** On production, Mitchell creates a Playbook, and within 15 minutes its day is in
   `day_embeddings` with the new model. He asks the assistant to plan a day like it, and the
   answer cites a similar Playbook.
-- [ ] **KI-2026-11-09-a is resolved**, moved to `resolved/`. `docs/ops/coolify-vps.md` names
+- [x] **KI-2026-11-09-a is resolved**, moved to `resolved/`. `docs/ops/coolify-vps.md` names
   the TEI service, its memory, and `EMBEDDING_URL` for production and previews.
+  *Evidence:* `docs/known-issues/resolved/KI-20261109-a-plan-retrieval-paused-without-an-openai-key.md` (its *Resolved* line); `docs/ops/coolify-vps.md`, *TEI* (app and uuid, 1536 MB limit and why, `EMBEDDING_URL` on `caesura-web` and `caesura-preview`).

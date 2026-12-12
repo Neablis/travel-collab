@@ -125,7 +125,7 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `LOCATIONIQ_API_KEY`, `UNSPLASH_ACCESS_KEY` | runtime | runtime | Geocoding, cover photos |
 | `CACHE_DRIVER`, `KV_REST_API_URL`, `KV_REST_API_TOKEN` | runtime | runtime | Cache through serverless-redis-http on the box. The URL is the private service address, never public |
 | `FLAG_AI_LIVE` | runtime | runtime | The `ai-live` flag; `true` is the only value that turns it on. See `environments-and-deploys.md`, *Feature flags* |
-| `RAG_PLAN_RETRIEVAL` | `0` | `0` | Plan retrieval stays `0` until TEI answers and `embed-days` has drained `pending` to 0 (*TEI*). Then set `1` and redeploy |
+| `RAG_PLAN_RETRIEVAL` | `1` (since 2026-12-12) | `0` | Plan retrieval. Set `1` only once TEI answers and `embed-days` has drained `pending` to 0 (*TEI*), then redeploy |
 
 There is no `VERCEL_AUTOMATION_BYPASS_SECRET`: previews are public and NOINDEX, so
 there is nothing to bypass. A `VERCEL_*` variable left on the application does
@@ -144,24 +144,30 @@ delete them.
 Embeddings are computed on the box (ADR-094), not by a hosted API. One Coolify service,
 shared by production and previews (it is stateless):
 
+- **App:** Coolify application `caesura-embeddings`, uuid `son3xz6gjrgcdrc4q8qbhxeb`, consistent container name
+  on, so its internal hostname is the uuid.
 - **Image:** `ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2`, the tag `docker-compose.yml` and
   `.github/workflows/recall-eval.yml` use. Bump all three together.
-- **Command:** `--model-id BAAI/bge-small-en-v1.5`, the winner of the D3 recall eval (recall-eval run 48869413165):
-  macro recall@5 0.827 against 0.820 for `intfloat/multilingual-e5-small`, bar 0.7 (OpenAI scored 0.84). Mount a
-  volume at `/data` so a restart does not download the model again.
-- **Network:** no public port. The internal URL is `http://<service-hostname>:80`, which is `EMBEDDING_URL`;
-  `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5`, the same model id.
-- **Memory:** limit 1 GB. After the first drain record `free -m` and `docker stats` next to the box's budget (*The box*).
-- **Health:** `GET /health` answers 200 once the model is loaded. If TEI is down, retrieval degrades to no examples and
-  the sweep leaves rows `pending`; nothing else breaks.
-- **Changing the model:** change `--model-id` and `EMBEDDING_MODEL` together. The sweep re-embeds every row whose
-  `embedding_model` differs, in `embed-days` batches.
-- **Before the top PR (M67) merges:** confirm `OPENAI_API_KEY` is absent from `caesura-web` (production and
-  previews); embeddings no longer use it. After the first `embed-days` run read `dead` as well as `pending`: `pending`
-  falling to 0 with `dead` above 0 means rows gave up, not that the drain finished.
-- **Choosing it:** until the stack is on main `recall-eval` runs from its temporary `push` trigger (both models,
-  the run's job summaries are the Recall evidence); after, dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the 0.7 bar
-  (`docs/evals/gate1-recall-runbook.md`).
+- **Model:** env `MODEL_ID=BAAI/bge-small-en-v1.5` (TEI reads it in place of `--model-id`; Coolify's image app takes
+  no start command). It won the D3 recall eval (recall-eval run 48869413165): macro recall@5 0.827 against 0.820 for
+  `intfloat/multilingual-e5-small`, bar 0.7 (OpenAI scored 0.84); run 48911654999, dispatched on main, scored bge
+  0.827 again. A persistent volume at `/data` keeps a restart from downloading the model again.
+- **Network:** no domain, no public port. `EMBEDDING_URL=http://son3xz6gjrgcdrc4q8qbhxeb:80` and
+  `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5` on both `caesura-web` and `caesura-preview`; `OPENAI_API_KEY` is set on
+  neither.
+- **Memory:** limit **1536 MB**. At 1 GB it sat at 1015 MiB of 1024 (99%) after the first drain (2026-12-12 ~00:50Z,
+  `docker stats`), so Mitchell raised it; the milestone's estimate of 300–500 MB was wrong for TEI's CPU build. The same
+  reading of the box: `free -m` total 7945, used 3428, available 4516, swap 450 of 2047; web 406 MiB, Coolify 500,
+  Umami 259, the rest under 120 each.
+- **Health:** health check on `GET /health`, which answers 200 once the model is loaded. If TEI is down, retrieval
+  degrades to no examples and the sweep leaves rows `pending`; nothing else breaks.
+- **Changing the model:** change `MODEL_ID` and `EMBEDDING_MODEL` together. The sweep re-embeds every row whose
+  `embedding_model` differs, in `embed-days` batches. Read `dead` as well as `pending` after the first run:
+  `pending` falling to 0 with `dead` above 0 means rows gave up, not that the drain finished.
+- **The first drain (2026-12-12):** 17 runs of `embed-days` by hand embedded 833 days and tombstoned 26, `dead` 0,
+  `pending` 0; the first scheduled run (01:00:08Z) claimed 0, `pending` 0.
+- **Choosing a model:** dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the
+  0.7 bar (`docs/evals/gate1-recall-runbook.md`); the score is the last line of the job's log.
 
 ## Deploy
 

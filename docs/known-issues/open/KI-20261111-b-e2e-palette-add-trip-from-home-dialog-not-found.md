@@ -19,6 +19,7 @@
   | 2026-11-10 | 42758239323 attempt 1 | 129637582293, `test / e2e (1/2)` | `7838c65`, PR 716 |
   | 2026-11-11 | 43037550861 attempt 4 | 130706775704, `test / e2e (1/2)` | `9748638`, PR 717 |
   | 2026-11-22 | 44972067186 | 137053836393, `test / e2e (1/2)` | `2a04d2c`, PR 788 (M63 part 5) |
+  | 2026-12-11 | 48878226919 attempt 1 | 150312632270, `test / e2e (1/2)` | `f57d000`, PR 841 (M67 part 2); line 117 both attempts of that push, a re-run of failed jobs passed |
 
   In each, the failure annotation is this test alone (`1 failed`, 214 passed). Run 41352389671's
   other shard, job 124985237068, failed a different spec (`m16-mobile-assistant.spec.ts:478`); that
