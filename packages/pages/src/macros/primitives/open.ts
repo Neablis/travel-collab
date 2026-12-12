@@ -62,6 +62,7 @@ const CONFLICT_LABEL: Record<string, string> = {
   "impossible-geography": "Too far",
   "anchor-violation": "Anchor",
   "over-budget": "Over budget",
+  "tight-transfer": "Tight transfer",
 };
 
 /**
@@ -87,6 +88,7 @@ const CONFLICT_PLURAL: Record<string, string> = {
   "impossible-geography": "journeys too far",
   "anchor-violation": "anchors broken",
   "over-budget": "over budget",
+  "tight-transfer": "tight transfers",
 };
 const FALLBACK_CONFLICT_PLURAL = "conflicts";
 

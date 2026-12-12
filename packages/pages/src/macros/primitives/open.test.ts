@@ -197,7 +197,7 @@ describe("`open` — what needs you (SPEC §25, M43 decision 4)", () => {
   it("has a plural for every kind it has a label for", () => {
     // A kind with a label but no plural folds to "2 conflicts": true, but a
     // step back from what the same kind says when there is one of it.
-    const kinds = ["time-overlap", "impossible-geography", "anchor-violation", "over-budget"];
+    const kinds = ["time-overlap", "impossible-geography", "anchor-violation", "over-budget", "tight-transfer"];
     const result = resolve(
       tripWith({
         days: [dayWith(DAY_1, ["a1", "a2"])],
@@ -206,6 +206,7 @@ describe("`open` — what needs you (SPEC §25, M43 decision 4)", () => {
     );
     expect(labels(result)).toEqual([
       "2 overlaps on Day 1", "2 journeys too far on Day 1", "2 anchors broken on Day 1", "2 over budget on Day 1",
+      "2 tight transfers on Day 1",
     ]);
   });
 
