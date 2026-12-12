@@ -33,7 +33,15 @@ export const TRANSFER_DETOUR_FACTOR = 1.3;
 // few hundred metres apart are the plan, not a rush.
 export const TRANSFER_MIN_FLAGGED_MINUTES = 10;
 export type TransferSpeed = "walk" | "transit" | "drive";
+// `transit` is the urban pace (a city bus or metro, stops included).
 export const TRANSFER_SPEED_KMH: Record<TransferSpeed, number> = { walk: 4.5, transit: 25, drive: 40 };
+// Past a few stations transit is rail, not a bus: a fixed 30 minutes to reach and
+// leave the platforms, then this pace. Osaka to Kyoto (~43 km) is about an hour
+// door to door, where the urban pace alone would need over two. Transit takes the
+// quicker of the two, so it is still never faster than the urban pace on a short
+// hop and never slower on a long one, and minutes stay monotone in distance.
+export const TRANSIT_INTERCITY_KMH = 100;
+export const TRANSIT_INTERCITY_OVERHEAD_MINUTES = 30;
 
 // A transit stop's `mode` between two stops decides the speed; no such stop
 // means transit. Bike rides at transit pace here, there being no bike speed.
@@ -53,8 +61,11 @@ export function transferSpeed(mode: ActivityMode | null): TransferSpeed | null {
 
 /** Minutes a transfer of `km` straight-line kilometres needs by `mode` (null = the default, transit). */
 export function transferMinutes(km: number, mode: ActivityMode | null): number {
-  const speed = TRANSFER_SPEED_KMH[transferSpeed(mode) ?? "transit"];
-  return Math.ceil(((km * TRANSFER_DETOUR_FACTOR) / speed) * 60);
+  const kind = transferSpeed(mode) ?? "transit";
+  const hours = (km * TRANSFER_DETOUR_FACTOR) / TRANSFER_SPEED_KMH[kind];
+  if (kind !== "transit") return Math.ceil(hours * 60);
+  const rail = TRANSIT_INTERCITY_OVERHEAD_MINUTES + ((km * TRANSFER_DETOUR_FACTOR) / TRANSIT_INTERCITY_KMH) * 60;
+  return Math.ceil(Math.min(hours * 60, rail));
 }
 
 // Facts the pure engine cannot compute itself, injected by the caller (ADR-006).
@@ -245,7 +256,13 @@ const geographyRule: Rule = (state, _ctx) => {
 // stops are the legs, not the stops either side of them. A pair further apart
 // than GEO_INFEASIBLE_KM is not this rule's: `impossible-geography` reports it,
 // or the day's own transit leg (a shinkansen day, measured on the Japan
-// fixture: Tokyo to Kyoto 4 h after breakfast) is what crosses it.
+// fixture: Tokyo to Kyoto 4 h after breakfast) is what crosses it. That is only
+// true when such a leg exists. A 150 to 195 km pair (real roads run 200 km and
+// more) with no leg is reported by impossible-geography; with a transit stop
+// elsewhere on the day, geographyRule skips the whole day and neither rule
+// flags it. Accepted: the rule under-flags rather than guess a long journey.
+// Pairing is consecutive by start, as in time-overlap, so a stop that contains
+// another and is followed by a third is never tested against that third.
 const tightTransferRule: Rule = (state, _ctx) => {
   const conflicts: Conflict[] = [];
   for (const day of state.days) {

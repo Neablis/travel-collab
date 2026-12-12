@@ -673,6 +673,36 @@ describe("tight-transfer rule", () => {
     expect(tightTransfers(boardState([far[0]!, leg, far[1]!]))).toEqual([]);
   });
 
+  // Literal minutes, worked by hand from 1.3 x km / kmh x 60, so a change to the
+  // detour factor or a speed fails here instead of moving the properties' oracle with it.
+  it("prices a transfer at literal minutes per mode", () => {
+    expect(transferMinutes(3, "walk")).toBe(52); // 3 x 1.3 / 4.5 h
+    expect(transferMinutes(11, "bus")).toBe(35); // 11 x 1.3 / 25 h
+    expect(transferMinutes(20, "car")).toBe(39); // 20 x 1.3 / 40 h
+    expect(transferMinutes(43, "train")).toBe(64); // 30 min to the platform and back out, then 43 x 1.3 / 100 h
+  });
+
+  // The review's false positive: a flat city-bus pace needed 134 min for ~43 km.
+  it("does not flag Osaka to Kyoto an hour and a half after a limited express, and does flag half an hour", () => {
+    const OSAKA = { name: "Osaka", lat: 34.7025, lng: 135.4959 };
+    const KYOTO = { name: "Kyoto", lat: 34.9858, lng: 135.7588 };
+    const train: ActivitySpec = { id: "t", kind: "transit", mode: "train", window: { start: "11:15", end: "11:45" } };
+    const trip = (gap: number) =>
+      boardState([
+        { id: "a", window: { start: "10:00", end: "11:00" }, point: OSAKA },
+        train,
+        { id: "b", window: { start: hhmm(660 + gap), end: hhmm(720 + gap) }, point: KYOTO },
+      ]);
+    expect(tightTransfers(trip(90))).toEqual([]);
+    expect(tightTransfers(trip(30))).toHaveLength(1);
+  });
+
+  it("skips a timed flight between two close-timed far stops: a flight is not a transfer", () => {
+    const flight: ActivitySpec = { id: "t", kind: "transit", mode: "flight", window: { start: "11:00", end: "11:05" } };
+    expect(tightTransfers(twoStops(10, [flight]))).toEqual([]);
+    expect(tightTransfers(twoStops(10))).toHaveLength(1);
+  });
+
   describe("properties", () => {
     const km = haversineKm(SHIBUYA, ASAKUSA);
     const modes = ["walk", "bus", "train", "car", "bike", "ferry"] as const;
