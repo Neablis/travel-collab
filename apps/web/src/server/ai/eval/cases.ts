@@ -51,6 +51,11 @@ const PLAN: EvalExpectation = {
   maxSteps: PLAN_STEP_BUDGET,
   maxInputTokens: 150_000,
   maxOutputTokens: 40_000,
+  // The plan goes through `schedule_day` (decision 17), which is about 40 output
+  // tokens a stop; 120 leaves room for the turn's prose and its searches, and is
+  // to be tuned from the first paid run like the numbers above.
+  maxOutputTokensPerStop: 120,
+  mustCall: ["schedule_day"],
   timedEveryDay: true,
   mealsOnFullDays: true,
   noTightTransfer: true,

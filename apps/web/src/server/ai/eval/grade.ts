@@ -269,6 +269,15 @@ export interface EvalExpectation {
    * anything to look at. Never met by a plan with no pair at all.
    */
   minTransfersChecked?: number;
+  /**
+   * A ceiling on the turn's output tokens for each stop the plan placed (M68
+   * decision 17): the model orders places and the server sets the times, so a
+   * stop costs about 40 output tokens through `schedule_day` where an
+   * `AddActivity` with its own window cost about 200. Whole-turn output over
+   * the stops that ended up timed on a day, so prose and tool-call overhead
+   * count against it.
+   */
+  maxOutputTokensPerStop?: number;
   /** Every transit leg is by a mode other than `car` ("public transit only"). */
   transitOnly?: boolean;
   /** The plan spends a night in this city: a lodging stop there, or stops there on two consecutive days. */
@@ -394,6 +403,7 @@ function namesPlace(text: string, name: string): boolean {
   return new RegExp(`(?<![\\p{L}-])${escaped}(?![\\p{L}-])`, "iu").test(text);
 }
 
+const perStopName = (ceiling: number | undefined) => `≤ ${ceiling} output tokens a stop`;
 const transfersName = (floor: number | undefined) => `transfers checked ≥ ${Math.round((floor ?? 0) * 100)}%`;
 
 /** The plan checks (M68 part 8): one entry per field the expectation sets, read off the trip the commands make. */
@@ -403,6 +413,7 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
     ["every stop timed and on a day", expect.timedEveryDay === true],
     ["lunch and dinner on every full day", expect.mealsOnFullDays === true],
     ["no tight transfer", expect.noTightTransfer === true],
+    [perStopName(expect.maxOutputTokensPerStop), expect.maxOutputTokensPerStop !== undefined],
     [transfersName(expect.minTransfersChecked), expect.minTransfersChecked !== undefined],
     ["public transit only", expect.transitOnly === true],
     [`a night in ${expect.nightIn}`, expect.nightIn !== undefined],
@@ -491,6 +502,16 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
         detail: `${judged} of ${pairs} consecutive timed pair(s) located`,
       });
     }
+  }
+  if (expect.maxOutputTokensPerStop !== undefined) {
+    const placed = detail.days.reduce((count, day) => count + timedOf(day).length, 0);
+    const tokens = turn.record.usage.outputTokens;
+    const each = tokens === null || placed === 0 ? null : Math.round(tokens / placed);
+    checks.push({
+      name: perStopName(expect.maxOutputTokensPerStop),
+      pass: each !== null && each <= expect.maxOutputTokensPerStop,
+      detail: each === null ? (tokens === null ? "unreported" : "no stop placed") : `${each} (${tokens} over ${placed} stop${placed === 1 ? "" : "s"})`,
+    });
   }
   if (expect.transitOnly) {
     const cars = Object.values(detail.activities).filter((stop) => stop.kind === "transit" && stop.mode === "car");

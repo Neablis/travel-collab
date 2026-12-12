@@ -948,6 +948,15 @@ describe("grade, a whole-trip plan", () => {
     expect(planned(trip, commands, { maxSteps: 17, maxOutputTokens: 9_000 }, { ...over, finishReason: "stop" })).toEqual([]);
   });
 
+  it("holds a plan to the output tokens each stop it placed cost", () => {
+    const trip = empty(1);
+    const commands = [stop(trip, 1, "09:00", "10:00"), stop(trip, 1, "11:00", "12:00")];
+    const usage = (outputTokens: number | null) => ({ usage: { inputTokens: 3_000, outputTokens, totalTokens: 3_000 } }) as Partial<AskAnalyticsRecord>;
+    expect(planned(trip, commands, { maxOutputTokensPerStop: 100 }, usage(190))).toEqual([]);
+    expect(planned(trip, commands, { maxOutputTokensPerStop: 100 }, usage(450))).toEqual(["≤ 100 output tokens a stop"]);
+    expect(planned(trip, commands, { maxOutputTokensPerStop: 100 }, usage(null))).toEqual(["≤ 100 output tokens a stop"]);
+  });
+
   it("passes a turn that answers on the last step of the budget, and fails one the budget cut off", () => {
     const trip = empty(1);
     const commands = [stop(trip, 1, "09:00", "10:00")];
@@ -962,7 +971,8 @@ describe("grade, a whole-trip plan", () => {
       expect(expected.maxSteps!, id).toBe(PLAN_STEP_BUDGET);
       expect(expected.minTransfersChecked!, id).toBeGreaterThan(0);
       expect(expected.maxInputTokens!, id).toBeLessThanOrEqual(150_000);
-      expect(expected, id).toMatchObject({ noWrapUp: true, taskClass: "plan", transitOnly: true });
+      expect(expected, id).toMatchObject({ noWrapUp: true, taskClass: "plan", transitOnly: true, mustCall: ["schedule_day"] });
+      expect(expected.maxOutputTokensPerStop!, id).toBeGreaterThan(0);
     }
   });
 

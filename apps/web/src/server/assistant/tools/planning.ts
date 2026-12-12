@@ -23,6 +23,7 @@
 // and its validation are untouched, and only the model's view of it is shorter.
 import { z } from "zod";
 import { BatchableCommand, type BatchableCommand as BatchableCommandType } from "@tc/contracts";
+import { scheduleDay } from "@tc/domain";
 import { ID_FIELDS, refParamName, type IdRole } from "@/server/assistant/idFields";
 import { defineTool, type AnyAssistantTool } from "@/server/assistant/defineTool";
 import { untrusted } from "@/server/assistant/prompt";
@@ -275,3 +276,90 @@ function planningToolFor(optionSchema: z.ZodObject<{ type: z.ZodLiteral<string> 
 export const PLANNING_TOOLS: readonly AnyAssistantTool[] = (
   BatchableCommand.options as unknown as z.ZodObject<{ type: z.ZodLiteral<string> } & z.ZodRawShape>[]
 ).map(planningToolFor);
+
+const SCHEDULE_DAY = "schedule_day";
+
+const ScheduleDayInput = z.object({
+  dayRef: dayRefSchema(undefined).describe('The day to plan, as "day N" (1-based, e.g. "day 2").'),
+  stops: z
+    .array(
+      z.object({
+        placeRef: z.number().int().positive().describe("The `ref` of a candidate search_places returned this turn."),
+        kind: z.enum(["visit", "meal"]).describe("`meal` for a lunch or dinner (it is timed into the meal slot); `visit` for anything else."),
+        minutes: z.number().int().min(15).max(480).describe("How long the stop takes."),
+      }),
+    )
+    .min(1)
+    .max(12)
+    .describe("The day's places in the order they are visited. Never write a time: the server sets every start and end."),
+});
+
+const ScheduleDayOutput = z.union([
+  z.object({ queued: z.literal(true), scheduled: z.number(), dropped: z.array(z.number()) }),
+  z.object({ error: z.string() }),
+]);
+
+/**
+ * **The model orders a day's places and the server sets the times** (M68
+ * decision 17): about 40 output tokens a stop where an `AddActivity` with its
+ * own `timeWindow` costs about 200, and no plan the model times by hand can
+ * trip `tight-transfer`, because `scheduleDay` leaves each hop what
+ * `transferMinutes` says it needs.
+ *
+ * Hand-written, and not a second route to the trip: each stop is collected as
+ * the same `AddActivity` intent the derived tool records, so grounding, the
+ * trip's refusals and the approval card are the ones every write already has.
+ * Its input carries no command field the contract owns — a ref, a kind and a
+ * length — so there is nothing for it to drift from (`insert_playbook_day`'s
+ * argument, ADR-042 decision 3).
+ *
+ * A stop the day has no room for is returned in `dropped` by its `placeRef`
+ * and not queued, so the model tells the person rather than the day running
+ * past its end.
+ */
+export const scheduleDayTool = defineTool({
+  name: SCHEDULE_DAY,
+  description:
+    "Plan one day: give its places IN ORDER, each as a placeRef from search_places, a kind and how many minutes it takes. The server sets every time from the trip's pace, the meal slots and the travel each hop needs. Call it once per day; use AddActivity only for a stop with no place to search.",
+  domain: "itinerary",
+  effect: "propose",
+  spend: "none",
+  input: ScheduleDayInput,
+  output: ScheduleDayOutput,
+  needs: ["trip", "placeCache", "proposalBuffer"] as const,
+  minimumRole: "editor",
+  taskClasses: ["plan"],
+  run: ({ dayRef, stops }, deps) => {
+    const found = stops.map((stop) => deps.placeCache.get(stop.placeRef));
+    const missing = stops.filter((_, index) => found[index] === null).map((stop) => stop.placeRef);
+    if (missing.length > 0) {
+      return { error: `Not queued: place ${missing.join(", ")} was not one of this turn's search results. Search for it first, then cite its ref.` };
+    }
+    const windows = scheduleDay(
+      stops.map((stop, index) => ({ kind: stop.kind, minutes: stop.minutes, at: found[index]! })),
+      deps.trip.pace,
+    );
+    const dropped: number[] = [];
+    let scheduled = 0;
+    for (const [index, stop] of stops.entries()) {
+      const timeWindow = windows[index];
+      if (timeWindow === null || timeWindow === undefined) {
+        dropped.push(stop.placeRef);
+        continue;
+      }
+      const args = {
+        title: found[index]!.name,
+        dayRef,
+        kind: "planned",
+        timeWindow,
+        placeRef: stop.placeRef,
+        ...(stop.kind === "meal" ? { tags: ["meal"] } : {}),
+      };
+      const refusal = deps.proposalBuffer.refusalOf({ type: "AddActivity", args });
+      deps.proposalBuffer.collect({ type: "AddActivity", args });
+      if (refusal !== null) return { error: REFUSED + " " + refusal };
+      scheduled += 1;
+    }
+    return { queued: true as const, scheduled, dropped };
+  },
+});

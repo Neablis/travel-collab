@@ -16,9 +16,10 @@
 import { describe, expect, it } from "vitest";
 import type { ZodTypeAny } from "zod";
 import { witness } from "@/test-support/witness";
-import { newProposalBuffer } from "../deps";
+import { haversineKm, transferMinutes } from "@tc/domain";
+import { newPlaceCache, newProposalBuffer } from "../deps";
 import { aiToolsFor } from "../registry";
-import { PLANNING_TOOLS } from "./planning";
+import { PLANNING_TOOLS, scheduleDayTool } from "./planning";
 
 function byName(name: string) {
   const definition = PLANNING_TOOLS.find((tool) => tool.name === name);
@@ -156,5 +157,92 @@ describe("the planning tools", () => {
       dayRef: "day 1",
     });
     expect(parsed.success).toBe(true);
+  });
+});
+
+// Decision 17: the model orders the places, the server sets the times. The
+// failure this guards: a day whose stops are timed without regard to the
+// meal slots, the transfer a hop needs, or the end of the day, so the plan
+// comes back with a Tight transfer flag on every hop.
+describe("schedule_day", () => {
+  const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+  // Kyoto stops two kilometres apart, then Osaka (~43 km), then a place back in Osaka.
+  const PLACES = [
+    { name: "Kinkaku-ji", lat: 35.0394, lng: 135.7292 },
+    { name: "Nishiki Market", lat: 35.005, lng: 135.7649 },
+    { name: "Osaka Castle", lat: 34.6873, lng: 135.5262 },
+    { name: "Dotonbori", lat: 34.6687, lng: 135.5013 },
+    { name: "Universal Studios", lat: 34.6654, lng: 135.4323 },
+  ];
+
+  async function scheduled(pace: "slow" | "balanced" | "packed") {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    const result = await scheduleDayTool.invoke(
+      {
+        dayRef: "day 1",
+        stops: [
+          { placeRef: 1, kind: "visit", minutes: 120 },
+          { placeRef: 2, kind: "meal", minutes: 60 },
+          { placeRef: 3, kind: "visit", minutes: 90 },
+          { placeRef: 4, kind: "meal", minutes: 90 },
+          { placeRef: 5, kind: "visit", minutes: 240 },
+        ],
+      },
+      { proposalBuffer, placeCache, trip: { pace } } as never,
+    );
+    const windows = proposalBuffer.collected().map((intent) => (intent.args as { timeWindow: { start: string; end: string } }).timeWindow);
+    return { result, windows, intents: proposalBuffer.collected() };
+  }
+
+  it("sets times that hold the meal slots, leave the transfer each hop needs, and end by the day's end", async () => {
+    const { result, windows } = await scheduled("balanced");
+
+    // The fifth stop (4 h) cannot end by 22:00 after dinner, so it is left out and said so.
+    expect(windows).toHaveLength(4);
+    expect(result).toMatchObject({ queued: true, dropped: [5] });
+
+    // Lunch is a midday stop, dinner an evening one.
+    expect(minutesOf(windows[1]!.start)).toBeGreaterThanOrEqual(12 * 60);
+    expect(minutesOf(windows[1]!.start)).toBeLessThanOrEqual(14 * 60);
+    expect(minutesOf(windows[3]!.start)).toBeGreaterThanOrEqual(18 * 60 + 30);
+
+    // Each hop leaves what the tight-transfer rule needs, at the rule's own speeds.
+    for (let i = 0; i + 1 < windows.length; i++) {
+      const km = haversineKm(PLACES[i]!, PLACES[i + 1]!);
+      const gap = minutesOf(windows[i + 1]!.start) - minutesOf(windows[i]!.end);
+      expect(gap, `hop ${i + 1}`).toBeGreaterThanOrEqual(transferMinutes(km, null));
+    }
+    // Kyoto to Osaka is rail: over an hour door to door, which a flat 15-minute gap would miss.
+    expect(minutesOf(windows[2]!.start) - minutesOf(windows[1]!.end)).toBeGreaterThanOrEqual(64);
+
+    // Nothing passes the day's end.
+    expect(minutesOf(windows[3]!.end)).toBeLessThanOrEqual(22 * 60);
+  });
+
+  it("starts a slow day later than a packed one", async () => {
+    const slow = await scheduled("slow");
+    const packed = await scheduled("packed");
+    expect(minutesOf(slow.windows[0]!.start)).toBeGreaterThan(minutesOf(packed.windows[0]!.start));
+  });
+
+  it("queues each stop as an AddActivity on the day, titled by the place the server found", async () => {
+    const { intents } = await scheduled("balanced");
+    expect(intents[1]).toMatchObject({
+      type: "AddActivity",
+      args: { title: "Nishiki Market", dayRef: "day 1", kind: "planned", placeRef: 2, tags: ["meal"] },
+    });
+  });
+
+  it("refuses a place the turn never searched, queueing nothing", async () => {
+    const proposalBuffer = newProposalBuffer();
+    const result = await scheduleDayTool.invoke(
+      { dayRef: "day 1", stops: [{ placeRef: 9, kind: "visit", minutes: 60 }] },
+      { proposalBuffer, placeCache: newPlaceCache(), trip: { pace: null } } as never,
+    );
+    expect(result).toMatchObject({ error: expect.stringContaining("9") });
+    expect(proposalBuffer.collected()).toEqual([]);
   });
 });

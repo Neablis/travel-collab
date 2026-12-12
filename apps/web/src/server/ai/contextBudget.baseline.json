@@ -71,9 +71,9 @@
         "switch_persona"
       ],
       "toolChars": 24136,
-      "instructionChars": 4658,
-      "totalChars": 28794,
-      "approxTokens": 8699
+      "instructionChars": 4965,
+      "totalChars": 29101,
+      "approxTokens": 8792
     },
     "trip · plan": {
       "tools": [
@@ -81,6 +81,7 @@
         "read_day",
         "find_days",
         "find_free_time",
+        "schedule_day",
         "AddDay",
         "RemoveDay",
         "SetTripStartDate",
@@ -95,10 +96,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 23077,
+      "toolChars": 24246,
       "instructionChars": 6200,
-      "totalChars": 29277,
-      "approxTokens": 8845
+      "totalChars": 30446,
+      "approxTokens": 9198
     },
     "trip · unsure": {
       "tools": [
@@ -106,6 +107,7 @@
         "read_day",
         "find_days",
         "find_free_time",
+        "schedule_day",
         "AddDay",
         "RemoveDay",
         "SetTripStartDate",
@@ -123,10 +125,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24136,
+      "toolChars": 25305,
       "instructionChars": 4658,
-      "totalChars": 28794,
-      "approxTokens": 8699
+      "totalChars": 29963,
+      "approxTokens": 9052
     },
     "trip · question · switched to discover": {
       "tools": [
@@ -174,9 +176,9 @@
         "hand_off"
       ],
       "toolChars": 26680,
-      "instructionChars": 4930,
-      "totalChars": 31610,
-      "approxTokens": 9550
+      "instructionChars": 5237,
+      "totalChars": 31917,
+      "approxTokens": 9643
     },
     "trip · plan · switched to discover": {
       "tools": [
@@ -186,6 +188,7 @@
         "find_free_time",
         "search_playbooks",
         "search_places",
+        "schedule_day",
         "AddDay",
         "RemoveDay",
         "SetTripStartDate",
@@ -201,10 +204,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 25621,
+      "toolChars": 26790,
       "instructionChars": 6472,
-      "totalChars": 32093,
-      "approxTokens": 9696
+      "totalChars": 33262,
+      "approxTokens": 10049
     },
     "page · compose": {
       "tools": [
@@ -315,6 +318,10 @@
     "find_free_time": {
       "chars": 1239,
       "approxTokens": 374
+    },
+    "schedule_day": {
+      "chars": 1169,
+      "approxTokens": 353
     },
     "find_days": {
       "chars": 1072,

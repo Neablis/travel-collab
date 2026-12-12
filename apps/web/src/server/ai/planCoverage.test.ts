@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { BatchableCommand, TripDetail } from "@tc/contracts";
 import { tripDetailFactory } from "@tc/factories";
+import { scheduleDay } from "@tc/domain";
 import { missingDays, planScope, tightTransfers } from "./planCoverage";
 
 function tripOf(dayCount: number): TripDetail {
@@ -104,5 +105,22 @@ describe("tightTransfers", () => {
     ];
     expect(tightTransfers(trip, buffer, [1])).toHaveLength(1);
     expect(tightTransfers(trip, buffer, [2])).toEqual([]);
+  });
+});
+
+// What `schedule_day` hands the turn's buffer is read back by the same checks
+// that nudge a plan turn, so a day it set is planned and never a rushed hop.
+describe("a day the server scheduled (M68 decision 17)", () => {
+  it("counts as planned and carries no tight transfer", () => {
+    const trip = tripOf(1);
+    const places = [
+      { name: "Kyoto Station", lat: 34.985, lng: 135.758 },
+      { name: "Osaka Castle", lat: 34.687, lng: 135.526 },
+      { name: "Dotonbori", lat: 34.668, lng: 135.501 },
+    ];
+    const windows = scheduleDay(places.map((at) => ({ kind: "visit" as const, minutes: 60, at })), "balanced");
+    const buffer = places.map((location, i) => add(trip, 1, { title: location.name, location, timeWindow: windows[i]! }));
+    expect(missingDays(trip, buffer, null)).toEqual([]);
+    expect(tightTransfers(trip, buffer, null)).toEqual([]);
   });
 });

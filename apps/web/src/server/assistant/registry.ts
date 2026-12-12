@@ -40,7 +40,7 @@ import { runInCall } from "./callScope";
 import { NO_METER, type TurnMeter } from "./ledger";
 import { modelFacingSchema } from "./modelFacingSchema";
 import { READ_TOOLS } from "./tools/read";
-import { PLANNING_TOOLS } from "./tools/planning";
+import { PLANNING_TOOLS, scheduleDayTool } from "./tools/planning";
 import { insertPlaybookDayTool } from "./tools/insertPlaybookDay";
 import { WIDGET_TOOLS } from "./tools/widgets";
 import { PAGE_TOOLS } from "./tools/page";
@@ -74,6 +74,9 @@ export const ASSISTANT_TOOLS: readonly AnyAssistantTool[] = [
   // registry order, which is the order the model reads them in. `search_places`
   // has to be read before the tools whose `placeRef` cites it.
   ...PLACE_TOOLS,
+  // Before the derived writes, which a plan turn reaches for only when a stop has
+  // no place to search: the model orders a day and the server sets its times.
+  scheduleDayTool,
   ...PLANNING_TOOLS,
   insertPlaybookDayTool,
   // The widget lookup before the inserts it explains (ADR-057): a model reads
