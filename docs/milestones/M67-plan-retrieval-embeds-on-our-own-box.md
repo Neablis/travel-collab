@@ -1,7 +1,6 @@
 # M67 — Plan retrieval embeds on our own box
 
-**Status (2026-12-12): shipped (PR 840 and PR 841, merge commit 1ecb058); gate 9 of 10, the
-[walk] open. Started 2026-12-11 beside M65, which stays current.** ADR-094. The plan was deleted at
+**Status (2026-12-12): closed. Shipped in PR 840 and PR 841 (merge commit 1ecb058); gate 10 of 10. Started 2026-12-11 beside M65, which stays current.** ADR-094. The plan was deleted at
 the gate close; its content is in this file, ADR-094 and `docs/ops/coolify-vps.md`, *TEI*.
 
 Mitchell, 2026-12-11, after hearing that new Playbooks have not been embedded since M59: *"I
@@ -112,14 +111,15 @@ Two code parts as one stack, then an ops track on the box. Details are in the pl
 - [x] **Previews:** a preview of the top part embeds through the shared TEI. Its `embed-days`
   run reads `embedded` above 0.
   *Evidence (2026-12-12):* the preview of PR 842 (image `pr-842-d6e83f4`, main plus this docs change, so the whole milestone), `coolify-preview` run 48912610662 green. On Mitchell's word (preview writes may go to `caesura_preview` only, never production's database), `caesura-preview` got its own random `CRON_SECRET` and a disabled task `embed-days (manual)` (uuid `fdgsqbmmuz8mfonqhsswoshh`), run once by hand: execution at 01:34:17Z answered `200 {"claimed":50,"embedded":50,"dead":0,"pending":145}`.
-- [ ] **[walk]** On production, Mitchell creates a Playbook, and within 15 minutes its day is in
+- [x] **[walk]** On production, Mitchell creates a Playbook, and within 15 minutes its day is in
   `day_embeddings` with the new model. He asks the assistant to plan a day like it, and the
   answer cites a similar Playbook.
+  *Evidence (2026-12-12):* Mitchell's report: "I did #1 and it worked" (create a Playbook, embedded within 15 minutes, a similar Playbook cited). Not independently read: no `embed-days` run on production embedded anything between 02:30Z and 07:00Z, and the container log was reset by the deploys of PR 844 and PR 845, so neither the embedding nor the turn's `rag: plan examples used` line could be read.
 - [x] **KI-2026-11-09-a is resolved**, moved to `resolved/`. `docs/ops/coolify-vps.md` names
   the TEI service, its memory, and `EMBEDDING_URL` for production and previews.
   *Evidence:* `docs/known-issues/resolved/KI-20261109-a-plan-retrieval-paused-without-an-openai-key.md` (its *Resolved* line); `docs/ops/coolify-vps.md`, *TEI* (app and uuid, 1536 MB limit and why, `EMBEDDING_URL` on `caesura-web` and `caesura-preview`).
 
-## Retro — written 2026-12-12 (9 of 10 boxes ticked; the [walk] is Mitchell's)
+## Retro — written 2026-12-12 (10 of 10 boxes ticked; the [walk] on Mitchell's report)
 
 ### What went well
 
@@ -237,3 +237,5 @@ build part 2 230k. Lines added (PR 841's merge, without `docs/`, generated JSON 
   session's totals, not each builder's average; its orchestrator peaked at 272k.
 - **GitHub wakes per merged part under 5: met,** 0 of 2 in the close; check-ins only.
 - **Cache re-writes after a coordinator message, 2 or fewer: met,** 0.
+
+**Close note, 2026-12-12.** The [walk] box is ticked on Mitchell's report ("Close it now, I did #1 and it worked"); the agent could not read its evidence (the box says why). The first planning turn read from the log retrieved 5 examples and used none (`used: []`); whether answers draw on retrieved days is Gate 2's question (`TODO.md`).
