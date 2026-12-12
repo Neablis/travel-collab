@@ -96,9 +96,12 @@ Two code parts as one stack, then an ops track on the box. Details are in the pl
   scores are recorded here, and the winner is ≥ 0.7 macro recall@5. The winner is the model
   configured in production.
   *Evidence:* `recall-eval` run 48869413165: `BAAI/bge-small-en-v1.5` 0.827, `intfloat/multilingual-e5-small` 0.820 (bar 0.7, OpenAI 0.84), so bge ships. Run 48911654999, dispatched on main: `recall eval [BAAI/bge-small-en-v1.5]: 25 queries, macro recall@5 = 0.827 — PASS (bar 0.7)` (job 150428287707 log). Production `caesura-embeddings` serves `MODEL_ID=BAAI/bge-small-en-v1.5` and `caesura-web` has `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5` (Coolify API).
-- [ ] **Memory:** with TEI, production and one preview running, `free -m` and `docker stats` are
-  recorded here, TEI's resident memory is under 600 MB, and the box is not swapping.
+- [x] **Memory:** with TEI, production and one preview running, `free -m` and `docker stats` are
+  recorded here, ~~TEI's resident memory is under 600 MB~~ TEI stays under its 1536 MB limit, at
+  least 2 GB is available, and the box is not swapping. *Bar amended by Mitchell on 2026-12-12:
+  600 MB was set before any measurement; bge-small on TEI's CPU image idles above 1 GB.*
   *Not met as written (2026-12-12):* read by Mitchell ~00:50Z with production only, no preview, TEI still at its 1 GB limit: `free -m` total 7945, used 3428, available 4516, swap 450 of 2047; `docker stats` TEI 1015 MiB of 1024 (99%), web 405.9 MiB, Coolify 500 MiB, Umami 258.7 MiB, the rest under 120. TEI is far over the 600 MB bar, so the limit went to 1536 MB on Mitchell's call. Owed: a reading with a preview up at the new limit, and Mitchell's word on the bar.
+  *Evidence (2026-12-12, read by Mitchell ~01:48Z, preview of PR 842 up, TEI at the 1536 MB limit):* `free -m` total 7945, used 3723, available 4221, swap 44 of 2047 (down from 450); `docker stats` TEI (`son3xz6gjrgcdrc4q8qbhxeb`) 1.138 GiB of 1.5 GiB (75.9%), `caesura-preview` 116.4 MiB, `caesura-web` 455.2 MiB, Coolify 498.8 MiB, Umami 259.7 MiB, the rest under 120 MiB. Meets the amended bar.
 - [x] **Queue drained:** the first hand run of `embed-days` on production and the next scheduled
   run read `pending: 0`. The Coolify schedule reads `*/15 * * * *`, and both execution logs are
   recorded.
