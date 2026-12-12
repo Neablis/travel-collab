@@ -42,8 +42,17 @@ describe("the plan turn's instruction", () => {
     const text = planInstruction();
     expect(text).toContain("schedule_day");
     expect(text).toMatch(/order/i);
-    expect(text).toContain("do not time them");
+    expect(text).toContain("Do not time them yourself");
     expect(text).not.toContain("gets a `timeWindow`");
+  });
+
+  // The failure this guards: the rules still asking for a transit leg between
+  // every pair of stops, which the model can only time by hand, in a gap it was
+  // never told the size of, and which a slower mode makes a tight transfer.
+  it("does not ask for a transit leg between stops schedule_day timed", () => {
+    const text = planInstruction();
+    expect(text).not.toContain("using the trip's mode");
+    expect(text).toContain("add no transit leg between them");
   });
 
   it("leaves the edit turn's instruction without schedule_day, which it does not hold", () => {

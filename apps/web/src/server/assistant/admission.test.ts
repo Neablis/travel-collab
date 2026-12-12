@@ -38,12 +38,15 @@ import {
   PAGE_NOT_ON_TRIP_CODE,
   TRIP_DELETED_CODE,
   evaluateAiGrant,
+  withheldByClass,
+  PLAN_ONLY_TOOLS,
   type AdmissionPorts,
   type AdmissionStageName,
   type AiGrantRecord,
 } from "./admission";
 import { NO_CEILINGS, PERMITS_EVERYTHING, type EntitlementCeilings } from "./entitlements";
 import { turnNowOf } from "./context";
+import { ASSISTANT_TOOLS } from "./registry";
 import { EDGES, type Edge } from "./personas";
 
 const TRIP_ID = "11111111-1111-4111-8111-111111111111";
@@ -473,6 +476,19 @@ describe("the ai.grant record", () => {
     if (!admission.ok) return;
     expect(admission.grant.persona).toBe("schedule");
     expect(admission.grant.tools.map((tool) => tool.name)).toContain("switch_persona");
+  });
+
+  // The exception is one named tool, not "any tool tagged plan alone": a second
+  // one must be added to the list on purpose, or the edit turn is told it lost it.
+  it("reports a class-filtered tool withheld unless it is a named plan-only one", () => {
+    const tagged = (name: string) => ({ name, taskClasses: ["plan"] }) as never;
+    expect(withheldByClass([tagged("schedule_day")], [])).toBe(false);
+    expect(withheldByClass([tagged("some_future_plan_tool")], [])).toBe(true);
+  });
+
+  it("lists every tool tagged for plan alone as a named plan-only tool", () => {
+    const planOnly = ASSISTANT_TOOLS.filter((tool) => tool.taskClasses?.length === 1 && tool.taskClasses[0] === "plan").map((tool) => tool.name);
+    expect(planOnly.sort()).toEqual([...PLAN_ONLY_TOOLS].sort());
   });
 
   // A viewer's turn is read-only, and the record says so in the same field an

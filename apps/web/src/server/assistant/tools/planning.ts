@@ -22,8 +22,8 @@
 // ADR-022 §4 rules out. `hiddenFromModel` below is not that: the command schema
 // and its validation are untouched, and only the model's view of it is shorter.
 import { z } from "zod";
-import { BatchableCommand, type BatchableCommand as BatchableCommandType } from "@tc/contracts";
-import { scheduleDay } from "@tc/domain";
+import { BatchableCommand, type BatchableCommand as BatchableCommandType, type TimeWindow } from "@tc/contracts";
+import { scheduleDay, type BusyWindow } from "@tc/domain";
 import { ID_FIELDS, refParamName, type IdRole } from "@/server/assistant/idFields";
 import { defineTool, type AnyAssistantTool } from "@/server/assistant/defineTool";
 import { untrusted } from "@/server/assistant/prompt";
@@ -279,8 +279,24 @@ export const PLANNING_TOOLS: readonly AnyAssistantTool[] = (
 
 const SCHEDULE_DAY = "schedule_day";
 
+const DAY_N = /^(?:day\s*)?(\d+)$/i;
+
+/** The 1-based day a model's ref names, or null for any other kind of ref (an id, the backlog). */
+function dayNumberOf(ref: unknown): number | null {
+  const text = typeof ref === "number" ? String(ref) : typeof ref === "string" ? ref.trim() : "";
+  const match = DAY_N.exec(text);
+  return match === null ? null : Number(match[1]);
+}
+
+// The positions in a turn's buffer whose stop the trip refused. Such a stop
+// stays collected (the retry must know what is queued), but its window is not
+// the day's: the dry run drops it from the proposal, so a retry that counted it
+// would be pushed past a slot nothing holds.
+const refusedPositions = new WeakMap<object, Set<number>>();
+
 const ScheduleDayInput = z.object({
-  dayRef: dayRefSchema(undefined).describe('The day to plan, as "day N" (1-based, e.g. "day 2").'),
+  // Not `dayRefSchema`: that one also takes the backlog, and a timed stop on the backlog is no plan.
+  dayRef: z.union([z.string().regex(DAY_N), z.number().int().positive()]).describe('The day to plan, as "day N" (1-based, e.g. "day 2").'),
   stops: z
     .array(
       z.object({
@@ -295,7 +311,13 @@ const ScheduleDayInput = z.object({
 });
 
 const ScheduleDayOutput = z.union([
-  z.object({ queued: z.literal(true), scheduled: z.number(), dropped: z.array(z.number()) }),
+  z.object({
+    queued: z.literal(true),
+    scheduled: z.number(),
+    dropped: z.array(z.number()),
+    // The times the server set, so a leg the model adds (a train, a flight) goes in a gap and not over a stop.
+    stops: z.array(z.object({ placeRef: z.number(), start: z.string(), end: z.string() })),
+  }),
   z.object({ error: z.string() }),
 ]);
 
@@ -320,7 +342,7 @@ const ScheduleDayOutput = z.union([
 export const scheduleDayTool = defineTool({
   name: SCHEDULE_DAY,
   description:
-    "Plan one day: give its places IN ORDER, each as a placeRef from search_places, a kind and how many minutes it takes. The server sets every time from the trip's pace, the meal slots and the travel each hop needs. Call it once per day; use AddActivity only for a stop with no place to search.",
+    "Plan one day: give its places IN ORDER, each as a placeRef from search_places, a kind and how many minutes it takes. The server sets every time from the trip's pace, the meal slots and the travel each hop needs. It works around what the day already holds and returns each stop's times. Call it once per day; use AddActivity only for a stop with no place to search.",
   domain: "itinerary",
   effect: "propose",
   spend: "none",
@@ -335,12 +357,31 @@ export const scheduleDayTool = defineTool({
     if (missing.length > 0) {
       return { error: `Not queued: place ${missing.join(", ")} was not one of this turn's search results. Search for it first, then cite its ref.` };
     }
+    // What the day already holds: its timed stops, and the ones this turn has
+    // queued for it (a second call for the day goes after the first's).
+    const day = dayNumberOf(dayRef);
+    const busy: BusyWindow[] = [];
+    for (const id of deps.trip.days[(day ?? 0) - 1]?.activityIds ?? []) {
+      const timeWindow = deps.trip.activities[id]?.timeWindow;
+      if (timeWindow) busy.push(timeWindow);
+    }
+    const refusedAt = refusedPositions.get(deps.proposalBuffer);
+    for (const [position, intent] of deps.proposalBuffer.collected().entries()) {
+      if (refusedAt?.has(position)) continue;
+      const args = intent.args as { dayRef?: unknown; timeWindow?: TimeWindow | null; placeRef?: number };
+      if (intent.type === "AddActivity" && args.timeWindow && dayNumberOf(args.dayRef) === day) {
+        // The place it was queued at, so a stop after it is owed the travel.
+        busy.push({ ...args.timeWindow, at: args.placeRef === undefined ? null : deps.placeCache.get(args.placeRef) });
+      }
+    }
     const windows = scheduleDay(
       stops.map((stop, index) => ({ kind: stop.kind, minutes: stop.minutes, at: found[index]! })),
       deps.trip.pace,
+      busy,
     );
     const dropped: number[] = [];
-    let scheduled = 0;
+    const kept: { placeRef: number; start: string; end: string }[] = [];
+    let refused: string | null = null;
     for (const [index, stop] of stops.entries()) {
       const timeWindow = windows[index];
       if (timeWindow === null || timeWindow === undefined) {
@@ -356,10 +397,17 @@ export const scheduleDayTool = defineTool({
         ...(stop.kind === "meal" ? { tags: ["meal"] } : {}),
       };
       const refusal = deps.proposalBuffer.refusalOf({ type: "AddActivity", args });
+      if (refusal !== null) refusedPositions.set(deps.proposalBuffer, (refusedPositions.get(deps.proposalBuffer) ?? new Set()).add(deps.proposalBuffer.collected().length));
       deps.proposalBuffer.collect({ type: "AddActivity", args });
-      if (refusal !== null) return { error: REFUSED + " " + refusal };
-      scheduled += 1;
+      // Every stop is still collected: the ones before it are already in the
+      // buffer, and the model's retry must know not to send them again.
+      if (refusal !== null) refused ??= refusal;
+      else kept.push({ placeRef: stop.placeRef, ...timeWindow });
     }
-    return { queued: true as const, scheduled, dropped };
+    if (refused !== null) {
+      const queued = kept.map((stop) => stop.placeRef).join(", ");
+      return { error: `${REFUSED} ${refused} Already queued, do not send again: ${queued === "" ? "none" : queued}.` };
+    }
+    return { queued: true as const, scheduled: kept.length, dropped, stops: kept };
   },
 });

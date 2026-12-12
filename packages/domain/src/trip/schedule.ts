@@ -49,38 +49,75 @@ const roundUp = (minutes: number) => Math.ceil(minutes / GRID) * GRID;
 
 const hhmm = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** A window the day already holds; `at` is where it is, when known, so a stop after it is owed the travel. */
+export type BusyWindow = TimeWindow & { at?: { lat: number; lng: number } | null };
+
+type Coords = { lat: number; lng: number };
+
+// Past GEO_INFEASIBLE_KM the tight-transfer rule steps aside, so only the
+// buffer is owed there; an unplaced end owes none either.
+function hopMinutes(from: Coords | null | undefined, to: Coords | null): number {
+  if (!from || !to) return 0;
+  const km = haversineKm(from, to);
+  return km <= GEO_INFEASIBLE_KM ? transferMinutes(km, null) : 0;
+}
+
 /**
  * The window of each place, index for index with `places`, or null for a place
  * the day has no room for. A null place is skipped, not squeezed: the next
  * place is timed from the last one that was kept.
+ *
+ * `busy` is what the day already holds (a ticket, a check-in, an earlier
+ * call's stops). A stop is never put within the pace's buffer of one, or of the
+ * travel to or from it when both places are known: it moves to after the
+ * window instead, so the plan cannot overlap a fixed point.
  */
-export function scheduleDay(places: readonly SchedulePlace[], pace: TripPace | null): (TimeWindow | null)[] {
+export function scheduleDay(places: readonly SchedulePlace[], pace: TripPace | null, busy: readonly BusyWindow[] = []): (TimeWindow | null)[] {
   const shape = PACE_SHAPE[pace ?? "balanced"];
+  const held = busy
+    .map((window) => ({ start: toMinutes(window.start), end: toMinutes(window.end), at: window.at ?? null }))
+    .sort((a, b) => a.start - b.start);
   let cursor = shape.start;
   let previous: SchedulePlace | null = null;
   // A day holds one lunch and one dinner; a third meal has no slot.
   const taken = new Set<typeof LUNCH | typeof DINNER>();
+  // Rounds up, then moves past every window the stop would sit within a gap of.
+  // Sorted by start, so one pass settles it: moving past a window can only run
+  // into a later one.
+  const settle = (from: number, place: SchedulePlace) => {
+    let start = roundUp(from);
+    for (const window of held) {
+      const gap = Math.max(shape.buffer, hopMinutes(window.at, place.at));
+      if (start < window.end + gap && start + place.minutes > window.start - gap) start = roundUp(window.end + gap);
+    }
+    return start;
+  };
   return places.map((place) => {
     let start = cursor;
-    if (previous !== null) {
-      let hop = 0;
-      if (previous.at !== null && place.at !== null) {
-        const km = haversineKm(previous.at, place.at);
-        // Past GEO_INFEASIBLE_KM the tight-transfer rule steps aside, so only
-        // the buffer is owed there.
-        if (km <= GEO_INFEASIBLE_KM) hop = transferMinutes(km, null);
-      }
-      start += Math.max(shape.buffer, hop);
-    }
+    if (previous !== null) start += Math.max(shape.buffer, hopMinutes(previous.at, place.at));
+    let meal: typeof LUNCH | typeof DINNER | null = null;
     if (place.kind === "meal") {
-      const slot = !taken.has(LUNCH) && start <= LUNCH.latest ? LUNCH : DINNER;
-      start = Math.max(start, slot.from);
-      if (taken.has(slot) || start > slot.latest) return null;
-      taken.add(slot);
+      // The slot is judged after the busy shift: a lunch a ticket pushes past
+      // its slot is dinner, not a drop while dinner is free.
+      for (const slot of [LUNCH, DINNER]) {
+        if (taken.has(slot)) continue;
+        const settled = settle(Math.max(start, slot.from), place);
+        if (settled > slot.latest) continue;
+        meal = slot;
+        start = settled;
+        break;
+      }
+      if (meal === null) return null;
+    } else {
+      start = settle(start, place);
     }
-    start = roundUp(start);
     const end = start + place.minutes;
     if (end > shape.end) return null;
+    // The slot is spent only by a meal that is kept: one dropped for the day's
+    // end leaves it for a shorter meal that would fit.
+    if (meal !== null) taken.add(meal);
     cursor = end;
     previous = place;
     return { start: hhmm(start), end: hhmm(end) };
