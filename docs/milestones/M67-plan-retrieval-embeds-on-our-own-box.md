@@ -106,9 +106,9 @@ Two code parts as one stack, then an ops track on the box. Details are in the pl
   run read `pending: 0`. The Coolify schedule reads `*/15 * * * *`, and both execution logs are
   recorded.
   *Evidence:* Coolify scheduled task `4d5397ccec94df965c02bce0` on `caesura-web`, executions read over the API: the first hand run started the drain, and 17 hand runs in all embedded 833 and tombstoned 26, ending `dead` 0, `pending` 0. Schedule changed from `0 4 * * *` to `*/15 * * * *`; the scheduled run at 2026-12-12T01:00:08Z claimed 0, `dead` 0, `pending` 0.
-- [ ] **Retrieval on:** production runs with `RAG_PLAN_RETRIEVAL=1`, and an `ai.ask` log line
+- [x] **Retrieval on:** production runs with `RAG_PLAN_RETRIEVAL=1`, and an `ai.ask` log line
   for a planning question shows examples retrieved (`docs/guidelines/observability-and-telemetry.md`).
-  *Half (2026-12-12):* `RAG_PLAN_RETRIEVAL=1` is set and `caesura-web` redeployed healthy. No `rag: plan examples` line (`apps/web/src/server/ai/handleAskRequest.ts:804`) is in the container log yet: no planning question has been asked since the redeploy.
+  *Evidence (2026-12-12, production on cd29f9a):* Mitchell asked a planning question on a Tokyo trip ("Help me plan out this kid friendly tokyo trip…"). Turn `10fd8b66-1e2f-4625-85ae-301533b8132c`, read from `caesura-web`'s container log over the Coolify API: the `ai.ask` line has `classification.taskClass: "plan"`, `outcome: "completed"`, 21 tool calls; the same turn's `rag: plan examples` line lists 5 retrieved day ids (`count: 5`). Its `rag: plan examples used` line reads `used: []`: retrieval ran, and the answer did not visibly draw on an example (the *[walk]* box asks for that).
 - [x] **Previews:** a preview of the top part embeds through the shared TEI. Its `embed-days`
   run reads `embedded` above 0.
   *Evidence (2026-12-12):* the preview of PR 842 (image `pr-842-d6e83f4`, main plus this docs change, so the whole milestone), `coolify-preview` run 48912610662 green. On Mitchell's word (preview writes may go to `caesura_preview` only, never production's database), `caesura-preview` got its own random `CRON_SECRET` and a disabled task `embed-days (manual)` (uuid `fdgsqbmmuz8mfonqhsswoshh`), run once by hand: execution at 01:34:17Z answered `200 {"claimed":50,"embedded":50,"dead":0,"pending":145}`.
