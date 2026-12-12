@@ -241,34 +241,22 @@ describe("ProposalCard", () => {
   });
 });
 
-// M68 decision 4: the card's sentences find the board's ghosts, which the
-// board draws; a stand-in marked as the board marks one is enough here.
+// M68 decision 4: the eye and the tappable sentences are for what the board
+// draws, which `suggestions.test.tsx` shows with a real board. Here: a card
+// under a provider whose trip draws none of its changes offers neither.
 describe("ProposalCard previewing on the board", () => {
-  it("shows hidden ghosts again, and takes the tapped sentence's ghost into focus", async () => {
-    render(
-      <ProposalPreviewProvider>
-        <ProposalCard state={state()} onApprove={vi.fn()} onReject={vi.fn()} />
-        <ul>
-          <li data-proposal-ghost="proposal:p1:1">
-            <button type="button">Ghost of the second</button>
-          </li>
-        </ul>
-      </ProposalPreviewProvider>,
-    );
-    const eye = screen.getByRole("button", { name: "Preview on the board" });
-    expect(eye.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(eye);
-    expect(eye.getAttribute("aria-pressed")).toBe("false");
-
-    fireEvent.click(within(card()).getByRole("button", { name: "Add “Sample: evening stroll” to day 2" }));
-
-    expect(eye.getAttribute("aria-pressed")).toBe("true");
-    // `:focus` asked of a queried element: reading `document.activeElement` is banned and there is no jest-dom.
-    expect(screen.getByRole("button", { name: "Ghost of the second" }).matches(":focus")).toBe(true);
-  });
-
   it("has no eye and no tappable sentences where there is no board to draw on", () => {
     renderCard();
+    expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /^Add “Sample: coffee stop”/ })).toBeNull();
+  });
+
+  it("has none where the board draws nothing of it", () => {
+    render(
+      <ProposalPreviewProvider trip={null} drawn={null}>
+        <ProposalCard state={state()} onApprove={vi.fn()} onReject={vi.fn()} />
+      </ProposalPreviewProvider>,
+    );
     expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
     expect(within(card()).queryByRole("button", { name: /^Add “Sample: coffee stop”/ })).toBeNull();
   });

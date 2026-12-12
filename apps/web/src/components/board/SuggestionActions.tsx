@@ -10,8 +10,8 @@ import { Button } from "@/components/ui/button";
 import { PersonChip } from "@/components/ui/person-chip";
 import { Popover } from "@/components/ui/popover";
 import { Text } from "@/components/ui/text";
-import { isProposalGhost, proposalToSuggestionChanges } from "@/lib/proposalGhosts";
-import { placeGhosts, type Ghost } from "@/lib/suggestionOverlay";
+import { isProposalGhost } from "@/lib/proposalGhosts";
+import type { Ghost } from "@/lib/suggestionOverlay";
 import type { BoardSuggestions } from "./DayRiver";
 import { SuggestionReviewList } from "./SuggestionReviewList";
 
@@ -158,27 +158,13 @@ export function AuthorChip({ authorId }: { authorId: string }) {
  * drafted against.
  */
 export function useBoardSuggestions(): BoardSuggestions | undefined {
-  const { suggestionGhosts: ghosts, preview, draft, trip, activeTrip } = useTrip();
+  const { suggestionGhosts: ghosts, preview, draft, trip } = useTrip();
   const proposed = useProposalPreview();
   const draftStops = draft?.stops;
   const days = trip?.days;
-  const waiting = proposed !== null && proposed.shown ? proposed.proposal : null;
-  const drawnDays = activeTrip?.days;
-  const drawnStops = activeTrip?.activities;
   // The waiting proposal, placed by the same overlay but on its own: it is not
-  // a pending suggestion, so it never joins the chip's list or its count, and
-  // it is predicted on the confirmed trip, as a collaborator's change is.
-  const proposal = useMemo(
-    () =>
-      waiting === null || trip === null
-        ? null
-        : placeGhosts(
-            trip,
-            proposalToSuggestionChanges(waiting),
-            drawnDays === undefined || drawnStops === undefined ? trip : { ...trip, days: drawnDays, activities: drawnStops },
-          ),
-    [waiting, trip, drawnDays, drawnStops],
-  );
+  // a pending suggestion, so it never joins the chip's list or its count.
+  const proposal = proposed !== null && proposed.shown ? proposed.placed : null;
   return useMemo(() => {
     if (preview.seq !== null || (ghosts === null && proposal === null && draftStops === undefined)) return undefined;
     // A draft is marked even before the suggestions list has been read.
@@ -186,7 +172,8 @@ export function useBoardSuggestions(): BoardSuggestions | undefined {
     const board = {
       days: mergeGhosts(own.days, proposal?.board.days),
       stops: mergeGhosts(own.stops, proposal?.board.stops),
-      movingTo: new Map([...own.movingTo, ...(proposal?.board.movingTo ?? [])]),
+      // A collaborator's move of the same stop wins the block's words: it is the older ask.
+      movingTo: new Map([...(proposal?.board.movingTo ?? []), ...own.movingTo]),
     };
     const newDays = [...(ghosts?.newDays ?? []), ...(proposal?.newDays ?? [])];
     // "Day 16", numbered as the board draws it: a suggested day after the trip's.

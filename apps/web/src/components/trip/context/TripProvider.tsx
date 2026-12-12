@@ -1064,7 +1064,7 @@ export function TripProvider({
           exactly when "saving…" matters. */}
       <PublishSaveState sync={sync} />
       <TripSeedContext.Provider value={liveSeed}>
-        <ProposalPreviewProvider>{children}</ProposalPreviewProvider>
+        <ProposalPreviewProvider trip={trip} drawn={activeTrip}>{children}</ProposalPreviewProvider>
       </TripSeedContext.Provider>
     </TripCtxContext.Provider>
   );

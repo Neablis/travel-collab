@@ -802,13 +802,20 @@ function stopSuggestion(suggestions: BoardSuggestions | undefined, activityId: s
 
 /**
  * What the assistant's waiting proposal does to this stop where it stands: the
- * change ids its card's sentences find it by, and whether it takes the stop
- * away. A move is found at the block where it lands, not here.
+ * change ids its card's sentences find it by, whether it takes the stop away,
+ * and whether a collaborator's suggestion waits on it too. A move is found at
+ * the block where it lands, so it names no id here, but the block it leaves is
+ * still the proposal's.
  */
 function stopProposal(suggestions: BoardSuggestions | undefined, activityId: string) {
-  const mine = (suggestions?.stops.get(activityId) ?? []).filter((g) => isProposalGhost(g) && g.kind !== "move");
+  const all = suggestions?.stops.get(activityId) ?? [];
+  const mine = all.filter(isProposalGhost);
   if (mine.length === 0) return undefined;
-  return { changeIds: mine.map((g) => g.changeId), removing: mine.some((g) => g.kind === "remove") };
+  return {
+    changeIds: mine.filter((g) => g.kind !== "move").map((g) => g.changeId),
+    removing: mine.some((g) => g.kind === "remove"),
+    alsoSuggested: all.length > mine.length,
+  };
 }
 
 /**

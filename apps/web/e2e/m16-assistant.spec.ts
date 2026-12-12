@@ -361,14 +361,14 @@ test("Stop ends a turn that has not answered, and the box is ready again", async
   await expect(page.getByRole("button", { name: "Ask the assistant" })).toBeVisible();
 });
 
-// M68 decision 4: a card waiting on a decision is previewed on the board, with
-// an eye on the card to hide it, and Not now takes the preview away with the
-// card's buttons. The simulated model's one-change proposal is untimed, which
-// the river draws nowhere, so the ghosts themselves are the board test's
-// (`suggestions.test.tsx`); what only a browser can show is the control on the
-// real rail, and that it is gone with the card.
-test("a waiting proposal has its preview toggle on the card, until Not now", async ({ page }) => {
-  const tripName = e2eTripName("ProposalEye");
+// M68 decision 4: a card waiting on a decision is previewed on the board, but
+// only where the board draws it. The simulated model's one-change proposal is an
+// untimed stop, which the river draws nowhere (W42), so its card offers no eye
+// and no tappable sentence, and Not now settles it as before. The ghosts
+// themselves are the board test's (`suggestions.test.tsx`): the simulated model
+// has no timed proposal for a browser test to see one appear.
+test("a waiting proposal the board does not draw has no preview control on its card", async ({ page }) => {
+  const tripName = e2eTripName("ProposalNoEye");
   await page.goto("/home");
   const tripId = await createMappedTrip(page, tripName, 2);
   await page.goto(`/trips/${tripId}?view=Plan`);
@@ -380,14 +380,9 @@ test("a waiting proposal has its preview toggle on the card, until Not now", asy
   const card = page.getByRole("group", { name: "Suggested change" });
   await expect(card).toContainText("Ready when you are");
 
-  const eye = card.getByRole("button", { name: "Preview on the board" });
-  await expect(eye).toHaveAttribute("aria-pressed", "true");
-  await eye.click();
-  await expect(eye).toHaveAttribute("aria-pressed", "false");
-  await eye.click();
-  await expect(eye).toHaveAttribute("aria-pressed", "true");
+  await expect(card.getByRole("button", { name: "Make the change" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Preview on the board" })).toHaveCount(0);
 
   await card.getByRole("button", { name: "Not now" }).click();
   await expect(card).toContainText("Left as it is.");
-  await expect(card.getByRole("button", { name: "Preview on the board" })).toHaveCount(0);
 });

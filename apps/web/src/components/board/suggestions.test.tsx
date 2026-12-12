@@ -647,13 +647,18 @@ describe("a waiting proposal on the board", () => {
 
   // The card as the thread holds it: its status is the thread's, so Not now
   // here is what the real one does to it.
-  function Card({ proposal }: { proposal: AssistantProposal }) {
+  // `sheet` stands for the phone's modal: tapping a sentence there puts it
+  // away, which unmounts the card, as the rail's close does.
+  function Card({ proposal, sheet = false }: { proposal: AssistantProposal; sheet?: boolean }) {
     const [status, setStatus] = useState<ProposalState["status"]>("pending");
+    const [open, setOpen] = useState(true);
+    if (!open) return null;
     return (
       <ProposalCard
         state={{ proposal, status, note: null }}
         onApprove={() => setStatus("applied")}
         onReject={() => setStatus("rejected")}
+        {...(sheet ? { touch: true, onGlance: () => setOpen(false) } : {})}
       />
     );
   }
@@ -666,8 +671,12 @@ describe("a waiting proposal on the board", () => {
     title: "Gelato",
     timeWindow: { start: "14:00", end: "15:00" },
   });
-  const mountWith = (commands: (tripId: string) => BatchableCommand[], texts: string[], collaborators: (tripId: string) => SuggestionChange[] = () => []) =>
-    mount("owner", collaborators, [], undefined, (tripId) => <Card proposal={proposalFor(commands(tripId), texts)} />);
+  const mountWith = (
+    commands: (tripId: string) => BatchableCommand[],
+    texts: string[],
+    collaborators: (tripId: string) => SuggestionChange[] = () => [],
+    sheet = false,
+  ) => mount("owner", collaborators, [], undefined, (tripId) => <Card proposal={proposalFor(commands(tripId), texts)} sheet={sheet} />);
 
   it("draws an added stop dashed on its day, as the assistant's and no collaborator's, with nothing to accept on it", async () => {
     await mountWith((t) => [gelato(t)], ["Add “Gelato” to day 2"]);
@@ -687,13 +696,53 @@ describe("a waiting proposal on the board", () => {
       ["Move Colosseum tour to day 2"],
     );
     expect(await screen.findByRole("button", { name: "Proposed: Move Colosseum tour to day 2" })).toBeTruthy();
-    expect(await screen.findByText("Moving to Day 2")).toBeTruthy();
+    // The block it leaves is the assistant's too, in words and in what a screen reader hears.
+    const source = (await screen.findAllByTestId(/^activity-card-/)).find((el) => within(el).queryByText("Moving to Day 2") !== null);
+    expect(source?.getAttribute("data-provisional")).toBe("proposed");
+    expect(within(source!).getByRole("button", { name: /^Edit Colosseum tour,.*, proposed to move to Day 2$/ })).toBeTruthy();
     cleanup();
 
     await mountWith((t) => [{ type: "RemoveActivity", tripId: t, activityId: COLOSSEUM }], ["Remove Colosseum tour"]);
     const removed = (await screen.findAllByTestId(/^activity-card-/)).find((el) => within(el).queryByText("Removing") !== null);
     expect(removed?.getAttribute("data-provisional")).toBe("proposed");
     expect(within(removed!).getByRole("button", { name: /^Edit Colosseum tour,.*, proposed to be removed$/ })).toBeTruthy();
+    // Decision 4 names the strike; the title is the one thing that carries it.
+    expect(within(removed!).getByText("Colosseum tour").classList.contains("line-through")).toBe(true);
+  });
+
+  it("says a retimed stop has a proposed change, not a suggested one, and both when a collaborator has one too", async () => {
+    const retime = (t: string): BatchableCommand => ({ type: "UpdateActivity", tripId: t, activityId: COLOSSEUM, timeWindow: { start: "10:00", end: "12:00" } });
+    await mountWith((t) => [retime(t)], ["Move Colosseum tour to 10:00"]);
+    const proposedOnly = (await screen.findAllByTestId(/^activity-card-/)).find((el) => el.getAttribute("data-provisional") === "proposed");
+    expect(within(proposedOnly!).getByRole("button", { name: /^Edit Colosseum tour,.*, has a proposed change$/ })).toBeTruthy();
+    cleanup();
+
+    await mountWith((t) => [retime(t)], ["Move Colosseum tour to 10:00"], (t) => [
+      change(t, "Retimed Colosseum tour", [{ type: "UpdateActivity", tripId: t, activityId: COLOSSEUM, timeWindow: { start: "13:00", end: "15:00" } }]),
+    ]);
+    expect(await screen.findByRole("button", { name: /^Edit Colosseum tour,.*, has a proposed change and a suggested change$/ })).toBeTruthy();
+  });
+
+  it("offers no eye and no tappable sentence for a stop with no time, which the river does not draw", async () => {
+    await mountWith(
+      (t) => [{ type: "AddActivity", tripId: t, activityId: GELATO, dayId: DAY_2, title: "Gelato" }],
+      ["Add “Gelato” to day 2"],
+    );
+    // The card has rendered its one sentence by now; wait on a thing it always shows.
+    await screen.findByRole("button", { name: "Not now" });
+    expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add “Gelato” to day 2" })).toBeNull();
+  });
+
+  it("keeps a sentence a thumb's width tall on the sheet, between its neighbours", async () => {
+    await mountWith(
+      (t) => [gelato(t), { type: "RemoveActivity", tripId: t, activityId: COLOSSEUM }],
+      ["Add “Gelato” to day 2", "Remove Colosseum tour"],
+    );
+    const sentence = within(await screen.findByRole("group", { name: "Suggested change" })).getByRole("button", { name: "Remove Colosseum tour" });
+    const classes = sentence.className.split(/\s+/);
+    expect(classes).not.toContain("min-h-0");
+    expect(classes).toContain("fine:min-h-0");
   });
 
   it("hides its ghosts on the eye and brings them back, and keeps a collaborator's suggestion apart", async () => {
@@ -713,7 +762,7 @@ describe("a waiting proposal on the board", () => {
     expect(await screen.findByRole("button", { name: "Proposed: Add “Gelato” to day 2" })).toBeTruthy();
   });
 
-  it("takes the ghost into focus when its sentence is tapped", async () => {
+  it("takes the ghost into focus when its sentence is tapped, showing the ghosts first if they were hidden", async () => {
     await mountWith((t) => [gelato(t)], ["Add “Gelato” to day 2"]);
     const ghost = await screen.findByRole("button", { name: "Proposed: Add “Gelato” to day 2" });
     // `:focus` asked of a queried element: reading `document.activeElement` is banned and there is no jest-dom.
@@ -721,6 +770,27 @@ describe("a waiting proposal on the board", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add “Gelato” to day 2" }));
     expect(ghost.matches(":focus")).toBe(true);
+    cleanup();
+
+    await mountWith((t) => [gelato(t)], ["Add “Gelato” to day 2"]);
+    const eye = screen.getByRole("button", { name: "Preview on the board" });
+    fireEvent.click(eye);
+    expect(screen.queryByRole("button", { name: /^Proposed:/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add “Gelato” to day 2" }));
+    expect(eye.getAttribute("aria-pressed")).toBe("true");
+    const shown = await screen.findByRole("button", { name: "Proposed: Add “Gelato” to day 2" });
+    await waitFor(() => expect(shown.matches(":focus")).toBe(true));
+  });
+
+  // Below 1100px the rail is a modal sheet over the board: focus cannot leave
+  // it and the board is aria-hidden, so a tap puts the sheet away, and the
+  // ghosts stay for as long as the proposal waits.
+  it("puts the sheet away on a tap and still shows, and focuses, the ghost", async () => {
+    await mountWith((t) => [gelato(t)], ["Add “Gelato” to day 2"], undefined, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Add “Gelato” to day 2" }));
+    expect(screen.queryByRole("group", { name: "Suggested change" })).toBeNull();
+    const ghost = await screen.findByRole("button", { name: "Proposed: Add “Gelato” to day 2" });
+    await waitFor(() => expect(ghost.matches(":focus")).toBe(true));
   });
 
   // On Approve the card settles and its batch lands, so the stops are the
