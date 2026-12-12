@@ -346,7 +346,7 @@ export function UnscheduledRack({
                   data-rack-day={group.day.dayId}
                   data-revealed={lit === group.day.dayId || undefined}
                   tabIndex={-1}
-                  className="flex shrink-0 flex-col gap-1 rounded-lg transition-colors duration-500 focus-visible:outline-2 focus-visible:outline-brand data-[revealed=true]:bg-brand-tint"
+                  className={`flex shrink-0 flex-col gap-1 rounded-lg transition-colors duration-500 focus-visible:outline-2 focus-visible:outline-brand ${lit === group.day.dayId ? "bg-brand-tint" : ""}`}
                 >
                   <span aria-hidden className="text-xs font-semibold text-slate">
                     {group.day.heading}
