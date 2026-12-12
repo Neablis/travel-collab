@@ -70,10 +70,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24128,
+      "toolChars": 23928,
       "instructionChars": 4658,
-      "totalChars": 28786,
-      "approxTokens": 8697
+      "totalChars": 28586,
+      "approxTokens": 8636
     },
     "trip · plan": {
       "tools": [
@@ -95,10 +95,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 23069,
-      "instructionChars": 6208,
-      "totalChars": 29277,
-      "approxTokens": 8845
+      "toolChars": 22869,
+      "instructionChars": 6200,
+      "totalChars": 29069,
+      "approxTokens": 8782
     },
     "trip · unsure": {
       "tools": [
@@ -123,10 +123,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24128,
+      "toolChars": 23928,
       "instructionChars": 4658,
-      "totalChars": 28786,
-      "approxTokens": 8697
+      "totalChars": 28586,
+      "approxTokens": 8636
     },
     "trip · question · switched to discover": {
       "tools": [
@@ -173,10 +173,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 26672,
+      "toolChars": 26472,
       "instructionChars": 4930,
-      "totalChars": 31602,
-      "approxTokens": 9547
+      "totalChars": 31402,
+      "approxTokens": 9487
     },
     "trip · plan · switched to discover": {
       "tools": [
@@ -201,10 +201,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 25613,
-      "instructionChars": 6480,
-      "totalChars": 32093,
-      "approxTokens": 9696
+      "toolChars": 25413,
+      "instructionChars": 6472,
+      "totalChars": 31885,
+      "approxTokens": 9633
     },
     "page · compose": {
       "tools": [
@@ -289,8 +289,8 @@
       "approxTokens": 2001
     },
     "AddActivity": {
-      "chars": 5796,
-      "approxTokens": 1751
+      "chars": 5596,
+      "approxTokens": 1691
     },
     "ask_user": {
       "chars": 1594,

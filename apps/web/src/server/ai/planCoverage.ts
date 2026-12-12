@@ -28,13 +28,16 @@ function withBuffer(detail: TripDetail, buffer: readonly BatchableCommand[]): Tr
 /**
  * The days a plan turn is about, 1-based and ascending: the days its request
  * named (`requested`), or every day when it named none, less the days the trip
- * does not have and the days already past. `firstOpenDay` is today's number on
- * an under-way trip (today is still open), one past the last day on an ended
- * one, and 1 before the trip starts. Empty when every named day is outside it.
+ * does not have, the days already past and the days it keeps free (`keptFree`).
+ * `firstOpenDay` is today's number on an under-way trip (today is still open),
+ * one past the last day on an ended one, and 1 before the trip starts. Empty
+ * when every named day is outside it.
  */
-export function planScope(dayCount: number, requested: readonly number[] | null, firstOpenDay: number): number[] {
+export function planScope(dayCount: number, requested: readonly number[] | null, firstOpenDay: number, keptFree: readonly number[] = []): number[] {
   const all = Array.from({ length: dayCount }, (_, index) => index + 1);
-  return (requested === null ? all : all.filter((day) => requested.includes(day))).filter((day) => day >= firstOpenDay);
+  return (requested === null ? all : all.filter((day) => requested.includes(day))).filter(
+    (day) => day >= firstOpenDay && !keptFree.includes(day),
+  );
 }
 
 /**

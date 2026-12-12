@@ -134,6 +134,18 @@ describe("the planning tools", () => {
     expect(cost.description).toMatch(/^Price for one person\b/);
   });
 
+  // The assistant's kindless AddActivity is stored as `pending` (`withDefaultKind`),
+  // so the contract's "Omitted = `planned`", true on the public API, is wrong here:
+  // a model that wants a settled stop would omit `kind` and flag every stop pending.
+  it("tells the model an AddActivity without a kind is pending, not planned", () => {
+    const add = shapeOf("AddActivity");
+    const kind = (add["kind"] as ZodTypeAny).description ?? "";
+    const mode = (add["mode"] as ZodTypeAny).description ?? "";
+    expect(kind).toContain("Omitted = `pending`");
+    expect(kind).not.toContain("Omitted = `planned`");
+    expect(mode).not.toMatch(/omitted `kind` is `planned`/);
+  });
+
   it("AddActivity accepts a validated payload with no ids", () => {
     const parsed = (byName("AddActivity").input as unknown as ZodTypeAny).safeParse({
       title: "Lunch",

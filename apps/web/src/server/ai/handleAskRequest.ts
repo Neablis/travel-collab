@@ -207,7 +207,7 @@ import { ASK_HARD_DEADLINE_MS, ASK_STEP_DEADLINE_MS, AskDeadlineError, type AskD
 import { citiesOfDay } from "@tc/domain";
 import { newIntentLatch, type AskPivot } from "@/server/assistant/intents";
 import { DEFAULT_STEP_BUDGET, PLAN_STEP_BUDGET, REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
-import { continueDaysOf, formatDays, requestedDaysOf } from "@/lib/planDays";
+import { continueDaysOf, formatDays, keptFreeDaysOf, requestedDaysOf } from "@/lib/planDays";
 import { missingDays, PLAN_NOTE_PREFIX, planScope, tightTransfers } from "@/server/ai/planCoverage";
 
 // The admission pipeline's public names, re-exported so that the one door has
@@ -412,12 +412,16 @@ export async function handleAskRequest(
   // own words ("plan days 2 and 3"); null when it named none.
   const namedDays = planTurn ? (continueDaysOf(question) ?? requestedDaysOf(question)) : null;
   // **The days the turn is checked against**: the named ones, or the whole
-  // trip, less days the trip does not have and days already past. "Past" is
+  // trip, less days the trip does not have, days already past and days the
+  // person keeps free ("keep day 3 free"). A kept-free day counted as missing
+  // would be steered over and offered as *Continue with day 3*. "Past" is
   // before today on an under-way trip, where today is the day whose own
   // midnight, in that day's time zone, has come (`tripNow`); every day on an
   // ended trip. A past day cannot be planned, and asking for it would hold
   // the turn open for nothing.
-  const scopeDays = planTurn ? planScope(detail.days.length, namedDays, firstOpenDay(grant.now, detail.days.length)) : null;
+  const scopeDays = planTurn
+    ? planScope(detail.days.length, namedDays, firstOpenDay(grant.now, detail.days.length), keptFreeDaysOf(question))
+    : null;
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -901,7 +905,7 @@ export async function handleAskRequest(
         ? "None of those days is still ahead in this trip, so there is nothing to plan: say so."
         : missing.length === 0
           ? "Every day asked for has a timed activity."
-          : `No timed activity yet on ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, three or four days a pass.`,
+          : `No timed activity yet on ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, three days a pass.`,
       tight.length === 0
         ? null
         : `Too tight for the time between the stops, so fix these: ${tight.slice(0, MAX_TIGHT_LISTED).map(untrusted).join(" ")}${tight.length > MAX_TIGHT_LISTED ? ` And ${tight.length - MAX_TIGHT_LISTED} more.` : ""}`,
@@ -2532,9 +2536,14 @@ function firstOpenDay(now: TurnNow | null, dayCount: number): number {
  * one atomic change, so no call depends on another's result), and after it a
  * coverage note says which days still have no timed activity. The server, not
  * the model, decides whether the trip is covered.
+ *
+ * Three days a pass, not four: a realistic day is about eight stops at about 75
+ * output tokens a call, so four days is about 2,400 tokens of calls before the
+ * strong tier's thinking, all under `MAX_STEP_OUTPUT_TOKENS`. A step cut off
+ * at the cap loses its last calls.
  */
 const PLAN_RULES: string[] = [
-  "You are planning, so work in passes of three or four days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names.",
+  "You are planning, so work in passes of three days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names.",
   "Do not stop to summarise between passes: answer once the coverage note says every day asked for has a timed activity, or that this is the turn's last step. A day the person asked to keep free stays free: say so in the answer.",
   "Every activity you add gets a `timeWindow`: from the opening hours the tools returned where a place has them, a typical duration otherwise, and the pace of the day. Leave a stop untimed only when the person asked for that.",
   "Build each day in this order: 1) fixed points first (tickets, a Shinkansen or flight, a hotel check-in or check-out); 2) one or two main activities, near each other, sized to the trip's pace and who is going (with children, shorter, with a rest gap); 3) meals in the gaps, near the activity before or after, lunch and dinner on every full day: each meal is its own stop tagged `meal`, never folded into a sight; 4) transit between consecutive stops in different areas, using the trip's mode, with enough time for the distance.",
