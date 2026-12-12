@@ -106,8 +106,9 @@ Two code parts as one stack, then an ops track on the box. Details are in the pl
 - [ ] **Retrieval on:** production runs with `RAG_PLAN_RETRIEVAL=1`, and an `ai.ask` log line
   for a planning question shows examples retrieved (`docs/guidelines/observability-and-telemetry.md`).
   *Half (2026-12-12):* `RAG_PLAN_RETRIEVAL=1` is set and `caesura-web` redeployed healthy. No `rag: plan examples` line (`apps/web/src/server/ai/handleAskRequest.ts:804`) is in the container log yet: no planning question has been asked since the redeploy.
-- [ ] **Previews:** a preview of the top part embeds through the shared TEI. Its `embed-days`
+- [x] **Previews:** a preview of the top part embeds through the shared TEI. Its `embed-days`
   run reads `embedded` above 0.
+  *Evidence (2026-12-12):* the preview of PR 842 (image `pr-842-d6e83f4`, main plus this docs change, so the whole milestone), `coolify-preview` run 48912610662 green. On Mitchell's word (preview writes may go to `caesura_preview` only, never production's database), `caesura-preview` got its own random `CRON_SECRET` and a disabled task `embed-days (manual)` (uuid `fdgsqbmmuz8mfonqhsswoshh`), run once by hand: execution at 01:34:17Z answered `200 {"claimed":50,"embedded":50,"dead":0,"pending":145}`.
 - [ ] **[walk]** On production, Mitchell creates a Playbook, and within 15 minutes its day is in
   `day_embeddings` with the new model. He asks the assistant to plan a day like it, and the
   answer cites a similar Playbook.

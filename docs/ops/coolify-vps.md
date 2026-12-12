@@ -164,6 +164,7 @@ shared by production and previews (it is stateless):
 - **Changing the model:** change `MODEL_ID` and `EMBEDDING_MODEL` together. The sweep re-embeds every row whose
   `embedding_model` differs, in `embed-days` batches. Read `dead` as well as `pending` after the first run:
   `pending` falling to 0 with `dead` above 0 means rows gave up, not that the drain finished.
+- **Previews:** `caesura-preview` has its own `CRON_SECRET` (random, not production's) and a task `embed-days (manual)`, disabled, so a preview embeds only when someone presses *Execute now*. It writes to `caesura_preview` only. M67's check, 2026-12-12: 50 embedded on the first run.
 - **The first drain (2026-12-12):** 17 runs of `embed-days` by hand embedded 833 days and tombstoned 26, `dead` 0,
   `pending` 0; the first scheduled run (01:00:08Z) claimed 0, `pending` 0.
 - **Choosing a model:** dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the
