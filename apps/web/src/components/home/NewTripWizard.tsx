@@ -14,6 +14,8 @@ import { Sheet, type SheetSize } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants, PHONE_TOUCH } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickerAnswer, type PickerOther, type PickerOption } from "@/components/ui/picker";
 import { Text } from "@/components/ui/text";
 import { ToggleChip } from "@/components/ui/toggle-chip";
@@ -223,12 +225,22 @@ function said(answers: NewTripAnswers, page: NewTripPageId): string | null {
 }
 
 /** *Plan with AI*'s first turn: each answer under Review's name for it. */
-function kickoffFor(answers: NewTripAnswers): string {
+function kickoffFor(answers: NewTripAnswers, brief: string): string {
   const lines = NEW_TRIP_PAGES.flatMap((page) => {
     const value = said(answers, page);
     return value === null ? [] : [`${TERM[page]}: ${value}.`];
   });
-  return ["Plan this trip with me.", ...lines].join(" ");
+  const extra = brief.trim();
+  return ["Plan this trip with me.", ...lines, ...(extra === "" ? [] : [`Anything I should know: ${extra.replace(/[.,;\s]+$/, "")}.`])].join(" ");
+}
+
+/** Review's brief chips: words a traveller would otherwise have to think of. */
+const BRIEF_CHIPS = ["kids", "slow mornings", "short day trips", "accessible", "no early starts"] as const;
+
+/** A chip's words after what is typed, comma-separated. */
+function withChip(brief: string, chip: string): string {
+  const typed = brief.trim().replace(/[,;\s]+$/, "");
+  return typed === "" ? chip : `${typed}, ${chip}`;
 }
 
 /**
@@ -424,6 +436,9 @@ function Pages({
   }, []);
   const [state, setState] = useState<NewTripState>(() => (prefill === undefined ? NEW_TRIP_START : prefilled(prefill)));
   const [submitting, setSubmitting] = useState(false);
+  // Review's "Anything I should know?": only *Plan with AI* reads it, so it
+  // lives beside the answers, not in them, and `createEmpty` never sees it.
+  const [brief, setBrief] = useState("");
   const [error, setError] = useState<string | null>(null);
   // What a previous attempt got through, carried so a retry neither mints a
   // second trip nor re-sends a command that landed (KI-2026-09-08-a).
@@ -554,7 +569,7 @@ function Pages({
     const result = await run(true);
     if (result === null) return;
     track("new-trip-step", { step: "created" });
-    const kickoff = planWithAi ? kickoffFor(answers) : null;
+    const kickoff = planWithAi ? kickoffFor(answers, brief) : null;
     void postTurnOutcome(handOffTurnId, "trip_created_from_hand_off");
     if (kickoff !== null || carriedAsks.length > 0) {
       rememberIntoTrip(result.latch.tripId, { kickoff, asks: [...carriedAsks], ...(handOffTurnId === undefined ? {} : { turnId: handOffTurnId }) });
@@ -638,6 +653,9 @@ function Pages({
           <Review
             state={state}
             missed={missed}
+            askBrief={aiEntitled !== false}
+            brief={brief}
+            onBrief={setBrief}
             onChange={(each) => {
               refocus.current = "page";
               setState((current) => changeTo(current, each));
@@ -823,11 +841,18 @@ function PageActions({
 function Review({
   state,
   missed,
+  askBrief,
+  brief,
+  onBrief,
   onChange,
   onToggleDay,
 }: {
   state: NewTripState;
   missed: readonly string[] | null;
+  /** Only an account that can *Plan with AI* has anyone to tell. */
+  askBrief: boolean;
+  brief: string;
+  onBrief: (next: string) => void;
   onChange: (page: NewTripPageId) => void;
   onToggleDay: (savedDayId: string) => void;
 }) {
@@ -865,6 +890,19 @@ function Review({
           </div>
         ))}
       </dl>
+      {askBrief && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="trip-brief">Anything I should know?</Label>
+          <Textarea id="trip-brief" value={brief} onChange={(event) => onBrief(event.target.value)} placeholder="Optional" rows={2} />
+          <div role="group" aria-label="Things to tell the assistant" className="flex flex-wrap gap-1.5">
+            {BRIEF_CHIPS.map((chip) => (
+              <Button key={chip} type="button" variant="secondary" size="sm" onClick={() => onBrief(withChip(brief, chip))}>
+                {chip}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
       {state.offer.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <Text className="font-semibold">Start from a published day</Text>

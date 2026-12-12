@@ -239,7 +239,7 @@ describe("NewTripWizard — the pages", () => {
 
   // No free text anywhere (M56 scope 2): the one field in the flow is Where's
   // search, and every other page answers with a pick.
-  it("has no text field on any page but Where's search", async () => {
+  it("has no text field on any page but Where's search and Review's brief", async () => {
     renderWizard();
     const fields: string[] = [];
     const record = (page: string) =>
@@ -267,7 +267,7 @@ describe("NewTripWizard — the pages", () => {
       "length, counter: 0 text, 0 search",
       "pace: 0 text, 0 search",
       "about: 0 text, 0 search",
-      "review: 0 text, 0 search",
+      "review: 1 text, 0 search",
     ]);
   });
 
@@ -390,6 +390,28 @@ describe("NewTripWizard — Review", () => {
     // Plan with AI makes the trip and goes to it (the rail is part 6's).
     await user.click(screen.getByRole("button", { name: "Plan with AI" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.any(String), { navigate: true }));
+  });
+
+  it("sends what the traveller typed and chipped under Anything I should know? with Plan with AI, and nothing with Start empty", async () => {
+    aiEntitled.value = true;
+    const { createTrip, onCreated } = renderWizard();
+    await walkToReview();
+    await user.type(screen.getByRole("textbox", { name: "Anything I should know?" }), "kids");
+    await user.click(screen.getByRole("button", { name: "short day trips" }));
+    expect((screen.getByRole("textbox", { name: "Anything I should know?" }) as HTMLTextAreaElement).value).toBe("kids, short day trips");
+    await user.click(screen.getByRole("button", { name: "Plan with AI" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)?.kickoff).toMatch(/Plan this trip with me\..*Anything I should know: kids, short day trips\.$/);
+  });
+
+  it("ignores the brief for Just create it", async () => {
+    aiEntitled.value = true;
+    const { createTrip, onCreated } = renderWizard();
+    await walkToReview();
+    await user.type(screen.getByRole("textbox", { name: "Anything I should know?" }), "kids");
+    await user.click(screen.getByRole("button", { name: "Just create it" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)).toBeNull();
   });
 
   it("takes the paid branch while the entitlement is unknown", async () => {
