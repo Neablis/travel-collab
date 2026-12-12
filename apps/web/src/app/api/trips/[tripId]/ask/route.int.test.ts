@@ -2376,14 +2376,20 @@ describe("POST /api/trips/:id/ask", () => {
       );
       return { chunks, prompts, records };
     };
-    // Three dated days ahead of today, none planned: so a request about days 2
-    // and 3 that were checked against the whole trip would also name day 1.
-    const seedEmptyTrip = async (): Promise<string> => {
+    // Dated days ahead of today, none planned (three by default): so a request
+    // about days 2 and 3 that were checked against the whole trip would also name day 1.
+    const seedEmptyTrip = async (days = 3): Promise<string> => {
       const tripId = randomUUID();
       const create = await executeTripCommand({ type: "CreateTrip", tripId, name: "Kyoto 2027" }, ACTOR_ID);
       if (!create.ok) throw new Error("failed to seed trip");
       const dated = await executeTripCommand(
-        { type: "SetTripDates", tripId, startDate: "2027-04-01", endDate: "2027-04-03", newDayIds: [randomUUID(), randomUUID(), randomUUID()] },
+        {
+          type: "SetTripDates",
+          tripId,
+          startDate: "2027-04-01",
+          endDate: `2027-04-${String(days).padStart(2, "0")}`,
+          newDayIds: Array.from({ length: days }, () => randomUUID()),
+        },
         ACTOR_ID,
       );
       if (!dated.ok) throw new Error("failed to date trip");
@@ -2537,17 +2543,27 @@ describe("POST /api/trips/:id/ask", () => {
       expect(finishOf(chunks)?.missingDays).toEqual([1, 2, 3]);
     });
 
-    it("stops at its 16-step budget, and tells the last step to answer", async () => {
+    // Three missing days need fewer than eight steps, and a plan turn is never
+    // given fewer than the eight every turn has ("redo day 2" has none missing).
+    it("stops at eight steps when three days are missing, and tells the last step to answer", async () => {
       const tripId = await seedEmptyTrip();
       const { chunks, prompts } = await planTurn(tripId, [...reads(15), ...replies(2)], "plan my Kyoto trip");
-      expect(prompts).toHaveLength(16);
-      expect(prompts[15]).toContain("This is the turn's last step");
-      expect(prompts[15]).not.toContain("do not finish");
+      expect(prompts).toHaveLength(MAX_ASK_STEPS);
+      expect(prompts[MAX_ASK_STEPS - 1]).toContain("This is the turn's last step");
+      expect(prompts[MAX_ASK_STEPS - 1]).not.toContain("do not finish");
       expect(finishOf(chunks)?.missingDays).toEqual([1, 2, 3]);
     });
 
+    // 24 days missing is eight passes plus three: 11 steps, the sized budget
+    // above eight, whose extra three are reserved on top of admission's.
+    it("plans on a budget sized to the days missing once that is more than eight", async () => {
+      const tripId = await seedEmptyTrip(24);
+      const { prompts } = await planTurn(tripId, reads(20), "plan my Kyoto trip");
+      expect(prompts).toHaveLength(11);
+    });
+
     // A failed-open classifier answers `plan` for the widest tools; that must
-    // not also make a question a 16-step draft of the whole trip.
+    // not also make a question a plan turn's budget.
     it("is not what a classifier failure becomes", async () => {
       const tripId = await seedEmptyTrip();
       const { chunks, prompts, records } = await planTurn(tripId, [...reads(10), ["Done."]], "what time is our flight?", {}, "unreadable");
@@ -2557,11 +2573,13 @@ describe("POST /api/trips/:id/ask", () => {
       expect(finishOf(chunks)).not.toHaveProperty("missingDays");
     });
 
-    it("plans on eight steps when the ceiling has no room for the other eight", async () => {
+    // The top-up is refused when the ceiling has no room for it: the turn
+    // wanted 11 (24 days missing) and plans on the eight it already holds.
+    it("plans on eight steps when the ceiling has no room for the steps above eight", async () => {
       vi.stubEnv("AI_STEP_LIMIT_PER_USER_HOURLY", String(MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS));
       try {
-        const tripId = await seedEmptyTrip();
-        const { prompts } = await planTurn(tripId, reads(17), "plan my Kyoto trip");
+        const tripId = await seedEmptyTrip(24);
+        const { prompts } = await planTurn(tripId, reads(20), "plan my Kyoto trip");
         expect(prompts).toHaveLength(MAX_ASK_STEPS);
       } finally {
         vi.unstubAllEnvs();
@@ -3636,7 +3654,7 @@ describe("POST /api/trips/:id/ask", () => {
       }
     });
 
-    // A plan turn's 16 steps are reserved only once it is one (M68 decision
+    // A plan turn's steps above eight are reserved only once it is one (M68 decision
     // 6): a question that fits in what every turn needs is not refused for
     // lack of the room a plan would take.
     it("admits a question with exactly the headroom every turn reserves", async () => {

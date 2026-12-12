@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { microUsdFor, rateAt, stepQuotaWeight } from "./modelRates";
+import { microUsdFor, rateAt } from "./modelRates";
 
 // Every model production runs has a price (found by M33, 2026-10-05: the cheap
 // tier's `zai/glm-4.7-flashx` and the strong tier's `zai/glm-5.3` had none, so
@@ -38,22 +38,5 @@ describe("the Anthropic tiers", () => {
 
   it("prices a Sonnet 5.5 edit at Anthropic's list price", () => {
     expect(microUsdFor("anthropic/claude-sonnet-5.5", 26_000, 2_000, at)).toBe(72_000);
-  });
-});
-
-// The step quota is metered in dollars (M68 part 11): a step's weight is what it
-// cost at its model's rate, in units of one reference step.
-describe("a step's quota weight", () => {
-  const at = new Date("2026-12-12T12:00:00Z");
-
-  it("is smaller on the cheap tier than on the mid tier for the same tokens", () => {
-    const cheap = stepQuotaWeight("anthropic/claude-haiku-5.5", 12_000, 500, at);
-    const mid = stepQuotaWeight("anthropic/claude-sonnet-5.5", 12_000, 500, at);
-    expect(cheap).not.toBeNull();
-    expect(cheap!).toBeLessThan(mid!);
-  });
-
-  it("is unknown, not free, for a model with no rate", () => {
-    expect(stepQuotaWeight("nobody/unpriced", 12_000, 500, at)).toBeNull();
   });
 });

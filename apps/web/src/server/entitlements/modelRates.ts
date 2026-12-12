@@ -286,27 +286,17 @@ export function microUsdFor(
 
 /**
  * What one "step" of step quota is worth, in micro-dollars: a typical mid-tier
- * step (about 12k input, a third of it cached, 500 output on Sonnet 5.5 is
- * ~$0.014). The step quotas' numbers were set in steps, so they keep meaning
- * what they meant for a mid-tier turn; a cheaper step now uses less of them and
- * a dearer one more.
+ * step on Sonnet 5.5 (the mid tier today), roughly 12k input tokens, two thirds
+ * of them cache reads (the history prefix is re-sent every step), 500 output:
+ *
+ *   4,000 fresh  x $2.00/MTok  =  8,000
+ *   8,000 cached x $0.20/MTok  =  1,600
+ *     500 output x $10/MTok    =  5,000
+ *                                14,600  ->  15,000
+ *
+ * The step quotas' numbers were set in steps, so they keep meaning what they
+ * meant for a mid-tier turn. With nothing cached the same step is 29,000, 1.9
+ * units; a cheaper step uses less than one. Dearer steps count for more, up to
+ * the reservation (`stepQuotaUnits` in quota.ts).
  */
 export const STEP_QUOTA_MICRO_USD = 15_000;
-
-/**
- * A step's weight against the step quotas: its dollars at the model's rate, in
- * units of `STEP_QUOTA_MICRO_USD`. `null` when it cannot be priced, which the
- * caller charges as one whole step: unmeasured is not free.
- */
-export function stepQuotaWeight(
-  model: string,
-  tokensIn: number | null,
-  tokensOut: number | null,
-  at: Date,
-  cacheReadTokens: number | null = null,
-  cacheWriteTokens: number | null = null,
-  history: readonly ModelRate[] = MODEL_RATES,
-): number | null {
-  const micro = microUsdFor(model, tokensIn, tokensOut, at, history, cacheReadTokens, cacheWriteTokens);
-  return micro === null ? null : micro / STEP_QUOTA_MICRO_USD;
-}

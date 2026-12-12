@@ -319,6 +319,17 @@ describe("cost metering (KI-67)", () => {
       },
     );
 
+    // The weight is fractional; a turn is never charged less than it spent.
+    it.each([
+      [2.2, 3],
+      [2, 2],
+    ])("rounds %d steps up to %d charged", async (steps, charged) => {
+      const counters = fakeCounters();
+      const { reservation } = await reserveAiSteps(aiStepQuotas(), "alice", counters, T0);
+      await settleAiSteps(reservation!, steps, counters);
+      expect(counters.rows.get("ai-steps-hourly:user:alice")?.hits).toBe(charged);
+    });
+
     it("clamps a step count above the reservation to the reservation itself", async () => {
       const counters = fakeCounters();
       const { reservation } = await reserveAiSteps(aiStepQuotas(), "alice", counters, T0);
@@ -731,6 +742,33 @@ describe("the step quota is charged in dollars", () => {
     const cheap = stepQuotaUnits({ stepSpend: [step("anthropic/claude-haiku-5.5")], classifier: null, steps: 1 }, at);
     const mid = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier: null, steps: 1 }, at);
     expect(cheap).toBeLessThan(mid);
+  });
+
+  // Exact figures, so a wrong STEP_QUOTA_MICRO_USD, a dropped classifier term or
+  // dropped cache fields cannot pass on ordering alone. Sonnet 5.5: $2 in, $10
+  // out, $0.20 cached-read per MTok; Haiku 5.5: $0.10 in, $0.50 out.
+  it("weighs a step in micro-dollars over the unit", () => {
+    const sonnet = { ...step("anthropic/claude-sonnet-5.5") };
+    expect(stepQuotaUnits({ stepSpend: [sonnet], classifier: null, steps: 1 }, at)).toBeCloseTo(29_000 / 15_000, 10);
+  });
+
+  it("prices cached input at the cache-read rate", () => {
+    const cached = { ...step("anthropic/claude-sonnet-5.5"), cacheReadTokens: 8_000 };
+    expect(stepQuotaUnits({ stepSpend: [cached], classifier: null, steps: 1 }, at)).toBeCloseTo(14_600 / 15_000, 10);
+  });
+
+  it("adds the classifier's round-trip at its own rate", () => {
+    const classifier = { model: "anthropic/claude-haiku-5.5", tokensIn: 1_000, tokensOut: 100 };
+    const withIt = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier, steps: 1 }, at);
+    expect(withIt).toBeCloseTo((29_000 + 150) / 15_000, 10);
+  });
+
+  // 15 steps of exactly 3,000 micro-USD are 3 units; summed as float quotients
+  // they reach 3.0000000000000004, which `settleAiSteps` would round up to 4.
+  it("sums whole micro-dollars so an exact total is not rounded up by float noise", () => {
+    const tiny = { model: "anthropic/claude-haiku-5.5", tokensIn: 30_000, tokensOut: 0, cacheReadTokens: null, cacheWriteTokens: null };
+    const units = stepQuotaUnits({ stepSpend: Array.from({ length: 15 }, () => tiny), classifier: null, steps: 15 }, at);
+    expect(Math.ceil(units)).toBe(3);
   });
 
   // Unmeasured stays the conservative charge: a step nobody can price is one step.

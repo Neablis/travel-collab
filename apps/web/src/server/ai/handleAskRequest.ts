@@ -255,8 +255,9 @@ export {
 // Exported so a test asserting on the reservation size has one number to
 // import rather than a second copy of `8`.
 //
-// **A plan turn may take `PLAN_STEP_BUDGET` (M68 decision 6)**, and reserves
-// the difference on top once it is known to be one: see `planTopUp` below.
+// **A plan turn may take up to `PLAN_STEP_BUDGET` (M68 decision 6)**, sized to
+// its missing days by `planStepBudget`, and reserves the steps above 8 on top
+// once it is known to be one: see `planTopUp` below.
 export const MAX_ASK_STEPS = DEFAULT_STEP_BUDGET;
 
 /** The most one agent step may generate, thinking included (see the agent's `maxOutputTokens`). */
@@ -368,13 +369,13 @@ export async function handleAskRequest(
     // loop's bound meant a classified turn could make 9 calls against an
     // 8-step reservation, and `settleAiSteps` clamps what it settles to what
     // was reserved — so the ninth was silently dropped from quota accounting
-    // on every classified turn. `billableRoundTrips` counts it, so the
+    // on every classified turn. `stepQuotaUnits` counts it, so the
     // reservation has to as well. (CodeRabbit, PR #178.)
     //
     // **Every turn's budget, not a plan turn's** (M68 decision 6). The class
     // is not known here: `classifyTask` runs after `admitQuota`, and it has to,
     // or an actor already over their ceiling would still spend a classifier
-    // round-trip. Reserving a plan turn's 16 for every turn refused a question
+    // round-trip. Reserving a plan turn's budget for every turn refused a question
     // that fit in the 9 steps it needs, so a plan turn reserves the rest once
     // it is known to be one (`planTopUp` below).
     stepBudget: MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS,
@@ -809,7 +810,7 @@ export async function handleAskRequest(
       // same shape as KI-67 itself (a control that does not bound the thing it
       // exists to bound) reintroduced inside the fix for it. This used to be a
       // hand-written term with a comment explaining why it must never be
-      // dropped. It is now structural: `billableRoundTrips` counts the ledger's
+      // dropped. It is now structural: `stepQuotaUnits` weighs the ledger's
       // `cost.classifier`, which exists if and only if a classification
       // round-trip was actually made — a bare "yes" short-circuits it and a
       // viewer's turn is never classified, so neither has a line and neither
