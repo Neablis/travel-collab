@@ -20,6 +20,7 @@ import { clockIn, tripNow } from "@tc/pages";
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
 import { DEFAULT_STEP_BUDGET } from "@/server/assistant/taskClass";
 import { OVERVIEW_ABOVE_DAYS } from "@/server/assistant/tools/read";
+import type { ToolCallOutcome } from "@/server/assistant/ledger";
 import { accountExpectationFor, expectationFor, mostFreeDays, playbookExpectationFor, type SeededAccountTrip } from "./cases";
 import {
   ACCOUNT_TRIPS,
@@ -34,7 +35,7 @@ import {
   TOKYO_EMPTY_DAYS,
   tokyoEmptyCommands,
 } from "./trips";
-import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
+import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
 
 // The fields `grade` reads, on an otherwise ordinary completed turn.
 function turn(over: Partial<AskAnalyticsRecord> = {}, text = "Day 3 is the most open.", proposalCommands = 0): EvalTurn {
@@ -999,5 +1000,20 @@ describe("grade, a whole-trip plan", () => {
     const names = (id: string) => expectationFor(id, japan)?.mustPlan?.map((alternatives) => alternatives[0]);
     expect(names("w-tokyo-two-weeks")).toEqual(["teamLab", "DisneySea", "Kyoto", "Shinkansen"]);
     expect(names("w-tokyo-four-days")).toEqual(["teamLab", "DisneySea"]);
+  });
+});
+
+// M68 decision 14: a candidate model is held to the share of its tool calls that
+// parse and apply, read off the ledger's per-call outcome.
+describe("toolCallValidity", () => {
+  const calls = (...outcomes: ToolCallOutcome[]) => outcomes.map((outcome) => ({ outcome }));
+
+  it("counts a call valid only when it ran and returned: a repaired, failed or refused call is the model's miss", () => {
+    expect(toolCallValidity(calls("ok", "ok", "repaired", "failed", "refused-by-grant"))).toEqual({ valid: 2, total: 5 });
+  });
+
+  it("leaves a call still running when the turn ended out of both counts", () => {
+    expect(toolCallValidity(calls("ok", "unfinished"))).toEqual({ valid: 1, total: 1 });
+    expect(toolCallValidity([])).toEqual({ valid: 0, total: 0 });
   });
 });

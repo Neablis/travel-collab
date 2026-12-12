@@ -54,6 +54,8 @@ export default defineConfig({
       // a run that got past the check above without a key fails at the gateway
       // instead of spending production's key.
       ANTHROPIC_API_KEY: evalKey,
+      // Only the bake-off's candidates are served through OpenRouter (M68); empty otherwise, for the same reason.
+      OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY ?? "",
       AI_MODEL_CHEAP: modelFor("cheap"),
       AI_MODEL_MID: modelFor("mid"),
       AI_MODEL_STRONG: modelFor("strong"),

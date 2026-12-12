@@ -10,7 +10,7 @@
 // searches still gets an answer.
 import { blockedRequestMessage, isLocalUrl } from "./networkGuard";
 
-export const EVAL_ALLOWED_HOSTS = new Set(["api.anthropic.com"]);
+export const EVAL_ALLOWED_HOSTS = new Set(["api.anthropic.com", "openrouter.ai"]);
 
 /** True when `url` is this machine or a host the eval may reach. */
 export function evalMayFetch(url: string): boolean {

@@ -13,6 +13,7 @@
 // a rephrase and teach everyone to ignore it.
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
 import type { PersonaId } from "@/server/assistant/personas";
+import type { ToolCallOutcome } from "@/server/assistant/ledger";
 import { ASK_RETRACT_CHUNK, AskRetractData, AskStreamMetadata, type BatchableCommand, type HandOffTo, type TripDetail } from "@tc/contracts";
 import { predictBatch } from "@tc/domain/predict";
 import { detectConflicts, hydrate } from "@tc/domain";
@@ -725,4 +726,15 @@ export function grade(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
   }
   checks.push(...planChecks(turn, expect));
   return checks;
+}
+
+/**
+ * The calls of a turn that parse and apply, of those that finished (M68
+ * decision 14). Only `ok` is valid: `repaired` ran but the model got its input
+ * wrong, `failed` and `refused-by-grant` never ran. `unfinished` is the
+ * turn's ending, not the model's miss, so it is in neither count.
+ */
+export function toolCallValidity(calls: readonly { outcome: ToolCallOutcome }[]): { valid: number; total: number } {
+  const finished = calls.filter((call) => call.outcome !== "unfinished");
+  return { valid: finished.filter((call) => call.outcome === "ok").length, total: finished.length };
 }
