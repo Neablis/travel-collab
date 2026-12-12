@@ -3,6 +3,7 @@ import { MACRO_NAMES, getMacro } from "@tc/pages";
 import { APICallError, ToolLoopAgent } from "ai";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
 import { handleStopTurnRequest } from "@/server/ai/handleAskRequest";
 import { executeTripCommand } from "@/server/commands";
 import { executePageCommand } from "@/server/pageCommands";
@@ -3673,6 +3674,17 @@ describe("POST /api/trips/:id/ask", () => {
         expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
         // Once its response has ended, the turn is no longer there to stop.
         expect((await stop(turnId!)).status).toBe(404);
+      });
+
+      // A stream that errors never flushes, and a turn that fails to start has no
+      // response at all: neither may leave its entry answering a later Stop 200
+      // until the hard deadline.
+      it("frees the turn when its stream errors instead of finishing", async () => {
+        const turnId = randomUUID();
+        registerStoppableTurn(turnId, { tripId: "t", userId: "u", stop: () => undefined }, 60_000);
+        const failing = new ReadableStream({ start: (c) => c.error(new Error("stream failed")) });
+        await failing.pipeThrough(endsStoppableTurn(turnId)).pipeTo(new WritableStream()).catch(() => undefined);
+        expect(stopTurn(turnId, "t", "u")).toBe(false);
       });
 
       it("proposes nothing when it was stopped before any change call", async () => {

@@ -977,7 +977,9 @@ export function AssistantRail({
         // Escape stops a streaming turn from anywhere inside the panel, not only
         // the composer (M68 decision 2). A sheet's Escape is the dialog's.
         onKeyDown={(e) => {
-          if (e.key === "Escape" && asking && onStop !== undefined && !isSheet) {
+          // Not a key something inside already used (a menu closing), and not
+          // the Escape that cancels an IME composition.
+          if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing && asking && onStop !== undefined && !isSheet) {
             e.preventDefault();
             onStop();
           }

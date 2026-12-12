@@ -319,6 +319,9 @@ export function useAskThread({
     setAskErrorCode(null);
     setSimulated(false);
     setRestoredDraft(null);
+    // The held message was typed into the conversation being left; the rail
+    // sends it once `asking` drops, and that would be into the new trip's.
+    setHeld(null);
     const stored = loadAskThread(persistAs);
     setThread(stored);
     // The stored ids have to stay unique against the ones this session mints.
