@@ -410,12 +410,14 @@ export async function handleAskRequest(
   const placeCache = newPlaceCache();
   // The dry run is the one the proposal is built with, so a write tool's
   // answer and the card cannot disagree about what the trip refuses.
-  const proposalBuffer = newProposalBuffer((intents) =>
-    droppedWrites(intents, detail, { tripId, actorId: userId, placeCache }).map(({ index, noOp, call }) => ({
-      index,
-      noOp,
-      message: call.message,
-    })),
+  const proposalBuffer = newProposalBuffer(
+    (intents) =>
+      droppedWrites(intents, detail, { tripId, actorId: userId, placeCache }).map(({ index, noOp, call }) => ({
+        index,
+        noOp,
+        message: call.message,
+      })),
+    draft.inserts.map((insert) => insert.savedDayId),
   );
   const pageBuffer = newPageBuffer();
   // **The turn's escalation latch** (M9 design §1b). Minted whether or not the
@@ -1167,7 +1169,9 @@ export async function handleAskRequest(
       }
       if (proposal === null) return notAppliedMetadata(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache });
       finalProposal = proposal;
-      return { proposal };
+      // The old card is the only place a dropped draft's changes still live, so
+      // the client is told to keep it waiting (`WITH_SIBLINGS`, contracts).
+      return { proposal, ...(draft.dropped === null ? {} : { draftDropped: true as const }) };
     };
     const stream = result.toUIMessageStream({
       originalMessages: validated.data,
@@ -1772,13 +1776,14 @@ function suggestOnFinish(
       record(proposal, outcome);
       // Where the turn takes you, and which turn it was, are not part of what
       // was stored, so both stay.
-      const { paletteCommands, turnId } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
+      const { paletteCommands, turnId, draftDropped } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
       controller.enqueue({
         ...chunk,
         messageMetadata: {
           ...metadata,
           ...(paletteCommands === undefined ? {} : { paletteCommands }),
           ...(turnId === undefined ? {} : { turnId }),
+          ...(draftDropped === undefined ? {} : { draftDropped }),
         },
       });
     },

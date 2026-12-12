@@ -54,7 +54,7 @@ import {
 import { hasAtLeast } from "@/server/accessPolicy";
 import type { AskScope, TurnNow } from "@/server/assistant/context";
 import type { AskIntentRecord } from "@/server/assistant/askAnalytics";
-import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_DRAFT_COMMANDS, MAX_PROMPT_CHARS } from "@/server/assistant/limits";
+import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_DRAFT_COMMANDS, MAX_PROMPT_CHARS, MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import type { AnyAssistantTool, EffectLevel, TurnOrigin } from "./defineTool";
 import { PERMITS_EVERYTHING, type EntitlementCeilings, type ResolvedEntitlements } from "./entitlements";
 import { capTier, tierFor, type ModelTier, type TaskClass, type TierModels } from "./taskClass";
@@ -202,7 +202,8 @@ export const AskRequest = z.object({
   draft: z
     .object({
       commands: z.array(z.unknown()).max(MAX_DRAFT_COMMANDS, `a draft may hold at most ${MAX_DRAFT_COMMANDS} changes`),
-      inserts: z.array(ProposedInsert).max(MAX_DRAFT_COMMANDS).optional(),
+      // The same ceiling `/ask/apply` puts on an approval: a card carrying more could never be approved.
+      inserts: z.array(ProposedInsert).max(MAX_PROPOSAL_INSERTS).optional(),
     })
     .optional(),
 });

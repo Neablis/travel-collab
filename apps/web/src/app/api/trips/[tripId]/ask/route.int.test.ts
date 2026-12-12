@@ -2,6 +2,7 @@ import { ASK_FAILED_MESSAGE, ASK_INTERNAL_ERROR_MESSAGE, ASK_PROPOSAL_FAILED_MES
 import { MACRO_NAMES, getMacro } from "@tc/pages";
 import { APICallError, ToolLoopAgent } from "ai";
 import { randomUUID } from "node:crypto";
+import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleStopTurnRequest } from "@/server/ai/handleAskRequest";
 import { executeTripCommand } from "@/server/commands";
@@ -2361,9 +2362,87 @@ describe("POST /api/trips/:id/ask", () => {
         () => {},
       );
       expect(res.status).toBe(200);
-      const proposal = finishOf(await chunksOf(res))?.proposal as { commands: { title?: string }[]; skipped: string[] };
+      const outcome = finishOf(await chunksOf(res));
+      const proposal = outcome?.proposal as { commands: { title?: string }[]; skipped: string[] };
       expect(proposal.commands.map((c) => c.title)).toEqual(["Ramen"]);
       expect(proposal.skipped.join(" ")).toMatch(/earlier changes/i);
+      // So the client leaves the old card waiting: it is the only place those changes live.
+      expect(outcome?.draftDropped).toBe(true);
+    });
+
+    it("flags a dropped draft on a stored suggestion too, and flags nothing when the draft was carried", async () => {
+      const tripId = await seedTrip();
+      const stale = { type: "RemoveActivity", tripId, activityId: randomUUID() };
+      const { model } = scriptedPageModel("edit", [
+        [toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" }), toolCall("AddActivity", { title: "Udon", dayRef: "day 2" })],
+        "Added both.",
+      ]);
+      const dropped = finishOf(
+        await chunksOf(
+          await handleAskRequest(
+            req(tripId, { messages: [userMessage("add ramen and udon")], scope: { kind: "trip" }, draft: { commands: [stale] } }),
+            tripId,
+            model,
+            () => {},
+          ),
+        ),
+      );
+      expect(dropped?.suggested).toBeDefined();
+      expect(dropped?.draftDropped).toBe(true);
+
+      const { activityId, command } = await draftOn(tripId, "Museum visit");
+      const { model: again } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const carried = finishOf(
+        await chunksOf(
+          await handleAskRequest(
+            req(tripId, { messages: [userMessage("add ramen")], scope: { kind: "trip" }, draft: { commands: [command(activityId)] } }),
+            tripId,
+            again,
+            () => {},
+          ),
+        ),
+      );
+      expect(carried?.draftDropped).toBeUndefined();
+    });
+
+    // The apply door refuses a card of more than MAX_PROPOSAL_INSERTS days,
+    // commands included, so the cap has to hold at proposal time over the
+    // draft's inserts and the turn's own together. The simulated model adds the
+    // library's one published day to a trip.
+    const addLibraryDay = (tripId: string, inserts: { savedDayId: string; name: string }[]) =>
+      ask(tripId, { messages: [userMessage("add a day from the playbook library")], scope: { kind: "trip" }, draft: { commands: [], inserts } }).then(
+        chunksOf,
+      );
+    const heldDays = (count: number) => Array.from({ length: count }, () => ({ savedDayId: randomUUID(), name: "Held day" }));
+
+    it("counts the draft's library days toward the cap: the last one fits, one more is refused", async () => {
+      const { tripId, savedDayId } = await tripAndPublishedDay();
+      const fits = finishOf(await addLibraryDay(tripId, heldDays(MAX_PROPOSAL_INSERTS - 1)))?.proposal as { inserts: { savedDayId: string }[] };
+      expect(fits.inserts).toHaveLength(MAX_PROPOSAL_INSERTS);
+      expect(fits.inserts.at(-1)?.savedDayId).toBe(savedDayId);
+
+      // The ninth day is not queued, so the turn proposed nothing of its own and the old card keeps waiting.
+      const over = finishOf(await addLibraryDay(tripId, heldDays(MAX_PROPOSAL_INSERTS)));
+      expect(over?.proposal).toBeUndefined();
+    });
+
+    it("does not carry a library day twice when the draft already holds it", async () => {
+      const { tripId, savedDayId } = await tripAndPublishedDay();
+      const outcome = finishOf(await addLibraryDay(tripId, [{ savedDayId, name: "A day in Kyoto" }]));
+      expect(outcome?.proposal).toBeUndefined();
+    });
+
+    it("refuses a draft of more library days than one approval may carry, as a 400", async () => {
+      const tripId = await seedTrip();
+      const inserts = Array.from({ length: MAX_PROPOSAL_INSERTS + 1 }, () => ({ savedDayId: randomUUID(), name: "Day" }));
+      const { model } = scriptedPageModel("edit", ["Nothing."]);
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("hi")], scope: { kind: "trip" }, draft: { commands: [], inserts } }),
+        tripId,
+        model,
+        () => {},
+      );
+      expect(res.status).toBe(400);
     });
   });
 

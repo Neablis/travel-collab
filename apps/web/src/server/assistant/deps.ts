@@ -129,6 +129,13 @@ export interface ProposalBuffer {
   addInsert(insert: CollectedInsert): void;
   inserts(): CollectedInsert[];
   /**
+   * The library days a waiting card's draft already carries (M68 part 5). They
+   * are the turn's too, in the proposal that keeps them, so they count toward
+   * `MAX_PROPOSAL_INSERTS` with `inserts()` and a day named here is not
+   * inserted a second time. Empty when the turn has no draft.
+   */
+  heldInserts(): string[];
+  /**
    * The tool call that collected each intent, index for index with
    * `collected()` — null for one collected outside any call. Read by the
    * ledger's `reachedProposal` (M31 Phase 1); see `callScope.ts` for why the
@@ -205,7 +212,7 @@ export type ProposalDryRun = (intents: RawToolIntent[]) => readonly { index: num
  * One turn's proposal collector. Never shared between turns. Given `dryRun`,
  * `refusalOf` answers with the trip's refusal; without it, never refuses.
  */
-export function newProposalBuffer(dryRun: ProposalDryRun | null = null): ProposalBuffer {
+export function newProposalBuffer(dryRun: ProposalDryRun | null = null, held: readonly string[] = []): ProposalBuffer {
   const intents: RawToolIntent[] = [];
   const inserts: CollectedInsert[] = [];
   const intentCalls: (string | null)[] = [];
@@ -228,6 +235,7 @@ export function newProposalBuffer(dryRun: ProposalDryRun | null = null): Proposa
     },
     // `CollectedInsert` is flat, so one spread per record is a whole copy.
     inserts: () => inserts.map((insert) => ({ ...insert })),
+    heldInserts: () => [...held],
     collectedBy: () => [...intentCalls],
     insertsBy: () => [...insertCalls],
   };

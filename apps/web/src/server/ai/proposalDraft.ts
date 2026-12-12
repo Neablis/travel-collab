@@ -25,12 +25,14 @@ export interface AppliedDraft {
   dropped: string | null;
 }
 
+// The earlier card stays waiting when this is said (`draftDropped`), so the
+// sentence tells the person where their changes went.
 const DROPPED = "Your earlier changes could not be carried over, because the trip no longer fits them";
 
 export function applyDraft(detail: TripDetail, tripId: string, raw: RawDraft | undefined): AppliedDraft {
   const none: AppliedDraft = { detail, commands: [], inserts: [], changes: [], dropped: null };
   if (raw === undefined || (raw.commands.length === 0 && (raw.inserts ?? []).length === 0)) return none;
-  const dropped = (reason: string): AppliedDraft => ({ ...none, dropped: `${DROPPED} (${reason}).` });
+  const dropped = (reason: string): AppliedDraft => ({ ...none, dropped: `${DROPPED} (${reason}); they are kept aside on the earlier card.` });
 
   const parsed = raw.commands.map((command) => BatchableCommand.safeParse(command));
   const commands: BatchableCommand[] = [];
@@ -50,7 +52,8 @@ export function applyDraft(detail: TripDetail, tripId: string, raw: RawDraft | u
   return {
     detail: applied,
     commands,
-    inserts: raw.inserts ?? [],
+    // One of a day named twice: the card would otherwise carry it twice.
+    inserts: (raw.inserts ?? []).filter((insert, at, all) => all.findIndex((other) => other.savedDayId === insert.savedDayId) === at),
     changes: commands.map((command) => ({ type: command.type, text: describeCommand(command, detail, "proposed") })),
     dropped: null,
   };
