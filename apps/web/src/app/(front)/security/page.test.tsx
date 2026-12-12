@@ -90,3 +90,18 @@ describe("/security on measurement", () => {
     for (const word of ["umami", "plausible", "google analytics"]) expect(text, word).not.toContain(word);
   });
 });
+
+// M68 decision 12: the cheapest model for the value wins, so the page says
+// truthfully where inference runs and what is sent there.
+describe("/security on where the assistant runs", () => {
+  it("names the gateway, every host that may serve a model, that some are in China, and what is sent", () => {
+    render(<SecurityPage />);
+    const data = screen.getByRole("region", { name: "Your data" }).textContent!;
+    expect(data).toContain("OpenRouter");
+    for (const host of ["DeepSeek", "Alibaba (Qwen)", "Moonshot (Kimi)", "Zhipu (GLM)", "Anthropic"]) {
+      expect(data, host).toContain(host);
+    }
+    expect(data).toContain("some of them in China");
+    expect(data).toContain("trip text and your messages");
+  });
+});

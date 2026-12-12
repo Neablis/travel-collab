@@ -9,8 +9,9 @@ import type { FaqEntry } from "@/lib/jsonLd";
 import { SECURITY_CONTACTS } from "@/lib/securityContacts";
 
 // `/security`: what protects a Caesura account, in plain words (M63 D10 to D14).
-// It states outcomes, never configuration: no header names, hosts, vendors or
-// libraries, and no certification (`SecurityScreen.test.tsx` holds it to both).
+// It states outcomes, never configuration: no header names, hosting vendors or
+// libraries, and no certification (`SecurityScreen.test.tsx` holds it to both). The one
+// exception is who serves the assistant's models, which a reader is owed (M68 decision 12).
 // Every sentence is a claim the PR body lists with its code location, for the
 // milestone gate to check on production.
 //
@@ -34,6 +35,10 @@ export const SECURITY_FAQ: readonly FaqEntry[] = [
     answer: "Yes. On the Premium plan, Account, then Security, lists your tokens and every app you have connected, and you can end any of them.",
   },
 ];
+
+// Who may serve an assistant model (M68 decision 12: cheapest model for the value, said
+// truthfully). Company names for the people who read this, not the model ids in the config.
+const INFERENCE_HOSTS = ["DeepSeek", "Alibaba (Qwen)", "Moonshot (Kimi)", "Zhipu (GLM)", "Anthropic"];
 
 const linkClass = "text-brand underline";
 
@@ -142,6 +147,11 @@ export function SecurityScreen() {
             We count visits and which buttons people use, so we can see what to improve. That count never
             includes your name or email address, and it stops when your browser sends Do Not Track or Global
             Privacy Control.
+          </Text>
+          <Text className="text-pretty">
+            The assistant answers through OpenRouter, a service that passes each request to whichever model serves it
+            best for the price. That model may run at {INFERENCE_HOSTS.join(", ")}, some of them in China. To answer a
+            question, your trip text and your messages are sent to that host.
           </Text>
         </section>
 
