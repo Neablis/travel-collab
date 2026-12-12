@@ -148,6 +148,7 @@ for collaboration later landing on a product people already want to join.
 | M65 | Umami knows who a visitor became, and what they paid | **Proposed 2026-11-28 by Mitchell, not scoped; placed next, ahead of M53, and current.** See *2026-11-28 — minted and placed: M65*. Umami (self-hosted, M64) learns who a visitor is through an HMAC distinct id, receives server-sent events for signups, trips, Playbooks and live Stripe payments and refunds, and gets four Boards embedded in a new console *Analytics* tab, beside a *Search* section read from Google Search Console (added 2026-11-29). *Signups by channel* moves to Umami after a parity week; MRR, tiers and underwater payers stay in the console, since Umami cannot hold subscription state. Seventeen recommended decisions: `M65-umami-knows-who-a-visitor-became.md` |
 | M66 | An agent finds Caesura on its own, and can do everything its scopes promise | **Proposed and scoped 2026-12-06 by Mitchell from an outside agent's cold-start report; placed after M65, ahead of M53; started the same day beside M65, which stays current.** Every decision answered, all as recommended except D3 (`rel="llms-txt"` is emitted too): a `Link` header and an MCP server card for discovery, MCP `instructions` pointing at `/agents.md`, eight trip and Notebook write tools over existing handlers with deletes still out, `create_playbook` stops that need only a title and a location, `list_my_playbooks` search and a summary view, a `url` on every Playbook, an honest inline source, and name-match warnings on pins; `authorKind` stays `human`. Four code parts as one stack, no migration; plan `docs/plans/2026-12-06-M66-an-agent-finds-caesura.md`, part 0 on `ccr-6a908e23-dug8es`: `M66-an-agent-finds-caesura-and-can-do-what-it-promises.md` |
 | M67 | Plan retrieval embeds on our own box | **Proposed and scoped 2026-12-11 by Mitchell; placed after M65, ahead of M53; started the same day beside M65, which stays current.** Plan retrieval has been off since M59 (no OpenAI key, KI-2026-11-09-a). A Hugging Face TEI container on the box, shared by production and previews, embeds with whichever of bge-small-en-v1.5 and multilingual-e5-small wins the recall eval (bar 0.7); `day_embeddings` becomes `vector(384)` with `embedding_model` per row; the sweep runs every 15 minutes; OpenAI leaves the code. ADR-094; plan `docs/plans/2026-12-11-M67-plan-retrieval-embeds-on-our-own-box.md`, part 0 on `claude/happy-bohr-otd1pa`: `M67-plan-retrieval-embeds-on-our-own-box.md` |
+| M68 | The assistant plans a whole trip, and you see it before you take it | **Proposed 2026-12-12 by Mitchell, not scoped; placed after M67, ahead of M53.** See *2026-12-12 — minted: M68*. From dogfooding an AI-planned two-week Tokyo trip on production: the picker asks for anything else before the first turn, Stop and a held message, a waiting proposal becomes the next turn's draft and shows as ghosts on the board, plan turns time every stop and cover every day in passes, a day is built fixed points → activities → meals → transit, a `tight-transfer` conflict, day headings back in the drawer, and plan cases in the eval. Ten recommended decisions: `M68-the-assistant-plans-a-whole-trip.md` |
 
 *A closed milestone's row is its gate, one line and its file. The longer rows
 they carried until 2026-11-01 are verbatim in `decisions-archive.md`, under
@@ -260,6 +261,17 @@ of this file.
 - **2026-08-08, 2026-08-14, 2026-08-25, 2026-08-26** — the superseded reorders and M10's reopened gate, and the placement paragraphs for M26 to M28: *Moved out of README.md on 2026-09-30*, at the end
 - **Current-milestone placements, M14 to M34**: *Moved out of README.md on 2026-10-11*, at the end
 - **Table rows for closed milestones**, as they stood before the 2026-11-01 pass: *Moved out of README.md on 2026-11-01*, at the end
+
+### 2026-12-12 — minted: M68, the assistant plans a whole trip
+
+**Asked 2026-12-12.** Mitchell dogfooded New trip → *Plan with AI* on production (a two-week
+Tokyo trip with kids) and listed ten things that went wrong, from the kickoff that left no room
+for a brief to a plan that left every stop untimed and filled only days 1–11. The production
+`ai.ask` records for the trip were read and each complaint traced to its code (M68, *Where each
+complaint comes from*). Then: *"Yes write this up for a milestone right after m67 for now"*.
+
+**Minted, not scoped, and placed after M67. Order: M65 → M67 → M68 → M53**, with M48 parked.
+Ten decisions carry a recommendation and wait on Mitchell.
 
 ### 2026-11-28 — minted and placed: M65, analytics on Umami
 
