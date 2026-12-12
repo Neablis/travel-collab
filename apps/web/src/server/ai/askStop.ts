@@ -45,3 +45,15 @@ export function stopTurn(turnId: string, tripId: string, userId: string, now = D
 export function endStoppableTurn(turnId: string): void {
   live.delete(turnId);
 }
+
+/**
+ * Ends the turn's entry when the stream through it ends: finished (`flush`), or
+ * errored or cancelled upstream or down (`cancel`), neither of which flushes.
+ * Place it LAST in the pipe, after the stage that writes the final proposal
+ * chunk, so a Stop before that chunk is still answered 200 and still gets it.
+ */
+export function endsStoppableTurn(turnId: string): TransformStream {
+  // `cancel` is in Node's streams but not yet in the DOM lib's `Transformer` type.
+  const ends = () => endStoppableTurn(turnId);
+  return new TransformStream({ flush: ends, cancel: ends } as Transformer);
+}

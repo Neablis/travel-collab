@@ -165,7 +165,7 @@ import {
   parseRequest,
 } from "@/server/assistant/admission";
 import { admissionPorts, logCapabilityGap } from "@/server/ai/admissionPorts";
-import { endStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
+import { endStoppableTurn, endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
 import {
   ASK_ANSWER_PART,
   ASK_FAILED_MESSAGE,
@@ -1262,14 +1262,15 @@ export async function handleAskRequest(
     return createUIMessageStreamResponse({
       // Text written beside a tool call is taken back (KI-2026-10-12-e). Upstream
       // of `suggestOnFinish`, so the `finish` chunk it swaps is unchanged.
-      stream: stream.pipeThrough(retractTextBesideTools()).pipeThrough(endsStoppableTurn(turnId)).pipeThrough(
+      stream: stream.pipeThrough(retractTextBesideTools()).pipeThrough(
         suggestOnFinish(
           () => finalProposal,
           fromChat ? storesFromChat : storesAsSuggestion,
           (proposal) => suggestProposal(proposal, { tripId, userId, question, turnId, ...(fromChat ? { requestedBy: userId } : {}) }),
           (proposal, outcome) => recordAskOutcome(askOutcomeRecord({ turnId, tripId, userId }, proposal.commands.length, outcome)),
         ),
-      ),
+      // Last, so the entry outlives the final proposal chunk a Stop is waiting for.
+      ).pipeThrough(endsStoppableTurn(turnId)),
       // Ruling B. Set once, before a byte of the stream, so it is readable on
       // the failure path too — a half-written simulated answer still gets
       // badged, which sniffing the closing sentence could not manage.
@@ -1286,6 +1287,8 @@ export async function handleAskRequest(
     // fixed sentence the stream's error chunk would, and the cause is recorded
     // by `abandon`.
     clearTimeout(hardDeadline);
+    // Registered before the throw, and no response is left to end it.
+    endStoppableTurn(turnId);
     recorder.abandon("error", err);
     const modelSide = isModelSideFailure(err);
     return Response.json(
@@ -1293,14 +1296,6 @@ export async function handleAskRequest(
       { status: modelSide ? 503 : 500 },
     );
   }
-}
-
-/**
- * Takes the turn off the Stop registry when its response ends (finished,
- * errored or aborted), so a Stop afterwards is honestly "not live here".
- */
-function endsStoppableTurn(turnId: string): TransformStream {
-  return new TransformStream({ flush: () => endStoppableTurn(turnId) });
 }
 
 /**
