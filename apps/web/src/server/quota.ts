@@ -865,10 +865,11 @@ export interface StepQuotaLedger {
  * **What a turn settles against the step quotas: dollars, in step-sized units**
  * (M68 part 11). Each round-trip weighs what it cost at its model's rate
  * (`STEP_QUOTA_MICRO_USD` to the unit), so a cheap-tier step uses less of the
- * allowance than a mid-tier one did. A round-trip nobody can price, or one the ledger counted
- * but did not record, weighs a whole step: unmeasured is the conservative
- * charge, as it is in `settleAiSteps`. A model with no rate is weighed at
- * Sonnet's (`UNRATED_MODEL_STAND_IN`), never as the cheapest.
+ * allowance than a mid-tier one did. A model with no rate is weighed at Sonnet's
+ * (`UNRATED_MODEL_STAND_IN`), never as the cheapest, and at least a whole step.
+ * A round-trip with no token count, which cannot be priced even at Sonnet's rate,
+ * or one the ledger counted but did not record, weighs a whole step: unmeasured
+ * is the conservative charge, as it is in `settleAiSteps`.
  *
  * **Dollars only meter downward, by design.** `settleAiSteps` caps the charge
  * at what admission reserved (a count of steps), so a turn dearer than its

@@ -386,6 +386,13 @@ beforeAll(async () => {
   if (capMicroUsd === null) {
     throw new Error(`EVAL_MAX_USD must be a non-negative number of dollars, got "${process.env.EVAL_MAX_USD}". Nothing was sent.`);
   }
+  if (bakeOff) {
+    // The default cap ($0.10) is under one turn's reserve, so without this the run starts no turn and skips silently.
+    const reserve = turnReserveMicroUsd([serverConfig.aiModelTiers.cheap, serverConfig.aiModelTiers.mid, serverConfig.aiClassifierModel], new Date());
+    if (capMicroUsd < reserve) {
+      throw new Error(`EVAL_MAX_USD ${dollars(capMicroUsd)} is below one turn's reserve of ${dollars(reserve)} (a candidate's own rate may raise it), so no turn would start. Set EVAL_MAX_USD to at least ${dollars(reserve)}, in practice several times that. Nothing was sent.`);
+    }
+  }
   if (bakeOff && only.length === 0) {
     throw new Error("EVAL_BAKEOFF=1 needs EVAL_ONLY=<case ids>: a bake-off runs every case once per candidate, so name the cases. Nothing was sent.");
   }
