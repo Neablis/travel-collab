@@ -2029,6 +2029,10 @@ export function askEventsFromFrame(frame: string): (AskEvent | AskRetractFrame)[
   // server may grow, so an envelope a newer deployment sends must be ignored
   // rather than allowed to break the conversation.
   //
+  // **`start` too, since M68 decision 2:** it carries only the turn's id, early
+  // enough for Stop to name the turn. A stopped turn's proposal arrives on a
+  // `message-metadata` chunk, the way a page turn's inserts do.
+  //
   // **`message-metadata` too, since KI-2026-09-26-s.** A turn the server stops
   // at its deadline (or that fails mid-run) has no `finish` part; what a page
   // turn had inserted by then arrives on a `message-metadata` chunk instead,
@@ -2037,7 +2041,7 @@ export function askEventsFromFrame(frame: string): (AskEvent | AskRetractFrame)[
   // **The palette commands come after the outcome, filtered by the same parse**
   // (ADR-072 §3): an id the assistant may not name, a URL included, never
   // leaves this function, so it cannot reach the page's runner.
-  if (part.type === "finish" || part.type === "message-metadata") {
+  if (part.type === "start" || part.type === "finish" || part.type === "message-metadata") {
     const metadata = AskStreamMetadata.safeParse(part.messageMetadata);
     if (!metadata.success) return [];
     const commands = metadata.data.paletteCommands ?? [];
@@ -2198,6 +2202,27 @@ export async function askAssistant(
       return { ok: false, error: { status: 0, message: "The answer was cancelled.", code: ASK_ABORTED_CODE } };
     }
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  }
+}
+
+/**
+ * Asks the server to end this trip's turn `turnId` (M68 decision 2), which then
+ * finishes its own response with a proposal from what it had built. Its
+ * connection stays open: hanging up has nowhere to carry a proposal. A refusal
+ * means the server did not stop it (not live there, or the call failed), and
+ * the caller hangs up instead.
+ */
+export async function stopAsk(tripId: string, turnId: string): Promise<ApiResult<null>> {
+  try {
+    const res = await fetch(apiUrl(`/api/trips/${tripId}/ask/stop`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnId }),
+    });
+    if (!res.ok) return await refusal(res);
+    return { ok: true, value: null };
+  } catch (err) {
+    return networkError(err);
   }
 }
 

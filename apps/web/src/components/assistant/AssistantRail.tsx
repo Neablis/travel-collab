@@ -230,6 +230,7 @@ function railTabOptions(unread: number) {
  * @param onUndoProposal - Undoes an applied proposal while it is still the trip's last change.
  * @param undoFor - Whether an applied proposal may still be undone from its card.
  * @param asking - Whether a question is currently being processed.
+ * @param onStop - Ends the turn in flight, keeping what it built; the Ask button reads Stop meanwhile.
  * @param askError - Error message displayed for the most recent question.
  * @param simulated - Whether the latest answer was generated in simulated mode.
  * @param presentation - Layout presentation for the panel.
@@ -260,6 +261,7 @@ export function AssistantRail({
   undoFor,
   onNewConversation,
   asking = false,
+  onStop,
   askError = null,
   askUpgrade = false,
   aiEntitled: aiEntitledProp,
@@ -373,6 +375,13 @@ export function AssistantRail({
   onNewConversation: () => void;
   /** True while a turn is streaming. The composer is disabled for its duration. */
   asking?: boolean;
+  /**
+   * Ends the turn in flight, keeping what it built (M68 decision 2). While
+   * `asking`, the Ask button reads Stop and presses this, and so does Escape.
+   * Omitted, a surface keeps the busy Ask button: only a trip's turn builds
+   * anything a Stop could keep.
+   */
+  onStop?: () => void;
   /** Set when the last ask failed — rendered inline, not a toast, so it
    * stays visible next to the box the user just submitted from. */
   askError?: string | null;
@@ -529,6 +538,10 @@ export function AssistantRail({
     }
 )) {
   const [ask, setAsk] = useState("");
+  // **A message typed while a turn streams** (M68 decision 2): held, never sent
+  // into the turn and never dropped. An object, so the effect below can tell one
+  // hold from the next by identity and StrictMode's second run cannot send it twice.
+  const [held, setHeld] = useState<{ text: string } | null>(null);
   // Under the signed-in user, like the thread, so another account on this
   // browser never finds this draft in its box.
   const draftName = useOwnedAskName(rememberDraftAs);
@@ -864,6 +877,17 @@ export function AssistantRail({
 
   const threadFull = asksRemaining <= 0;
 
+  // Enter while a turn streams. Held text joins what is already held rather
+  // than replacing it: the box was emptied the first time, and a second Enter
+  // that threw the first away would be the one silent loss in the design.
+  const holdAsk = () => {
+    const text = ask.trim();
+    if (text === "") return;
+    setHeld((current) => ({ text: current === null ? text : `${current.text} ${text}` }));
+    setAsk("");
+    if (draftName !== undefined) clearAskDraft(draftName);
+  };
+
   const submitAsk = async () => {
     // `upgradeGated` here as well as on the two controls: the suggestion chips
     // and the Enter key both reach `onAsk` without passing the Ask button, so
@@ -909,6 +933,18 @@ export function AssistantRail({
     void sendHandedInLatest.current.send(incoming.text);
     sendHandedInLatest.current.taken?.();
   }, [incoming]);
+
+  // The held message goes the moment the turn ends, through the same gate as a
+  // hand-in: refused or full, it lands in the box instead of vanishing.
+  useEffect(() => {
+    if (asking || held === null) return;
+    setHeld(null);
+    void sendHandedInLatest.current.send(held.text);
+  }, [asking, held]);
+  const startNewConversation = () => {
+    setHeld(null);
+    onNewConversation();
+  };
 
   const panel = (
     <>
@@ -1078,7 +1114,7 @@ export function AssistantRail({
                 variant="ghost"
                 size={isSheet ? "touch" : "sm"}
                 aria-label="New conversation"
-                onClick={onNewConversation}
+                onClick={startNewConversation}
               >
                 New
               </Button>
@@ -1322,7 +1358,7 @@ export function AssistantRail({
                 This conversation has reached its limit of {MAX_ASK_MESSAGES} messages. Start a new one to keep asking —
                 this one stays on screen until you do.
               </p>
-              <Button variant="primary" size={isSheet ? "touch" : "sm"} onClick={onNewConversation}>
+              <Button variant="primary" size={isSheet ? "touch" : "sm"} onClick={startNewConversation}>
                 Start a new conversation
               </Button>
             </div>
@@ -1371,17 +1407,22 @@ export function AssistantRail({
                   // true (and the `Button` below is `pending`, which refuses
                   // the press), so nothing downstream needs the input itself
                   // gated: leaving it
-                  // editable keeps focus and keeps the keystrokes. Note it
-                  // does NOT auto-send them — `submitAsk` still returns early
-                  // while `asking`, so an Enter pressed mid-turn is a no-op
-                  // and the text simply waits in the composer for the user to
-                  // send it. Keeping what was typed is the fix; auto-sending a
-                  // follow-up the user has not re-confirmed would be a
-                  // behaviour change this entry did not ask for.
+                  // editable keeps focus and keeps the keystrokes. Enter
+                  // mid-turn used to be a no-op that left the text waiting in
+                  // the box; since M68 decision 2 it HOLDS the text, shown
+                  // under the box and sent when the turn ends — pressed on
+                  // purpose, so sending it is the user's own confirmation.
+                  // Enter mid-turn holds the text (M68 decision 2), which this
+                  // used to leave sitting in the box. Escape stops the turn; a
+                  // sheet's Escape is taken at the dialog (`onEscapeKeyDown`).
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      void submitAsk();
+                      if (asking) holdAsk();
+                      else void submitAsk();
+                    } else if (e.key === "Escape" && asking && onStop !== undefined && !isSheet) {
+                      e.preventDefault();
+                      onStop();
                     }
                   }}
                 />
@@ -1395,11 +1436,13 @@ export function AssistantRail({
                   // input"*. In the sheet the pair is `h-11` and `min-h-11`,
                   // which already matched — `touch` stays.
                   size={isSheet ? "touch" : "md"}
-                  onClick={() => void submitAsk()}
+                  onClick={() => (asking && onStop !== undefined ? onStop() : void submitAsk())}
                   // Not disabled while asking: `pending` refuses the press and
                   // keeps focus, and `submitAsk` refuses while `asking` too.
+                  // With a Stop to press (M68 decision 2) the button is that
+                  // press instead, never busy.
                   disabled={!asking && (ask.trim() === "" || upgradeGated)}
-                  pending={asking}
+                  pending={asking && onStop === undefined}
                   // `aria-label` (KI-2026-09-05-ac): this button's visible
                   // "Ask" is the same accessible name §23's header pill
                   // carries, and on the phone sheet both are reachable at once.
@@ -1409,12 +1452,30 @@ export function AssistantRail({
                   // the bare visible word — clears the collision without
                   // touching either visible label. While asking, the name is
                   // "Asking…" and the faded "Ask" keeps the box (M54).
-                  aria-label="Ask the assistant"
+                  aria-label={asking && onStop !== undefined ? "Stop" : "Ask the assistant"}
                   pendingLabel="Asking…"
                 >
-                  Ask
+                  {asking && onStop !== undefined ? "Stop" : "Ask"}
                 </Button>
               </div>
+              {held !== null && (
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <Input
+                    aria-label="Held message"
+                    value={held.text}
+                    onChange={(e) => setHeld({ text: e.target.value })}
+                    className={cn(isSheet && "h-11")}
+                  />
+                  <Button variant="ghost" size={isSheet ? "touch" : "sm"} aria-label="Clear held message" onClick={() => setHeld(null)}>
+                    Clear
+                  </Button>
+                </div>
+              )}
+              {held !== null && (
+                <p role="status" className="mt-1 text-xs text-slate">
+                  Sends when this answer finishes
+                </p>
+              )}
             </>
           )}
         </div>
@@ -1470,6 +1531,13 @@ export function AssistantRail({
         // and the transcript is the content. Opting out explicitly is Radix's
         // own documented way of saying so.
         aria-describedby={undefined}
+        // Escape ends a streaming turn before it closes a sheet (M68 decision 2).
+        onEscapeKeyDown={(e) => {
+          if (asking && onStop !== undefined) {
+            e.preventDefault();
+            onStop();
+          }
+        }}
         className="contents"
         onCloseAutoFocus={() => {
           const opener = openerRef.current;

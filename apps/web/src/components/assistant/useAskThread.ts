@@ -4,6 +4,7 @@ import { ASK_ANSWER_PART, AskAnswer, STOPPED_EMPTY } from "@tc/contracts";
 import {
   ASK_ABORTED_CODE,
   askAssistant,
+  stopAsk,
   type ApiError,
   type AskEvent,
   type AskWhere,
@@ -43,6 +44,11 @@ function wireParts(text: string, answer: AskAnswer | undefined): AskWireMessage[
 }
 
 /** Why a reply's page-leaving command waits while a card above is undecided: the card would not come along. */
+// How long Stop waits for the server to end the turn and send its card before
+// it hangs up on it instead. A stopped turn ends at its next await, so this is
+// for a server that took the request and then went quiet.
+const STOP_GRACE_MS = 8000;
+
 const CARD_WAITING = "the change above is waiting for you to approve or turn it down";
 
 // One conversation with the assistant, and everything a rail needs to render
@@ -100,6 +106,12 @@ export interface AskThread {
   startNewConversation: () => void;
   /** Aborts the turn in flight and keeps the thread. See the implementation. */
   cancel: () => void;
+  /**
+   * Ends the turn in flight but keeps what it built (M68 decision 2): the
+   * server answers with a proposal from the change calls made so far. Falls
+   * back to `cancel` where the server cannot.
+   */
+  stop: () => void;
   /**
    * A refusal the CALLER decided, shown through the same surface as a server
    * error. The board uses it for its two pre-ask refusals; without it those
@@ -218,6 +230,8 @@ export function useAskThread({
   // nobody wants, and navigating away mid-answer leaves the read running and
   // its setState firing into a tree that is gone.
   const abort = useRef<AbortController | null>(null);
+  // The server's id for the turn in flight, from its first chunk: what Stop names.
+  const liveTurnId = useRef<string | null>(null);
   /** The key `thread` is known to belong to; see the save effect below. */
   const savedKey = useRef<string | undefined>(undefined);
   // Runs on unmount only, so it must not be keyed on anything that changes.
@@ -371,6 +385,7 @@ export function useAskThread({
 
     const controller = new AbortController();
     abort.current = controller;
+    liveTurnId.current = null;
 
     // Only ever touches the one answer turn this call owns, by id.
     const patchAnswer = (fn: (turn: Extract<AssistantTurn, { role: "assistant" }>) => AssistantTurn) =>
@@ -429,6 +444,7 @@ export function useAskThread({
           // is the LAST one.
           setSimulated(event.simulated);
         } else if (event.type === "turn") {
+          liveTurnId.current = event.turnId;
           patchAnswer((turn) => ({ ...turn, serverTurnId: event.turnId }));
         } else if (event.type === "page-inserts") {
           delivered = true;
@@ -565,6 +581,29 @@ export function useAskThread({
     setStatus("idle");
   };
 
+  /**
+   * **Stop is a request, not a hang-up** (M68 decision 2). A dropped connection
+   * has nowhere to carry the proposal the server builds from what the turn had
+   * collected, so the server is asked to end the turn and the same response is
+   * read to its end, `abort` part and proposal included. Only where that cannot
+   * be done — the turn's id never arrived, the server is not holding that turn,
+   * or it does not answer within `STOP_GRACE_MS` — does this hang up, which
+   * keeps the words and loses the card, as Stop always did.
+   */
+  const stop = () => {
+    const controller = abort.current;
+    if (controller === null) return;
+    const turnId = liveTurnId.current;
+    if (turnId === null || where.tripId === undefined) return cancel();
+    const hangUp = () => {
+      if (abort.current === controller) cancel();
+    };
+    setTimeout(hangUp, STOP_GRACE_MS);
+    void stopAsk(where.tripId, turnId).then((result) => {
+      if (!result.ok) hangUp();
+    });
+  };
+
   const refuse = (message: string) => {
     setStatus("error");
     setAskError(message);
@@ -599,6 +638,7 @@ export function useAskThread({
     runAsk,
     startNewConversation,
     cancel,
+    stop,
     refuse,
     patchTurn,
   };

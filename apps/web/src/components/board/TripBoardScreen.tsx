@@ -1953,6 +1953,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               undoFor={undoFor}
               approvalBlockedReason={approvalBlockedReason}
               asking={ask.asking}
+              onStop={ask.stop}
               askError={ask.askError}
               // **From the CODE, never from the prose** (M20 link 4). The refusal's
               // wording is free to change; a surface that pattern-matched on it

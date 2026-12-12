@@ -171,6 +171,78 @@ describe("AssistantRail", () => {
     expect(ask.textContent).toBe("Ask");
   });
 
+  // **M68 decision 2: Stop, and a held message.** While a turn streams the Ask
+  // button reads Stop, and Escape does the same; a message typed meanwhile is
+  // held, shown beside what it waits for, editable and clearable, and sent when
+  // the turn ends. It never interrupts the turn and is never dropped.
+  describe("while a turn streams", () => {
+    const composer = () => screen.getByPlaceholderText(/ask about this day/i) as HTMLInputElement;
+
+    it("reads Stop, and pressing it stops the turn instead of asking", () => {
+      const onStop = vi.fn();
+      const onAsk = vi.fn();
+      renderRail({ asking: true, onStop, onAsk });
+      expect(screen.queryByRole("button", { name: "Ask the assistant" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onAsk).not.toHaveBeenCalled();
+    });
+
+    it("stops on Escape from the composer", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: true, onStop });
+      fireEvent.keyDown(composer(), { key: "Escape" });
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not stop on Escape once the turn is over", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: false, onStop });
+      fireEvent.keyDown(composer(), { key: "Escape" });
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it("holds a message sent on Enter, says when it goes, and sends it when the turn ends", async () => {
+      const onAsk = vi.fn().mockResolvedValue(true);
+      const { rerender } = renderRail({ asking: true, onStop: vi.fn(), onAsk });
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+
+      expect(screen.getByText("Sends when this answer finishes")).not.toBeNull();
+      expect((screen.getByRole("textbox", { name: "Held message" }) as HTMLInputElement).value).toBe("make it kid friendly");
+      expect(composer().value).toBe("");
+      expect(onAsk).not.toHaveBeenCalled();
+
+      rerender(<AssistantRail {...baseProps} onAsk={onAsk} onHide={vi.fn()} onStop={vi.fn()} asking={false} />);
+      await waitFor(() => expect(onAsk).toHaveBeenCalledWith("make it kid friendly"));
+      expect(onAsk).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Sends when this answer finishes")).toBeNull();
+    });
+
+    it("sends the held message as edited", async () => {
+      const onAsk = vi.fn().mockResolvedValue(true);
+      const { rerender } = renderRail({ asking: true, onStop: vi.fn(), onAsk });
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+      fireEvent.change(screen.getByRole("textbox", { name: "Held message" }), { target: { value: "make it slower" } });
+
+      rerender(<AssistantRail {...baseProps} onAsk={onAsk} onHide={vi.fn()} onStop={vi.fn()} asking={false} />);
+      await waitFor(() => expect(onAsk).toHaveBeenCalledWith("make it slower"));
+    });
+
+    it("drops a held message that was cleared", async () => {
+      const onAsk = vi.fn().mockResolvedValue(true);
+      const { rerender } = renderRail({ asking: true, onStop: vi.fn(), onAsk });
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+      fireEvent.click(screen.getByRole("button", { name: "Clear held message" }));
+      expect(screen.queryByText("Sends when this answer finishes")).toBeNull();
+
+      rerender(<AssistantRail {...baseProps} onAsk={onAsk} onHide={vi.fn()} onStop={vi.fn()} asking={false} />);
+      expect(onAsk).not.toHaveBeenCalled();
+    });
+  });
+
   // The sentence `/ask` actually sends when the model fails (its 503 body and
   // its stream error chunk alike) — never the provider's own text.
   it("shows an inline error when the last ask failed", () => {
