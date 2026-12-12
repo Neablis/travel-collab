@@ -843,18 +843,18 @@ describe("what a turn is for, and which slot answers it", () => {
     });
   });
 
-  // The classifier's verdict, all the way through to a model id. `plan` is the
-  // one class that reaches the strong slot, and it is the one whose misrouting
-  // §5 says is worth paying for.
-  it("routes a turn the classifier called plan to the strong slot", async () => {
+  // The classifier's verdict, all the way through to a model id. `plan` answers
+  // on the mid slot (M68 decision 11); no class reaches the strong slot any more
+  // (decision 15); it is left for a ceiling or an operator's slot map to name.
+  it("routes a turn the classifier called plan to the mid slot", async () => {
     const { ports, records } = spyPorts({
       classify: async () => ({ ...CLASSIFIED_AS_WRITE, taskClass: "plan", verdict: '{"result":"plan"}' }),
     });
     await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
 
     expect(records[0]!.taskClass).toBe("plan");
-    expect(records[0]!.tier).toBe("strong");
-    expect(records[0]!.model).toBe("test/model-strong");
+    expect(records[0]!.tier).toBe("mid");
+    expect(records[0]!.model).toBe("test/model-mid");
   });
 
   // The two structural answers, pinned directly, because neither is derivable
