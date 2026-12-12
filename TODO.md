@@ -132,6 +132,12 @@ closed-out history of this section moved to `docs/retros/2026-10-16-status-archi
   commit, as its own PR; never the directory without the ADR.
 - **The Dependabot alerts.** Per-advisory triage against actual usage, not a bulk bump;
   deferred deliberately since 2026-09-11.
+- **Run Gate 2, the Anthropic quality eval, on the TEI embeddings.** Mitchell, 2026-12-12: a
+  follow-up after M67 closes, not a gate box. Gate 2 (`docs/evals/gate2-quality-runbook.md`)
+  has never run: M48 shipped the serving code first. Add a `workflow_dispatch` workflow like
+  `recall-eval.yml` (Postgres and TEI as service containers, fixture mode, the Anthropic
+  `TRAVEL_COLLAB_EVAL_KEY` as a secret, the plan printed before any paid call), fix the
+  runbook's "gateway key" wording, and Mitchell dispatches it. Paid: about 50 model calls.
 
 ## Standing tasks (every milestone)
 
