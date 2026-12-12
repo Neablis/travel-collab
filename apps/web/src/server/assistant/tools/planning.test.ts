@@ -298,6 +298,35 @@ describe("schedule_day", () => {
     expect(proposalBuffer.collected()[2]!.args).toMatchObject({ timeWindow: { start: "09:00" } });
   });
 
+  // The failure this guards: the retry's stop after an earlier stop got only
+  // the pace buffer, so an hour of rail was left 15 minutes and the
+  // tight-transfer rule flagged the assistant's own plan.
+  it("leaves a second call's stop the travel from the first call's stop", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    const deps = { proposalBuffer, placeCache, trip: tripOf("balanced") } as never;
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(1)] }, deps);
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(3)] }, deps);
+    const [a, b] = proposalBuffer.collected().map((intent) => (intent.args as { timeWindow: { start: string; end: string } }).timeWindow);
+    const km = haversineKm(PLACES[0]!, PLACES[2]!);
+    expect(minutesOf(b!.start) - minutesOf(a!.end)).toBeGreaterThanOrEqual(transferMinutes(km, null));
+  });
+
+  // The failure this guards: a refused stop is still collected, so its window
+  // pushed the retry past a slot the proposal will not hold.
+  it("does not count a refused stop's window as busy on the retry", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    // Refuses only the first collected intent.
+    const proposalBuffer = newProposalBuffer(() => [{ index: 0, noOp: false, message: "overlaps the train" }]);
+    const deps = { proposalBuffer, placeCache, trip: tripOf("balanced") } as never;
+    const first = await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(1)] }, deps);
+    expect(first).toMatchObject({ error: expect.stringContaining("overlaps the train") });
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(2)] }, deps);
+    expect(proposalBuffer.collected()[1]!.args).toMatchObject({ timeWindow: { start: "09:00" } });
+  });
+
   // The failure this guards: the result named only counts, so the model could
   // not place the transit leg it is asked for in a gap, and guessed a window.
   it("returns each kept stop's server-set times", async () => {

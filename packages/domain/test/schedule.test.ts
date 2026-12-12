@@ -84,6 +84,25 @@ describe("scheduleDay", () => {
     expect(windows[2]).toEqual({ start: "20:00", end: "20:30" });
   });
 
+  // The failure this guards: a stop after a busy window got only the pace
+  // buffer, so a retry's second stop an hour away from the first one's was put 15
+  // minutes after it and the tight-transfer rule flagged the assistant's own plan.
+  it("leaves the travel a busy window's place needs before the next stop", () => {
+    const kinkakuji = { lat: 35.0394, lng: 135.7292 };
+    const nishiki = { lat: 34.6873, lng: 135.5262 }; // Osaka Castle, rail away
+    const [window] = scheduleDay([{ kind: "visit", minutes: 60, at: nishiki }], "balanced", [{ start: "09:00", end: "10:00", at: kinkakuji }]);
+    const needed = transferMinutes(haversineKm(kinkakuji, nishiki), null);
+    expect(needed).toBeGreaterThan(PACE_SHAPE.balanced.buffer);
+    expect(minutesOf(window!.start) - 10 * 60).toBeGreaterThanOrEqual(needed);
+  });
+
+  // The failure this guards: the meal slot was picked before the busy shift, so
+  // a lunch a ticket pushed past 14:00 was dropped while dinner sat free.
+  it("takes dinner for a lunch a busy window pushes past its slot", () => {
+    const [lunch] = scheduleDay([{ kind: "meal", minutes: 60, at: null }], "balanced", [{ start: "12:00", end: "15:00" }]);
+    expect(lunch).toEqual({ start: "18:30", end: "19:30" });
+  });
+
   it("times a day with no stated pace as balanced", () => {
     const visit: SchedulePlace = { kind: "visit", minutes: 60, at: null };
     expect(scheduleDay([visit], null)).toEqual(scheduleDay([visit], "balanced"));

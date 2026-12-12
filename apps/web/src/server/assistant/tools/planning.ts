@@ -23,7 +23,7 @@
 // and its validation are untouched, and only the model's view of it is shorter.
 import { z } from "zod";
 import { BatchableCommand, type BatchableCommand as BatchableCommandType, type TimeWindow } from "@tc/contracts";
-import { scheduleDay } from "@tc/domain";
+import { scheduleDay, type BusyWindow } from "@tc/domain";
 import { ID_FIELDS, refParamName, type IdRole } from "@/server/assistant/idFields";
 import { defineTool, type AnyAssistantTool } from "@/server/assistant/defineTool";
 import { untrusted } from "@/server/assistant/prompt";
@@ -288,6 +288,12 @@ function dayNumberOf(ref: unknown): number | null {
   return match === null ? null : Number(match[1]);
 }
 
+// The positions in a turn's buffer whose stop the trip refused. Such a stop
+// stays collected (the retry must know what is queued), but its window is not
+// the day's: the dry run drops it from the proposal, so a retry that counted it
+// would be pushed past a slot nothing holds.
+const refusedPositions = new WeakMap<object, Set<number>>();
+
 const ScheduleDayInput = z.object({
   // Not `dayRefSchema`: that one also takes the backlog, and a timed stop on the backlog is no plan.
   dayRef: z.union([z.string().regex(DAY_N), z.number().int().positive()]).describe('The day to plan, as "day N" (1-based, e.g. "day 2").'),
@@ -354,14 +360,19 @@ export const scheduleDayTool = defineTool({
     // What the day already holds: its timed stops, and the ones this turn has
     // queued for it (a second call for the day goes after the first's).
     const day = dayNumberOf(dayRef);
-    const busy: TimeWindow[] = [];
+    const busy: BusyWindow[] = [];
     for (const id of deps.trip.days[(day ?? 0) - 1]?.activityIds ?? []) {
       const timeWindow = deps.trip.activities[id]?.timeWindow;
       if (timeWindow) busy.push(timeWindow);
     }
-    for (const intent of deps.proposalBuffer.collected()) {
-      const args = intent.args as { dayRef?: unknown; timeWindow?: TimeWindow | null };
-      if (intent.type === "AddActivity" && args.timeWindow && dayNumberOf(args.dayRef) === day) busy.push(args.timeWindow);
+    const refusedAt = refusedPositions.get(deps.proposalBuffer);
+    for (const [position, intent] of deps.proposalBuffer.collected().entries()) {
+      if (refusedAt?.has(position)) continue;
+      const args = intent.args as { dayRef?: unknown; timeWindow?: TimeWindow | null; placeRef?: number };
+      if (intent.type === "AddActivity" && args.timeWindow && dayNumberOf(args.dayRef) === day) {
+        // The place it was queued at, so a stop after it is owed the travel.
+        busy.push({ ...args.timeWindow, at: args.placeRef === undefined ? null : deps.placeCache.get(args.placeRef) });
+      }
     }
     const windows = scheduleDay(
       stops.map((stop, index) => ({ kind: stop.kind, minutes: stop.minutes, at: found[index]! })),
@@ -386,6 +397,7 @@ export const scheduleDayTool = defineTool({
         ...(stop.kind === "meal" ? { tags: ["meal"] } : {}),
       };
       const refusal = deps.proposalBuffer.refusalOf({ type: "AddActivity", args });
+      if (refusal !== null) refusedPositions.set(deps.proposalBuffer, (refusedPositions.get(deps.proposalBuffer) ?? new Set()).add(deps.proposalBuffer.collected().length));
       deps.proposalBuffer.collect({ type: "AddActivity", args });
       // Every stop is still collected: the ones before it are already in the
       // buffer, and the model's retry must know not to send them again.
