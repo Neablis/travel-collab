@@ -41,7 +41,12 @@ type ProposalPreviewCtx = {
   /**
    * Shows the ghosts if hidden and takes the one for `changeId` into focus.
    * `afterClose` is for a sheet being put away in the same tap: focus waits for
-   * the sheet to hand focus back to its opener first.
+   * the sheet to hand focus back to its opener first. This is the board's
+   * `afterSheet` close-then-focus (`TripBoardScreen`) over again, and it stays
+   * a second one: that one lives in the screen that owns the assistant's open
+   * state, which this provider sits below and cannot reach, and a card's tap
+   * has the sheet's `onGlance` to close it with. Both lean on the same Radix
+   * timing; a change to the sheet's close must be made in both.
    */
   reveal: (changeId: string, afterClose?: boolean) => void;
 };
@@ -85,6 +90,13 @@ export function ProposalPreviewProvider({ trip, drawn, children }: { trip: TripD
     },
     [withdraw],
   );
+  // A card that comes back (the sheet reopened) is a card that can be settled
+  // again, so the keep that its closing asked for is spent; without this a
+  // later unmount, such as New conversation, would leave the ghosts with no card.
+  const offer = useCallback((next: AssistantProposal) => {
+    if (kept.current === next.proposalId) kept.current = null;
+    setProposal(next);
+  }, []);
   const keep = useCallback((proposalId: string) => {
     kept.current = proposalId;
   }, []);
@@ -131,13 +143,13 @@ export function ProposalPreviewProvider({ trip, drawn, children }: { trip: TripD
       drawn: drawnIds,
       shown,
       setShown: (next) => setHiddenId(next || proposal === null ? null : proposal.proposalId),
-      offer: setProposal,
+      offer,
       withdraw,
       release,
       keep,
       reveal,
     }),
-    [proposal, placed, drawnIds, shown, withdraw, release, keep, reveal],
+    [proposal, placed, drawnIds, shown, offer, withdraw, release, keep, reveal],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

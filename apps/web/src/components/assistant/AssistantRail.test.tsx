@@ -2,7 +2,10 @@ import { StrictMode, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ASK_FAILED_MESSAGE } from "@tc/contracts";
+import { ASK_FAILED_MESSAGE, type AssistantProposal } from "@tc/contracts";
+import { tripDetailFixture } from "@tc/factories";
+import { ProposalPreviewProvider } from "@/components/trip/context/ProposalPreview";
+import { proposalChangeId } from "@/lib/proposalGhosts";
 import { AssistantRail } from "./AssistantRail";
 import { BeyondTripAssistant } from "./BeyondTripAssistant";
 import { useAssistantVisibility } from "./useAssistantVisibility";
@@ -1519,5 +1522,79 @@ describe("AssistantRail Debug memory when storage throws", () => {
     await userEvent.click(toggle);
     expect(screen.getByRole("button", { name: "Debug" }).getAttribute("aria-pressed")).toBe("true");
     vi.unstubAllGlobals();
+  });
+});
+
+// A tap on a proposal's sentence, on the phone's sheet: the sheet is a modal
+// that traps focus and hides the board, so the tap must put it away, and the
+// ghost it points at must keep the focus the sheet's close hands back to its
+// opener.
+describe("AssistantRail — a proposal's sentence tapped on the sheet", () => {
+  const dayId = "00000000-0000-4000-8000-0000000000d1";
+  const trip = tripDetailFixture({ days: [{ dayId, activityIds: [], date: null, costSubtotal: 0 }] });
+  const stop = (n: number) => ({
+    type: "AddActivity" as const,
+    tripId: trip.tripId,
+    activityId: `00000000-0000-4000-8000-00000000000${n}`,
+    dayId,
+    title: `Stop ${n}`,
+    timeWindow: { start: `1${n}:00`, end: `1${n}:30` },
+  });
+  const proposal: AssistantProposal = {
+    proposalId: "p-sheet",
+    changes: [
+      { type: "AddActivity", text: "Add stop one" },
+      { type: "AddActivity", text: "Add stop two" },
+    ],
+    commands: [stop(1), stop(2)],
+    inserts: [],
+    skipped: [],
+  };
+  const turns: AssistantTurn[] = [
+    { id: "a1", role: "assistant", text: "Here.", tools: [], pending: false, proposal: { proposal, status: "pending", note: null } },
+  ];
+
+  function Phone() {
+    const [open, setOpen] = useState(false);
+    return (
+      <ProposalPreviewProvider trip={trip} drawn={trip}>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open assistant
+        </button>
+        {/* The board's ghost, as `focusGhost` finds it. */}
+        <div data-proposal-ghost={proposalChangeId(proposal.proposalId, 0)}>
+          <button type="button">Ghost</button>
+        </div>
+        {open ? <AssistantRail {...baseProps} presentation="sheet" turns={turns} onHide={() => setOpen(false)} /> : null}
+      </ProposalPreviewProvider>
+    );
+  }
+
+  // The rail takes its opener from where focus is as the sheet mounts, so the
+  // opener is focused, then clicked, and the sheet opens on it.
+  const openSheet = () => {
+    const opener = screen.getByRole("button", { name: "Open assistant" });
+    opener.focus();
+    fireEvent.click(opener);
+  };
+
+  it("puts the sheet away", async () => {
+    render(<Phone />);
+    openSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Add stop one" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves focus on the ghost, not handed back to the opener", async () => {
+    render(<Phone />);
+    openSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Add stop one" }));
+    const ghost = screen.getByRole("button", { name: "Ghost" });
+    await waitFor(() => expect(ghost.matches(":focus")).toBe(true));
+    // Radix hands focus back on its own zero timeout; wait that out and look again.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(ghost.matches(":focus")).toBe(true);
   });
 });

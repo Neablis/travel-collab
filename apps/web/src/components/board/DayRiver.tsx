@@ -84,6 +84,8 @@ export type BoardSuggestions = {
   newDays: readonly SuggestionGhost[];
   /** A stop a pending change moves to another day: that day's name ("Day 16"). */
   movingTo?: ReadonlyMap<string, string>;
+  /** The stops in `movingTo` that the assistant's proposal moves, as against a collaborator's suggestion. */
+  movingToProposal?: ReadonlySet<string>;
   review: (ghosts: readonly SuggestionGhost[], trigger: ReactElement) => ReactNode;
   actions: (ghost: SuggestionGhost) => ReactNode;
   draft?: DraftStops;
@@ -741,6 +743,7 @@ export function DayRiver({
               suggestion={stopSuggestion(suggestions, id)}
               proposed={stopProposal(suggestions, id)}
               movingTo={suggestions?.movingTo?.get(id)}
+              movingToProposal={suggestions?.movingToProposal?.has(id) ?? false}
               draft={suggestions?.draft?.added.has(id) ? "added" : suggestions?.draft?.changed.has(id) ? "changed" : undefined}
             />
           );

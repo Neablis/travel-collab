@@ -192,6 +192,7 @@ export function useBoardSuggestions(): BoardSuggestions | undefined {
       days: board.days,
       stops: board.stops,
       movingTo,
+      movingToProposal: new Set([...(proposal?.board.movingTo.keys() ?? [])].filter((id) => !own.movingTo.has(id))),
       newDays,
       draft: draftStops,
       review: (list, trigger) => <SuggestionReview ghosts={list} trigger={trigger} />,
