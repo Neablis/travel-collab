@@ -1,6 +1,6 @@
 # M68 plan — The assistant plans a whole trip, and you see it before you take it
 
-Milestone: `docs/milestones/M68-the-assistant-plans-a-whole-trip.md` (decisions 1–10, answered 2026-12-12). ADR: `docs/architecture/ADR-095-a-waiting-proposal-is-the-next-turns-draft.md`.
+Milestone: `docs/milestones/M68-the-assistant-plans-a-whole-trip.md` (decisions 1–10 answered 2026-12-12; decisions 11–18, the cost scope, added the same day). ADRs: `docs/architecture/ADR-095-a-waiting-proposal-is-the-next-turns-draft.md` (parts 1–8) and `docs/architecture/ADR-096-the-assistant-runs-through-openrouter-and-opus-leaves.md` (parts 9–13).
 Part 0 is the prose-only tracking PR on `claude/gracious-franklin-828qtd`; it merges last.
 Deleted at gate close (`docs/plans/README.md`).
 
@@ -20,14 +20,20 @@ Line numbers are from `main` at `ba07a61`, so treat them as a starting point, no
 | 6 A waiting proposal shows on the board | `claude/m68-part6-proposal-ghosts` | 5 (stacked) | — |
 | 7 A plan turn plans every day, in order, with times | `claude/m68-part7-plan-turn-covers-every-day` | 6 (stacked) | — |
 | 8 The eval holds it | `claude/m68-part8-plan-eval` | 7 (stacked) | — |
+| 9 The model orders, the server schedules | `claude/m68-part9-schedule-tool` | 8 (stacked) | — |
+| 10 Plan turns start in Discover, and the prefix caches | `claude/m68-part10-plan-persona-cache` | 9 (stacked) | — |
+| 11 A step budget that fits under the ceiling | `claude/m68-part11-step-budget` | 10 (stacked) | — |
+| 12 OpenRouter, and no Opus | `claude/m68-part12-openrouter` | 11 (stacked) | — |
+| 13 The public statement of where inference runs | `claude/m68-part13-inference-hosts` | 12 (stacked) | — |
 
 **Split at planning:** the seven parts proposed at scoping had decisions 3 and 4 in one part
 (`…-part5-proposal-draft-and-ghosts`). Its entry points and test files came to 19, over the
 15 a brief may name, so it is two parts here, and the parts after it move up one.
 
 One stack: part 1 branches from `main` and its PR targets `main`; part K+1 branches from part
-K's head and its PR targets part K's branch. Every PR is a draft, and each body says `Part K of 8`,
-its base, and that it lands through the top part's PR. The top PR (part 8) is retargeted to `main`
+K's head and its PR targets part K's branch. Every PR is a draft, and each body says `Part K of 13`,
+its base, and that it lands through the top part's PR. The top PR (part 13; part 8's PR 855 is no
+longer the top) is retargeted to `main`
 and marked ready at close, for the milestone's one full CI run.
 
 Files more than one part touches, in stack order so each part builds on the one below:
@@ -36,7 +42,10 @@ Files more than one part touches, in stack order so each part builds on the one 
 `components/assistant/AssistantRail.tsx` (4 button, 6 eye toggle),
 `components/assistant/ProposalCard.tsx` (4 partial, 5 *Replaced*, 6 eye toggle, 7 *Continue
 with days…*), `app/api/trips/[tripId]/ask/route.int.test.ts` (4, 5, 7) and
-`e2e/m16-assistant.spec.ts` (4, 5).
+`e2e/m16-assistant.spec.ts` (4, 5). Parts 9 to 13 add: `server/ai/handleAskRequest.ts` (9 plan tool and
+prompt, 10 persona start and the instruction split, 11 step budget), `server/assistant/taskClass.ts` (11
+budget, 12 tier map), `server/assistant/tools/planning.ts` (9, 10), `server/ai/eval/cases.ts` and
+`grade.ts` (9, 12), `server/entitlements/modelRates.ts` (11 weighting, 12 rates).
 
 Facts the parts share (the survey, 2026-12-12):
 - **No migration.** The next free number stays `0081`. *Replaced* and the draft live in message
@@ -248,11 +257,165 @@ Gate boxes carried: **Order of a day**, **Eval**, and the eval halves of **Times
 expectation, then ask Mitchell for `EVAL_CONFIRM=1 pnpm --filter web eval` on `main` and on the
 top head.
 
+## Part 9 — The model orders, the server schedules (~12 files)
+
+**Theme.** Decision 17, the output-token cut. A new plan
+tool takes each day's places in order (`placeRef`, `kind`, `minutes`); the server sets the times
+from the trip's pace, meal slots and the tight-transfer speeds, reusing `planCoverage`. That is
+about 40 output tokens per stop instead of about 200 for an `AddActivity`. The survey found **no
+existing pace or meal-slot logic** (`TripPace` is read only in prompt text, `handleAskRequest.ts`
+:2479-2509), so that logic is new and is pure, in the domain package where `conflicts.ts` keeps
+its speeds.
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `packages/domain/src/trip/schedule.ts` **New** | `scheduleDay(places, pace, anchors)` | Pure: start, gaps and meal slots from pace (slow, balanced, packed); transfer gaps from `TRANSFER_SPEED_KMH` and `TRANSFER_DETOUR_FACTOR` (`conflicts.ts` :31-37) | `packages/domain/test/schedule.test.ts` **New** (property: no output ever trips `tight-transfer`) |
+| `packages/domain/src/trip/conflicts.ts` | `TRANSFER_DETOUR_FACTOR` :31, `TRANSFER_SPEED_KMH` :37 | Exports what the scheduler shares; no behaviour change | `packages/domain/test/conflicts.test.ts` |
+| `server/assistant/tools/planning.ts` | `PLANNING_TOOLS` :275 | New plan tool: per day an ordered list of `placeRef`, `kind`, `minutes`; resolves refs, calls `scheduleDay`, emits `AddActivity` commands with a `timeWindow` into the proposal buffer | `server/assistant/tools/planning.test.ts` |
+| `server/assistant/registry.ts` | `ASSISTANT_TOOLS` :62, `aiToolsFor` :260 | Registers the tool for `plan` turns | `server/assistant/registry.test.ts` |
+| `server/ai/planCoverage.ts` | `missingDays` :52, `tightTransfers` :71 | Reused to check the scheduled result; `planScope` :36 unchanged | `server/ai/planCoverage.test.ts` |
+| `server/ai/writeTools.ts` | `AddActivity` :118-260 | Shares the shaping with the new tool; the model is no longer asked for `timeWindow` on a plan turn | `server/ai/writeTools.test.ts` |
+| `server/ai/handleAskRequest.ts` | plan-turn instruction (`instructionBlocks` :2568) | Tells the model to order places and call the tool, not to time them | `server/ai/surfaceVoice.test.ts` |
+| `server/ai/contextBudget.baseline.json` | tool list (AddActivity :291) | Re-baselined for the new tool's schema | `server/ai/contextBudget.test.ts` |
+| `server/ai/eval/cases.ts` | `PLAN` :45; `t-grounded-plan` :127; Kyoto case ~:159 | Plan cases assert through the new tool | `server/ai/eval/grade.test.ts` |
+| `server/ai/eval/grade.ts` | `noTightTransfer` :258, :405, :472 | Grades server-set times; counts output tokens per stop | `server/ai/eval/grade.test.ts` |
+| `server/ai/eval/transcripts/grounded-plan.json` | — | Re-recorded offline for the new tool | `server/ai/eval/replay.int.test.ts` |
+| `docs/contracts/CHANGELOG.md` | — | Only if the tool's input is exported from `packages/contracts`; it is server-side by plan, so none | — |
+
+Gate boxes carried: **Scheduling tool**; the offline halves of **Times on a plan** and **Tight
+transfers**.
+
+**Preview walk:** plan a 5-day trip with *Plan with AI* (simulated model unless `ai-live` is on;
+say which). Every stop has a time, lunch and dinner sit in their slots, a *slow* trip starts later
+and holds fewer stops than a *packed* one, and no stop is flagged *Tight transfer*. Server-side,
+the schedule's property test.
+
+## Part 10 — Plan turns start in Discover, and the prefix caches (~10 files)
+
+**Theme.** Plan turns start in the Discover persona with a narrowed plan tool set, so there is no
+`switch_persona` and no cache reset (today turn 1 called `switch_persona` → discover on step 2).
+The clock, examples and other per-turn content leave the instruction for a message, so the
+instruction is the same on every turn and caches across turns. **First, before any code: run
+ai-usage ledger query 4** (`.claude/skills/ai-usage/ledger.sql` :81, `cached_share` :102): M45
+saw **0 cached tokens on ask steps**. If caching is still 0 on production, the split is the fix
+to make and the part says so in its PR; if it is not, the part reports the measured share and
+keeps the persona change only.
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `.claude/skills/ai-usage/ledger.sql` | query 4 :81 | Read-only here: the result is recorded in the PR body | — |
+| `server/assistant/personas.ts` | `ENTRY` :135; `EDGES` :176; `MAX_PERSONA_SWITCHES` :204 | A `plan` turn enters at Discover; Discover's plan tool set is narrowed | `server/assistant/personas.test.ts`; `personaReachability.baseline.json` re-baselined |
+| `server/assistant/tools/switchPersona.ts` | `switchPersonaTool` :53; `PERSONA_TOOLS` :79 | Not offered on a plan turn | `server/assistant/tools/switchPersona.test.ts` |
+| `server/ai/handleAskRequest.ts` | persona-switch step ~:1077-1105; `ToolLoopAgent` ~:960; `instructionsFor` :2412; `instructionBlocks` :2568; `accountInstructionBlocks` :2810; `playbookInstructionBlocks` :2840 | Starts in Discover on `plan`; the instruction holds only stable rules; the per-turn blocks go in a message | `app/api/trips/[tripId]/ask/route.int.test.ts` |
+| `server/assistant/context.ts` | `clockTimesLine` :144; `turnNowOf` :180; `nowBlocks` :225 | Clock and now-blocks render into the per-turn message | `server/assistant/context.test.ts` |
+| `server/ai/planExamples.ts` | `getPlanExamples` :65; `selectPromptExamples` :133; `formatExampleBlocks` :155 | Examples render into the message, not the instruction | `server/ai/planExamples.test.ts` **New** |
+| `server/assistant/prompt.ts` | `renderPrompt` :58; `rule` :41; `data` :46 | A message renderer beside the instruction renderer | `server/assistant/prompt.test.ts` |
+| `server/assistant/ledger.ts` | `StepSpend` :220; `TurnLedger` :282 | Records the persona a turn started in, so the next ledger read can tell | `server/assistant/ledger.test.ts` |
+| `server/ai/contextBudget.baseline.json` | — | Re-baselined | `server/ai/contextBudget.test.ts` |
+| `server/ai/eval/replay.int.test.ts` | — | Replays pass with no `switch_persona` | itself |
+
+Gate boxes carried: none of their own; it lowers the cost the **Bake-off** box records.
+
+**Preview walk:** plan a trip; the turn's first step is a plan tool call, with no persona switch.
+Ask a second thing and open the ledger: the cached share on the second turn is above 0 (say so if
+the preview's model does not report it).
+
+## Part 11 — A step budget that fits under the ceiling (~9 files)
+
+**Theme.** A plan turn re-sends about 180k to 190k input tokens, over
+`ASK_INPUT_TOKEN_CEILING` (150k, `handleAskRequest.ts` :299). Size the step budget to the days
+left, about **missing ÷ 3 + 3**, so a turn does only the steps it needs. `search_places`
+results drop the address (the readout already returns 3 candidates,
+`PLACE_CANDIDATES_PER_QUERY` :59). Step quotas count dollars (`modelRates`), not steps, so a
+cheap-model step no longer costs the same quota as an Opus one did.
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `server/assistant/taskClass.ts` | `DEFAULT_STEP_BUDGET` :92; `PLAN_STEP_BUDGET` :93 (16) | `planStepBudget(missingDays)`: about missing ÷ 3 + 3, bounded by `PLAN_STEP_BUDGET` | `server/assistant/taskClass.test.ts` |
+| `server/ai/handleAskRequest.ts` | `MAX_ASK_STEPS` :259; `stepBudget` :370; `reserveAiSteps(…)` :399; ceiling checks :1070, :1772 | Reserves and runs the sized budget; checks the ceiling against it | `app/api/trips/[tripId]/ask/route.int.test.ts` |
+| `server/assistant/tools/places.ts` | readout schema `address` :75, output :196, helper :131-144; `searchPlacesTool` :170 | The readout no longer carries the address | `server/assistant/tools/places.test.ts` |
+| `server/quota.ts` | `aiStepQuotas` :242; `reserveAiSteps`; `consumeQuota` | A step's weight is its dollars at the model's rate | `server/quota.test.ts`; `server/quota.int.test.ts`; `server/quota.property.test.ts` |
+| `server/ai/admissionPorts.ts` | `admissionPorts` :93; step-quota comment :123-148 | Passes the weight; comment rewritten | `server/assistant/admission.test.ts` |
+| `server/entitlements/modelRates.ts` | `MODEL_RATES` :69; `rateAt` :198; `microUsdFor` :249 | Exposes a per-step dollar weight from `microUsdFor` | `server/entitlements/modelRates.test.ts` |
+| `server/assistant/ledger.ts` | `StepSpend` :220 | Carries the weight for quota consumption | `server/assistant/ledger.test.ts` |
+| `server/ai/contextBudget.baseline.json` | — | Re-baselined | `server/ai/contextBudget.test.ts` |
+| `server/ai/eval/grade.ts` | — | Grades input tokens against the 150k ceiling on the plan cases | `server/ai/eval/grade.test.ts` |
+
+Gate boxes carried: the 150k clause of **Bake-off approved and written in**.
+
+**Preview walk:** nothing new on screen. Verify with the route integration test: a plan with 3
+days missing gets a 4-step budget and one with 12 missing gets 7; `search_places` output has no
+address; a quota drawn by two cheap steps is smaller than by one dear step.
+
+## Part 12 — OpenRouter, and no Opus (~15 files)
+
+**Theme.** Decisions 11 to 16 and 18 (ADR-096). An OpenRouter provider in `gateway.ts`,
+`modelId.ts` and config, with `OPENROUTER_API_KEY`. `plan` maps to mid, and **every Opus
+reference is removed** (`taskClass`, `modelRates`, `eval/models.json`, `spend.test`). A
+fallback list ends with today's Anthropic model for the tier; the bake-off candidates are
+entries in `eval/models.json`; the eval grades tool-call validity and cost per turn; OpenRouter
+rates join `modelRates`. **OpenRouter prompt caching differs by model**, so the rate entries
+carry cached-input prices only where the host caches. **The builder never runs the bake-off:
+Mitchell approves the run and its result before any winner is written into the tier config
+(decision 18).** The config as merged holds today's Anthropic models until then.
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `apps/web/package.json` | dependencies | Adds the OpenRouter provider package (none today; `@ai-sdk/anthropic` ^4.0.114, `ai` ^7.1.0) | `pnpm install` lock only |
+| `server/ai/gateway.ts` | `aiModel` :10; `aiClassifierModel` :30 | Builds an OpenRouter model for an OpenRouter id, with the tier's fallback list | `server/ai/gateway.test.ts` |
+| `server/ai/modelId.ts` | `resolveChatModel` :28 | Provider is no longer hard-coded `"anthropic"` | `server/ai/modelId.test.ts` |
+| `server/ai/modelSelection.ts` | `resolvedTierMap` :134 | Carries the fallback list | `server/ai/modelSelection.test.ts` |
+| `server/config.ts` | `anthropicApiKey` :53; `aiModel` :54; `aiModelTiers` :157 | `openrouterApiKey`; fallback env per tier | `server/config.test.ts` |
+| `.env.example` | :311 | Documents `OPENROUTER_API_KEY` and the fallback vars | — |
+| `apps/web/src/lib/deployment/env.ts` | — | Registers the new variable if the file lists keys | `apps/web/src/lib/deployment/env.test.ts` if it exists |
+| `server/assistant/taskClass.ts` | `TIER_FOR` ~:57-59; `ModelTier` :43 | `plan` → mid; no Opus | `server/assistant/taskClass.test.ts` |
+| `server/entitlements/modelRates.ts` | comment :148; Opus entry :175; `MODEL_RATES` :69 | Opus removed; OpenRouter candidate rates added | `server/entitlements/modelRates.test.ts` (:32 Opus case replaced) |
+| `server/ai/eval/models.json` | strong tier :14 | Opus removed; candidates DeepSeek V3.x, Qwen3 largest instruct, Kimi K2, GLM-4.6 beside Sonnet and Haiku | `server/ai/eval/spend.test.ts` |
+| `server/ai/eval/spend.test.ts` | :53-93 | Opus cases replaced | itself |
+| `server/ai/eval/spend.ts` | — | Prices OpenRouter ids | `server/ai/eval/spend.test.ts` |
+| `server/ai/eval/grade.ts` | — | Tool-call validity (share of calls that parse and apply) and cost per turn | `server/ai/eval/grade.test.ts` |
+| `server/ai/eval/live.eval.ts` | reads `models.json` | Runs each candidate per tier; reports score, valid-call share and cost | — (paid; Mitchell runs it) |
+| `server/ai/eval/planRetrieval.gate2.eval.ts` | `createAnthropic` :101 | Left on Anthropic; noted | — |
+| `server/ai/eval/cases.ts` | comment :161 | Opus mention removed | — |
+| `docs/milestones/M68-the-assistant-plans-a-whole-trip.md` | Exit gate | Bake-off result, winners, cost per turn, once Mitchell has approved; `OPENROUTER_API_KEY` recorded | — |
+| `docs/contracts/CHANGELOG.md` | — | None: no contract changes | — |
+
+Gate boxes carried: **No Opus left**, **Bake-off approved and written in**, **Production key**.
+**Production key: Mitchell adds `OPENROUTER_API_KEY` in Coolify before production uses
+OpenRouter**; until then the merged config is the Anthropic models and nothing calls OpenRouter.
+
+**Preview walk:** with no OpenRouter key set, the assistant works unchanged on Anthropic models
+(say the preview's key state). With a key and a candidate id set in the preview's env, a plan
+turn runs through OpenRouter and the ledger names the model. `grep -ri opus apps/web/src`
+finds nothing.
+
+## Part 13 — The public statement of where inference runs (~5 files)
+
+**Theme.** Decision 12: a public, truthful statement of where inference runs, including any
+Chinese first-party host that wins a tier. There is **no privacy page today**: the only page is
+`/security`. The statement goes there, and relates to KI-20260924-o (no privacy page for data
+sent to weather providers), which it does not close. The text names the hosts only as the config
+holds them at merge, so if the bake-off is still pending it says Anthropic via OpenRouter and the
+gate box stays open until the winners are written in.
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `apps/web/src/app/(front)/security/page.tsx` | — | New section: what is sent (trip content a turn needs), to whom (the hosts per tier), and that some may be outside the US or EU | `apps/web/src/app/(front)/security/page.test.tsx` |
+| `apps/web/src/app/(front)/security/page.test.tsx` | — | Asserts the section and the host names come from the config, not a literal | itself |
+| `apps/web/e2e/m63-security-page.spec.ts` | — | The section is visible | itself, via `test:e2e:ci-like` |
+| `docs/known-issues/open/KI-20260924-o-no-privacy-page-for-data-sent-to-weather-providers.md` | — | Notes that inference hosts are stated on `/security`; weather providers still are not | — |
+| `docs/milestones/M68-the-assistant-plans-a-whole-trip.md` | Exit gate | Records the statement's wording once merged | — |
+
+Gate boxes carried: **Inference hosts stated**.
+
+**Preview walk:** open `/security` on the preview: the new section names where inference runs
+and matches the tier config. Check the page at phone width.
+
 ## Gate
 
-The milestone's exit gate has 11 boxes (milestone file, *Exit gate*), tracked in part 0's PR
+The milestone's exit gate has 16 boxes (milestone file, *Exit gate*), tracked in part 0's PR
 body. E2e boxes read CI on the top part's PR once it is retargeted to `main` and ready
-(parts 1, 2, 4, 5 and 6 each extend a spec, run locally only through `test:e2e:ci-like <spec>`).
-The eval box reads Mitchell's paid run. The five **[walk]** boxes (asks first, Stop and held
+(parts 1, 2, 4, 5, 6 and 13 each extend a spec, run locally only through `test:e2e:ci-like <spec>`).
+The eval and bake-off boxes read Mitchell's paid runs, which he approves first; the *Production key* box is his to tick once `OPENROUTER_API_KEY` is in Coolify. The five **[walk]** boxes (asks first, Stop and held
 message, draft not discard, preview, drawer) are Mitchell's walk of production after the top PR
 merges; *Asks first* is walked on production only. **CI green** is the top part's PR.

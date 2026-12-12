@@ -9,6 +9,10 @@ draft. Order: M68 → M65 → M53, with M48 still parked (`docs/milestones/READM
 `docs/plans/2026-12-12-M68-the-assistant-plans-a-whole-trip.md`; part 0 on
 `claude/gracious-franklin-828qtd`.
 
+**Scope change, 2026-12-12 (Mitchell, his own answers):** before merging, M68 also has to cut
+the assistant's cost. Decisions 11 to 18 below add five parts (9 to 13) on top of the stack, and
+ADR-096 records the provider switch and the removal of Opus. Closing waits on them.
+
 ## Why this exists
 
 Mitchell made a trip through the New trip picker with *Plan with AI* on 2026-12-12: two weeks
@@ -157,6 +161,44 @@ written**, with no amendments. The specifics he added are under each one, marked
     - *Answered:* every paid eval run is still asked of Mitchell first. The builder writes the
       cases and the offline grading; the runs are his to start.
 
+### Added 2026-12-12: cut the assistant's cost
+
+Mitchell's own answers, the same day, after the first plan turns were costed. A 14-day plan turn
+on Opus costs about **$0.60 to $0.90**, against about $0.15 to $0.20 before M68. About 65% of it
+is output, roughly 200 tokens per `AddActivity`, and the turn re-sends about 180k to 190k input
+tokens, over `ASK_INPUT_TOKEN_CEILING` (150k, `handleAskRequest.ts` :299). These are new
+decisions, numbered after the last. ADR-096 records 11 to 16 and 18.
+
+11. **Provider.** An **OpenRouter gateway** sits behind the existing per-tier model config
+    (`AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`). An eval bake-off sets each tier to the
+    cheapest model that passes.
+12. **Data.** The cheapest model for the value is the goal, not privacy. Any host is allowed,
+    Chinese first-party APIs included. The public statement must say truthfully where inference
+    runs (part 13).
+13. **Opus leaves the assistant entirely.** Plan turns go to the mid tier, or to whichever model
+    wins the bake-off.
+14. **Bake-off candidates:** DeepSeek V3.x, Qwen3 (largest instruct), Kimi K2 and GLM-4.6,
+    against today's Sonnet and Haiku as the baseline.
+15. **Pass bar.** The eval score is within 5% of today's model for that tier, and at least 98%
+    of tool calls are valid. The cheapest model that passes takes the tier.
+16. **Fallback.** OpenRouter's fallback list for a tier ends with today's Anthropic model for
+    that tier (Haiku or Sonnet). One key, one bill.
+17. **Scheduling.** The model orders the places; the server sets the times. A new plan tool takes
+    each day's places in order (`placeRef`, `kind`, `minutes`), and the server sets the times
+    from pace, meal slots and the tight-transfer speeds, reusing `planCoverage`. That is about 40
+    output tokens per stop instead of about 200. Pace and meal-slot logic is new: the survey
+    found none (`TripPace` is used only in prompt text, `handleAskRequest.ts` :2479-2509).
+18. **Every paid eval run, the bake-off included, is asked of Mitchell first.** The winning
+    models are written into the config only after he approves the run and its result.
+
+Settled from the survey, not asked: the input ceiling is met by a step budget sized to the days
+left (about missing ÷ 3 + 3), `search_places` readouts dropping the address (it already returns
+3 candidates), plan turns starting in the Discover persona with a narrowed plan tool set (no
+`switch_persona`, so no cache reset), per-turn content (the clock, examples) moving out of the
+instruction into a message for cross-turn caching, and step quotas weighted by dollars
+(`modelRates`) rather than steps. Part 10 first reads ai-usage ledger query 4: M45 saw 0 cached
+tokens on ask steps.
+
 ### Settled in the plan, and not asked
 
 Each follows from the answers or from the survey:
@@ -188,7 +230,7 @@ Recorded so the walk and the retro do not rediscover them:
 
 ## Parts
 
-One stack of eight, ordered so the prompt work lands on the tools it relies on. Part 0 (this
+One stack of thirteen (eight at scoping, five added the same day for cost), ordered so the prompt work lands on the tools it relies on. Part 0 (this
 file, ADR-095 and the plan) is on `claude/gracious-franklin-828qtd`, outside the stack, and
 merges last. Details are in the plan. The seven parts proposed at minting became eight at
 planning: decisions 3 and 4 were one part, and its entry points and test files came to 19, over
@@ -211,13 +253,27 @@ the 15 a builder's brief may name.
    and its continuation, the step budget, *Continue with days…* on the card.
 8. **The eval holds it** (decision 10; `claude/m68-part8-plan-eval`). Cases and grading; the
    before/after paid runs are asked of Mitchell and recorded here.
+9. **The model orders, the server schedules** (decision 17;
+   `claude/m68-part9-schedule-tool`). The plan tool, pace and meal-slot logic, the context-budget
+   baseline, the plan eval cases and grader.
+10. **Plan turns start in Discover, and the prefix caches** (`claude/m68-part10-plan-persona-cache`).
+    Narrowed plan tool set with no `switch_persona`; the clock and examples move out of the
+    instruction. Reads ledger query 4 first.
+11. **A step budget that fits under the ceiling** (`claude/m68-part11-step-budget`). Budget by
+    days left, `search_places` without the address, step quotas weighted by dollars.
+12. **OpenRouter, and no Opus** (decisions 11 to 16; `claude/m68-part12-openrouter`). The
+    provider, `OPENROUTER_API_KEY`, plan to mid, every Opus reference removed, fallback list,
+    candidates, grading for tool-call validity and cost per turn, OpenRouter rates. The bake-off
+    run is Mitchell's.
+13. **The public statement of where inference runs** (decision 12;
+    `claude/m68-part13-inference-hosts`). On `/security`, related to KI-20260924-o.
 
 ## Out of scope
 
 - A routing or directions API, and live transit times.
 - A background planner that keeps working after the turn ends.
 - Bookings and tickets (still `to: "nowhere"` in `ai.capability_gap`).
-- Changing which models serve which task class.
+- Changing which models serve which task class, except as decisions 11 to 18 do for cost.
 
 ## Exit gate
 
@@ -240,4 +296,17 @@ the 15 a builder's brief may name.
   column's *Unscheduled* chip opens its group.
 - [ ] **Eval:** the new plan cases pass on production's models, with cost per turn recorded
   here beside the pre-change run.
+- [ ] **Scheduling tool:** a plan turn emits each day's places through the plan tool (about 40
+  output tokens per stop), and the server sets the times from pace, meal slots and transfer
+  speeds; no eval plan ends with a tight transfer.
+- [ ] **No Opus left:** no reference to an Opus model remains in `apps/web/src` (`taskClass`,
+  `modelRates`, `eval/models.json`, `spend.test`), and `plan` maps to the mid tier.
+- [ ] **Bake-off approved and written in:** Mitchell approved the paid bake-off run and its
+  result, and only then were the winning models written into the tier config; each passes the
+  bar (within 5% of today's score, at least 98% valid tool calls), with cost per turn recorded
+  beside the pre-change run. The plan turn's input stays under 150k.
+- [ ] **Production key:** Mitchell has added `OPENROUTER_API_KEY` in Coolify before production
+  uses OpenRouter.
+- [ ] **Inference hosts stated:** the public statement says truthfully where inference runs,
+  including any Chinese first-party host that wins a tier.
 - [ ] **CI green** on the top part's PR, and the full suite passes.
