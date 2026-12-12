@@ -42,6 +42,7 @@ import type { TaskClass } from "@/server/assistant/taskClass";
 import type { AskScope } from "@/server/assistant/context";
 import { nowBlocks, turnNowOf } from "@/server/assistant/context";
 import { TURN_DEP_KEYS, type TurnDeps } from "@/server/assistant/deps";
+import { withheldByClass } from "@/server/assistant/admission";
 import { grantForPersona, postureFor, toolsFor, type EffectCaps } from "@/server/assistant/grants";
 import { switchedBlock } from "@/server/assistant/capabilities";
 import { ENTRY, type PersonaId } from "@/server/assistant/personas";
@@ -206,15 +207,15 @@ async function measure() {
     // Spent by getting to a switched persona; and a persona with no edge out has none to offer.
     const unspent = (tool: { name: string }) => shape.switchedTo === undefined || tool.name !== SWITCH_PERSONA_TOOL_NAME;
     const offerable = toolsFor(grants, undefined, posture, "ask", phase).filter(unspent);
-    const tools = toolsFor(grants, shape.narrowBy, posture, "ask", phase)
+    const held = toolsFor(grants, shape.narrowBy, posture, "ask", phase)
       // admission drops the pivot when a page has nowhere to pivot to; every
       // page here can pivot (compose ↔ question), so it is kept. Nothing else
       // is a page, so nothing else can pivot.
       .filter((tool) => shape.prompt === "page" || tool.name !== SWITCH_INTENT_TOOL_NAME)
-      .filter(unspent)
-      .map((tool) => tool.name);
+      .filter(unspent);
+    const tools = held.map((tool) => tool.name);
     const toolsTotal = tools.reduce((sum, name) => sum + toolChars[name]!, 0);
-    const instructionChars = instructionOf(shape, posture, tools.length < offerable.length).length;
+    const instructionChars = instructionOf(shape, posture, withheldByClass(offerable, held)).length;
     const totalChars = toolsTotal + instructionChars;
     shapes[label] = { tools, toolChars: toolsTotal, instructionChars, totalChars, approxTokens: approxTokens(totalChars) };
   }

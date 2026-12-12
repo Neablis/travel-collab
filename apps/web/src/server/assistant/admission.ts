@@ -759,6 +759,20 @@ interface AdmissionDraft {
 }
 
 /**
+ * Whether the class filter took away a tool the turn still needs.
+ *
+ * A tool tagged for `plan` alone (`schedule_day`) is not one: it exists to
+ * replace timing by hand, and the narrower turn still holds the tool that
+ * does that (`AddActivity`). Counting it told every edit turn "some change
+ * tools are not available" (M68 part 9). Compared by membership, not length,
+ * so the exception stays this one named case.
+ */
+export function withheldByClass(offerable: readonly AnyAssistantTool[], held: readonly AnyAssistantTool[]): boolean {
+  const planOnly = (tool: AnyAssistantTool) => tool.taskClasses !== undefined && tool.taskClasses.every((taskClass) => taskClass === "plan");
+  return offerable.some((tool) => !held.includes(tool) && !planOnly(tool));
+}
+
+/**
  * A stage's answer, or a throw naming the stage that should have filled it in.
  *
  * The tripwire for reading the draft out of order: an `undefined` allowed
@@ -1376,7 +1390,7 @@ const grantTools: AdmissionStage = {
     const canSwitch = switchable.length > 0;
     const personaTools = (set: readonly AnyAssistantTool[]) => set.filter((tool) => canSwitch || tool.name !== SWITCH_PERSONA_TOOL_NAME);
     const tools = personaTools(narrowBy === undefined ? offerable : setFor(narrowBy));
-    const classWithheld = page === null && tools.length < personaTools(offerable).length;
+    const classWithheld = page === null && withheldByClass(personaTools(offerable), tools);
     const intents = canPivot
       ? {
           reachable,
@@ -1437,7 +1451,7 @@ const grantTools: AdmissionStage = {
           {
             tools: theirTools,
             grants: theirGrants,
-            classWithheld: page === null && theirTools.length < theirOfferable.length,
+            classWithheld: page === null && withheldByClass(theirOfferable, theirTools),
             tier,
             model,
             escalation:

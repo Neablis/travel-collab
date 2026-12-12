@@ -28,3 +28,23 @@ describe("the assistant's voice", () => {
     expect(instruction().split("\n")).toContain(NO_ASKING);
   });
 });
+
+// M68 part 9: the plan turn orders a day's places and `schedule_day` sets the
+// times. If the instruction still says "give every activity a timeWindow" the
+// model times by hand, which is the 200-token-a-stop path the tool replaces.
+describe("the plan turn's instruction", () => {
+  const planInstruction = () =>
+    instructionsFor({ kind: "trip" }, 3, "propose", null, false, undefined, undefined, [], [], undefined, undefined, true);
+
+  it("tells the model to order the places and call schedule_day, and not to time them", () => {
+    const text = planInstruction();
+    expect(text).toContain("schedule_day");
+    expect(text).toMatch(/order/i);
+    expect(text).toContain("do not time them");
+    expect(text).not.toContain("gets a `timeWindow`");
+  });
+
+  it("leaves the edit turn's instruction without schedule_day, which it does not hold", () => {
+    expect(instructionsFor({ kind: "trip" }, 3, "propose")).not.toContain("schedule_day");
+  });
+});

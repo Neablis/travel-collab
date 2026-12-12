@@ -71,9 +71,9 @@
         "switch_persona"
       ],
       "toolChars": 24136,
-      "instructionChars": 4965,
-      "totalChars": 29101,
-      "approxTokens": 8792
+      "instructionChars": 4658,
+      "totalChars": 28794,
+      "approxTokens": 8699
     },
     "trip · plan": {
       "tools": [
@@ -97,9 +97,9 @@
         "switch_persona"
       ],
       "toolChars": 24246,
-      "instructionChars": 6200,
-      "totalChars": 30446,
-      "approxTokens": 9198
+      "instructionChars": 6503,
+      "totalChars": 30749,
+      "approxTokens": 9290
     },
     "trip · unsure": {
       "tools": [
@@ -176,9 +176,9 @@
         "hand_off"
       ],
       "toolChars": 26680,
-      "instructionChars": 5237,
-      "totalChars": 31917,
-      "approxTokens": 9643
+      "instructionChars": 4930,
+      "totalChars": 31610,
+      "approxTokens": 9550
     },
     "trip · plan · switched to discover": {
       "tools": [
@@ -205,9 +205,9 @@
         "hand_off"
       ],
       "toolChars": 26790,
-      "instructionChars": 6472,
-      "totalChars": 33262,
-      "approxTokens": 10049
+      "instructionChars": 6775,
+      "totalChars": 33565,
+      "approxTokens": 10140
     },
     "page · compose": {
       "tools": [

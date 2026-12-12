@@ -420,6 +420,21 @@ describe("the ai.grant record", () => {
     expect(admission.grant.classWithheld).toBe(false);
   });
 
+  // `schedule_day` is tagged for `plan` alone, so an edit turn's class filter
+  // removes it. That is not a change the person lost: on an edit turn
+  // AddActivity does the job, so the instruction must not tell the model
+  // "some change tools are not available" (it cost every edit step 307 chars).
+  it("reports nothing withheld on an edit turn whose only class-filtered tool is plan-only", async () => {
+    const { ports } = spyPorts({ classify: async () => CLASSIFIED_AS_WRITE });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    expect(admission.grant.taskClass).toBe("edit");
+    expect(admission.grant.tools.map((tool) => tool.name)).not.toContain("schedule_day");
+    expect(admission.grant.classWithheld).toBe(false);
+  });
+
   // A viewer's turn is read-only, and the record says so in the same field an
   // editor's does — which is what makes "what is and isn't allowed" one query.
   it("records a viewer's narrower grant, and never classifies their turn", async () => {
