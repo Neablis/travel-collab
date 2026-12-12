@@ -4,6 +4,7 @@ import { useId } from "react";
 import type { ActivityView } from "@tc/contracts";
 import type { Overlap } from "@/components/lenses/overlapData";
 import { cn } from "@/lib/cn";
+import { isProposalGhost } from "@/lib/proposalGhosts";
 import type { Ghost } from "@/lib/suggestionOverlay";
 import { DAY_COLUMN_WIDTH_PX } from "./Column";
 import { type BoardSuggestions, DayRiver } from "./DayRiver";
@@ -22,7 +23,7 @@ const nothing = () => {};
 // the stops a pending change adds to this day or moves onto it.
 /**
  * A day a pending change would add, drawn after the trip's days as a
- * placeholder: dashed, read-only, titled like a day with "· suggested", and
+ * placeholder: dashed, read-only, titled like a day with "· suggested" ("· proposed" for the assistant's waiting proposal), and
  * carrying that change's Accept and Dismiss (or Withdraw) in its header.
  */
 export function GhostDayColumn({
@@ -47,7 +48,8 @@ export function GhostDayColumn({
   return (
     <section
       aria-labelledby={titleId}
-      data-provisional="suggested"
+      data-provisional={isProposalGhost(day) ? "proposed" : "suggested"}
+      data-proposal-ghost={isProposalGhost(day) ? day.changeId : undefined}
       className={cn(
         // The grid and subgrid of a day column (`Column`), so its river starts
         // at the same height as theirs.

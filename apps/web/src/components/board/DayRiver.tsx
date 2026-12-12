@@ -22,6 +22,7 @@ import { DataText } from "@/components/ui/data-text";
 import { cn } from "@/lib/cn";
 import { RACK_LIFT_OVER_EVENT } from "@/lib/touchLift";
 import type { AccentFamily } from "@/lib/dayAccent";
+import { isProposalGhost } from "@/lib/proposalGhosts";
 import type { Ghost as SuggestionGhost } from "@/lib/suggestionOverlay";
 import { toClockRange, toMinutes } from "@/lib/time";
 import { laneStyle, RiverBlock } from "./RiverBlock";
@@ -738,6 +739,7 @@ export function DayRiver({
               onTouchPress={live ? (e) => startLift(id, e) : undefined}
               lifted={lifted === id}
               suggestion={stopSuggestion(suggestions, id)}
+              proposed={stopProposal(suggestions, id)}
               movingTo={suggestions?.movingTo?.get(id)}
               draft={suggestions?.draft?.added.has(id) ? "added" : suggestions?.draft?.changed.has(id) ? "changed" : undefined}
             />
@@ -747,10 +749,14 @@ export function DayRiver({
           suggested.map(({ id, ghost }) => {
             const placement = placements.get(id);
             if (placement === undefined) return null;
+            // The assistant's waiting proposal, not a collaborator's suggestion:
+            // told apart in words, and found by its change id from the card.
+            const proposed = isProposalGhost(ghost);
             return (
               <li
                 key={id}
                 className="absolute"
+                data-proposal-ghost={proposed ? ghost.changeId : undefined}
                 // eslint-disable-next-line no-restricted-syntax -- a ghost's top, height and lane are its window on the shared axis, as a block's are (riverLayout.ts)
                 style={{ top: placement.topPx, height: placement.heightPx, ...laneStyle(placement) }}
               >
@@ -766,15 +772,15 @@ export function DayRiver({
                   // name and its edge still say it.
                   <Button
                     variant="ghost"
-                    aria-label={`Suggested: ${ghost.description}`}
-                    data-provisional="suggested"
+                    aria-label={`${proposed ? "Proposed" : "Suggested"}: ${ghost.description}`}
+                    data-provisional={proposed ? "proposed" : "suggested"}
                     className="tc-river-hatch h-full w-full min-w-0 flex-col items-start justify-start gap-0.5 overflow-hidden rounded-md border-2 border-dashed border-brand bg-surface px-2 py-0.5 text-left fine:min-h-0"
                   >
                     <span aria-hidden className="w-full min-w-0 truncate text-xs font-semibold text-brand-pressed">
                       {ghost.activity?.title}
                     </span>
                     <Badge aria-hidden variant="brand" className="shrink-0 px-1.5 py-0">
-                      Suggested
+                      {proposed ? "Proposed" : "Suggested"}
                     </Badge>
                   </Button>,
                 )}
@@ -792,6 +798,17 @@ function stopSuggestion(suggestions: BoardSuggestions | undefined, activityId: s
   const ghosts = suggestions?.stops.get(activityId);
   if (suggestions === undefined || ghosts === undefined) return undefined;
   return (trigger: ReactElement) => suggestions.review(ghosts, trigger);
+}
+
+/**
+ * What the assistant's waiting proposal does to this stop where it stands: the
+ * change ids its card's sentences find it by, and whether it takes the stop
+ * away. A move is found at the block where it lands, not here.
+ */
+function stopProposal(suggestions: BoardSuggestions | undefined, activityId: string) {
+  const mine = (suggestions?.stops.get(activityId) ?? []).filter((g) => isProposalGhost(g) && g.kind !== "move");
+  if (mine.length === 0) return undefined;
+  return { changeIds: mine.map((g) => g.changeId), removing: mine.some((g) => g.kind === "remove") };
 }
 
 /**

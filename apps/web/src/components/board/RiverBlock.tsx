@@ -178,6 +178,7 @@ export function RiverBlock({
   onTouchPress,
   lifted = false,
   suggestion,
+  proposed,
   movingTo,
   draft,
 }: {
@@ -225,6 +226,12 @@ export function RiverBlock({
    * "Suggested change" marker in its review popover. Absent, no marker.
    */
   suggestion?: (trigger: ReactElement) => ReactNode;
+  /**
+   * The assistant's waiting proposal changes this stop (M68 decision 4): the
+   * change ids its card's sentences find the stop by, and whether it removes
+   * it, which strikes the title through. It is on the confirmed plan still.
+   */
+  proposed?: { changeIds: readonly string[]; removing: boolean };
   /**
    * A pending change moves this stop to another day, where it is drawn as a
    * dashed block: that day's name. This block stays solid, because it is still
@@ -369,7 +376,13 @@ export function RiverBlock({
     bookedBy !== null ? `booked by ${bookedBy}` : null,
     addedBy !== null ? `added by ${addedBy}` : null,
     hasConflict ? "has conflicts" : null,
-    suggestion ? (movingTo === undefined ? "has a suggested change" : `suggested to move to ${movingTo}`) : null,
+    suggestion
+      ? proposed?.removing
+        ? "proposed to be removed"
+        : movingTo === undefined
+          ? "has a suggested change"
+          : `suggested to move to ${movingTo}`
+      : null,
     draft ? "not sent" : null,
   ]
     .filter((part): part is string => part !== null)
@@ -379,7 +392,10 @@ export function RiverBlock({
   const provisional = draft
     ? { hook: draft === "added" ? "draft" : "draft-change", word: "Not sent" }
     : suggestion
-      ? { hook: "suggested", word: movingTo === undefined ? "Suggested" : `Moving to ${movingTo}` }
+      ? {
+          hook: proposed ? "proposed" : "suggested",
+          word: proposed?.removing ? "Removing" : movingTo !== undefined ? `Moving to ${movingTo}` : proposed ? "Proposed" : "Suggested",
+        }
       : null;
   const placeholder = draft === "added";
   // Beside the title, or — in a shared lane, where it would leave the title no
@@ -454,6 +470,7 @@ export function RiverBlock({
       // shadow is `[data-river-block]::before`, which fades in (M54).
       data-lifted={lifted ? true : undefined}
       data-provisional={provisional?.hook}
+      data-proposal-ghost={proposed?.changeIds.join(" ")}
       className={cn("group absolute hover:z-10 focus-within:z-10", !readOnly && "cursor-grab", lifted && "z-10")}
       onAnimationEnd={(e) => {
         if (e.target === e.currentTarget) delete e.currentTarget.dataset.settling;
@@ -517,7 +534,7 @@ export function RiverBlock({
         {/* Content paints above the button (later in the DOM, positioned) and
             lets clicks through to it; the controls opt back in. */}
         <div className="pointer-events-none relative flex min-w-0 items-center gap-1.5">
-          <span aria-hidden className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
+          <span aria-hidden className={cn("min-w-0 flex-1 truncate text-xs font-semibold text-ink", proposed?.removing && "line-through")}>
             {/* A compact block has no second line for the route to ride on,
                 and a leg under an hour is compact (the demo's Kyoto → Osaka),
                 so it joins the title and truncates with it. */}

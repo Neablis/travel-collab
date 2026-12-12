@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AssistantProposal, TripHistory } from "@tc/contracts";
 import { usePaletteCommands } from "@/components/palette/paletteRegistry";
+import { useProposalPreview } from "@/components/trip/context/ProposalPreview";
+import { proposalChangeId, proposalToSuggestionChanges } from "@/lib/proposalGhosts";
 import { alreadyThere, decideOffer, useOfferStatus, type OfferStatus } from "./runPaletteCommands";
 
 /**
@@ -141,6 +144,20 @@ function sourceLines(proposal: AssistantProposal): { lead: string; rest: string 
   return lines;
 }
 
+/**
+ * Takes a ghost on the board into view by focusing it: `focus()` scrolls to it,
+ * and `scrollIntoView` is banned (SPEC §30.6). The block's own button where it
+ * has one, else the ghost itself.
+ */
+function focusGhost(changeId: string): void {
+  const marked = document.querySelectorAll<HTMLElement>("[data-proposal-ghost]");
+  const ghost = [...marked].find((el) => el.dataset.proposalGhost?.split(" ").includes(changeId));
+  if (ghost === undefined) return;
+  const target = ghost.querySelector<HTMLElement>("button") ?? ghost;
+  if (target === ghost) ghost.tabIndex = -1;
+  target.focus();
+}
+
 function changeWords(texts: readonly string[], skipped: readonly string[]): { title: string; detail: string } {
   const [only] = texts;
   if (texts.length === 1 && only !== undefined) {
@@ -195,6 +212,38 @@ export function ProposalCard({
   const [settledAtMount] = useState(status === "applied" || status === "rejected" || status === "replaced");
   const arrives = rise || !settledAtMount;
 
+  // M68 decision 4: while the card waits on a decision its changes are ghosts on
+  // the board. Lent for as long as it waits (a failed apply keeps its Approve),
+  // and taken back on approve, Not now and Replaced, which is how the ghosts go.
+  const waiting = status === "pending" || status === "applying" || status === "failed";
+  const preview = useProposalPreview();
+  const offer = preview?.offer;
+  const withdraw = preview?.withdraw;
+  useEffect(() => {
+    if (!waiting || offer === undefined || withdraw === undefined) return;
+    offer(proposal);
+    return () => withdraw(proposal.proposalId);
+  }, [waiting, proposal, offer, withdraw]);
+  // The sentences that have a ghost to point at: one per command, by its place.
+  const ghosted = useMemo(
+    () => new Set(proposalToSuggestionChanges(proposal).map((change) => change.id)),
+    [proposal],
+  );
+  const shown = preview?.shown ?? false;
+  const setShown = preview?.setShown;
+  // A tap on a sentence while the ghosts are hidden shows them first, then goes.
+  const [goTo, setGoTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (goTo === null || !shown) return;
+    focusGhost(goTo);
+    setGoTo(null);
+  }, [goTo, shown]);
+  const tap = (index: number) => {
+    const id = proposalChangeId(proposal.proposalId, index);
+    if (!shown) setShown?.(true);
+    setGoTo(id);
+  };
+
   if (status === "applied" || status === "rejected" || status === "replaced") {
     return (
       <div
@@ -244,12 +293,56 @@ export function ProposalCard({
 
   const { title, detail } = proposalWords(proposal);
   const applying = status === "applying";
+  const previewable = preview !== null && ghosted.size > 0;
+  const sentence = (index: number, text: string): ReactNode =>
+    previewable && ghosted.has(proposalChangeId(proposal.proposalId, index)) ? (
+      <Button
+        variant="ghost"
+        onClick={() => tap(index)}
+        className="h-auto min-h-0 w-full justify-start rounded-sm p-0 text-left text-a-note font-normal leading-normal text-pretty text-brand-pressed underline-offset-2 hover:bg-transparent hover:underline fine:min-h-0"
+      >
+        {text}
+      </Button>
+    ) : (
+      text
+    );
+  const several = proposal.changes.length > 1;
 
   return (
     <PendingCard
       label="Suggested change"
       title={title}
       detail={detail}
+      {...(previewable
+        ? {
+            // Each sentence is where its ghost is found; what was skipped has none.
+            lines: several ? (
+              <>
+                <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pt-0.5">
+                  {proposal.changes.map((change, index) => (
+                    <li key={index}>{sentence(index, change.text)}</li>
+                  ))}
+                </ul>
+                {proposal.skipped.length > 0 && (
+                  <p className="pt-0.5 text-a-note leading-normal text-pretty text-brand-pressed">{proposal.skipped.join(" · ")}</p>
+                )}
+              </>
+            ) : undefined,
+            onTitle: several ? undefined : () => tap(0),
+            headerAction: (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Preview on the board"
+                aria-pressed={shown}
+                onClick={() => setShown?.(!shown)}
+                className="ml-auto size-7 rounded-full p-0 text-brand-pressed hover:bg-transparent fine:min-h-0"
+              >
+                {shown ? <Eye className="size-4" aria-hidden /> : <EyeOff className="size-4" aria-hidden />}
+              </Button>
+            ),
+          }
+        : {})}
       touch={touch}
       rise={rise}
       approveLabel="Make the change"
@@ -366,6 +459,9 @@ function PendingCard({
   rejectLabel = "Not now",
   onReject,
   rejectDisabled,
+  lines,
+  onTitle,
+  headerAction,
   children,
 }: {
   label: string;
@@ -384,6 +480,12 @@ function PendingCard({
   rejectLabel?: string;
   onReject: (() => void) | undefined;
   rejectDisabled: boolean;
+  /** The detail as one control per sentence (a proposal's, each finding its ghost); replaces `detail`. */
+  lines?: ReactNode;
+  /** A single change is its own title: tapping it finds its ghost. */
+  onTitle?: (() => void) | undefined;
+  /** The eye that hides a proposal's ghosts, at the end of the header. */
+  headerAction?: ReactNode;
   children?: ReactNode;
 }) {
   // `min-h` on both sides of the release: `Button`'s base lets its phone floor
@@ -411,12 +513,27 @@ function PendingCard({
             this card is the model's, and a model's word for what it has done is
             not evidence. "Ready when you are" is the not-yet, in §35.9's voice. */}
         <span className="font-mono text-a-label font-semibold uppercase tracking-a-label text-brand-pressed">{lead}</span>
+        {headerAction}
       </div>
       <p className={`pt-1.75 font-semibold text-pretty text-brand-pressed ${touch ? "text-base" : "text-a-chat"}`}>
-        {title}
+        {onTitle === undefined ? (
+          title
+        ) : (
+          <Button
+            variant="ghost"
+            onClick={onTitle}
+            className="h-auto min-h-0 w-full justify-start rounded-sm p-0 text-left font-[inherit] text-[length:inherit] leading-[inherit] text-pretty text-brand-pressed underline-offset-2 hover:bg-transparent hover:underline fine:min-h-0"
+          >
+            {title}
+          </Button>
+        )}
       </p>
-      {detail !== "" && (
-        <p className="pt-0.5 text-a-note leading-normal text-pretty text-brand-pressed">{detail}</p>
+      {lines !== undefined ? (
+        lines
+      ) : (
+        detail !== "" && (
+          <p className="pt-0.5 text-a-note leading-normal text-pretty text-brand-pressed">{detail}</p>
+        )
       )}
       {children}
       {(onApprove !== undefined || onReject !== undefined) && (

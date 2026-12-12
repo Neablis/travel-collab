@@ -360,3 +360,34 @@ test("Stop ends a turn that has not answered, and the box is ready again", async
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByRole("button", { name: "Ask the assistant" })).toBeVisible();
 });
+
+// M68 decision 4: a card waiting on a decision is previewed on the board, with
+// an eye on the card to hide it, and Not now takes the preview away with the
+// card's buttons. The simulated model's one-change proposal is untimed, which
+// the river draws nowhere, so the ghosts themselves are the board test's
+// (`suggestions.test.tsx`); what only a browser can show is the control on the
+// real rail, and that it is gone with the card.
+test("a waiting proposal has its preview toggle on the card, until Not now", async ({ page }) => {
+  const tripName = e2eTripName("ProposalEye");
+  await page.goto("/home");
+  const tripId = await createMappedTrip(page, tripName, 2);
+  await page.goto(`/trips/${tripId}?view=Plan`);
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await openAssistantRail(page);
+
+  await page.getByPlaceholder("Ask about this trip…").fill("add a coffee stop to day 1");
+  await page.getByRole("button", { name: "Ask the assistant" }).click();
+  const card = page.getByRole("group", { name: "Suggested change" });
+  await expect(card).toContainText("Ready when you are");
+
+  const eye = card.getByRole("button", { name: "Preview on the board" });
+  await expect(eye).toHaveAttribute("aria-pressed", "true");
+  await eye.click();
+  await expect(eye).toHaveAttribute("aria-pressed", "false");
+  await eye.click();
+  await expect(eye).toHaveAttribute("aria-pressed", "true");
+
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(card).toContainText("Left as it is.");
+  await expect(card.getByRole("button", { name: "Preview on the board" })).toHaveCount(0);
+});

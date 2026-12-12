@@ -4,12 +4,14 @@ import { type ReactElement, useCallback, useEffect, useId, useMemo, useState } f
 import type { ResolveSuggestionChangeInput, SuggestionVia } from "@tc/contracts";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { usePeopleRecheck, usePersonas } from "@/components/pages/people";
+import { useProposalPreview } from "@/components/trip/context/ProposalPreview";
 import { useTrip } from "@/components/trip/context/TripProvider";
 import { Button } from "@/components/ui/button";
 import { PersonChip } from "@/components/ui/person-chip";
 import { Popover } from "@/components/ui/popover";
 import { Text } from "@/components/ui/text";
-import type { Ghost } from "@/lib/suggestionOverlay";
+import { isProposalGhost, proposalToSuggestionChanges } from "@/lib/proposalGhosts";
+import { placeGhosts, type Ghost } from "@/lib/suggestionOverlay";
 import type { BoardSuggestions } from "./DayRiver";
 import { SuggestionReviewList } from "./SuggestionReviewList";
 
@@ -156,18 +158,42 @@ export function AuthorChip({ authorId }: { authorId: string }) {
  * drafted against.
  */
 export function useBoardSuggestions(): BoardSuggestions | undefined {
-  const { suggestionGhosts: ghosts, preview, draft, trip } = useTrip();
+  const { suggestionGhosts: ghosts, preview, draft, trip, activeTrip } = useTrip();
+  const proposed = useProposalPreview();
   const draftStops = draft?.stops;
   const days = trip?.days;
+  const waiting = proposed !== null && proposed.shown ? proposed.proposal : null;
+  const drawnDays = activeTrip?.days;
+  const drawnStops = activeTrip?.activities;
+  // The waiting proposal, placed by the same overlay but on its own: it is not
+  // a pending suggestion, so it never joins the chip's list or its count, and
+  // it is predicted on the confirmed trip, as a collaborator's change is.
+  const proposal = useMemo(
+    () =>
+      waiting === null || trip === null
+        ? null
+        : placeGhosts(
+            trip,
+            proposalToSuggestionChanges(waiting),
+            drawnDays === undefined || drawnStops === undefined ? trip : { ...trip, days: drawnDays, activities: drawnStops },
+          ),
+    [waiting, trip, drawnDays, drawnStops],
+  );
   return useMemo(() => {
-    if (preview.seq !== null || (ghosts === null && draftStops === undefined)) return undefined;
+    if (preview.seq !== null || (ghosts === null && proposal === null && draftStops === undefined)) return undefined;
     // A draft is marked even before the suggestions list has been read.
-    const board = ghosts?.board ?? { days: new Map(), stops: new Map(), movingTo: new Map() };
+    const own = ghosts?.board ?? { days: new Map(), stops: new Map(), movingTo: new Map() };
+    const board = {
+      days: mergeGhosts(own.days, proposal?.board.days),
+      stops: mergeGhosts(own.stops, proposal?.board.stops),
+      movingTo: new Map([...own.movingTo, ...(proposal?.board.movingTo ?? [])]),
+    };
+    const newDays = [...(ghosts?.newDays ?? []), ...(proposal?.newDays ?? [])];
     // "Day 16", numbered as the board draws it: a suggested day after the trip's.
     const realDays = days?.length ?? 0;
     const number = new Map([
       ...(days ?? []).map((d, i) => [d.dayId, i + 1] as const),
-      ...(ghosts?.newDays ?? []).map((g, k) => [g.dayId!, realDays + k + 1] as const),
+      ...newDays.map((g, k) => [g.dayId!, realDays + k + 1] as const),
     ]);
     const movingTo = new Map(
       [...board.movingTo].flatMap(([activityId, dayId]) => {
@@ -179,12 +205,24 @@ export function useBoardSuggestions(): BoardSuggestions | undefined {
       days: board.days,
       stops: board.stops,
       movingTo,
-      newDays: ghosts?.newDays ?? [],
+      newDays,
       draft: draftStops,
       review: (list, trigger) => <SuggestionReview ghosts={list} trigger={trigger} />,
-      actions: (ghost) => <SuggestionActions ghost={ghost} />,
+      actions: (ghost) => <GhostActions ghost={ghost} />,
     };
-  }, [ghosts, preview.seq, draftStops, days]);
+  }, [ghosts, proposal, preview.seq, draftStops, days]);
+}
+
+function mergeGhosts(a: ReadonlyMap<string, Ghost[]>, b: ReadonlyMap<string, Ghost[]> | undefined): Map<string, Ghost[]> {
+  const merged = new Map([...a].map(([key, list]) => [key, [...list]]));
+  for (const [key, list] of b ?? []) merged.set(key, [...(merged.get(key) ?? []), ...list]);
+  return merged;
+}
+
+// The assistant's waiting proposal is decided on its card, so its ghosts carry
+// no Accept, Dismiss or Withdraw of their own (ADR-095).
+function GhostActions({ ghost }: { ghost: Ghost }) {
+  return isProposalGhost(ghost) ? null : <SuggestionActions ghost={ghost} />;
 }
 
 // A popover rather than buttons on the block: a 30-minute block is 22px tall,
@@ -193,7 +231,7 @@ function SuggestionReview({ ghosts, trigger }: { ghosts: readonly Ghost[]; trigg
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen} trigger={trigger} align="start">
-      <SuggestionReviewList ghosts={ghosts} actions={(ghost) => <SuggestionActions ghost={ghost} />} />
+      <SuggestionReviewList ghosts={ghosts} actions={(ghost) => <GhostActions ghost={ghost} />} />
     </Popover>
   );
 }
