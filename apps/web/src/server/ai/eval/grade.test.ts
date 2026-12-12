@@ -847,6 +847,22 @@ describe("grade, a whole-trip plan", () => {
     expect(planned(trip, [rushed[0]!, stop(trip, 1, "11:30", "12:30", { title: "Osaka", location: osaka, kind: "pending" })], expected)).toEqual([]);
   });
 
+  it("judges a pending stop that carries a pendingReason, and fails every plan check when the trip refuses the plan", () => {
+    const trip = empty(1);
+    const kyoto = { name: "Kyoto Station", lat: 34.985, lng: 135.758 };
+    const osaka = { name: "Osaka Castle", lat: 34.687, lng: 135.526 };
+    const rushed = [
+      stop(trip, 1, "09:00", "10:00", { title: "Kyoto", location: kyoto }),
+      stop(trip, 1, "10:05", "11:00", { title: "Osaka", location: osaka, kind: "pending", pendingReason: "book tickets" }),
+    ];
+    expect(planned(trip, rushed, { noTightTransfer: true, minTransfersChecked: 0.5 })).toEqual(["no tight transfer"]);
+    // A refused application is a failure of the checks, never an empty trip graded clean.
+    const refused = [stop(trip, 1, "09:00", "10:00", { kind: "planned", pendingReason: "book" })];
+    const checks = grade({ ...turn({}, "Done.", 2), plan: { before: trip, commands: refused } }, { noTightTransfer: true, minTransfersChecked: 0.5 });
+    expect(failing(checks)).toEqual(["no tight transfer", "transfers checked ≥ 50%"]);
+    expect(checks.find((c) => c.name === "no tight transfer")!.detail).toContain("the trip refuses the plan");
+  });
+
   it("holds the share of pairs checked to the floor, and fails only the coverage check for it", () => {
     const trip = empty(1);
     const here = [stop(trip, 1, "09:00", "10:00"), stop(trip, 1, "11:00", "12:00")];

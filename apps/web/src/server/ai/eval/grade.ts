@@ -15,7 +15,7 @@ import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
 import type { PersonaId } from "@/server/assistant/personas";
 import { ASK_RETRACT_CHUNK, AskRetractData, AskStreamMetadata, type BatchableCommand, type HandOffTo, type TripDetail } from "@tc/contracts";
 import { predictBatch } from "@tc/domain/predict";
-import { tightTransfers } from "@/server/ai/planCoverage";
+import { detectConflicts, hydrate } from "@tc/domain";
 import type { TaskClass } from "@/server/assistant/taskClass";
 
 /** One turn, as the runner observed it. */
@@ -462,9 +462,16 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
   }
   if (expect.noTightTransfer || expect.minTransfersChecked !== undefined) {
     // The rule skips a `pending` stop; geography does not care whether a stop
-    // is booked, so judge the plan with each read as planned.
-    const asPlanned = turn.plan!.commands.map((command) => ("kind" in command && command.kind === "pending" ? { ...command, kind: "planned" as const } : command));
-    const tight = tightTransfers(turn.plan!.before, asPlanned);
+    // is booked, so judge the already-applied trip with each read as planned.
+    // Mapped on the state, not by rewriting the commands: a `pending` stop's
+    // `pendingReason` makes a rewritten AddActivity refused by the decider,
+    // which would leave the empty trip to be judged and pass vacuously.
+    const state = hydrate(detail);
+    const asPlanned = { ...state, activities: Object.fromEntries(Object.entries(state.activities).map(([id, stop]) => [id, stop.kind === "pending" ? { ...stop, kind: "planned" as const } : stop])) };
+    const dismissed = new Set(detail.dismissedConflictIds);
+    const tight = detectConflicts(asPlanned)
+      .filter((c) => c.kind === "tight-transfer" && !dismissed.has(c.id))
+      .map((c) => c.description);
     let pairs = 0;
     let judged = 0;
     for (const day of detail.days) {
