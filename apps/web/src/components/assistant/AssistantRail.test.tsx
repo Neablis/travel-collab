@@ -122,9 +122,6 @@ describe("AssistantRail", () => {
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(""));
   });
 
-  // The refusal half of the same rule. TripBoardScreen returns false when
-  // unsent edits are still queued; the ask never reaches the model, so making
-  // the user retype it would read as the box being broken.
   // M68 decision 6: a plan turn that stopped short names the days it left, and
   // the control asks for exactly those as the next turn.
   it("offers Continue with the days the latest plan turn left, and asks for them", async () => {
@@ -139,6 +136,23 @@ describe("AssistantRail", () => {
     expect(onAsk).toHaveBeenCalledWith("Continue with days 12–14");
   });
 
+  // An older answer's days have since been asked for, or chosen not to be:
+  // only the thread's latest answer offers to continue.
+  it("offers Continue only on the latest answer, not on an older one that left days", async () => {
+    const turns: AssistantTurn[] = [
+      { id: "q1", role: "user", text: "plan all fourteen days" },
+      { id: "a1", role: "assistant", text: "Planned days 1 to 11.", tools: [], pending: false, missingDays: [12, 13, 14] },
+      { id: "q2", role: "user", text: "Continue with days 12–14" },
+      { id: "a2", role: "assistant", text: "Planned days 12 and 13.", tools: [], pending: false, missingDays: [14] },
+    ];
+    renderRail({ turns });
+    expect(screen.getAllByRole("group", { name: "Days still to plan" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Continue with day 14" })).toBeTruthy();
+  });
+
+  // The refusal half of the same rule. TripBoardScreen returns false when
+  // unsent edits are still queued; the ask never reaches the model, so making
+  // the user retype it would read as the box being broken.
   it("keeps the typed prompt when onAsk refuses the ask", async () => {
     const onAsk = vi.fn().mockResolvedValue(false);
     renderRail({ onAsk });

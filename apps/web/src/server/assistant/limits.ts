@@ -48,11 +48,12 @@ export const MAX_ASK_BODY_BYTES = 128 * 1024;
 // `commitProposal` does one sequential `readableSavedDay` per id and expands
 // each into commands. Unbounded batch, unbounded round trips.
 //
-// Eight, because that is `MAX_ASK_STEPS` (handleAskRequest.ts): the most times
-// a model could legitimately call the tool in one turn is once per step, so a
-// proposal carrying more inserts than the turn had steps did not come from a
-// turn. It is deliberately far above the ONE the instruction asks for — this is
-// a blast-radius ceiling, not a second copy of the prompt's rule.
+// Eight, which was `MAX_ASK_STEPS` (handleAskRequest.ts) when it was set: the
+// most times a model could legitimately call the tool in one turn is once per
+// step. A plan turn may now take 16 steps (M68 decision 6), and eight stays as
+// a deliberate cap below that: a plan turn writes its days, it does not insert
+// sixteen playbook days. It is deliberately far above the ONE the instruction
+// asks for — this is a blast-radius ceiling, not a second copy of the prompt's rule.
 export const MAX_PROPOSAL_INSERTS = 8;
 
 // Changes one waiting card may carry back as the next turn's draft (M68

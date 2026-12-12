@@ -146,7 +146,8 @@ export const admissionPorts: AdmissionPorts = {
   // bucket names do not move. Today the default resolver names no ceiling, so
   // both calls return exactly the policies they always did.
   // `budget` is the caller's real per-request step budget (`AdmissionInput.stepBudget`,
-  // `handleAskRequest.ts`'s `MAX_ASK_STEPS`) — passed straight through to
+  // `handleAskRequest.ts`'s `MAX_ASK_STEPS` plus the classifier's round-trip; a
+  // plan turn reserves its extra steps itself, after classification) — passed straight through to
   // `reserveAiSteps`, which falls back to its own defensive default when this
   // is `undefined`. Reserving `AI_MAX_STEPS_PER_REQUEST` against a caller
   // whose real budget is a fraction of it made in-flight exposure larger than

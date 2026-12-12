@@ -313,7 +313,9 @@ describe("classifyAskIntent", () => {
       const result = await classifyAskIntent(model, "Continue with days 12–14", [
         { role: "assistant", text: MITCHELL_ASSISTANT },
       ]);
-      expect(result).toMatchObject({ taskClass: "plan", certainty: "sure", failedOpen: false });
+      // Its own source, not `affirmation`: admission narrows a determined
+      // class to the plan tools, and the ledger's tally of agreements stays one.
+      expect(result).toMatchObject({ taskClass: "plan", certainty: "sure", failedOpen: false, source: "continuation" });
       expect(seen).toHaveLength(0);
     });
 

@@ -37,12 +37,21 @@ import type { UIMessageChunk } from "ai";
  *
  * Retracted text is never stored: the thread the client keeps, and posts back
  * as history, is what is left on screen.
+ *
+ * **A steered step is not the final step** (M68's plan turn, `continuePlan` in
+ * handleAskRequest.ts). The server can answer a step that wrote only prose by
+ * steering in a note and running another step, so "here are your first days,
+ * want the rest?" would stay above the real answer. A `steering-message` chunk
+ * takes the kept text back as a tool call would, and is itself dropped: the
+ * note is the server talking to the model, not a message in the person's thread.
  */
 export function retractTextBesideTools(): TransformStream<UIMessageChunk, UIMessageChunk> {
   // This step's text not yet taken back, by part id, in the order it opened.
   let open = new Map<string, string>();
   let calledTool = false;
   let kept = false;
+  // The text the last step without a tool call kept, for a steer to take back.
+  let keptText = new Map<string, string>();
   let lastRetracted: { id: string; text: string } | null = null;
   const spoke = (texts: Iterable<string>) => [...texts].some((text) => text.trim().length > 0);
 
@@ -68,9 +77,19 @@ export function retractTextBesideTools(): TransformStream<UIMessageChunk, UIMess
           break;
         case "finish-step":
           if (calledTool || !spoke(open.values())) retract();
-          else kept = true;
+          else {
+            kept = true;
+            keptText = open;
+          }
           open = new Map();
           break;
+        case "steering-message":
+          // Between steps, so `open` is empty and the kept text can take its place.
+          open = keptText;
+          retract();
+          kept = false;
+          keptText = new Map();
+          return;
         case "finish":
         case "abort":
         case "error":

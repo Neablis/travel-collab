@@ -592,15 +592,16 @@ export async function classifyAskIntent(
   // **The card's *Continue with days 12–14*** is a plan turn by construction
   // (M68 decision 6), so the rule answers it, like the agreement above, and
   // for the same reason: a model read of those few words is a guess we can
-  // skip. `source` stays `affirmation`, the one rule-decided source the ledger
-  // and the admission filter know; it is a rule's answer, never narrowed.
+  // skip. Its own `source`, not `affirmation`: that one is a class nobody
+  // determined, which admission does not narrow on, while this class is
+  // determined by the sentence, so the turn gets the plan tools a plan turn has.
   if (surface === "board" && continueDaysOf(question) !== null) {
     return {
       taskClass: "plan",
       certainty: "sure",
       intent: intentOf("plan", "sure"),
       offTopic: false,
-      source: "affirmation",
+      source: "continuation",
       model: null,
       verdict: "plan continuation — no model call",
       context: null,
