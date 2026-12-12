@@ -3,9 +3,11 @@
 // hand-typed list. Pure: the page reads the config and passes ids in.
 
 // Company names for the people who read the page, keyed by the vendor prefix of a
-// `vendor/model` id. A prefix missing here prints as itself, which is wrong in
-// public on purpose: add the vendor here when the config first names it.
-const VENDORS: Readonly<Record<string, { name: string; inChina: boolean }>> = {
+// `vendor/model` id. A prefix missing here prints as "another provider" and makes
+// no claim about China either way: a public page must not 500 on a config value,
+// and must not say "not in China" about a company nobody checked. The test in
+// `inferenceHosts.test.ts` fails when an eval candidate names a vendor missing here.
+export const KNOWN_VENDORS: Readonly<Record<string, { name: string; inChina: boolean }>> = {
   anthropic: { name: "Anthropic", inChina: false },
   deepseek: { name: "DeepSeek", inChina: true },
   qwen: { name: "Alibaba (Qwen)", inChina: true },
@@ -22,7 +24,9 @@ export interface InferenceHosts {
   readonly inChina: readonly string[];
 }
 
-const vendorOf = (id: string) => id.trim().split("/")[0] ?? "";
+const UNKNOWN_VENDOR = "another provider";
+
+const vendorOf = (id: string) => id.trim().split("/")[0]?.trim() ?? "";
 
 /**
  * @param models Every model id a turn can be served by: the tiers and the classifier.
@@ -32,9 +36,10 @@ const vendorOf = (id: string) => id.trim().split("/")[0] ?? "";
 export function inferenceHosts(models: readonly string[], fallbacks: readonly string[]): InferenceHosts {
   const viaOpenRouter = models.some((id) => vendorOf(id) !== "anthropic");
   const prefixes = [...new Set([...models, ...(viaOpenRouter ? fallbacks : [])].map(vendorOf))];
-  const named = prefixes.map((prefix) => ({ prefix, ...(VENDORS[prefix] ?? { name: prefix, inChina: false }) }));
+  // An unmapped prefix, and an empty one, share one neutral name so it appears once.
+  const named = prefixes.map((prefix) => KNOWN_VENDORS[prefix] ?? { name: UNKNOWN_VENDOR, inChina: false });
   return {
-    vendors: named.map((v) => v.name),
+    vendors: [...new Set(named.map((v) => v.name))],
     viaOpenRouter,
     inChina: named.filter((v) => v.inChina).map((v) => v.name),
   };

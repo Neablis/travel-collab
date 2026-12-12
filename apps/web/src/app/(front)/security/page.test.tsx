@@ -14,7 +14,7 @@ vi.mock("@/components/JsonLd", () => ({
   },
 }));
 
-import SecurityPage, { metadata } from "./page";
+import SecurityPage, { dynamic, metadata } from "./page";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -106,16 +106,32 @@ describe("/security on where the assistant runs", () => {
   };
 
   // The page parses the same env the server config does, so a case sets the
-  // tier variables the way a deployment would.
-  function dataFor(config: { tiers: string[] }) {
+  // variables the way a deployment would. Every variable the parse reads is set,
+  // or removed when the case does not use it, so a developer's or CI's ambient env
+  // cannot flip a case.
+  function dataFor(config: { tiers: string[]; model?: string; fallbacks?: string }) {
     const [cheap, mid, strong = mid] = config.tiers;
+    vi.stubEnv("AI_MODEL", config.model);
     vi.stubEnv("AI_MODEL_CHEAP", cheap);
     vi.stubEnv("AI_MODEL_MID", mid);
     vi.stubEnv("AI_MODEL_STRONG", strong);
     vi.stubEnv("AI_CLASSIFIER_MODEL", cheap);
+    for (const tier of ["CHEAP", "MID", "STRONG"]) vi.stubEnv(`AI_FALLBACK_${tier}`, config.fallbacks);
     render(<SecurityPage />);
     return screen.getByRole("region", { name: "Your data" }).textContent!;
   }
+
+  // The image is built without the AI_* variables (they are runtime-only on
+  // Coolify), so a static page would always print Anthropic only (PR 861).
+  it("is rendered per request, not prerendered at build", () => {
+    expect(dynamic).toBe("force-dynamic");
+  });
+
+  it("reads the env when it renders: the words follow a change between two renders", () => {
+    expect(dataFor({ tiers: ANTHROPIC })).not.toContain("DeepSeek");
+    cleanup();
+    expect(dataFor({ tiers: ["deepseek/deepseek-v3.2", ...ANTHROPIC] })).toContain("DeepSeek");
+  });
 
   it("with every tier on Anthropic, names Anthropic only: no OpenRouter, no other vendor, no China", () => {
     const data = dataFor({ tiers: ANTHROPIC });
@@ -145,5 +161,25 @@ describe("/security on where the assistant runs", () => {
     for (const word of ["train", "retain", "retention", "for the price", "never leaves"]) {
       expect(data.toLowerCase(), word).not.toContain(word);
     }
+  });
+
+  it("names a China-flagged vendor that only AI_FALLBACK_* holds, once OpenRouter is in the path", () => {
+    const data = dataFor({ tiers: ["moonshotai/kimi-k2", ...ANTHROPIC], fallbacks: "z-ai/glm-4.6" });
+    expect(data).toContain("Zhipu (GLM)");
+    expect(data).toContain("Moonshot (Kimi) and Zhipu (GLM) are companies in China");
+  });
+
+  it("prints a neutral label for a vendor the host map lacks: no raw id, no blank, no claim about China", () => {
+    const data = dataFor({ tiers: ["acme-ai/model-1", ...ANTHROPIC] });
+    expect(data).toContain("another provider");
+    expect(data).not.toContain("acme-ai");
+    expect(data).not.toContain("China");
+    expect(data).not.toMatch(/models from\s*(,| and |\.)/);
+  });
+
+  it("does not print a blank name for an empty fallback entry or an id with no vendor", () => {
+    const data = dataFor({ tiers: ["/model-1", ...ANTHROPIC] });
+    expect(data).toContain("another provider");
+    expect(data).not.toContain("China");
   });
 });

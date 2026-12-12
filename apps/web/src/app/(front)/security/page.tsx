@@ -23,15 +23,18 @@ export const metadata = pageMetadata({
   image: { url: "/og/security.png", alt: "Security at Caesura. Your account, your data." },
 });
 
-// Public on purpose and static, like `/ai`: outside `proxy.ts`'s matcher,
-// nothing per request, so a crawler, a CDN and a signed-out visitor all get
-// the same page.
+// Public on purpose, like `/ai`: outside `proxy.ts`'s matcher, so a crawler, a
+// CDN and a signed-out visitor all get the same page. Rendered per request, not
+// prerendered: the "Your data" words follow `AI_MODEL_*`, which the image build
+// never has (runtime-only on Coolify), so a static page would always say Anthropic.
+export const dynamic = "force-dynamic";
+
 /** `/security`: what protects a Caesura account, in plain words. */
 export default function SecurityPage() {
   const origin = deploymentOrigin();
   // The page names the companies the tier config names, so a config change moves
-  // the words: the same parse `server/config.ts` uses, from the same env. The page
-  // is static, so this is read when it is built, not per request.
+  // the words: the same parse `server/config.ts` uses, from the same env, read
+  // when the page is rendered.
   const { aiModelTiers, aiClassifierModel, aiModel, aiModelFallbacks } = aiModelsFromEnv(process.env);
   const hosts = inferenceHosts(
     [...Object.values(aiModelTiers), aiClassifierModel, aiModel],
