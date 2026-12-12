@@ -230,16 +230,21 @@ function kickoffFor(answers: NewTripAnswers, brief: string): string {
     const value = said(answers, page);
     return value === null ? [] : [`${TERM[page]}: ${value}.`];
   });
-  const extra = brief.trim();
+  // One line: the kickoff is a single sentence run, and a pasted newline would split it.
+  const extra = brief.replace(/\s+/g, " ").trim();
   return ["Plan this trip with me.", ...lines, ...(extra === "" ? [] : [`Anything I should know: ${extra.replace(/[.,;\s]+$/, "")}.`])].join(" ");
 }
 
 /** Review's brief chips: words a traveller would otherwise have to think of. */
 const BRIEF_CHIPS = ["kids", "slow mornings", "short day trips", "accessible", "no early starts"] as const;
 
+/** The brief rides in the first turn, so it is short by construction. */
+const BRIEF_MAX = 500;
+
 /** A chip's words after what is typed, comma-separated. */
 function withChip(brief: string, chip: string): string {
   const typed = brief.trim().replace(/[,;\s]+$/, "");
+  if (typed.toLowerCase().includes(chip.toLowerCase())) return brief;
   return typed === "" ? chip : `${typed}, ${chip}`;
 }
 
@@ -893,7 +898,7 @@ function Review({
       {askBrief && (
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="trip-brief">Anything I should know?</Label>
-          <Textarea id="trip-brief" value={brief} onChange={(event) => onBrief(event.target.value)} placeholder="Optional" rows={2} />
+          <Textarea id="trip-brief" value={brief} onChange={(event) => onBrief(event.target.value)} placeholder="Optional" rows={2} maxLength={BRIEF_MAX} />
           <div role="group" aria-label="Things to tell the assistant" className="flex flex-wrap gap-1.5">
             {BRIEF_CHIPS.map((chip) => (
               <Button key={chip} type="button" variant="secondary" size="sm" onClick={() => onBrief(withChip(brief, chip))}>

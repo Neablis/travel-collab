@@ -404,6 +404,37 @@ describe("NewTripWizard — Review", () => {
     expect(takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)?.kickoff).toMatch(/Plan this trip with me\..*Anything I should know: kids, short day trips\.$/);
   });
 
+  it("hides Anything I should know? for a free account", async () => {
+    aiEntitled.value = false;
+    renderWizard();
+    await walkToReview();
+    expect(screen.queryByRole("textbox", { name: "Anything I should know?" })).toBeNull();
+  });
+
+  it("caps the brief at 500 characters and keeps the kickoff on one line", async () => {
+    aiEntitled.value = true;
+    const { createTrip, onCreated } = renderWizard();
+    await walkToReview();
+    const box = screen.getByRole("textbox", { name: "Anything I should know?" });
+    await user.type(box, "kids{Enter}{Enter}slow");
+    await user.click(screen.getByRole("button", { name: "Plan with AI" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    // takeIntoTrip hands the kickoff over once, so read it once.
+    const kickoff = takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)?.kickoff;
+    expect(kickoff).not.toMatch(/\n/);
+    expect(kickoff).toMatch(/Anything I should know: kids slow\.$/);
+    expect(box.getAttribute("maxlength")).toBe("500");
+  });
+
+  it("does not repeat a chip already in the brief", async () => {
+    aiEntitled.value = true;
+    renderWizard();
+    await walkToReview();
+    await user.click(screen.getByRole("button", { name: "kids" }));
+    await user.click(screen.getByRole("button", { name: "kids" }));
+    expect((screen.getByRole("textbox", { name: "Anything I should know?" }) as HTMLTextAreaElement).value).toBe("kids");
+  });
+
   it("ignores the brief for Just create it", async () => {
     aiEntitled.value = true;
     const { createTrip, onCreated } = renderWizard();
