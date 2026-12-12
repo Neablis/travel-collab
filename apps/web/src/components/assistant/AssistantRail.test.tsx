@@ -202,6 +202,22 @@ describe("AssistantRail", () => {
       expect(onStop).not.toHaveBeenCalled();
     });
 
+    it("does not stop on an Escape something inside the panel already handled", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: true, onStop });
+      const input = composer();
+      input.addEventListener("keydown", (e) => e.preventDefault());
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it("does not stop on the Escape that cancels an IME composition", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: true, onStop });
+      fireEvent.keyDown(composer(), { key: "Escape", isComposing: true });
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
     // The thread owns the held message (`useAskThread`), so the host here is
     // that owner: it can take the rail away and put it back.
     function Host({ shown = true, ...props }: { shown?: boolean } & Partial<React.ComponentProps<typeof AssistantRail>>) {

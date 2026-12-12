@@ -9,6 +9,12 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ApiError, AskEvent } from "@/lib/apiClient";
 import { useAskThread } from "./useAskThread";
 
+// Who is signed in, so a `persistAs` name resolves to a stored conversation.
+vi.mock("@/components/account/useSessionUser", async (orig) => ({
+  ...(await orig<typeof import("@/components/account/useSessionUser")>()),
+  useKnownSessionUser: () => ({ id: "user-a" }),
+}));
+
 const TRIP = "11111111-2222-4333-8444-555566667777";
 const TURN = "0b9f1c2e-6d3a-4e1f-8a57-3c2d9e4f5a60";
 
@@ -119,5 +125,28 @@ describe("useAskThread stop", () => {
     await act(async () => result.current.stop());
     expect(server.signals[0]!.aborted).toBe(true);
     expect(server.stopBodies).toEqual([]);
+  });
+
+  // The held message was typed into one trip's conversation; switching trips
+  // aborts the turn, and the rail would then send it into the other trip's.
+  it("drops a held message when the conversation is switched", async () => {
+    const OTHER = "trip:99999999-2222-4333-8444-555566667777";
+    const server = harness(200);
+    const view = renderHook(
+      ({ name }: { name: string }) =>
+        useAskThread({ tripId: TRIP, scope: { kind: "trip" }, errorMessage: (error: ApiError) => error.message, persistAs: name }),
+      { initialProps: { name: `trip:${TRIP}` } },
+    );
+    void act(() => void view.result.current.runAsk("plan days 1 to 5"));
+    await waitFor(() => expect(server.signals).toHaveLength(1));
+    // The first conversation is saved under its key once a turn has been kept.
+    await act(async () => server.send({ type: "text-delta", delta: "Sure" }));
+    await waitFor(() => expect(view.result.current.thread.length).toBeGreaterThan(0));
+    act(() => view.result.current.heldMessage.hold("and add a museum"));
+    expect(view.result.current.heldMessage.value).toEqual({ text: "and add a museum" });
+
+    view.rerender({ name: OTHER });
+    await waitFor(() => expect(view.result.current.asking).toBe(false));
+    expect(view.result.current.heldMessage.value).toBeNull();
   });
 });
