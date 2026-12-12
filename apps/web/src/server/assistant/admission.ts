@@ -54,7 +54,7 @@ import {
 import { hasAtLeast } from "@/server/accessPolicy";
 import type { AskScope, TurnNow } from "@/server/assistant/context";
 import type { AskIntentRecord } from "@/server/assistant/askAnalytics";
-import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_DRAFT_COMMANDS, MAX_PROMPT_CHARS } from "@/server/assistant/limits";
+import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_PROMPT_CHARS } from "@/server/assistant/limits";
 import type { AnyAssistantTool, EffectLevel, TurnOrigin } from "./defineTool";
 import { PERMITS_EVERYTHING, type EntitlementCeilings, type ResolvedEntitlements } from "./entitlements";
 import { capTier, tierFor, type ModelTier, type TaskClass, type TierModels } from "./taskClass";
@@ -197,12 +197,12 @@ export const AskRequest = z.object({
   timeZone: z.string().min(1).max(64).optional(),
   // A card the asker has not decided, sent back as the turn's draft (M68
   // decision 3, ADR-095). `commands` stay untyped here: each is parsed and dry-run
-  // by `applyDraft`, which drops a stale or malformed draft with a note, where a
-  // schema failure would be a 400 that costs the person their follow-up.
+  // by `applyDraft`, which drops a stale, malformed or over-cap draft with a note,
+  // where a schema failure would be a 400 that costs the person their follow-up.
   draft: z
     .object({
-      commands: z.array(z.unknown()).max(MAX_DRAFT_COMMANDS, `a draft may hold at most ${MAX_DRAFT_COMMANDS} changes`),
-      inserts: z.array(ProposedInsert).max(MAX_DRAFT_COMMANDS).optional(),
+      commands: z.array(z.unknown()),
+      inserts: z.array(ProposedInsert).optional(),
     })
     .optional(),
 });

@@ -753,6 +753,64 @@ describe("useAskThread — where a reply takes you", () => {
       expect(last.proposal?.status).toBe("pending");
     });
 
+    // The common case: two or more commands are stored as a suggestion, so the
+    // outcome is `suggested`, not `proposal`.
+    const SUGGESTED = { suggestionId: "7d3f8a54-3a0b-4c55-8f0e-0a2b6a4f1c11", changeCount: 3, snapshotId: null, snapshotName: null, skipped: [] };
+
+    it("reads Replaced once the follow-up is stored as a suggestion", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      vi.stubGlobal("fetch", replying([], { suggested: SUGGESTED }));
+      await act(() => result.current.runAsk("and ramen on day 3"));
+
+      expect(statusOfFirst(result)).toBe("replaced");
+    });
+
+    it("keeps the old card pending when the server dropped the draft", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      vi.stubGlobal("fetch", replying([], { proposal: NEXT, draftDropped: true }));
+      await act(() => result.current.runAsk("and ramen on day 3"));
+      expect(statusOfFirst(result)).toBe("pending");
+
+      // The same when the follow-up is stored as a suggestion.
+      vi.stubGlobal("fetch", replying([], { suggested: SUGGESTED, draftDropped: true }));
+      await act(() => result.current.runAsk("and a walk"));
+      expect(statusOfFirst(result)).toBe("pending");
+    });
+
+    it("leaves a card that is mid-apply out of the draft", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      const card = result.current.thread.find((turn) => turn.role === "assistant" && turn.proposal != null)!;
+      act(() =>
+        result.current.patchTurn(card.id, (turn) =>
+          turn.role === "assistant" && turn.proposal != null ? { ...turn, proposal: { ...turn.proposal, status: "applying" } } : turn,
+        ),
+      );
+      await act(() => result.current.runAsk("and a walk"));
+      expect(bodies()[1].draft).toBeUndefined();
+    });
+
+    it("sends no draft to the door that is about no one trip", async () => {
+      const { result } = renderHook(() =>
+        useAskThread({
+          scope: { kind: "account" },
+          errorMessage: (error: ApiError) => error.message,
+          onEvent: (event, patchAnswer) => {
+            if (event.type === "proposal") patchAnswer((turn) => ({ ...turn, proposal: { proposal: event.proposal, status: "pending", note: null } }));
+          },
+        }),
+      );
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      await act(() => result.current.runAsk("and a walk"));
+      expect(bodies()[1].draft).toBeUndefined();
+    });
+
     it("stays waiting when the follow-up proposed nothing", async () => {
       const { result } = mountBoard();
       vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));

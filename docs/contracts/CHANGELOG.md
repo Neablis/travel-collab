@@ -14,10 +14,11 @@ Format:
 ```
 
 ## 2026-12-12 — `/ask` request gains an optional `draft` (M68 part 5)
-- `POST /api/trips/{tripId}/ask` accepts `draft: { commands, inserts? }`, the commands (and library inserts) of a card the asker has not decided. The turn reads and proposes against the trip with them applied, and its proposal holds the draft's changes first, then its own. Commands are parsed and dry-run server-side; a draft that is malformed, names another trip or no longer fits is dropped with a sentence in the proposal's `skipped`, never a 400 or 500. An old client that omits it gets today's behaviour. `packages/contracts` is untouched: the request schema is `AskRequest` in `server/assistant/admission.ts`, and the client's `ProposalDraft` is derived from `AssistantProposal`.
+- `POST /api/trips/{tripId}/ask` accepts `draft: { commands, inserts? }`, the commands (and library inserts) of a card the asker has not decided. The turn reads and proposes against the trip with them applied, and its proposal holds the draft's changes first, then its own. Commands are parsed and dry-run server-side; a draft that is malformed, names another trip, no longer fits, or holds more than `MAX_DRAFT_COMMANDS` changes or `MAX_PROPOSAL_INSERTS` library days is dropped with a sentence in the proposal's `skipped`, never a 400 or 500 (only a draft that is not an object of arrays is a 400). An old client that omits it gets today's behaviour. The request schema is `AskRequest` in `server/assistant/admission.ts` (the turn's own library days count toward the same `MAX_PROPOSAL_INSERTS` cap as the draft's); the client's `ProposalDraft` is derived from `AssistantProposal`.
+- `AskStreamMetadata` gains the optional sibling `draftDropped: true` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the draft the asker sent was dropped, so the earlier card is not replaced and stays waiting. An older client ignores it, as it ignores any unknown key.
 - The web client's `ProposalStatus` gains `replaced`: the older card once a follow-up's proposal (card or stored suggestion) lands. Client state only; nothing is stored.
 - Why: ADR-095 decision 1.
-- Consumers updated: `apps/web` (`useAskThread`, `apiClient.askAssistant`, `ProposalCard`, `handleAskRequest`, `admission`, `proposalDraft`).
+- Consumers updated: `apps/web` (`useAskThread`, `apiClient` (`draft-dropped` event, `askAssistant`), `ProposalCard`, `handleAskRequest`, `admission`, `proposalDraft`).
 - Breaking? no: an additive optional field.
 
 ## 2026-12-12 — New conflict kind `tight-transfer` (M68 part 3)
