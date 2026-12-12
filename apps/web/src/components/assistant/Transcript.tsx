@@ -320,6 +320,7 @@ export function Transcript({
   onUndoProposal,
   undoFor,
   touch = false,
+  onGlance,
   renderTurnFooter,
   look = "prose",
   example = null,
@@ -346,6 +347,8 @@ export function Transcript({
   undoFor?: (state: ProposalState) => ProposalUndo | null;
   /** The phone sheet: the cards take §35.9's 44px targets there. */
   touch?: boolean;
+  /** Puts the phone's sheet away so a proposal's ghost on the board can be seen; see `ProposalCard`. */
+  onGlance?: () => void;
   /**
    * **An optional slot under each turn, whose contents this component never
    * learns about.** The New-trip flow needs a "Change" control under every
@@ -500,6 +503,7 @@ export function Transcript({
                 disabled={approvalBlockedReason !== null}
                 disabledReason={approvalBlockedReason}
                 touch={touch}
+                {...(onGlance === undefined ? {} : { onGlance })}
                 undo={undoFor?.(turn.proposal) ?? null}
                 {...(onUndoProposal === undefined ? {} : { onUndo: () => onUndoProposal(turn.id) })}
                 rise={rises(turn)}

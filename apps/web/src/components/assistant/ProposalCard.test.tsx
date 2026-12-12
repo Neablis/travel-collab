@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandCard, ProposalCard, proposalUndoFor, proposalWords, type ProposalState } from "./ProposalCard";
 import { registerPaletteCommands } from "@/components/palette/paletteRegistry";
 import { notebookEditingCommand } from "@/components/palette/commands";
+import { ProposalPreviewProvider } from "@/components/trip/context/ProposalPreview";
 import { offerPaletteCommand } from "./runPaletteCommands";
 import type { AssistantProposal, HistoryEntry, TripHistory } from "@tc/contracts";
 
@@ -237,6 +238,27 @@ describe("ProposalCard", () => {
       expect(card().textContent).toBe("Put back the way it was.");
       expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     });
+  });
+});
+
+// M68 decision 4: the eye and the tappable sentences are for what the board
+// draws, which `suggestions.test.tsx` shows with a real board. Here: a card
+// under a provider whose trip draws none of its changes offers neither.
+describe("ProposalCard previewing on the board", () => {
+  it("has no eye and no tappable sentences where there is no board to draw on", () => {
+    renderCard();
+    expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /^Add “Sample: coffee stop”/ })).toBeNull();
+  });
+
+  it("has none where the board draws nothing of it", () => {
+    render(
+      <ProposalPreviewProvider trip={null} drawn={null}>
+        <ProposalCard state={state()} onApprove={vi.fn()} onReject={vi.fn()} />
+      </ProposalPreviewProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /^Add “Sample: coffee stop”/ })).toBeNull();
   });
 });
 

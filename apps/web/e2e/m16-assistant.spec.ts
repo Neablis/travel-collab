@@ -360,3 +360,29 @@ test("Stop ends a turn that has not answered, and the box is ready again", async
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByRole("button", { name: "Ask the assistant" })).toBeVisible();
 });
+
+// M68 decision 4: a card waiting on a decision is previewed on the board, but
+// only where the board draws it. The simulated model's one-change proposal is an
+// untimed stop, which the river draws nowhere (W42), so its card offers no eye
+// and no tappable sentence, and Not now settles it as before. The ghosts
+// themselves are the board test's (`suggestions.test.tsx`): the simulated model
+// has no timed proposal for a browser test to see one appear.
+test("a waiting proposal the board does not draw has no preview control on its card", async ({ page }) => {
+  const tripName = e2eTripName("ProposalNoEye");
+  await page.goto("/home");
+  const tripId = await createMappedTrip(page, tripName, 2);
+  await page.goto(`/trips/${tripId}?view=Plan`);
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await openAssistantRail(page);
+
+  await page.getByPlaceholder("Ask about this trip…").fill("add a coffee stop to day 1");
+  await page.getByRole("button", { name: "Ask the assistant" }).click();
+  const card = page.getByRole("group", { name: "Suggested change" });
+  await expect(card).toContainText("Ready when you are");
+
+  await expect(card.getByRole("button", { name: "Make the change" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Preview on the board" })).toHaveCount(0);
+
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(card).toContainText("Left as it is.");
+});
