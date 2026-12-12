@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setupServer } from "msw/node";
@@ -132,15 +132,14 @@ describe("UnscheduledRack — a day's untimed stops", () => {
     ...items,
   ];
 
-  // Named, not headed: *"Drop the header, i can see the Day 3 in the card
-  // already"* (Mitchell, PR #269 preview). The group's name is for assistive
-  // tech and the chip's reveal; the card's own tag is what a sighted user reads.
+  // Decision 9 (M68) reverses PR 269's "drop the header": a stop on a day's
+  // shelf must say whose it is where the group begins, not only on each card.
   it("groups each day's stops under the day's name, after the stops with no day", () => {
     renderRack({ open: true, items: withDays });
 
     const group = screen.getByRole("group", { name: "Day 3 · Kyoto" });
     expect(within(group).getByText("Nishiki market")).toBeTruthy();
-    expect(screen.queryByText("Day 3 · Kyoto")).toBeNull();
+    expect(within(group).getByText("Day 3 · Kyoto")).toBeTruthy();
     expect(within(group).queryByText("Souvenir shopping")).toBeNull();
     const titles = screen.getAllByTestId("rack-card").map((card) => card.textContent);
     expect(titles.findIndex((t) => t?.includes("Nishiki market"))).toBe(2);
@@ -203,6 +202,28 @@ describe("UnscheduledRack — a day's untimed stops", () => {
       expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("group", { name: "Day 3 · Kyoto" }));
     } finally {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  // The chip's click lights the group it asked for, once, then lets go.
+  it("briefly highlights the revealed day's group, and only that one", () => {
+    vi.useFakeTimers();
+    try {
+      const other = { dayId: "d4", tag: "Day 4", heading: "Day 4 · Osaka" };
+      renderRack({
+        open: true,
+        items: [...withDays, { ...withDays[0]!, activityId: "a4", title: "Dotonbori", day: other }],
+        reveal: { dayId: "d3", seq: 1 },
+      });
+
+      expect(screen.getByRole("group", { name: "Day 3 · Kyoto" }).getAttribute("data-revealed")).toBe("true");
+      expect(screen.queryByRole("group", { name: "Day 4 · Osaka" })!.getAttribute("data-revealed")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.queryByRole("group", { name: "Day 3 · Kyoto" })!.getAttribute("data-revealed")).toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
