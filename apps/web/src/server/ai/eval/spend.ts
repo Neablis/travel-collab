@@ -15,8 +15,9 @@
 // $0.38 against about $0.47 spent. Here such a part is priced at the model's
 // rate on a generous guess, and the turn says which part it guessed.
 import type { TurnLedger } from "@/server/assistant/ledger";
-import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { microUsdFor, rateAt } from "@/server/entitlements/modelRates";
+import { ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
+import { microUsdFor, rateAt, UNRATED_MODEL_STAND_IN } from "@/server/entitlements/modelRates";
+import { toolCallValidity } from "./grade";
 
 /**
  * The input charged to a part that reported none, when the turn offers
@@ -83,6 +84,25 @@ export function turnSpend(ledger: TurnLedger, at: Date): TurnSpend {
 /** The configured models that have no rate as of `at`: a run on any of them cannot be capped. */
 export function unpricedModels(models: readonly string[], at: Date): string[] {
   return [...new Set(models)].filter((model) => rateAt(model, at) === null);
+}
+
+/**
+ * What a turn that may throw is charged, and what must still fit under the cap
+ * before one starts (M68 part 12). A turn that throws after paying for steps has
+ * no ledger to price, so it is charged the most a turn can cost: the server's
+ * input ceiling, all fresh, and one step's output ceiling, at the dearest of
+ * the models in play. A model with no rate counts as Sonnet, never as free.
+ */
+export function turnReserveMicroUsd(models: readonly string[], at: Date): number {
+  const one = (model: string) =>
+    microUsdFor(model, ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS, at) ??
+    microUsdFor(UNRATED_MODEL_STAND_IN, ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS, at)!;
+  return Math.max(0, ...models.map(one));
+}
+
+/** Whether another turn may start: what is spent plus its reserve fits the cap. An invalid cap (null) starts nothing. */
+export function canStartTurn(capMicroUsd: number | null, spentMicroUsd: number, reserveMicroUsd: number): boolean {
+  return capMicroUsd !== null && spentMicroUsd + reserveMicroUsd <= capMicroUsd;
 }
 
 /** The cap a run starts with when `EVAL_MAX_USD` is not set: ten cents. */
@@ -203,7 +223,9 @@ export function bakeOffTable(
   candidates: readonly BakeOffResult[],
 ): { tier: string; rows: BakeOffRow[]; winner: string } {
   const row = (result: BakeOffResult, isBaseline: boolean): BakeOffRow => {
-    const validShare = result.totalCalls === 0 ? 1 : result.validCalls / result.totalCalls;
+    // No call is nothing to validate, so it passes only where the baseline made
+    // none either (a case that needs no tool): never as a perfect record.
+    const validShare = result.totalCalls === 0 ? (baseline.totalCalls === 0 ? 1 : 0) : result.validCalls / result.totalCalls;
     const passes =
       isBaseline ||
       (result.score >= baseline.score * (1 - SCORE_TOLERANCE) && validShare >= MIN_VALID_CALL_SHARE && result.meanMicroUsd !== null);
@@ -224,6 +246,27 @@ export interface BakeOffTurn {
   totalCalls: number;
   /** `turnSpend`'s figure; null where a model had no rate. */
   microUsd: number | null;
+}
+
+/**
+ * One model's turn, from what that model itself served (M68 part 12). A turn
+ * can hold other models' steps: OpenRouter's fallback, another tier after an
+ * escalation. Their calls and their cost are not this model's, so only the
+ * steps whose recorded model is `model` count, and the classifier does not. A
+ * turn the model served no step of, or with no ledger, is a failed, unpriced
+ * turn however its checks went: it cannot win on someone else's output.
+ */
+export function bakeOffTurnOf(
+  ledger: TurnLedger | undefined,
+  checks: { passed: number; total: number },
+  model: string,
+  at: Date,
+): BakeOffTurn {
+  const own = new Set(ledger?.stepSpend.filter((step) => step.model === model).map((step) => step.index));
+  if (ledger === undefined || own.size === 0) return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null };
+  const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && own.has(call.stepIndex)));
+  const ownCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => own.has(step.index)), cost: { ...ledger.cost, classifier: null } }, at);
+  return { checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: ownCost.microUsd };
 }
 
 /**

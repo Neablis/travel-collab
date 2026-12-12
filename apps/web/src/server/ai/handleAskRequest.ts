@@ -986,8 +986,9 @@ export async function handleAskRequest(
     //
     // `cacheControl` is Anthropic's request-level option (M59 part 4: the
     // Gateway's `caching: "auto"` went with the Gateway). It sits here and not
-    // in `gateway.ts` beside a model id because it is a per-call setting; the
-    // resolver refuses every other chat provider, so there is one to name.
+    // in `gateway.ts` beside a model id because it is a per-call setting. It is
+    // the direct Anthropic path's; the OpenRouter provider ignores it and has its
+    // own `cache_control` setting, set in `gateway.ts` (M68 part 12).
     //
     // Cached reads are roughly a tenth of input price across the catalogue
     // (our current model lists $0.028/MTok against $0.13 input), so this is

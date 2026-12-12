@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { microUsdFor } from "@/server/entitlements/modelRates";
 import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { bakeOffReport, bakeOffResult, bakeOffTable, capMicroUsdFrom, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
+import { bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
 
 const AT = new Date("2026-10-05T12:00:00Z");
 
@@ -203,6 +203,21 @@ describe("bakeOffTable", () => {
     expect(table.winner).toBe("zai/edge");
   });
 
+  // No tool call is nothing to validate, not a perfect record: a model that
+  // never calls a tool the baseline needed must not clear the 98% bar.
+  it("fails a candidate that made no tool calls where the baseline made some", () => {
+    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000 };
+    const table = bakeOffTable("mid", baseline, [none]);
+    expect(table.rows[1]).toMatchObject({ validShare: 0, passes: false });
+    expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
+  });
+
+  it("lets a candidate with no calls pass where the baseline made none either", () => {
+    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000 });
+    const table = bakeOffTable("cheap", noCalls("anthropic/claude-haiku-5.5"), [noCalls("deepseek/a")]);
+    expect(table.rows[1]!.passes).toBe(true);
+  });
+
   it("keeps today's model when no candidate passes, and never ranks an unpriced one", () => {
     const table = bakeOffTable("mid", baseline, [run("deepseek/unpriced", 0.9, 100, null), run("qwen/weak", 0.5, 100, 1)]);
     expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
@@ -246,5 +261,58 @@ describe("bakeOffReport", () => {
       "  FAIL qwen/bad-calls  score 90.0%  valid calls 90.0%  $0.0010 a turn",
       "  winner: deepseek/a",
     ]);
+  });
+});
+
+// A turn is graded on what the candidate itself served: OpenRouter's fallback,
+// the classifier and another tier's steps in the same turn are not its calls or
+// its cost, and a turn it served nothing of is a failed turn, not a pass.
+// The candidates and the Anthropic tiers are priced from 2026-12-12 and 2026-10-10.
+const LATER = new Date("2026-12-13T12:00:00Z");
+
+describe("bakeOffTurnOf", () => {
+  const CANDIDATE = "deepseek/deepseek-v3.2";
+  const call = (stepIndex: number | null, outcome: "ok" | "repaired" | "failed") => ({
+    callId: null, name: "schedule_day", ms: 1, ok: outcome === "ok", outcome, stepIndex, inputBytes: 1, outputBytes: 1, reachedProposal: null,
+  });
+  const checks = { passed: 3, total: 4 };
+
+  it("counts only the calls and the cost of the steps the candidate served", () => {
+    const turn = ledger(
+      [
+        { model: CANDIDATE, tokensIn: 1_000_000, tokensOut: 0 },
+        { model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000_000, tokensOut: 0 },
+      ],
+      { model: "anthropic/claude-haiku-5.5", tokensIn: 5_000, tokensOut: 100 },
+    );
+    turn.toolCalls = [call(0, "failed"), call(1, "ok"), call(1, "ok"), call(null, "ok")];
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
+      checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 280_000,
+    });
+  });
+
+  it("is a failed, unpriced turn when the candidate served no step, however the checks went", () => {
+    const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER)).toEqual({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+  });
+});
+
+// A turn that throws still paid for the steps it ran, so the cap charges it a
+// conservative figure and refuses a next turn that could cross it.
+describe("the cap on a turn that may throw", () => {
+  it("reserves the dearest configured model's turn: the input ceiling, fresh, and one step's output ceiling", () => {
+    const sonnet = microUsdFor("anthropic/claude-sonnet-5.5", 150_000, MAX_STEP_OUTPUT_TOKENS, LATER)!;
+    expect(turnReserveMicroUsd(["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"], LATER)).toBe(sonnet);
+  });
+
+  it("prices a model with no rate at Sonnet's, never at nothing", () => {
+    expect(turnReserveMicroUsd(["nobody/unpriced"], LATER)).toBe(turnReserveMicroUsd(["anthropic/claude-sonnet-5.5"], LATER));
+  });
+
+  it("starts a turn only while what is spent plus the reserve fits the cap", () => {
+    expect(canStartTurn(1_000, 600, 400)).toBe(true);
+    expect(canStartTurn(1_000, 601, 400)).toBe(false);
+    expect(canStartTurn(null, 0, 1)).toBe(false);
   });
 });

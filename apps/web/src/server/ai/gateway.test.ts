@@ -103,7 +103,7 @@ describe("aiModel on OpenRouter", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
     vi.stubEnv("OPENROUTER_API_KEY", "or-key");
     for (const name of ["AI_FALLBACK_CHEAP", "AI_FALLBACK_MID", "AI_FALLBACK_STRONG"]) vi.stubEnv(name, undefined);
-    let body: { model?: string; models?: string[] } = {};
+    let body: { model?: string; models?: string[]; provider?: Record<string, unknown>; cache_control?: unknown } = {};
     vi.stubGlobal("fetch", async (_url: unknown, init: { body: string }) => {
       body = JSON.parse(init.body);
       return new Response("{}", { status: 500 });
@@ -130,5 +130,35 @@ describe("aiModel on OpenRouter", () => {
   it("ends the mid tier's fallback list on Sonnet", async () => {
     const { body } = await requestBody("mid", "qwen/qwen3-235b-a22b-2507");
     expect(body.models?.at(-1)).toBe("anthropic/claude-sonnet-5.5");
+  });
+
+  // Without these the router may pick a host that ignores `tools` (a bake-off
+  // would then measure the router) and one that keeps prompts, which carry trip
+  // content and chat.
+  it("requires every parameter of the request to be supported, and refuses hosts that collect data", async () => {
+    const { body } = await requestBody("mid", "qwen/qwen3-235b-a22b-2507");
+    expect(body.provider).toMatchObject({ require_parameters: true, data_collection: "deny" });
+  });
+
+  // The provider ignores `providerOptions.anthropic` at the request level, so a
+  // fallback served by Anthropic would otherwise run uncached on every step.
+  it("asks for Anthropic's prompt cache, which only an Anthropic-served fallback acts on", async () => {
+    const { body } = await requestBody("mid", "qwen/qwen3-235b-a22b-2507");
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
+  });
+
+  it("sends no fallback list when the tier's is empty, which is how the bake-off runs a candidate alone", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    vi.stubEnv("OPENROUTER_API_KEY", "or-key");
+    let body: { models?: string[] } = { models: ["unset"] };
+    vi.stubGlobal("fetch", async (_url: unknown, init: { body: string }) => {
+      body = JSON.parse(init.body);
+      return new Response("{}", { status: 500 });
+    });
+    const { serverConfig } = await import("@/server/config");
+    serverConfig.aiModelFallbacks.cheap = [];
+    const { aiModel } = await import("./gateway");
+    await Promise.resolve(aiModel("deepseek/deepseek-v3.2", "cheap").doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })).catch(() => undefined);
+    expect(body.models).toBeUndefined();
   });
 });

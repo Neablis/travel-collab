@@ -20,9 +20,19 @@ export function aiModel(modelId: string = serverConfig.aiModel, tier: ModelTier 
       throw new Error("OPENROUTER_API_KEY not set");
     }
     // `models` is OpenRouter's own ordered fallback: it tries them when the
-    // primary errors, and the list ends on the tier's Anthropic model.
+    // primary errors, and the list ends on the tier's Anthropic model. The
+    // eval's bake-off empties it so a candidate is served alone, and an empty
+    // list is left off the body.
+    const fallbacks = serverConfig.aiModelFallbacks[tier];
     const model = createOpenRouter({ apiKey: serverConfig.openrouterApiKey }).chat(resolved.model, {
-      models: serverConfig.aiModelFallbacks[tier],
+      ...(fallbacks.length > 0 ? { models: fallbacks } : {}),
+      // Only a host that supports every parameter sent (`tools` above all), and
+      // none that may keep or train on prompts, which carry trip content and chat.
+      provider: { require_parameters: true, data_collection: "deny" },
+      // This provider ignores the `anthropic` key of `providerOptions` that the
+      // direct path sets, so the cache breakpoint is set here. Only a fallback
+      // served by Anthropic acts on it.
+      cache_control: { type: "ephemeral" },
     });
     return wrapLanguageModel({ model, middleware: {}, modelId: resolved.id });
   }

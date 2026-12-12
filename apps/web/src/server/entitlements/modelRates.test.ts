@@ -42,19 +42,22 @@ describe("the Anthropic tiers", () => {
   });
 });
 
-// Decision 15 (M68): nothing above Sonnet anywhere. The three places a model id lives are
-// the tier config, the eval's record of production, and the rate table.
+// Decision 15 (M68): nothing above Sonnet is routed to. The rate table is not
+// part of that: it is append-only history, and Opus rows written from 2026-10-10
+// to the switch must stay priceable. What is routed is the tier config and the
+// eval's record of production; `config.test.ts` covers the env.
 // Spelled so the preview walk's `grep -ri` for the word finds nothing.
 const DEAR_FAMILY = /o[p]us/i;
 describe("no model above Sonnet", () => {
-  it("is named by no tier, no models.json entry and no rate", () => {
-    const named = [
-      ...Object.values(production.tiers).map((tier) => tier.model ?? ""),
-      ...MODEL_RATES.map((rate) => rate.model),
-    ];
-    expect(named.filter((model) => DEAR_FAMILY.test(model))).toEqual([]);
+  it("is named by no tier and no models.json entry", () => {
+    expect(Object.values(production.tiers).map((tier) => tier.model ?? "").filter((model) => DEAR_FAMILY.test(model))).toEqual([]);
     expect(Object.values(serverConfig.aiModelTiers).filter((model) => DEAR_FAMILY.test(model))).toEqual([]);
-    expect(Object.values(serverConfig.aiModelFallbacks).flat().filter((model) => DEAR_FAMILY.test(model))).toEqual([]);
+  });
+
+  it("still prices the dear model's rows from before the switch", () => {
+    const dear = MODEL_RATES.find((rate) => DEAR_FAMILY.test(rate.model));
+    expect(dear?.effectiveFrom).toBe("2026-10-10");
+    expect(rateAt(dear!.model, new Date("2026-11-01T00:00:00Z"))).not.toBeNull();
   });
 });
 

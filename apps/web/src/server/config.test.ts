@@ -105,3 +105,32 @@ describe("serverConfig, OpenRouter", () => {
     vi.resetModules();
   });
 });
+
+// Decision 15 (M68): nothing above Sonnet. Production may still hold an old
+// Opus id in AI_MODEL_STRONG, so the config itself must degrade it; reading the
+// test process's own env would prove nothing.
+describe("serverConfig, nothing above Sonnet", () => {
+  const OPUS = "anthropic/claude-" + "o" + "pus-5.5";
+  async function fresh(env: Record<string, string | undefined>) {
+    vi.resetModules();
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    return (await import("./config")).serverConfig;
+  }
+  afterEach(() => vi.resetModules());
+
+  it("serves the tier's Anthropic Sonnet when a tier, AI_MODEL or the classifier names the dear family", async () => {
+    const config = await fresh({ AI_MODEL_STRONG: OPUS, AI_MODEL_MID: OPUS, AI_MODEL_CHEAP: OPUS, AI_MODEL: OPUS, AI_CLASSIFIER_MODEL: OPUS });
+    expect(config.aiModelTiers).toEqual({
+      cheap: "anthropic/claude-haiku-5.5",
+      mid: "anthropic/claude-sonnet-5.5",
+      strong: "anthropic/claude-sonnet-5.5",
+    });
+    expect(config.aiModel).toBe("anthropic/claude-sonnet-5.5");
+    expect(config.aiClassifierModel).toBe("anthropic/claude-haiku-5.5");
+  });
+
+  it("drops the dear family from a fallback list, which still ends on the tier's Anthropic model", async () => {
+    const config = await fresh({ AI_FALLBACK_MID: `qwen/qwen3-x, ${OPUS}` });
+    expect(config.aiModelFallbacks.mid).toEqual(["qwen/qwen3-x", "anthropic/claude-sonnet-5.5"]);
+  });
+});
