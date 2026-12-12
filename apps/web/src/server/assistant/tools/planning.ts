@@ -196,7 +196,7 @@ const REFUSED =
 // settled stop and flag it pending. The contract text stays the API's.
 const ASSISTANT_FIELD_DOCS: Partial<Record<BatchableCommandType["type"], Record<string, string>>> = {
   AddActivity: {
-    kind: "`planned` (settled: needs no booking, or is booked), `pending` (not settled yet; see `pendingReason`) or `transit` (a travel leg; see `mode`). Omitted = `pending`, so send `planned` for every stop that is settled.",
+    kind: "`planned` (settled: needs no booking, or is booked), `pending` (not settled yet; see `pendingReason`) or `transit` (a travel leg; see `mode`). There is no `travel` kind — travel is `kind: \"transit\"` plus `mode`. The kinds retired in M28 — `idea`, `hold`, `booked` — are refused on write: send `pending` for the first two and `planned` for `booked`. Omitted = `pending`, so send `planned` for every stop that is settled.",
     mode: "How a travel leg travels. Only allowed when `kind` is `transit`, so send `kind: \"transit\"` with it.",
   },
 };

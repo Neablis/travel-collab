@@ -2492,6 +2492,20 @@ describe("POST /api/trips/:id/ask", () => {
       expect(finishOf(chunks)).not.toHaveProperty("missingDays");
     });
 
+    // A whole-trip request that names one fixed day is still about the whole
+    // trip: read as a request for that day, it ended once the day was covered,
+    // with no steer and no *Continue* for the days nobody planned.
+    it("plans a whole-trip request that names one fixed day across every day", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Tea ceremony", "day 2", "10:00", "12:00")], ["Planned day 2."], ...replies(14)],
+        "Plan our Kyoto trip; on day 2 we have a tea ceremony",
+      );
+      expect(prompts[0]).toContain("No timed activity yet on days 1–3.");
+      expect(finishOf(chunks)?.missingDays).toEqual([1, 3]);
+    });
+
     it("steers a model that answers in prose once, then lets it end", async () => {
       const tripId = await seedEmptyTrip();
       const { chunks, prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
