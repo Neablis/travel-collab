@@ -2,19 +2,10 @@ name: recall-eval
 
 # The gate 1 recall eval (ADR-094, D3) against a TEI container, for one
 # candidate embedding model per run. Dispatch it once per candidate, read the
-# macro recall@5 in the job summary, and record both in the milestone's Recall
-# box. It costs CPU minutes, not API money.
-#
-# TEMPORARY `push` trigger: GitHub only dispatches a workflow that exists on the
-# default branch, and this file is new on M67 part 2, so until the stack merges
-# `workflow_dispatch` cannot run it. A push to part 2's branch that touches this
-# file runs both candidates (two jobs, 30 min cap each); no other push, branch
-# or PR fires it. Remove the `push` block and the matrix fallback at gate close,
-# once the file is on main and `workflow_dispatch` works.
+# macro recall@5 on the last line of the job's log (`recall eval [<model>]: ...
+# macro recall@5 = ...`), and record both in the milestone's Recall box. It
+# costs CPU minutes, not API money.
 on:
-  push:
-    branches: [claude/m67-part2-eval-and-ops]
-    paths: [.github/workflows/recall-eval.yml]
   workflow_dispatch:
     inputs:
       model:
@@ -36,8 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A dispatch runs only the model it names; a push runs both.
-        model: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.model)) || fromJSON('["BAAI/bge-small-en-v1.5","intfloat/multilingual-e5-small"]') }}
+        # One model per dispatch; the matrix only names the job after it.
+        model: ["${{ inputs.model }}"]
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -57,11 +48,11 @@ jobs:
         # MODEL_ID, which the router reads in place of `--model-id`.
         image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2
         env:
-          MODEL_ID: ${{ inputs.model || matrix.model }}
+          MODEL_ID: ${{ inputs.model }}
         ports: ["8080:80"]
     env:
       EMBEDDING_URL: http://localhost:8080
-      EMBEDDING_MODEL: ${{ inputs.model || matrix.model }}
+      EMBEDDING_MODEL: ${{ inputs.model }}
       RECALL_EVAL_CONFIRM: "1"
     steps:
       - uses: actions/checkout@v7
