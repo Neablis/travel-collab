@@ -30,10 +30,11 @@ const CHANGE: EvalExpectation = { proposes: true, maxToolCalls: 10, maxLatencyMs
 // A whole-trip plan from an empty trip (M68 part 8, decision 10). Graded on the
 // trip its commands make: a timed activity every day, lunch and dinner on the
 // full days, no tight transfer left. The ceilings are set to be able to fail:
-// the server ends a turn at 8 steps on both Tokyo cases (`planStepBudget` of
-// 14 or 4 missing days at 150k input is its floor, `DEFAULT_STEP_BUDGET`; no
-// wrap-up, and no trip gets above 12) and wraps it up once cumulative input
-// EXCEEDS 150k (`ASK_INPUT_TOKEN_CEILING`), and its hard deadline is 240 s. Steps sit at the budget: the check passes a
+// the server ends a turn at 8 steps on both Tokyo cases (their missing days, 14
+// and 4, both give `planStepBudget` its floor, `DEFAULT_STEP_BUDGET`, and no
+// trip gets above 12) and wraps it up once cumulative input EXCEEDS 150k
+// (`ASK_INPUT_TOKEN_CEILING`); its hard deadline is 240 s. Steps sit at the
+// budget: the check passes a
 // turn that answered on its 8th step and fails one still calling tools there
 // (`finishReason`). Input sits at 150k, so a total at it passes and the wrap-up
 // is what `noWrapUp` fails; latency is well under the deadline.

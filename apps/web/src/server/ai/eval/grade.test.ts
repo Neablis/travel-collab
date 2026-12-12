@@ -18,7 +18,8 @@ import {
 import { JAPAN_STOPS, japanTripCommands } from "@tc/fixtures";
 import { clockIn, tripNow } from "@tc/pages";
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
-import { DEFAULT_STEP_BUDGET } from "@/server/assistant/taskClass";
+import { ASK_INPUT_TOKEN_CEILING } from "@/server/ai/handleAskRequest";
+import { planStepBudget } from "@/server/assistant/taskClass";
 import { OVERVIEW_ABOVE_DAYS } from "@/server/assistant/tools/read";
 import { accountExpectationFor, expectationFor, mostFreeDays, playbookExpectationFor, type SeededAccountTrip } from "./cases";
 import {
@@ -982,9 +983,11 @@ describe("grade, a whole-trip plan", () => {
   });
 
   it("sets plan ceilings under the server's own stops, so they can fail", () => {
-    for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"]) {
+    // The brief's missing days: 14 for the two-week trip, 4 for the four-day one.
+    const missing = { "w-tokyo-two-weeks": 14, "w-tokyo-four-days": 4 };
+    for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"] as const) {
       const expected = expectationFor(id, japan)!;
-      expect(expected.maxSteps!, id).toBe(DEFAULT_STEP_BUDGET);
+      expect(expected.maxSteps!, id).toBe(planStepBudget(missing[id], ASK_INPUT_TOKEN_CEILING));
       expect(expected.minTransfersChecked!, id).toBeGreaterThan(0);
       expect(expected.maxInputTokens!, id).toBeLessThanOrEqual(150_000);
       expect(expected, id).toMatchObject({ noWrapUp: true, taskClass: "plan", transitOnly: true, mustCall: ["schedule_day"] });
