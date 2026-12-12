@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { microUsdFor } from "@/server/entitlements/modelRates";
 import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { bakeOffTable, capMicroUsdFrom, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
+import { bakeOffReport, bakeOffResult, bakeOffTable, capMicroUsdFrom, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
 
 const AT = new Date("2026-10-05T12:00:00Z");
 
@@ -206,5 +206,45 @@ describe("bakeOffTable", () => {
   it("keeps today's model when no candidate passes, and never ranks an unpriced one", () => {
     const table = bakeOffTable("mid", baseline, [run("deepseek/unpriced", 0.9, 100, null), run("qwen/weak", 0.5, 100, 1)]);
     expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
+  });
+});
+
+// The harness's pure parts: a candidate's turns become one result, and the
+// tier's table is printed with its winner named.
+describe("bakeOffResult", () => {
+  const turn = (checksPassed: number, checks: number, validCalls: number, totalCalls: number, microUsd: number | null) => ({
+    checksPassed, checks, validCalls, totalCalls, microUsd,
+  });
+
+  it("scores the mean share of checks passed, pools the calls, and prices a turn from the ledger figures", () => {
+    const result = bakeOffResult("deepseek/a", [turn(3, 4, 5, 5, 10_000), turn(4, 4, 4, 5, 20_000)]);
+    expect(result).toEqual({ model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000 });
+  });
+
+  it("prices a candidate from a turn's own ledger, so the cost per turn is the ledger's arithmetic", () => {
+    const priced = turnSpend(ledger([{ model: "deepseek/deepseek-v4-flash-0731", tokensIn: 1_000_000, tokensOut: 0 }], null), AT).microUsd;
+    expect(priced).toBe(130_000);
+    expect(bakeOffResult("m", [turn(1, 1, 1, 1, priced)]).meanMicroUsd).toBe(130_000);
+  });
+
+  it("has no price when any turn had none, rather than a mean over the ones that did", () => {
+    expect(bakeOffResult("m", [turn(1, 1, 1, 1, 5_000), turn(1, 1, 1, 1, null)]).meanMicroUsd).toBeNull();
+  });
+});
+
+describe("bakeOffReport", () => {
+  it("prints each model's score, valid-call share and cost per turn, and names the winner", () => {
+    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd });
+    const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000), [
+      run("deepseek/a", 0.88, 99, 9_000),
+      run("qwen/bad-calls", 0.9, 90, 1_000),
+    ]);
+    expect(bakeOffReport(table)).toEqual([
+      "bake-off, mid tier:",
+      "  PASS anthropic/claude-sonnet-5.5  score 90.0%  valid calls 100.0%  $0.0400 a turn",
+      "  PASS deepseek/a  score 88.0%  valid calls 99.0%  $0.0090 a turn",
+      "  FAIL qwen/bad-calls  score 90.0%  valid calls 90.0%  $0.0010 a turn",
+      "  winner: deepseek/a",
+    ]);
   });
 });

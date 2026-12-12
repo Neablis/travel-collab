@@ -5,8 +5,16 @@
 //   EVAL_CONFIRM=1 EVAL_ONLY=q-most-free,q-busiest pnpm --filter web eval
 //   EVAL_CONFIRM=1 EVAL_REPEAT=3 EVAL_MAX_USD=0.25 pnpm --filter web eval
 // The two whole-trip plan cases are last in the set, so the default $0.10 cap
-// skips them. Run them alone, with a cap sized to two 16-step turns per repeat:
+// skips them. Run them alone, with a cap sized to two plan turns per repeat:
 //   EVAL_CONFIRM=1 EVAL_ONLY=w-tokyo-two-weeks,w-tokyo-four-days EVAL_MAX_USD=<n> pnpm --filter web eval
+//
+// The bake-off (M68 decisions 13 to 18): each tier's candidates from `models.json`
+// run over the same cases as the tier's current model, and graded on quality,
+// tool-call validity and cost per turn. Never run by a builder; Mitchell approves it.
+//   EVAL_BAKEOFF=1 EVAL_CONFIRM=1 EVAL_ONLY=<ids> EVAL_MAX_USD=<n> pnpm --filter web eval
+// `EVAL_ONLY` is required, so the number of paid turns is always named. The tier's
+// current model runs the cases first; a candidate then runs only the cases that
+// reached its tier, and the table per tier names the cheapest passing model.
 //
 // How to compare main and part 4 (M57): the same prompts on both builds.
 //   1. git worktree add ../tc-main main, then copy this directory over it:
@@ -55,6 +63,7 @@ import { japanTripCommands } from "@tc/fixtures";
 import { AskStreamMetadata, BatchableCommand, type TripDetail } from "@tc/contracts";
 import { tripNow } from "@tc/pages";
 import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
+import { serverConfig } from "@/server/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters } from "@/server/db/schema";
 import { writeTravelling } from "@/server/access/members";
@@ -65,8 +74,8 @@ import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
 import { postMessage } from "@/server/chat/messages";
 import { listSuggestionChanges } from "@/server/suggestions/list";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
-import { endedIn, grade, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalCheck, type EvalTurn } from "./grade";
-import { capMicroUsdFrom, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type TurnSpend } from "./spend";
+import { endedIn, grade, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalCheck, type EvalTurn } from "./grade";
+import { bakeOffReport, bakeOffResult, bakeOffTable, capMicroUsdFrom, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type BakeOffTurn, type TurnSpend } from "./spend";
 import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
 import { pinClock, type EvalClock } from "./evalClock";
 
@@ -117,15 +126,24 @@ const prompts = liveSet.prompts.filter((prompt) => only.length === 0 || only.inc
 const confirmed = process.env.EVAL_CONFIRM === "1";
 // Null when EVAL_MAX_USD is not a number: refused in beforeAll, never read as "no cap".
 const capMicroUsd = capMicroUsdFrom(process.env.EVAL_MAX_USD);
+// The bake-off (M68): `EVAL_BAKEOFF=1`. The tiers' current models and their candidates, from `models.json`.
+const bakeOff = process.env.EVAL_BAKEOFF === "1";
+const bakeOffTiers = ["cheap", "mid"] as const;
+const modelsFile = JSON.parse(readFileSync(join(import.meta.dirname, "models.json"), "utf8")) as {
+  tiers: Record<string, { model: string | null }>;
+  candidates: Record<string, string[]>;
+};
+const candidatesOf = (tier: (typeof bakeOffTiers)[number]): string[] => modelsFile.candidates[tier] ?? [];
 const configuredModels = [
   process.env.AI_MODEL_CHEAP,
   process.env.AI_MODEL_MID,
   process.env.AI_MODEL_STRONG,
   process.env.AI_CLASSIFIER_MODEL,
+, ...(bakeOff ? bakeOffTiers.flatMap(candidatesOf) : []),
 ].filter((model): model is string => typeof model === "string" && model.length > 0);
 const unpriced = unpricedModels(configuredModels, new Date());
 const plan =
-  `eval plan: ${prompts.length} prompt(s) x ${repeat} = ${prompts.length * repeat} paid turn(s), ` +
+  `eval plan: ${prompts.length} prompt(s) x ${repeat} = ${prompts.length * repeat} paid turn(s)${bakeOff ? ` on each tier's current model, then each candidate again on the turns that reached its tier (${bakeOffTiers.map((tier) => `${tier}: ${candidatesOf(tier).length}`).join(", ")})` : ""}, ` +
   `cap ${capMicroUsd === null ? `invalid (EVAL_MAX_USD=${process.env.EVAL_MAX_USD})` : dollars(capMicroUsd)}, models ${[...new Set(configuredModels)].join(", ")}`;
 // An estimated turn (a part reported no usage) is in `spentMicroUsd` at its
 // estimate, so the cap counts it (KI-2026-10-13-c); `estimatedTurns` says how
@@ -277,7 +295,7 @@ async function runTurn(
   origin: TurnOrigin = "ask",
   /** The trip as seeded, for a plan case, whose commands are graded on it (`EvalTurn.plan`). */
   before?: TripDetail,
-): Promise<EvalTurn & { stepDurationsMs: (number | null)[]; providers: (string | null)[]; generationIds: (string | null)[]; spend: TurnSpend; tokens: ReturnType<typeof turnTokens> }> {
+): Promise<EvalTurn & { stepDurationsMs: (number | null)[]; providers: (string | null)[]; generationIds: (string | null)[]; spend: TurnSpend; toolCallOutcomes: TurnLedger["toolCalls"]; tiersUsed: string[]; tokens: ReturnType<typeof turnTokens> }> {
   // Keyed by actor, and every turn here is the same actor (see replay.int.test.ts).
   await db.delete(rateLimitCounters);
   const records: AskAnalyticsRecord[] = [];
@@ -320,6 +338,8 @@ async function runTurn(
     stepDurationsMs: ledgers[0]?.stepSpend.map((step) => step.durationMs) ?? [],
     providers: ledgers[0]?.stepSpend.map((step) => step.provider) ?? [],
     generationIds: ledgers[0]?.stepSpend.map((step) => step.gatewayGenerationId) ?? [],
+    toolCallOutcomes: ledgers[0]?.toolCalls ?? [],
+    tiersUsed: [...new Set(ledgers[0]?.stepSpend.flatMap((step) => (step.tier === null ? [] : [step.tier])) ?? [])],
     tokens: turnTokens(record.usage, ledgers[0]),
     spend: ledgers[0] ? turnSpend(ledgers[0], new Date()) : { microUsd: null, estimated: ["no ledger was written for the turn"] },
   };
@@ -354,11 +374,19 @@ interface RunRow {
 }
 
 const rows: RunRow[] = [];
+/** Each tier's bake-off table, once the run has built it. */
+const bakeOffTables: ReturnType<typeof bakeOffTable>[] = [];
 
 beforeAll(async () => {
   console.log(plan);
   if (capMicroUsd === null) {
     throw new Error(`EVAL_MAX_USD must be a non-negative number of dollars, got "${process.env.EVAL_MAX_USD}". Nothing was sent.`);
+  }
+  if (bakeOff && only.length === 0) {
+    throw new Error("EVAL_BAKEOFF=1 needs EVAL_ONLY=<case ids>: a bake-off runs every case once per candidate, so name the cases. Nothing was sent.");
+  }
+  if (bakeOff && serverConfig.openrouterApiKey === "") {
+    throw new Error("EVAL_BAKEOFF=1 needs OPENROUTER_API_KEY: the candidates are served by OpenRouter. Nothing was sent.");
   }
   if (!confirmed) {
     throw new Error(`${plan}\nNothing was sent. Set EVAL_CONFIRM=1 to spend it (and EVAL_MAX_USD to change the cap).`);
@@ -403,7 +431,7 @@ afterAll(() => {
   // same prompts compare on this block, and per prompt on `rows`.
   const summary = summariseRows(rows);
   const personas = rows.some((row) => row.personaPath !== null);
-  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, spentMicroUsd, estimatedTurns, unpricedTurns, rows, ...clockReport }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, bakeOffTables, spentMicroUsd, estimatedTurns, unpricedTurns, rows, ...clockReport }, null, 2)}\n`);
   const failed = rows.flatMap((row) => row.checks.filter((check) => !check.pass).map((check) => `${row.id}#${row.run}: ${check.name}`));
   console.log(
     [
@@ -414,6 +442,7 @@ afterAll(() => {
       `retracted: ${rows.reduce((n, row) => n + row.retracted.parts, 0)} text parts, ${rows.reduce((n, row) => n + row.retracted.chars, 0)} chars, across ${rows.filter((row) => row.retracted.parts > 0).length} turns (KI-2026-10-12-h; not a failure)`,
       `per turn (tokens and cost both include the classifier call; n = turns behind each mean): ${summary.meanInputTokens ?? "?"} in (n=${summary.counts.inputTokens}), ${summary.meanOutputTokens ?? "?"} out (n=${summary.counts.outputTokens}), ${summary.meanSteps ?? "?"} steps (n=${summary.counts.steps}), ${summary.meanMicroUsd === null ? "?" : dollars(summary.meanMicroUsd)} (n=${summary.counts.microUsd}); persona path ${personas ? `read, ${rows.reduce((n, row) => n + (row.switches ?? 0), 0)} switch(es)` : "not read (no personas in this build), persona checks skipped"}`,
       ...planTurnLine(),
+      ...bakeOffTables.flatMap(bakeOffReport),
       `spent: ${dollars(spentMicroUsd)} of a ${capMicroUsd === null ? "invalid" : dollars(capMicroUsd)} cap${estimatedTurns > 0 ? `, ${estimatedTurns} turn(s) of it estimated` : ""}${unpricedTurns > 0 ? ` (+ ${unpricedTurns} unpriced turn(s))` : ""}`,
       ...rows.map(
         (row) =>
@@ -427,7 +456,46 @@ afterAll(() => {
   );
 });
 
-describe.skipIf(!confirmed)("the live set, on production's models", () => {
+/** One prompt, seeded and asked as its surface asks it, with the expectation it is graded on. */
+async function playCase(prompt: LivePrompt): Promise<{ turn: Awaited<ReturnType<typeof runTurn>>; expected: ReturnType<typeof expectationFor> }> {
+  // Back to the pinned instant: a turn late in a long run would otherwise meet a later hour of the day.
+  clock!.startTurnAt(pinnedAt);
+  let turn: Awaited<ReturnType<typeof runTurn>>;
+  let expected;
+  if (prompt.surface === "account") {
+    const { userId, seeded } = await seedAccount();
+    session.userId = userId;
+    try {
+      turn = await runTurn(prompt, null);
+    } finally {
+      session.userId = ACTOR_ID;
+    }
+    expected = accountExpectationFor(prompt.id, seeded, userId);
+  } else if (prompt.surface === "playbook") {
+    const { userId, savedDayId, stopTitles } = await seedPlaybook();
+    session.userId = userId;
+    try {
+      turn = await runTurn(prompt, null, { kind: "playbook", page: { kind: "day", savedDayId } });
+    } finally {
+      session.userId = ACTOR_ID;
+    }
+    expected = playbookExpectationFor(prompt.id, stopTitles);
+  } else if (prompt.surface === "chat") {
+    const { tripId, detail } = await seedTripFor(prompt);
+    for (const body of [...(prompt.chat ?? []), prompt.text]) await postMessage(tripId, ACTOR_ID, { body });
+    turn = await runTurn(prompt, tripId, undefined, "chat");
+    expected = expectationFor(prompt.id, detail);
+  } else {
+    const { tripId, detail } = await seedTripFor(prompt);
+    // Only a plan case reads its proposal back: every other trip prompt
+    // would parse a stored suggestion it never graded, and print a plan line.
+    turn = await runTurn(prompt, tripId, undefined, "ask", prompt.id.startsWith("w-") ? detail : undefined);
+    expected = expectationFor(prompt.id, detail);
+  }
+  return { turn, expected };
+}
+
+describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", () => {
   for (const prompt of prompts) {
     for (let run = 1; run <= repeat; run += 1) {
       it(`${prompt.id}#${run}: ${prompt.text}`, async (context) => {
@@ -436,40 +504,7 @@ describe.skipIf(!confirmed)("the live set, on production's models", () => {
           context.skip();
           return;
         }
-        // Back to the pinned instant: a turn late in a long run would otherwise meet a later hour of the day.
-        clock!.startTurnAt(pinnedAt);
-        let turn: Awaited<ReturnType<typeof runTurn>>;
-        let expected;
-        if (prompt.surface === "account") {
-          const { userId, seeded } = await seedAccount();
-          session.userId = userId;
-          try {
-            turn = await runTurn(prompt, null);
-          } finally {
-            session.userId = ACTOR_ID;
-          }
-          expected = accountExpectationFor(prompt.id, seeded, userId);
-        } else if (prompt.surface === "playbook") {
-          const { userId, savedDayId, stopTitles } = await seedPlaybook();
-          session.userId = userId;
-          try {
-            turn = await runTurn(prompt, null, { kind: "playbook", page: { kind: "day", savedDayId } });
-          } finally {
-            session.userId = ACTOR_ID;
-          }
-          expected = playbookExpectationFor(prompt.id, stopTitles);
-        } else if (prompt.surface === "chat") {
-          const { tripId, detail } = await seedTripFor(prompt);
-          for (const body of [...(prompt.chat ?? []), prompt.text]) await postMessage(tripId, ACTOR_ID, { body });
-          turn = await runTurn(prompt, tripId, undefined, "chat");
-          expected = expectationFor(prompt.id, detail);
-        } else {
-          const { tripId, detail } = await seedTripFor(prompt);
-          // Only a plan case reads its proposal back: every other trip prompt
-          // would parse a stored suggestion it never graded, and print a plan line.
-          turn = await runTurn(prompt, tripId, undefined, "ask", prompt.id.startsWith("w-") ? detail : undefined);
-          expected = expectationFor(prompt.id, detail);
-        }
+        const { turn, expected } = await playCase(prompt);
         const { microUsd, estimated } = turn.spend;
         if (microUsd === null) unpricedTurns += 1;
         else spentMicroUsd += microUsd;
@@ -509,4 +544,74 @@ describe.skipIf(!confirmed)("the live set, on production's models", () => {
       });
     }
   }
+});
+
+// **The bake-off** (M68 decisions 13 to 18). Per tier: the tier's current model runs
+// the cases, then each candidate runs the cases that reached that tier, by
+// swapping the tier's model in `serverConfig` (read on every request). A turn that
+// used two tiers counts toward both, at its whole cost. A candidate the cap stopped
+// part-way is left out of its table rather than ranked on fewer turns.
+describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
+  it(
+    "runs each tier's candidates over the same cases",
+    async (context) => {
+      const overCap = () => capMicroUsd === null || spentMicroUsd >= capMicroUsd;
+      const graded = async (prompt: LivePrompt): Promise<{ bake: BakeOffTurn; tiers: string[] } | null> => {
+        if (overCap()) return null;
+        try {
+          const { turn, expected } = await playCase(prompt);
+          const checks = grade(turn, expected!);
+          const { microUsd } = turn.spend;
+          if (microUsd === null) unpricedTurns += 1;
+          else spentMicroUsd += microUsd;
+          const calls = toolCallValidity(turn.toolCallOutcomes);
+          console.log(`    ${prompt.id} on ${turn.record.model}: ${checks.filter((check) => check.pass).length}/${checks.length} checks, ${calls.valid}/${calls.total} valid calls, ${microUsd === null ? "unpriced" : dollars(microUsd)}`);
+          return {
+            bake: { checksPassed: checks.filter((check) => check.pass).length, checks: checks.length, validCalls: calls.valid, totalCalls: calls.total, microUsd },
+            tiers: turn.tiersUsed,
+          };
+        } catch (error) {
+          // A candidate that breaks the turn fails it, unpriced; it cannot win.
+          console.log(`    ${prompt.id}: the turn failed: ${error instanceof Error ? error.message : String(error)}`);
+          return { bake: { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null }, tiers: [] };
+        }
+      };
+
+      const baseline = new Map<string, { prompt: LivePrompt; bake: BakeOffTurn; tiers: string[] }[]>();
+      for (const prompt of prompts) {
+        for (let run = 1; run <= repeat; run += 1) {
+          const result = await graded(prompt);
+          if (result === null) continue;
+          for (const tier of result.tiers) baseline.set(tier, [...(baseline.get(tier) ?? []), { prompt, ...result }]);
+        }
+      }
+      for (const tier of bakeOffTiers) {
+        const current = serverConfig.aiModelTiers[tier];
+        const reached = baseline.get(tier) ?? [];
+        if (reached.length === 0) {
+          console.log(`    no case reached the ${tier} tier; its candidates were not run`);
+          continue;
+        }
+        const results = [];
+        for (const candidate of candidatesOf(tier)) {
+          serverConfig.aiModelTiers[tier] = candidate;
+          const turns: BakeOffTurn[] = [];
+          try {
+            for (const { prompt } of reached) {
+              const result = await graded(prompt);
+              if (result !== null) turns.push(result.bake);
+            }
+          } finally {
+            serverConfig.aiModelTiers[tier] = current;
+          }
+          if (turns.length === reached.length) results.push(bakeOffResult(candidate, turns));
+          else console.log(`    ${candidate} was stopped by the cap after ${turns.length} of ${reached.length} turns; left out of the ${tier} table`);
+        }
+        bakeOffTables.push(bakeOffTable(tier, bakeOffResult(current, reached.map((entry) => entry.bake)), results));
+      }
+      if (bakeOffTables.length === 0) context.skip();
+    },
+    // Sequential paid turns: every case, on every candidate, at the plan case's allowance.
+    300_000 * Math.max(1, prompts.length * repeat) * (1 + bakeOffTiers.reduce((n, tier) => n + candidatesOf(tier).length, 0)),
+  );
 });

@@ -215,3 +215,45 @@ export function bakeOffTable(
   const winner = rows.filter((r) => r.passes).reduce((best, r) => (price(r) < price(best) ? r : best));
   return { tier, rows, winner: winner.model };
 }
+
+/** One graded turn of a candidate: its checks, its tool calls and its price. */
+export interface BakeOffTurn {
+  checksPassed: number;
+  checks: number;
+  validCalls: number;
+  totalCalls: number;
+  /** `turnSpend`'s figure; null where a model had no rate. */
+  microUsd: number | null;
+}
+
+/**
+ * A candidate's turns as one `BakeOffResult`: the score is the mean share of
+ * each turn's checks that passed (a turn with none counts as passed), the
+ * calls are pooled, and the cost per turn is the mean of the ledger's own
+ * prices, null when any turn had none.
+ */
+export function bakeOffResult(model: string, turns: readonly BakeOffTurn[]): BakeOffResult {
+  const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+  const prices = turns.map((turn) => turn.microUsd);
+  return {
+    model,
+    score: turns.length === 0 ? 0 : sum(turns.map((turn) => (turn.checks === 0 ? 1 : turn.checksPassed / turn.checks))) / turns.length,
+    validCalls: sum(turns.map((turn) => turn.validCalls)),
+    totalCalls: sum(turns.map((turn) => turn.totalCalls)),
+    meanMicroUsd: turns.length === 0 || prices.some((price) => price === null) ? null : Math.round(sum(prices as number[]) / turns.length),
+  };
+}
+
+/** One tier's table as lines for the run's log, the winner last. */
+export function bakeOffReport(table: ReturnType<typeof bakeOffTable>): string[] {
+  const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+  return [
+    `bake-off, ${table.tier} tier:`,
+    ...table.rows.map(
+      (row) =>
+        `  ${row.passes ? "PASS" : "FAIL"} ${row.model}  score ${percent(row.score)}  valid calls ${percent(row.validShare)}  ` +
+        `${row.meanMicroUsd === null ? "unpriced" : dollars(row.meanMicroUsd)} a turn`,
+    ),
+    `  winner: ${table.winner}`,
+  ];
+}
