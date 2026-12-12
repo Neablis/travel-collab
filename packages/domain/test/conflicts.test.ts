@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import type { ActivityKind, ActivityTag, TimeWindow } from "@tc/contracts";
+import type { ActivityKind, ActivityMode, ActivityTag, TimeWindow } from "@tc/contracts";
 import { witness } from "./support/witness";
 import {
   detectConflicts,
   GEO_INFEASIBLE_KM,
   haversineKm,
+  TRANSFER_MIN_FLAGGED_MINUTES,
+  transferMinutes,
   windowsOverlap,
   type TripState,
 } from "../src";
@@ -20,6 +22,7 @@ type ActivitySpec = {
   // M24: a transit stop's destination. `lat`/`lng` optional because a stored
   // Location may carry neither.
   end?: { name: string; lat?: number; lng?: number };
+  mode?: ActivityMode;
 };
 
 function boardState(dayActivities: ActivitySpec[], backlogActivities: ActivitySpec[] = []): TripState {
@@ -46,7 +49,7 @@ function boardState(dayActivities: ActivitySpec[], backlogActivities: ActivitySp
           cost: null,
           bookedBy: null,
           participants: [],
-          mode: null,
+          mode: a.mode ?? null,
           endLocation: a.end ?? null,
           pendingReason: null,
           flightNumber: null, booking: null,
@@ -600,5 +603,143 @@ describe("containment is not a conflict (M44 D4)", () => {
       ),
     );
     w.atLeast(48); // observed 97 under the pinned seed
+  });
+});
+
+// ---- tight-transfer (M68 decision 8) ----
+
+const SHIBUYA = { name: "Shibuya", lat: 35.658, lng: 139.7016 };
+const ASAKUSA = { name: "Asakusa", lat: 35.7148, lng: 139.7967 };
+const tightTransfers = (state: TripState) => detectConflicts(state).filter((c) => c.kind === "tight-transfer");
+
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+// `a` ends at 11:00; `b` starts `gap` minutes later.
+function twoStops(gap: number, extra: ActivitySpec[] = [], b: Partial<ActivitySpec> = {}): TripState {
+  return boardState([
+    { id: "a", window: { start: "10:00", end: "11:00" }, point: SHIBUYA },
+    ...extra,
+    { id: "b", window: { start: hhmm(660 + gap), end: hhmm(720 + gap) }, point: ASAKUSA, ...b },
+  ]);
+}
+
+describe("tight-transfer rule", () => {
+  it("flags ten minutes between Shibuya and Asakusa, and names the minutes it needs", () => {
+    const [c] = tightTransfers(twoStops(10));
+    expect(c).toMatchObject({
+      id: "tight-transfer:day-1:a:b",
+      kind: "tight-transfer",
+      severity: "warn",
+      subjects: ["a", "b"],
+    });
+    expect(c!.description).toContain("10 min");
+    expect(c!.description).toContain("by transit");
+  });
+
+  it("clears once the gap is an hour", () => {
+    expect(tightTransfers(twoStops(60))).toEqual([]);
+  });
+
+  it("uses a timed transit stop's mode between the two: walking is slower than the default transit", () => {
+    // ~11 km: about 33 min by transit, over 3 h on foot.
+    const walk: ActivitySpec = { id: "t", kind: "transit", mode: "walk", window: { start: "11:00", end: "11:05" } };
+    expect(tightTransfers(twoStops(60))).toEqual([]);
+    expect(tightTransfers(twoStops(60, [walk]))).toHaveLength(1);
+  });
+
+  it("ignores pending stops, untimed stops, unlocated stops and overlapping stops", () => {
+    expect(tightTransfers(twoStops(10, [], { kind: "pending" }))).toEqual([]);
+    expect(tightTransfers(twoStops(10, [], { window: undefined }))).toEqual([]);
+    expect(tightTransfers(twoStops(10, [], { point: undefined }))).toEqual([]);
+    expect(tightTransfers(twoStops(-30))).toEqual([]);
+  });
+
+  it("does not flag a hop within one neighbourhood, however tight the gap", () => {
+    const next = { name: "Next door", lat: SHIBUYA.lat + 0.002, lng: SHIBUYA.lng };
+    const state = boardState([
+      { id: "a", window: { start: "10:00", end: "11:00" }, point: SHIBUYA },
+      { id: "b", window: { start: "11:00", end: "12:00" }, point: next },
+    ]);
+    expect(tightTransfers(state)).toEqual([]);
+  });
+
+  it("leaves a pair further than GEO_INFEASIBLE_KM alone, with or without a transit leg on the day", () => {
+    const leg: ActivitySpec = { id: "t", kind: "transit", window: { start: "11:05", end: "11:10" } };
+    const far = [
+      { id: "a", window: { start: "10:00", end: "11:00" }, point: ROME },
+      { id: "b", window: { start: "11:15", end: "12:00" }, point: NYC },
+    ];
+    expect(tightTransfers(boardState(far))).toEqual([]);
+    expect(tightTransfers(boardState([far[0]!, leg, far[1]!]))).toEqual([]);
+  });
+
+  // Literal minutes, worked by hand from 1.3 x km / kmh x 60, so a change to the
+  // detour factor or a speed fails here instead of moving the properties' oracle with it.
+  it("prices a transfer at literal minutes per mode", () => {
+    expect(transferMinutes(3, "walk")).toBe(52); // 3 x 1.3 / 4.5 h
+    expect(transferMinutes(11, "bus")).toBe(35); // 11 x 1.3 / 25 h
+    expect(transferMinutes(20, "car")).toBe(39); // 20 x 1.3 / 40 h
+    expect(transferMinutes(43, "train")).toBe(64); // 30 min to the platform and back out, then 43 x 1.3 / 100 h
+  });
+
+  // The review's false positive: a flat city-bus pace needed 134 min for ~43 km.
+  it("does not flag Osaka to Kyoto an hour and a half after a limited express, and does flag half an hour", () => {
+    const OSAKA = { name: "Osaka", lat: 34.7025, lng: 135.4959 };
+    const KYOTO = { name: "Kyoto", lat: 34.9858, lng: 135.7588 };
+    const train: ActivitySpec = { id: "t", kind: "transit", mode: "train", window: { start: "11:15", end: "11:45" } };
+    const trip = (gap: number) =>
+      boardState([
+        { id: "a", window: { start: "10:00", end: "11:00" }, point: OSAKA },
+        train,
+        { id: "b", window: { start: hhmm(660 + gap), end: hhmm(720 + gap) }, point: KYOTO },
+      ]);
+    expect(tightTransfers(trip(90))).toEqual([]);
+    expect(tightTransfers(trip(30))).toHaveLength(1);
+  });
+
+  it("skips a timed flight between two close-timed far stops: a flight is not a transfer", () => {
+    const flight: ActivitySpec = { id: "t", kind: "transit", mode: "flight", window: { start: "11:00", end: "11:05" } };
+    expect(tightTransfers(twoStops(10, [flight]))).toEqual([]);
+    expect(tightTransfers(twoStops(10))).toHaveLength(1);
+  });
+
+  describe("properties", () => {
+    const km = haversineKm(SHIBUYA, ASAKUSA);
+    const modes = ["walk", "bus", "train", "car", "bike", "ferry"] as const;
+
+    it("a gap below distance x detour / speed always flags; at or above it never does", () => {
+      const w = witness("tight-transfer threshold");
+      fc.assert(
+        fc.property(fc.constantFrom(...modes), fc.integer({ min: 2, max: 600 }), (mode, gap) => {
+          w.tick();
+          // The transit stop's minute sits inside the gap and carries the mode.
+          const leg: ActivitySpec = { id: "t", kind: "transit", mode, window: { start: "11:00", end: "11:01" } };
+          return (tightTransfers(twoStops(gap, [leg])).length === 1) === (gap < transferMinutes(km, mode) && transferMinutes(km, mode) >= TRANSFER_MIN_FLAGGED_MINUTES);
+        }),
+      );
+      w.atLeast(100);
+    });
+
+    it("widening a gap never creates a tight transfer", () => {
+      const w = witness("tight-transfer monotone in gap");
+      fc.assert(
+        fc.property(fc.integer({ min: 0, max: 300 }), fc.integer({ min: 0, max: 300 }), (gap, extra) => {
+          w.tick();
+          return !(tightTransfers(twoStops(gap)).length === 0 && tightTransfers(twoStops(gap + extra)).length === 1);
+        }),
+      );
+      w.atLeast(100);
+    });
+
+    it("a longer distance never needs fewer minutes", () => {
+      const w = witness("transferMinutes monotone in distance");
+      fc.assert(
+        fc.property(fc.constantFrom(...modes), fc.double({ min: 0, max: 150, noNaN: true }), fc.double({ min: 0, max: 50, noNaN: true }), (mode, d, more) => {
+          w.tick();
+          return transferMinutes(d + more, mode) >= transferMinutes(d, mode);
+        }),
+      );
+      w.atLeast(100);
+    });
   });
 });

@@ -13,6 +13,10 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-12 — New conflict kind `tight-transfer` (M68 part 3)
+- `Conflict.kind` is a free `z.string()`, so no schema changes. `detectConflicts` now also emits `tight-transfer`: two consecutive timed, located stops on a day whose gap is shorter than straight-line km x 1.3 / a per-mode speed (walk 4.5, transit 25, drive 40 km/h; a timed transit stop between them names the mode, else transit). Consumers (banner, chip, editor, assistant reads) show `description` and are unchanged.
+- Breaking? no. Stored conflicts re-derive on rebuild.
+
 ## 2026-12-07 — Pins: `nameMatch` on place-search candidates, `name-mismatch` Playbook warning (public API 2.13.0, M66 part 4)
 - `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode`: each candidate is a `Location` plus `nameMatch` (`match`, `mismatch` or `not-comparable`): whether its own name is the place `q` asked for, by the rule a stop write's name lookup uses. `GeocodeCandidates.results` is now `GeocodeCandidate[]` (`packages/contracts/src/publicApi.ts`); `Location` is unchanged, and a candidate sent back as a stop's `location` still writes (see `LocationWrite` below).
 - `LocationWrite` (a stop's `location` and `endLocation` on the activity writes) accepts an optional `nameMatch` and drops it, so a candidate can be sent back unchanged: the schema is strict, and without this a candidate was a 400.
