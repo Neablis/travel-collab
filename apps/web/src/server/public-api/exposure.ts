@@ -181,6 +181,11 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
     why: "The assistant — a token cannot spend model budget",
     reaches: [{ module: "@/server/ai/handleAskRequest" }],
   },
+  "trips/[tripId]/ask/stop": {
+    status: "never",
+    why: "The assistant — a token cannot spend model budget",
+    reaches: [{ module: "@/server/ai/handleAskRequest" }],
+  },
   "admin/assistant/personas": {
     status: "never",
     why: "AI and assistant endpoints never get a public API: abuse risk (Mitchell, 2026-11-01)",
