@@ -27,7 +27,7 @@ import { isIPv6 } from "node:net";
 import { and, eq, lte, sql } from "drizzle-orm";
 import { NO_CEILINGS, type EntitlementCeilings } from "./assistant/entitlements";
 import { db } from "./db/client";
-import { stepQuotaWeight } from "./entitlements/modelRates";
+import { MODEL_RATES, microUsdFor, STEP_QUOTA_MICRO_USD } from "./entitlements/modelRates";
 import type { Db, Queryable } from "./db/client";
 import { rateLimitCounters } from "./db/schema";
 
@@ -864,20 +864,33 @@ export interface StepQuotaLedger {
 /**
  * **What a turn settles against the step quotas: dollars, in step-sized units**
  * (M68 part 11). Each round-trip weighs what it cost at its model's rate
- * (`stepQuotaWeight`), so a cheap-tier step uses less of the allowance than a
- * mid-tier one did. A round-trip nobody can price, or one the ledger counted
+ * (`STEP_QUOTA_MICRO_USD` to the unit), so a cheap-tier step uses less of the
+ * allowance than a mid-tier one did. A round-trip nobody can price, or one the ledger counted
  * but did not record, weighs a whole step: unmeasured is the conservative
- * charge, as it is in `settleAiSteps`. May be fractional; `settleAiSteps`
+ * charge, as it is in `settleAiSteps`.
+ *
+ * **Dollars only meter downward, by design.** `settleAiSteps` caps the charge
+ * at what admission reserved (a count of steps), so a turn dearer than its
+ * reservation, an Opus step is about 3.9 units, is charged the reservation and
+ * no more. Nobody pays beyond what was reserved before the turn, cheap turns are
+ * refunded, and dear ones are clamped. That is the trade-off taken rather than
+ * reserving in dollars; the dear tier is leaving the plan path, so it is rare.
+ * May be fractional; `settleAiSteps`
  * rounds the total up.
  */
 export function stepQuotaUnits(ledger: StepQuotaLedger, at: Date = new Date()): number {
-  const weigh = (spend: { model: string; tokensIn: number | null; tokensOut: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null }) =>
-    stepQuotaWeight(spend.model, spend.tokensIn, spend.tokensOut, at, spend.cacheReadTokens ?? null, spend.cacheWriteTokens ?? null) ?? 1;
+  // Whole micro-dollars are summed and divided once: summing the fractional
+  // weights drifts (15 steps of 3,000 reach 3.0000000000000004), and
+  // `settleAiSteps` rounds up, so an exact total would be charged one more.
+  const micro = (spend: { model: string; tokensIn: number | null; tokensOut: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null }) =>
+    microUsdFor(spend.model, spend.tokensIn, spend.tokensOut, at, MODEL_RATES, spend.cacheReadTokens ?? null, spend.cacheWriteTokens ?? null) ??
+    STEP_QUOTA_MICRO_USD;
   const unrecorded = Math.max(0, ledger.steps - ledger.stepSpend.length);
   return (
-    ledger.stepSpend.reduce((sum, spend) => sum + weigh(spend), 0) +
-    unrecorded +
-    (ledger.classifier === null ? 0 : weigh(ledger.classifier))
+    (ledger.stepSpend.reduce((sum, spend) => sum + micro(spend), 0) +
+      unrecorded * STEP_QUOTA_MICRO_USD +
+      (ledger.classifier === null ? 0 : micro(ledger.classifier))) /
+    STEP_QUOTA_MICRO_USD
   );
 }
 

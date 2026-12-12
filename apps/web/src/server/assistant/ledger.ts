@@ -288,7 +288,10 @@ export interface TurnLedger {
 }
 
 /**
- * The round-trips a turn actually made, which is what `settleAiSteps` charges.
+ * The round-trips a turn actually made, as a count. **Settlement no longer uses
+ * it**: `settleAiSteps` charges dollars in step-sized units (`stepQuotaUnits`,
+ * quota.ts), which carries the same classifier term. It stays as the analytics
+ * count and the pinned statement of the invariant below.
  *
  * **This is the only arithmetic in this file, and it is a count of calls rather
  * than a price.** It replaces the hand-written `record.steps + classifierSteps`

@@ -114,11 +114,15 @@ describe("an entitlement caps the tier a class proposed", () => {
 describe("a plan turn's step budget follows the days still missing", () => {
   const CEILING = 150_000;
 
-  // The two figures the plan names: 3 missing is 4 steps, 12 missing is 7.
+  // Never below the 8 every other turn has: a revision of days that already
+  // have stops ("redo day 2") has none missing and still reads, searches, writes.
+  // Above 8 only once the missing days need more (24 days: eight passes plus three).
   it.each([
-    [3, 4],
-    [12, 7],
-    [1, 4],
+    [0, 8],
+    [1, 8],
+    [3, 8],
+    [12, 8],
+    [24, 11],
   ])("gives %i missing days %i steps", (missing, steps) => {
     expect(planStepBudget(missing, CEILING)).toBe(steps);
   });

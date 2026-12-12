@@ -2,9 +2,10 @@
 // The line was written into the trip turn's instruction first; the account and
 // playbook-page turns build their own instructions, so a line added to one of
 // the three reaches neither of the others unless something checks.
+import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { tripDetailFactory } from "@tc/factories";
-import { accountInstructionBlocks, instructionsFor, playbookInstructionBlocks, turnContextBlocks } from "@/server/ai/handleAskRequest";
+import { accountInstructionBlocks, instructionsFor, playbookInstructionBlocks, turnContextBlocks, withTurnContext } from "@/server/ai/handleAskRequest";
 import { clockTimesLine, nowBlocks, turnNowOf } from "@/server/assistant/context";
 import { renderMessage, renderPrompt } from "@/server/assistant/prompt";
 
@@ -107,5 +108,28 @@ describe("what a turn brings that the instruction must not hold", () => {
     expect(message).not.toContain(clockTimesLine("12h"));
     expect(message).toContain('Now: {"date":"2026-11-03","time":"20:30"');
     expect(message).toContain("Tsukiji outer market");
+  });
+});
+
+// The cache needs the history byte-identical up to the question, so the context
+// has to sit directly before the last message: first would shift every earlier
+// message, last (or after the question) would put it where the model answers it.
+describe("withTurnContext", () => {
+  const history: ModelMessage[] = [
+    { role: "user", content: "first question" },
+    { role: "assistant", content: "first answer" },
+    { role: "user", content: "the question now" },
+  ];
+
+  it("puts the context as a user message just before the last message and leaves the rest alone", () => {
+    const out = withTurnContext(history, "Turn context: now");
+
+    expect(out).toEqual([history[0], history[1], { role: "user", content: "Turn context: now" }, history[2]]);
+  });
+
+  it("returns the history itself when a turn has no context, and never edits the one it was given", () => {
+    expect(withTurnContext(history, null)).toBe(history);
+    withTurnContext(history, "Turn context: now");
+    expect(history).toHaveLength(3);
   });
 });
