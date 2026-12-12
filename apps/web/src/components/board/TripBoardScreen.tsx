@@ -638,6 +638,8 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
     assistant.hide();
   };
   useBoardFocusEntry(chatTargets, fromChat(focusDay), fromChat(focusActivity));
+  // `ProposalPreview`'s `reveal` keeps a second copy of this close-then-focus;
+  // change the sheet's close in both.
   // The sheet's close hands focus back to its opener on a zero timeout,
   // scheduled as it unmounts (`AssistantRail`'s `onCloseAutoFocus`), and an
   // unmount's cleanup runs before this effect: a timeout set here comes after
@@ -1310,7 +1312,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
     const turn = thread.find((t) => t.id === turnId);
     if (!turn || turn.role !== "assistant" || turn.proposal == null) return;
     // Guards a double click and a re-approval of something already applied.
-    if (turn.proposal.status === "applying" || turn.proposal.status === "applied") return;
+    if (turn.proposal.status === "applying" || turn.proposal.status === "applied" || turn.proposal.status === "replaced") return;
     const { proposal } = turn.proposal;
     patchProposal(turnId, (state) => ({ ...state, status: "applying", note: null }));
 
@@ -1946,6 +1948,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               restoreDraft={ask.restoredDraft}
               onRestoreTaken={ask.clearRestoredDraft}
               onNewConversation={ask.startNewConversation}
+              heldMessage={ask.heldMessage}
               onAsk={(text, answer) => submitAssistantAsk(text, answer)}
               onApproveProposal={(turnId) => void approveProposal(turnId)}
               onRejectProposal={rejectProposal}
@@ -1953,6 +1956,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               undoFor={undoFor}
               approvalBlockedReason={approvalBlockedReason}
               asking={ask.asking}
+              onStop={ask.stop}
               askError={ask.askError}
               // **From the CODE, never from the prose** (M20 link 4). The refusal's
               // wording is free to change; a surface that pattern-matched on it

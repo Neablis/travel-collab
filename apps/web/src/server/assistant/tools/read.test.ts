@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Guest, TripDetail } from "@tc/contracts";
-import { rollupCosts } from "@tc/domain";
+import { detectConflicts, hydrate, rollupCosts } from "@tc/domain";
 import { tripDetailFactory } from "@tc/factories";
 import { newDayReadBudget, type AssistantDeps } from "@/server/assistant/deps";
 import { MAX_DAYS_READ_PER_TURN } from "@/server/assistant/limits";
@@ -312,6 +312,23 @@ describe("read_trip on a long trip", () => {
     expect(overview.tripWideConflicts.map(({ kind, description }) => ({ kind, description }))).toEqual([
       { kind: "over-budget", description: "Trip total exceeds the budget by ¥9,000." },
     ]);
+  });
+
+  // M68 decision 8: the plan turn reads its own tight transfers here and fixes them.
+  // The conflict comes from the real rule, so deleting the rule fails this test.
+  it("read_day carries a tight transfer the rule detects on its day, with the minutes the words name", () => {
+    const trip = structuredClone(LONG);
+    const [first, second] = trip.days[5]!.activityIds;
+    const stop = (id: string, name: string, lat: number, lng: number, start: string, end: string) => {
+      trip.activities[id] = { ...trip.activities[id]!, anchors: [], location: { name, lat, lng }, timeWindow: { start, end } };
+    };
+    stop(first!, "Shibuya", 35.658, 139.7016, "10:00", "11:00");
+    stop(second!, "Asakusa", 35.7148, 139.7967, "11:10", "12:00");
+    trip.conflicts = detectConflicts(hydrate(trip)).filter((c) => c.kind === "tight-transfer");
+    const day = readDay(trip, 6, []);
+    if ("error" in day) throw new Error(day.error);
+    expect(day.conflicts).toEqual([{ ref: 1, kind: "tight-transfer", description: expect.stringContaining("about 34 min by transit") }]);
+    expect((readTripForModel(trip) as TripOverviewReadout).conflicts).toEqual({ "tight-transfer": 1 });
   });
 
   it("tells the model where to go next, in a field nobody can type into", () => {

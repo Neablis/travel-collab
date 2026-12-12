@@ -8,6 +8,7 @@ import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/ad
 import { autoScrollForElements, autoScrollWindowForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import type { ActivityTag, TimeWindow, TripDetail } from "@tc/contracts";
 import { dayLabel } from "@/lib/dates";
+import { isProposalGhost } from "@/lib/proposalGhosts";
 import { Button, PHONE_TOUCH } from "@/components/ui/button";
 import { Toast } from "@/components/ui/toast";
 import { useTimeFormat } from "@/components/account/PreferencesProvider";
@@ -1151,7 +1152,7 @@ export function Board({
             return (
               <GhostDayColumn
                 key={day.dayId}
-                title={`${dayLabel(trip.startDate, index)} · suggested`}
+                title={`${dayLabel(trip.startDate, index)} · ${isProposalGhost(day) ? "proposed" : "suggested"}`}
                 day={day}
                 suggestions={suggestions}
                 axis={axis}

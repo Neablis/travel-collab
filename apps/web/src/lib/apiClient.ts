@@ -1850,6 +1850,10 @@ export type AskEvent =
   | { type: "meta"; simulated: boolean }
   /** The server's id for this turn (M57), on the final chunk beside whatever outcome it has. */
   | { type: "turn"; turnId: string }
+  /** The waiting card sent as this turn's draft was dropped, so it stays waiting (M68 part 5); precedes the outcome. */
+  | { type: "draft-dropped" }
+  /** The days a plan turn left without a timed activity (M68 part 7); precedes the outcome. */
+  | { type: "missing-days"; days: number[] }
   /** The turn's proposal, carried on the stream's final chunk. At most one. */
   | { type: "proposal"; proposal: AssistantProposal }
   /**
@@ -2029,6 +2033,10 @@ export function askEventsFromFrame(frame: string): (AskEvent | AskRetractFrame)[
   // server may grow, so an envelope a newer deployment sends must be ignored
   // rather than allowed to break the conversation.
   //
+  // **`start` too, since M68 decision 2:** it carries only the turn's id, early
+  // enough for Stop to name the turn. A stopped turn's proposal arrives on a
+  // `message-metadata` chunk, the way a page turn's inserts do.
+  //
   // **`message-metadata` too, since KI-2026-09-26-s.** A turn the server stops
   // at its deadline (or that fails mid-run) has no `finish` part; what a page
   // turn had inserted by then arrives on a `message-metadata` chunk instead,
@@ -2037,13 +2045,15 @@ export function askEventsFromFrame(frame: string): (AskEvent | AskRetractFrame)[
   // **The palette commands come after the outcome, filtered by the same parse**
   // (ADR-072 §3): an id the assistant may not name, a URL included, never
   // leaves this function, so it cannot reach the page's runner.
-  if (part.type === "finish" || part.type === "message-metadata") {
+  if (part.type === "start" || part.type === "finish" || part.type === "message-metadata") {
     const metadata = AskStreamMetadata.safeParse(part.messageMetadata);
     if (!metadata.success) return [];
     const commands = metadata.data.paletteCommands ?? [];
     const outcome = outcomeEvent(metadata.data);
     return [
       ...(metadata.data.turnId === undefined ? [] : [{ type: "turn" as const, turnId: metadata.data.turnId }]),
+      ...(metadata.data.draftDropped === true ? [{ type: "draft-dropped" as const }] : []),
+      ...(metadata.data.missingDays === undefined ? [] : [{ type: "missing-days" as const, days: metadata.data.missingDays }]),
       ...(outcome === null ? [] : [outcome]),
       ...(commands.length === 0 ? [] : [{ type: "palette" as const, commands }]),
     ];
@@ -2092,6 +2102,12 @@ function pageInsertsEvent(content: PageDoc, dropped: DroppedInsert[]): AskEvent 
 }
 
 /**
+ * A waiting card's changes, sent beside the thread as the next turn's draft
+ * (M68 decision 3). Derived from the proposal, never a second shape of it.
+ */
+export type ProposalDraft = Pick<AssistantProposal, "commands" | "inserts">;
+
+/**
  * Asks one turn. `messages` is the WHOLE thread — conversation state is
  * client-held (Ruling R1, no migration), so turn N+1 is the same POST with a
  * longer array and the server keeps nothing.
@@ -2104,6 +2120,7 @@ export async function askAssistant(
   messages: AskWireMessage[],
   onEvent: (event: AskEvent) => void = () => {},
   signal?: AbortSignal,
+  draft?: ProposalDraft,
 ): Promise<ApiResult<{ text: string }>> {
   try {
     const res = await fetch(apiUrl(askPath(where)), {
@@ -2111,7 +2128,7 @@ export async function askAssistant(
       headers: { "Content-Type": "application/json" },
       // The device's zone: a trip day with none of its own is read on it, as
       // Home's badge reads it (ADR-080 decision 1).
-      body: JSON.stringify({ messages, scope: where.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({ messages, scope: where.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(draft !== undefined && { draft }) }),
       signal,
     });
     if (!res.ok) {
@@ -2198,6 +2215,27 @@ export async function askAssistant(
       return { ok: false, error: { status: 0, message: "The answer was cancelled.", code: ASK_ABORTED_CODE } };
     }
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  }
+}
+
+/**
+ * Asks the server to end this trip's turn `turnId` (M68 decision 2), which then
+ * finishes its own response with a proposal from what it had built. Its
+ * connection stays open: hanging up has nowhere to carry a proposal. A refusal
+ * means the server did not stop it (not live there, or the call failed), and
+ * the caller hangs up instead.
+ */
+export async function stopAsk(tripId: string, turnId: string): Promise<ApiResult<null>> {
+  try {
+    const res = await fetch(apiUrl(`/api/trips/${tripId}/ask/stop`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnId }),
+    });
+    if (!res.ok) return await refusal(res);
+    return { ok: true, value: null };
+  } catch (err) {
+    return networkError(err);
   }
 }
 

@@ -107,3 +107,4 @@ describe("an entitlement caps the tier a class proposed", () => {
     bound.atLeast(26);
   });
 });
+

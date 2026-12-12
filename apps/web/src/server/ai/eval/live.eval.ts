@@ -4,6 +4,9 @@
 //   EVAL_CONFIRM=1 pnpm --filter web eval          every prompt, once (paid; capped at $0.10)
 //   EVAL_CONFIRM=1 EVAL_ONLY=q-most-free,q-busiest pnpm --filter web eval
 //   EVAL_CONFIRM=1 EVAL_REPEAT=3 EVAL_MAX_USD=0.25 pnpm --filter web eval
+// The two whole-trip plan cases are last in the set, so the default $0.10 cap
+// skips them. Run them alone, with a cap sized to two 16-step turns per repeat:
+//   EVAL_CONFIRM=1 EVAL_ONLY=w-tokyo-two-weeks,w-tokyo-four-days EVAL_MAX_USD=<n> pnpm --filter web eval
 //
 // How to compare main and part 4 (M57): the same prompts on both builds.
 //   1. git worktree add ../tc-main main, then copy this directory over it:
@@ -49,7 +52,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { japanTripCommands } from "@tc/fixtures";
-import type { TripDetail } from "@tc/contracts";
+import { AskStreamMetadata, BatchableCommand, type TripDetail } from "@tc/contracts";
 import { tripNow } from "@tc/pages";
 import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
 import { db } from "@/server/db/client";
@@ -60,10 +63,11 @@ import type { TurnLedger } from "@/server/assistant/ledger";
 import { accountExpectationFor, expectationFor, playbookExpectationFor, type SeededAccountTrip } from "./cases";
 import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
 import { postMessage } from "@/server/chat/messages";
+import { listSuggestionChanges } from "@/server/suggestions/list";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
 import { endedIn, grade, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalCheck, type EvalTurn } from "./grade";
 import { capMicroUsdFrom, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type TurnSpend } from "./spend";
-import { ACCOUNT_TRIPS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, type EvalTripName } from "./trips";
+import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
 import { pinClock, type EvalClock } from "./evalClock";
 
 const ACTOR_ID = "eval-actor";
@@ -142,12 +146,15 @@ let clock: EvalClock | undefined;
  */
 async function seedTripFor(prompt: LivePrompt): Promise<{ tripId: string; detail: TripDetail }> {
   const tripId = randomUUID();
-  const name = prompt.trip === "long-100" ? "100 days in Japan (eval)" : "Japan (eval)";
+  const tokyoDays = prompt.trip !== undefined && prompt.trip in TOKYO_EMPTY_DAYS ? TOKYO_EMPTY_DAYS[prompt.trip as keyof typeof TOKYO_EMPTY_DAYS] : undefined;
+  const name = prompt.trip === "long-100" ? "100 days in Japan (eval)" : tokyoDays !== undefined ? "Tokyo with kids (eval)" : "Japan (eval)";
   const created = await executeTripCommand({ type: "CreateTrip", tripId, name }, ACTOR_ID);
   if (!created.ok) throw new Error(`seed: ${created.error.message}`);
   // `Date` is pinned to the turn's start here, so both dates follow the run.
   const commands =
-    prompt.trip === "long-100"
+    tokyoDays !== undefined
+      ? tokyoEmptyCommands(tripId, planningStart(Date.now()), tokyoDays)
+      : prompt.trip === "long-100"
       ? longTripCommands(tripId, planningStart(Date.now()))
       : japanTripCommands(tripId, { startDate: prompt.trip === "today" ? japanTodayStart(Date.now()) : planningStart(Date.now()) });
   const seeded = await executeTripCommandBatch(commands, ACTOR_ID);
@@ -227,6 +234,26 @@ function personaPathOf(ledger: TurnLedger | undefined): EvalPersonaStep[] | unde
   return steps.map((step) => ({ persona: step.persona!, fromPersona: step.fromPersona ?? null, edgeKind: step.edgeKind ?? null }));
 }
 
+/**
+ * Every command a turn put up for review, wherever it went: the card's, or the
+ * stored suggestion's (ADR-067, the shape a plan turn of many changes takes).
+ * Empty when it proposed nothing.
+ */
+async function proposedCommands(chunks: readonly Record<string, unknown>[], tripId: string): Promise<BatchableCommand[]> {
+  for (const chunk of chunks) {
+    const parsed = AskStreamMetadata.safeParse(chunk.messageMetadata);
+    if (!parsed.success) continue;
+    if ("proposal" in parsed.data) return parsed.data.proposal.commands;
+    if ("suggested" in parsed.data) {
+      const { suggestionId } = parsed.data.suggested;
+      const listed = await listSuggestionChanges(tripId, ACTOR_ID);
+      if (!listed.ok) throw new Error(`reading the stored suggestion back: ${listed.error.message}`);
+      return listed.value.changes.filter((change) => change.suggestionId === suggestionId).flatMap((change) => BatchableCommand.array().parse(change.commands));
+    }
+  }
+  return [];
+}
+
 function chunksOf(body: string): Record<string, unknown>[] {
   return body
     .split("\n")
@@ -248,6 +275,8 @@ async function runTurn(
   beyondTrip: { kind: "account" } | { kind: "playbook"; page: { kind: "day"; savedDayId: string } } = { kind: "account" },
   /** On a trip, where the turn was asked: the Ask tab, or the trip chat. */
   origin: TurnOrigin = "ask",
+  /** The trip as seeded, for a plan case, whose commands are graded on it (`EvalTurn.plan`). */
+  before?: TripDetail,
 ): Promise<EvalTurn & { stepDurationsMs: (number | null)[]; providers: (string | null)[]; generationIds: (string | null)[]; spend: TurnSpend; tokens: ReturnType<typeof turnTokens> }> {
   // Keyed by actor, and every turn here is the same actor (see replay.int.test.ts).
   await db.delete(rateLimitCounters);
@@ -287,6 +316,7 @@ async function runTurn(
     navigations: navigatedTo(chunks),
     widget: endedIn(chunks),
     personaPath: personaPathOf(ledgers[0]),
+    ...(before !== undefined && tripId !== null ? { plan: { before, commands: await proposedCommands(chunks, tripId) } } : {}),
     stepDurationsMs: ledgers[0]?.stepSpend.map((step) => step.durationMs) ?? [],
     providers: ledgers[0]?.stepSpend.map((step) => step.provider) ?? [],
     generationIds: ledgers[0]?.stepSpend.map((step) => step.gatewayGenerationId) ?? [],
@@ -341,6 +371,16 @@ beforeAll(async () => {
   await enrol(ACTOR_ID);
 });
 
+/** The plan cases' per-turn means (M68 part 8), by the same summary as the whole run's; no line when none ran. */
+function planTurnLine(): string[] {
+  const plans = rows.filter((row) => row.id.startsWith("w-"));
+  if (plans.length === 0) return [];
+  const mean = summariseRows(plans);
+  return [
+    `plan cases per turn (n = ${plans.length}): ${mean.meanSteps ?? "?"} steps, ${mean.meanInputTokens ?? "?"} in, ${mean.meanOutputTokens ?? "?"} out, ${mean.meanMicroUsd === null ? "?" : dollars(mean.meanMicroUsd)}`,
+  ];
+}
+
 afterAll(() => {
   // The report is named for when the run really happened.
   clock?.restore();
@@ -373,6 +413,7 @@ afterAll(() => {
       `clock: every turn started at ${clockReport.pinnedAt} (12:30 JST); the run really ran ${clockReport.startedAt} to ${clockReport.finishedAt}`,
       `retracted: ${rows.reduce((n, row) => n + row.retracted.parts, 0)} text parts, ${rows.reduce((n, row) => n + row.retracted.chars, 0)} chars, across ${rows.filter((row) => row.retracted.parts > 0).length} turns (KI-2026-10-12-h; not a failure)`,
       `per turn (tokens and cost both include the classifier call; n = turns behind each mean): ${summary.meanInputTokens ?? "?"} in (n=${summary.counts.inputTokens}), ${summary.meanOutputTokens ?? "?"} out (n=${summary.counts.outputTokens}), ${summary.meanSteps ?? "?"} steps (n=${summary.counts.steps}), ${summary.meanMicroUsd === null ? "?" : dollars(summary.meanMicroUsd)} (n=${summary.counts.microUsd}); persona path ${personas ? `read, ${rows.reduce((n, row) => n + (row.switches ?? 0), 0)} switch(es)` : "not read (no personas in this build), persona checks skipped"}`,
+      ...planTurnLine(),
       `spent: ${dollars(spentMicroUsd)} of a ${capMicroUsd === null ? "invalid" : dollars(capMicroUsd)} cap${estimatedTurns > 0 ? `, ${estimatedTurns} turn(s) of it estimated` : ""}${unpricedTurns > 0 ? ` (+ ${unpricedTurns} unpriced turn(s))` : ""}`,
       ...rows.map(
         (row) =>
@@ -424,7 +465,9 @@ describe.skipIf(!confirmed)("the live set, on production's models", () => {
           expected = expectationFor(prompt.id, detail);
         } else {
           const { tripId, detail } = await seedTripFor(prompt);
-          turn = await runTurn(prompt, tripId);
+          // Only a plan case reads its proposal back: every other trip prompt
+          // would parse a stored suggestion it never graded, and print a plan line.
+          turn = await runTurn(prompt, tripId, undefined, "ask", prompt.id.startsWith("w-") ? detail : undefined);
           expected = expectationFor(prompt.id, detail);
         }
         const { microUsd, estimated } = turn.spend;
@@ -435,6 +478,12 @@ describe.skipIf(!confirmed)("the live set, on production's models", () => {
           `    cost: ${microUsd === null ? "unpriced" : `${estimated.length > 0 ? "~" : ""}${dollars(microUsd)}`} (run so far ${dollars(spentMicroUsd)})`,
         );
         for (const line of estimated) console.log(`    estimated: ${line}`);
+        // The plan cases' cost per turn (M68 decision 10), beside the steps and tokens they are graded on.
+        if (turn.plan !== undefined) {
+          console.log(
+            `    plan turn: ${turn.record.steps} steps, ${turn.tokens.inputTokens ?? "?"} in / ${turn.tokens.outputTokens ?? "?"} out tokens (classifier included), ${turn.plan.commands.length} commands, ${microUsd === null ? "unpriced" : dollars(microUsd)}`,
+          );
+        }
         const checks = grade(turn, expected!);
         rows.push({
           id: prompt.id,

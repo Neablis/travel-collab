@@ -4,10 +4,12 @@ import { ASK_ANSWER_PART, AskAnswer, STOPPED_EMPTY } from "@tc/contracts";
 import {
   ASK_ABORTED_CODE,
   askAssistant,
+  stopAsk,
   type ApiError,
   type AskEvent,
   type AskWhere,
   type AskWireMessage,
+  type ProposalDraft,
   withoutRetracted,
 } from "@/lib/apiClient";
 import { MAX_ASK_MESSAGES } from "@/lib/askLimits";
@@ -41,6 +43,11 @@ function wireParts(text: string, answer: AskAnswer | undefined): AskWireMessage[
   const parsed = answer === undefined ? null : AskAnswer.safeParse(answer);
   return [{ type: "text", text }, ...(parsed?.success ? [{ type: `data-${ASK_ANSWER_PART}` as const, data: parsed.data }] : [])];
 }
+
+// How long Stop waits for the server to end the turn and send its card before
+// it hangs up on it instead. A stopped turn ends at its next await, so this is
+// for a server that took the request and then went quiet.
+const STOP_GRACE_MS = 8000;
 
 /** Why a reply's page-leaving command waits while a card above is undecided: the card would not come along. */
 const CARD_WAITING = "the change above is waiting for you to approve or turn it down";
@@ -76,6 +83,15 @@ export type AskEventHandler = (
   patchAnswer: (fn: (turn: Extract<AssistantTurn, { role: "assistant" }>) => AssistantTurn) => void,
 ) => void;
 
+/** What the rail shows of a message held for the turn's end, and how it edits it. */
+export interface HeldMessage {
+  value: { text: string } | null;
+  /** Adds to what is held: a second Enter must not throw the first away. */
+  hold: (text: string) => void;
+  edit: (text: string) => void;
+  clear: () => void;
+}
+
 export interface AskThread {
   thread: AssistantTurn[];
   asking: boolean;
@@ -100,6 +116,17 @@ export interface AskThread {
   startNewConversation: () => void;
   /** Aborts the turn in flight and keeps the thread. See the implementation. */
   cancel: () => void;
+  /**
+   * Ends the turn in flight but keeps what it built (M68 decision 2): the
+   * server answers with a proposal from the change calls made so far. Falls
+   * back to `cancel` where the server cannot.
+   */
+  stop: () => void;
+  /**
+   * The message typed while a turn streams, held here rather than in the rail
+   * so it outlives the rail unmounting mid-turn (M68 decision 2).
+   */
+  heldMessage: HeldMessage;
   /**
    * A refusal the CALLER decided, shown through the same surface as a server
    * error. The board uses it for its two pre-ask refusals; without it those
@@ -132,7 +159,27 @@ function highestTurnSeq(thread: readonly AssistantTurn[]): number {
  * nor turned down. A failed apply keeps its Approve, so it is still waiting.
  */
 function awaitsDecision(turn: AssistantTurn): boolean {
-  return turn.role === "assistant" && turn.proposal != null && turn.proposal.status !== "applied" && turn.proposal.status !== "rejected";
+  return (
+    turn.role === "assistant" &&
+    turn.proposal != null &&
+    turn.proposal.status !== "applied" &&
+    turn.proposal.status !== "rejected" &&
+    turn.proposal.status !== "replaced"
+  );
+}
+
+/**
+ * The card the next turn takes as its draft (M68 decision 3): the newest one
+ * still open for a decision. One mid-apply is left out: its batch is in flight,
+ * so a draft carrying it would apply twice.
+ */
+function waitingDraft(thread: readonly AssistantTurn[]): { turnId: string; draft: ProposalDraft } | undefined {
+  for (const turn of [...thread].reverse()) {
+    if (turn.role !== "assistant" || turn.proposal == null || !awaitsDecision(turn) || turn.proposal.status === "applying") continue;
+    const { commands, inserts } = turn.proposal.proposal;
+    return { turnId: turn.id, draft: { commands, inserts } };
+  }
+  return undefined;
 }
 
 /**
@@ -218,6 +265,15 @@ export function useAskThread({
   // nobody wants, and navigating away mid-answer leaves the read running and
   // its setState firing into a tree that is gone.
   const abort = useRef<AbortController | null>(null);
+  // The server's id for the turn in flight, from its first chunk: what Stop names.
+  const liveTurnId = useRef<string | null>(null);
+  // Set by the first Stop of a turn: a second must not be sent, because the
+  // server has already taken the turn and would answer it 404, which reads as
+  // "cannot stop" and hangs up on the card the first Stop promised.
+  const stopRequested = useRef(false);
+  // An object, so the rail's effect can tell one hold from the next by identity
+  // and StrictMode's second run cannot send it twice.
+  const [held, setHeld] = useState<{ text: string } | null>(null);
   /** The key `thread` is known to belong to; see the save effect below. */
   const savedKey = useRef<string | undefined>(undefined);
   // Runs on unmount only, so it must not be keyed on anything that changes.
@@ -284,6 +340,9 @@ export function useAskThread({
     setAskErrorCode(null);
     setSimulated(false);
     setRestoredDraft(null);
+    // The held message was typed into the conversation being left; the rail
+    // sends it once `asking` drops, and that would be into the new trip's.
+    setHeld(null);
     const stored = loadAskThread(persistAs);
     setThread(stored);
     // The stored ids have to stay unique against the ones this session mints.
@@ -347,6 +406,9 @@ export function useAskThread({
     // `thread` from this render's closure is the thread the user is looking at:
     // only one turn can be in flight (the composer and the suggestion chips are
     // both disabled while asking), so there is no newer one.
+    // Only the trip's door takes a draft; the beyond-trip door ignores it, so a
+    // card it never carried must not be marked Replaced.
+    const waiting = where.tripId === undefined ? undefined : waitingDraft(thread);
     const posted: AskWireMessage[] = [
       ...thread
         // A turn that failed before it produced any text is dropped below, but
@@ -371,6 +433,8 @@ export function useAskThread({
 
     const controller = new AbortController();
     abort.current = controller;
+    liveTurnId.current = null;
+    stopRequested.current = false;
 
     // Only ever touches the one answer turn this call owns, by id.
     const patchAnswer = (fn: (turn: Extract<AssistantTurn, { role: "assistant" }>) => AssistantTurn) =>
@@ -391,6 +455,7 @@ export function useAskThread({
     // `onEvent` and so is not in `threadRef` yet when the palette event that
     // follows it in the same chunk arrives.
     let proposed = false;
+    let draftDropped = false;
     const result = await askAssistant(
       where,
       posted,
@@ -429,13 +494,33 @@ export function useAskThread({
           // is the LAST one.
           setSimulated(event.simulated);
         } else if (event.type === "turn") {
+          liveTurnId.current = event.turnId;
           patchAnswer((turn) => ({ ...turn, serverTurnId: event.turnId }));
         } else if (event.type === "page-inserts") {
           delivered = true;
         } else if (event.type === "stopped") {
           stopped = true;
-        } else if (event.type === "proposal") {
-          proposed = true;
+        } else if (event.type === "missing-days") {
+          patchAnswer((turn) => ({ ...turn, missingDays: event.days }));
+        } else if (event.type === "draft-dropped") {
+          // The server could not carry the waiting card's changes into this
+          // outcome, so that card is the only place they live.
+          draftDropped = true;
+        } else if (event.type === "proposal" || event.type === "suggested") {
+          // Only a card waits for Approve, so only a card holds a leaving back.
+          if (event.type === "proposal") proposed = true;
+          // The new outcome holds the draft's changes, so the card they came
+          // from is history. Only on arrival: a turn that proposes nothing
+          // leaves the old card waiting.
+          if (waiting !== undefined && !draftDropped) {
+            setThread((current) =>
+              current.map((t) =>
+                t.id === waiting.turnId && t.role === "assistant" && t.proposal != null
+                  ? { ...t, proposal: { ...t.proposal, status: "replaced" } }
+                  : t,
+              ),
+            );
+          }
         } else if (event.type === "not-applied") {
           // Said in the answer itself, after the model's own words — which may
           // well claim the changes were made: the model is told its write calls
@@ -474,6 +559,7 @@ export function useAskThread({
         onEventRef.current?.(event, patchAnswer);
       },
       controller.signal,
+      waiting?.draft,
     );
     // Before the identity guard: a turn abandoned by `cancel` or "New
     // conversation" may still have stored something server-side.
@@ -539,6 +625,7 @@ export function useAskThread({
     setAskErrorCode(null);
     setSimulated(false);
     setRestoredDraft(null);
+    setHeld(null);
   };
 
   /**
@@ -563,6 +650,31 @@ export function useAskThread({
       current.map((t) => (t.role === "assistant" && t.pending ? { ...t, pending: false } : t)),
     );
     setStatus("idle");
+  };
+
+  /**
+   * **Stop is a request, not a hang-up** (M68 decision 2). A dropped connection
+   * has nowhere to carry the proposal the server builds from what the turn had
+   * collected, so the server is asked to end the turn and the same response is
+   * read to its end, `abort` part and proposal included. Only where that cannot
+   * be done — the turn's id never arrived, the server is not holding that turn,
+   * or it does not answer within `STOP_GRACE_MS` — does this hang up, which
+   * keeps the words and loses the card, as Stop always did.
+   */
+  const stop = () => {
+    const controller = abort.current;
+    if (controller === null) return;
+    const turnId = liveTurnId.current;
+    if (turnId === null || where.tripId === undefined) return cancel();
+    if (stopRequested.current) return;
+    stopRequested.current = true;
+    const hangUp = () => {
+      if (abort.current === controller) cancel();
+    };
+    setTimeout(hangUp, STOP_GRACE_MS);
+    void stopAsk(where.tripId, turnId).then((result) => {
+      if (!result.ok) hangUp();
+    });
   };
 
   const refuse = (message: string) => {
@@ -599,6 +711,13 @@ export function useAskThread({
     runAsk,
     startNewConversation,
     cancel,
+    stop,
+    heldMessage: {
+      value: held,
+      hold: (text) => setHeld((current) => ({ text: current === null ? text : `${current.text} ${text}` })),
+      edit: (text) => setHeld({ text }),
+      clear: () => setHeld(null),
+    },
     refuse,
     patchTurn,
   };

@@ -6,7 +6,7 @@ import { TypingDots } from "@/components/ui/typing-dots";
 import { cn } from "@/lib/cn";
 import { useExitPresence } from "@/lib/useExitPresence";
 import type { AskAnswer, AssistantSuggested } from "@tc/contracts";
-import { CommandCard, ProposalCard, type PaletteOffer, type ProposalState, type ProposalUndo } from "./ProposalCard";
+import { CommandCard, MissingDays, ProposalCard, type PaletteOffer, type ProposalState, type ProposalUndo } from "./ProposalCard";
 import { SuggestedNote, suggestedWords } from "./SuggestedNote";
 import { TurnWidget, type OnAnswer, type TurnWidgetState } from "./TurnWidget";
 
@@ -70,6 +70,12 @@ export type AssistantTurn =
        * the final chunk carried one. One per turn, like the proposal.
        */
       widget?: TurnWidgetState | null;
+      /**
+       * The days a plan turn ended without a timed activity (M68 decision 6),
+       * from the final chunk. Offered as *Continue with days…* while this is
+       * the thread's latest answer.
+       */
+      missingDays?: number[];
     };
 
 /**
@@ -320,11 +326,13 @@ export function Transcript({
   onUndoProposal,
   undoFor,
   touch = false,
+  onGlance,
   renderTurnFooter,
   look = "prose",
   example = null,
   onAnswer,
   answering = false,
+  onContinueDays,
 }: {
   turns: AssistantTurn[];
   /** Commits the turn's proposal as one atomic batch. Keyed by turn id. */
@@ -346,6 +354,8 @@ export function Transcript({
   undoFor?: (state: ProposalState) => ProposalUndo | null;
   /** The phone sheet: the cards take §35.9's 44px targets there. */
   touch?: boolean;
+  /** Puts the phone's sheet away so a proposal's ghost on the board can be seen; see `ProposalCard`. */
+  onGlance?: () => void;
   /**
    * **An optional slot under each turn, whose contents this component never
    * learns about.** The New-trip flow needs a "Change" control under every
@@ -388,6 +398,8 @@ export function Transcript({
   onAnswer?: OnAnswer;
   /** True while an answer cannot be sent: a turn in flight, or the composer's own gates shut. */
   answering?: boolean;
+  /** Sends *Continue with days…* for the days the latest plan turn left. Without it the note is not drawn. */
+  onContinueDays?: (days: number[]) => void;
 }) {
   const chat = look === "chat";
   // The turns there when the thread was first shown. Each turn rises in as it
@@ -500,6 +512,7 @@ export function Transcript({
                 disabled={approvalBlockedReason !== null}
                 disabledReason={approvalBlockedReason}
                 touch={touch}
+                {...(onGlance === undefined ? {} : { onGlance })}
                 undo={undoFor?.(turn.proposal) ?? null}
                 {...(onUndoProposal === undefined ? {} : { onUndo: () => onUndoProposal(turn.id) })}
                 rise={rises(turn)}
@@ -507,6 +520,10 @@ export function Transcript({
             )}
             {turn.suggested != null && (
               <SuggestedNote suggested={turn.suggested} hint={example?.review} still={example !== null} rise={rises(turn)} />
+            )}
+            {/* Only the thread's latest answer can be continued: an older one's days have since been asked for or not. */}
+            {turn.missingDays !== undefined && onContinueDays !== undefined && turns.at(-1) === turn && (
+              <MissingDays days={turn.missingDays} onContinue={onContinueDays} disabled={answering} rise={rises(turn)} />
             )}
             {/* Its own decision and its own handler, held beside the palette
                 registry, so no surface has to wire an Approve for it. */}

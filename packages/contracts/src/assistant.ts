@@ -559,8 +559,23 @@ export type AssistantHandOff = z.infer<typeof AssistantHandOff>;
  * `turnId` is the server's id for the turn (M57): the key of its ledger rows,
  * on the final chunk, so the client can name the turn a later outcome belongs
  * to. Optional, because a server before M57 sends none.
+ *
+ * `draftDropped` (M68 part 5) says the waiting card the asker sent as this
+ * turn's draft was not carried into the outcome beside it (stale, malformed),
+ * so that card still holds changes nothing else does and must stay waiting.
+ * Only ever `true`, and only beside a `proposal` or `suggested`.
+ *
+ * `missingDays` (M68 part 7) names the days a plan turn was asked to plan that
+ * still have no timed activity when it ended, 1-based and ascending; absent
+ * when every day is covered, and on every turn that is not a plan. The card
+ * offers *Continue with days…* for them.
  */
-const WITH_SIBLINGS = { paletteCommands: PaletteCommands.optional(), turnId: z.string().guid().optional() };
+const WITH_SIBLINGS = {
+  paletteCommands: PaletteCommands.optional(),
+  turnId: z.string().guid().optional(),
+  draftDropped: z.literal(true).optional(),
+  missingDays: z.array(z.number().int().min(1)).min(1).optional(),
+};
 
 /**
  * What the stream's final chunk carries, and the only ten shapes it may take.

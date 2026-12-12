@@ -2,7 +2,10 @@ import { ASK_FAILED_MESSAGE, ASK_INTERNAL_ERROR_MESSAGE, ASK_PROPOSAL_FAILED_MES
 import { MACRO_NAMES, getMacro } from "@tc/pages";
 import { APICallError, ToolLoopAgent } from "ai";
 import { randomUUID } from "node:crypto";
+import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
+import { handleStopTurnRequest } from "@/server/ai/handleAskRequest";
 import { executeTripCommand } from "@/server/commands";
 import { executePageCommand } from "@/server/pageCommands";
 import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
@@ -173,6 +176,24 @@ vi.mock("@/server/ai/writeTools", async (importOriginal) => {
   };
 });
 
+// Holds the final proposal's store open so a test can Stop a turn whose loop
+// has finished but whose proposal chunk has not yet been written.
+let proposalStoreGate: { entered: () => void; release: Promise<void> } | null = null;
+vi.mock("@/server/ai/suggestProposal", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/ai/suggestProposal")>();
+  return {
+    ...actual,
+    suggestProposal: async (...args: Parameters<typeof actual.suggestProposal>) => {
+      const gate = proposalStoreGate;
+      if (gate) {
+        gate.entered();
+        await gate.release;
+      }
+      return actual.suggestProposal(...args);
+    },
+  };
+});
+
 // Imported after the mocks so the handler picks them up. Only
 // `handleAskRequest` is exercised directly, never `POST` — which is the one
 // path that could construct a real gateway model.
@@ -189,6 +210,7 @@ const {
   standingOf,
   tripShapeOf,
   MAX_ASK_STEPS,
+  CLASSIFIER_ROUND_TRIPS,
   ASK_INPUT_TOKEN_CEILING,
 } = await import("@/server/ai/handleAskRequest");
 const { SIMULATED_HEADER } = await import("@tc/contracts");
@@ -737,7 +759,12 @@ function toolCall(toolName: string, input: unknown): Record<string, unknown> {
  * else a provider part as given (a tool call, or reasoning). Text BESIDE a tool call is the point — a model's note to
  * itself between reads (KI-2026-10-12-e). An empty step says nothing at all.
  */
-function scriptedStepsModel(steps: (string | Record<string, unknown>)[][]) {
+function scriptedStepsModel(
+  steps: (string | Record<string, unknown>)[][],
+  // `verdict` is what the classifier answers (`unreadable`: a reply it cannot parse, so it fails open); `prompts`
+  // collects what each step was sent, system and messages as one string.
+  { verdict = "question", prompts }: { verdict?: "question" | "plan" | "edit" | "unreadable"; prompts?: string[] } = {},
+) {
   let next = 0;
   const usage = {
     inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
@@ -748,7 +775,8 @@ function scriptedStepsModel(steps: (string | Record<string, unknown>)[][]) {
       .filter((m) => m.role === "system" && typeof m.content === "string")
       .map((m) => m.content as string)
       .join("\n");
-    if (isAskIntentCall(system)) return [askIntentVerdictText("question", "sure")];
+    if (isAskIntentCall(system)) return [verdict === "unreadable" ? "not a verdict" : askIntentVerdictText(verdict, "sure")];
+    prompts?.push(JSON.stringify(options.prompt ?? []));
     return steps[next++] ?? [];
   }
   const finishOf = (parts: (string | Record<string, unknown>)[]) => ({
@@ -2176,7 +2204,8 @@ describe("POST /api/trips/:id/ask", () => {
         scope: { kind: "day", dayIndex: 0 },
       });
       const chunks = await chunksOf(res);
-      const withMetadata = chunks.filter((c) => c.messageMetadata !== undefined);
+      // The `start` chunk carries only the turn's id; the proposal is on the last.
+      const withMetadata = chunks.filter((c) => c.messageMetadata !== undefined && c.type !== "start");
       expect(withMetadata).toHaveLength(1);
       expect(withMetadata[0]!.type).toBe("finish");
       expect(chunks.at(-1)).toBe(withMetadata[0]);
@@ -2291,6 +2320,423 @@ describe("POST /api/trips/:id/ask", () => {
       const res = await ask(tripId, { messages: [userMessage("what's planned?")], scope: { kind: "trip" } });
       expect(res.headers.get(SIMULATED_HEADER)).toBe("true");
       await res.text();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // M68 decision 6 (ADR-095 section 4): a plan turn plans every day, and says
+  // which it did not
+  // -------------------------------------------------------------------------
+  describe("a plan turn", () => {
+    const stop = (title: string, dayRef: string, start: string, end: string) =>
+      toolCall("AddActivity", { title, dayRef, timeWindow: { start, end } });
+    const finishOf = (chunks: Record<string, unknown>[]) =>
+      (chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined)?.messageMetadata;
+    const planTurn = async (
+      tripId: string,
+      steps: (string | Record<string, unknown>)[][],
+      question: string,
+      extra: object = {},
+      verdict: "plan" | "unreadable" = "plan",
+    ) => {
+      const prompts: string[] = [];
+      const records: AskAnalyticsRecord[] = [];
+      const model = scriptedStepsModel(steps, { verdict, prompts });
+      const chunks = await chunksOf(
+        await handleAskRequest(
+          req(tripId, { messages: [userMessage(question)], scope: { kind: "trip" }, ...extra }),
+          tripId,
+          model,
+          (r) => records.push(r),
+        ),
+      );
+      return { chunks, prompts, records };
+    };
+    // Three dated days ahead of today, none planned: so a request about days 2
+    // and 3 that were checked against the whole trip would also name day 1.
+    const seedEmptyTrip = async (): Promise<string> => {
+      const tripId = randomUUID();
+      const create = await executeTripCommand({ type: "CreateTrip", tripId, name: "Kyoto 2027" }, ACTOR_ID);
+      if (!create.ok) throw new Error("failed to seed trip");
+      const dated = await executeTripCommand(
+        { type: "SetTripDates", tripId, startDate: "2027-04-01", endDate: "2027-04-03", newDayIds: [randomUUID(), randomUUID(), randomUUID()] },
+        ACTOR_ID,
+      );
+      if (!dated.ok) throw new Error("failed to date trip");
+      return tripId;
+    };
+    const reads = (n: number) => Array.from({ length: n }, () => [toolCall("read_day", { days: 1 })]);
+    const replies = (n: number) => Array.from({ length: n }, () => ["Here is a start on your days."]);
+
+    it("a simulated plan turn that stops short reports the missing days it was asked for", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, records } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
+        "plan days 2 and 3 of my Kyoto trip",
+      );
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan" });
+      expect(finishOf(chunks)?.missingDays).toEqual([3]);
+    });
+
+    it("reports nothing when the turn covers every day it was asked for", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00"), stop("Garden", "day 3", "10:00", "12:00")], ["Planned days 2 and 3."]],
+        "plan days 2 and 3 of my Kyoto trip",
+      );
+      expect(finishOf(chunks)).toHaveProperty("suggested");
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+    });
+
+    it("reports the missing days when the turn proposed nothing at all", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(tripId, [["Which part of Kyoto are you staying in?"]], "plan days 2 and 3 of my Kyoto trip");
+      // Steered once; the step after it planned nothing either, so the turn ends.
+      expect(prompts).toHaveLength(2);
+      expect(finishOf(chunks)?.missingDays).toEqual([2, 3]);
+    });
+
+    it("counts the waiting draft, so a day the draft planned is not missing", async () => {
+      const tripId = await seedEmptyTrip();
+      const detail = await getTripDetail(tripId);
+      const draftStop = {
+        type: "AddActivity",
+        tripId,
+        activityId: randomUUID(),
+        dayId: detail!.days[2]!.dayId,
+        title: "Draft dinner",
+        timeWindow: { start: "18:00", end: "19:30" },
+      };
+      // The turn adds a stop to day 1 only: day 3 is planned by the draft, day 2 by nobody.
+      const { chunks } = await planTurn(
+        tripId,
+        [[stop("Tea", "day 1", "16:00", "17:00")], ["Added tea."]],
+        "plan days 2 and 3 of my Kyoto trip",
+        { draft: { commands: [draftStop] } },
+      );
+      expect(finishOf(chunks)?.missingDays).toEqual([2]);
+    });
+
+    it("only asks about the days a continuation names, and classifies it as a plan without a model call", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, records } = await planTurn(
+        tripId,
+        [[stop("Tea", "day 1", "16:00", "17:00")], ["Added tea."]],
+        "Continue with days 3",
+      );
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan", source: "continuation" });
+      expect(finishOf(chunks)?.missingDays).toEqual([3]);
+    });
+
+    it("tells the model the order, that every stop is timed, and which of its days still need planning", async () => {
+      const tripId = await seedEmptyTrip();
+      const { prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
+        "plan days 2 and 3 of my Kyoto trip",
+      );
+      expect(prompts[0]).toContain("timeWindow");
+      expect(prompts[0]).toContain("fixed points");
+      expect(prompts[0]).not.toContain("you never guess a time");
+      // Step 0 sees the gaps among the days asked for; the step after a write sees that day 2 is covered.
+      expect(prompts[0]).toContain("No timed activity yet on days 2–3.");
+      expect(prompts[1]).toContain("No timed activity yet on day 3.");
+    });
+
+    // ADR-095 section 4: the server keeps the loop going while a day is
+    // missing, rather than asking the model to. A step that answers in prose
+    // with a day still unplanned is followed by the coverage note and another step.
+    it("keeps the turn going while a day it was asked for is missing, and lets it end once none is", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."], [stop("Garden", "day 3", "10:00", "12:00")], ["Planned days 2 and 3."]],
+        "plan days 2 and 3",
+      );
+      expect(prompts).toHaveLength(4);
+      expect(prompts[2]).toContain("No timed activity yet on day 3.");
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+      // The note is the server's to the model, not a message in the person's thread,
+      // and the summary it steered past is taken back: one answer, the last.
+      expect(chunks.map((c) => c.type)).not.toContain("steering-message");
+      expect(visibleText(chunks)).toBe("Planned days 2 and 3.");
+    });
+
+    // After the first steer, another only once a pass has covered a new day: a
+    // day the model will not plan, or a question it asks, must not run the turn
+    // to its budget.
+    it("steers again after a pass that covered a day, and stops once one covers none", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 1", "10:00", "12:00")], ["Planned day 1."], [stop("Garden", "day 2", "10:00", "12:00")], ["Planned day 2."], ["Shall I go on?"], ...replies(12)],
+        "plan my Kyoto trip",
+      );
+      expect(prompts).toHaveLength(5);
+      expect(finishOf(chunks)?.missingDays).toEqual([3]);
+    });
+
+    // A day the person keeps free is not a day the turn missed: no steer over
+    // it, and no *Continue with day 3* on the card to plan it in one click.
+    it("neither steers over nor reports a day the person asked to keep free", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 1", "10:00", "12:00"), stop("Garden", "day 2", "10:00", "12:00")], ["Planned days 1 and 2; day 3 stays free."], ...replies(14)],
+        "plan my Kyoto trip but keep day 3 free",
+      );
+      expect(prompts[0]).toContain("No timed activity yet on days 1–2.");
+      expect(prompts).toHaveLength(2);
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+    });
+
+    // A whole-trip request that names one fixed day is still about the whole
+    // trip: read as a request for that day, it ended once the day was covered,
+    // with no steer and no *Continue* for the days nobody planned.
+    it("plans a whole-trip request that names one fixed day across every day", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Tea ceremony", "day 2", "10:00", "12:00")], ["Planned day 2."], ...replies(14)],
+        "Plan our Kyoto trip; on day 2 we have a tea ceremony",
+      );
+      expect(prompts[0]).toContain("No timed activity yet on days 1–3.");
+      expect(finishOf(chunks)?.missingDays).toEqual([1, 3]);
+    });
+
+    it("steers a model that answers in prose once, then lets it end", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
+      expect(prompts).toHaveLength(2);
+      expect(finishOf(chunks)?.missingDays).toEqual([1, 2, 3]);
+    });
+
+    it("stops at its 16-step budget, and tells the last step to answer", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(tripId, [...reads(15), ...replies(2)], "plan my Kyoto trip");
+      expect(prompts).toHaveLength(16);
+      expect(prompts[15]).toContain("This is the turn's last step");
+      expect(prompts[15]).not.toContain("do not finish");
+      expect(finishOf(chunks)?.missingDays).toEqual([1, 2, 3]);
+    });
+
+    // A failed-open classifier answers `plan` for the widest tools; that must
+    // not also make a question a 16-step draft of the whole trip.
+    it("is not what a classifier failure becomes", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts, records } = await planTurn(tripId, [...reads(10), ["Done."]], "what time is our flight?", {}, "unreadable");
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan", failedOpen: true });
+      expect(prompts).toHaveLength(MAX_ASK_STEPS);
+      expect(prompts[0]).not.toContain("Coverage check");
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+    });
+
+    it("plans on eight steps when the ceiling has no room for the other eight", async () => {
+      vi.stubEnv("AI_STEP_LIMIT_PER_USER_HOURLY", String(MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS));
+      try {
+        const tripId = await seedEmptyTrip();
+        const { prompts } = await planTurn(tripId, reads(17), "plan my Kyoto trip");
+        expect(prompts).toHaveLength(MAX_ASK_STEPS);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    // Two reservations, admission's and the plan's, both settled back to what
+    // the turn spent: three steps and the classifier, not the 17 reserved.
+    it("settles both reservations to the round-trips it made", async () => {
+      const tripId = await seedEmptyTrip();
+      const { records } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00"), stop("Garden", "day 3", "10:00", "12:00")], ...reads(1), ["Done."]],
+        "plan days 2 and 3",
+      );
+      const hits = new Map((await db.select().from(rateLimitCounters)).map((row) => [row.bucket, row.hits] as const));
+      expect(records[0]!.steps).toBe(3);
+      expect(hits.get(`${aiStepQuotas()[0]!.name}:user:${ACTOR_ID}`)).toBe(records[0]!.steps + CLASSIFIER_ROUND_TRIPS);
+    });
+
+    it("checks tight transfers against its own plan, draft and collected changes together", async () => {
+      const tripId = await seedEmptyTrip();
+      const detail = await getTripDetail(tripId);
+      const draftStop = (title: string, lat: number, lng: number, start: string, end: string) => ({
+        type: "AddActivity",
+        tripId,
+        activityId: randomUUID(),
+        dayId: detail!.days[2]!.dayId,
+        title,
+        location: { name: title, lat, lng },
+        timeWindow: { start, end },
+      });
+      const { prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
+        "plan days 2 and 3 of my Kyoto trip",
+        {
+          draft: {
+            commands: [
+              draftStop("Kyoto Station", 34.985, 135.758, "09:00", "10:00"),
+              draftStop("Osaka Castle", 34.687, 135.526, "10:05", "11:00"),
+            ],
+          },
+        },
+      );
+      expect(prompts[0]).toContain("Too tight");
+      expect(prompts[0]).toContain("Osaka Castle");
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // M68 decision 3 (ADR-095): a waiting proposal is the next turn's draft
+  // -------------------------------------------------------------------------
+  describe("a turn sent with a waiting draft", () => {
+    // A stop the first turn proposed and nobody approved: its commands, as the
+    // card holds them.
+    async function draftOn(tripId: string, title: string) {
+      const detail = await getTripDetail(tripId);
+      return {
+        activityId: randomUUID(),
+        command: (activityId: string) => ({ type: "AddActivity", tripId, activityId, dayId: detail!.days[0]!.dayId, title }),
+      };
+    }
+
+    const finishOf = (chunks: Record<string, unknown>[]) =>
+      (chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined)?.messageMetadata;
+
+    it("reads the trip with the draft applied, and keeps the draft's changes in what it proposes", async () => {
+      const tripId = await seedTrip();
+      const before = await getTripDetail(tripId);
+      const { activityId, command } = await draftOn(tripId, "Museum visit");
+      const { model } = scriptedPageModel("edit", [
+        [toolCall("read_day", { days: 1 }), toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })],
+        "Added ramen on day 2.",
+      ]);
+      const chunks = await chunksOf(
+        await handleAskRequest(
+          req(tripId, {
+            messages: [userMessage("add ramen on day 2")],
+            scope: { kind: "trip" },
+            draft: { commands: [command(activityId)] },
+          }),
+          tripId,
+          model,
+          () => {},
+        ),
+      );
+
+      // The model's read shows the stop nobody has approved.
+      const readCall = chunks.find((c) => c.type === "tool-input-available" && c.toolName === "read_day");
+      const read = chunks.find((c) => c.type === "tool-output-available" && c.toolCallId === readCall?.toolCallId) as
+        | { output?: unknown }
+        | undefined;
+      expect(JSON.stringify(read?.output)).toContain("Museum visit");
+      // Two commands, so the turn is stored as one suggestion, holding the draft's first.
+      const outcome = finishOf(chunks);
+      expect(outcome?.suggested).toMatchObject({ changeCount: 2 });
+      const listed = await listSuggestionChanges(tripId, ACTOR_ID);
+      const titles = (listed.ok ? listed.value.changes : []).map((c) => (c.commands[0] as { title?: string }).title);
+      expect(titles).toEqual(["Museum visit", "Ramen"]);
+      // And, as ever, the trip itself did not move.
+      expect(JSON.stringify(await getTripDetail(tripId))).toBe(JSON.stringify(before));
+    });
+
+    it("drops a draft that no longer fits the trip, and says so, rather than failing the turn", async () => {
+      const tripId = await seedTrip();
+      const stale = { type: "RemoveActivity", tripId, activityId: randomUUID() };
+      const { model } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("add ramen on day 2")], scope: { kind: "trip" }, draft: { commands: [stale, { nonsense: true }] } }),
+        tripId,
+        model,
+        () => {},
+      );
+      expect(res.status).toBe(200);
+      const outcome = finishOf(await chunksOf(res));
+      const proposal = outcome?.proposal as { commands: { title?: string }[]; skipped: string[] };
+      expect(proposal.commands.map((c) => c.title)).toEqual(["Ramen"]);
+      expect(proposal.skipped.join(" ")).toMatch(/earlier changes/i);
+      // So the client leaves the old card waiting: it is the only place those changes live.
+      expect(outcome?.draftDropped).toBe(true);
+    });
+
+    it("flags a dropped draft on a stored suggestion too, and flags nothing when the draft was carried", async () => {
+      const tripId = await seedTrip();
+      const stale = { type: "RemoveActivity", tripId, activityId: randomUUID() };
+      const { model } = scriptedPageModel("edit", [
+        [toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" }), toolCall("AddActivity", { title: "Udon", dayRef: "day 2" })],
+        "Added both.",
+      ]);
+      const dropped = finishOf(
+        await chunksOf(
+          await handleAskRequest(
+            req(tripId, { messages: [userMessage("add ramen and udon")], scope: { kind: "trip" }, draft: { commands: [stale] } }),
+            tripId,
+            model,
+            () => {},
+          ),
+        ),
+      );
+      expect(dropped?.suggested).toBeDefined();
+      expect(dropped?.draftDropped).toBe(true);
+
+      const { activityId, command } = await draftOn(tripId, "Museum visit");
+      const { model: again } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const carried = finishOf(
+        await chunksOf(
+          await handleAskRequest(
+            req(tripId, { messages: [userMessage("add ramen")], scope: { kind: "trip" }, draft: { commands: [command(activityId)] } }),
+            tripId,
+            again,
+            () => {},
+          ),
+        ),
+      );
+      expect(carried?.draftDropped).toBeUndefined();
+    });
+
+    // The apply door refuses a card of more than MAX_PROPOSAL_INSERTS days,
+    // commands included, so the cap has to hold at proposal time over the
+    // draft's inserts and the turn's own together. The simulated model adds the
+    // library's one published day to a trip.
+    const addLibraryDay = (tripId: string, inserts: { savedDayId: string; name: string }[]) =>
+      ask(tripId, { messages: [userMessage("add a day from the playbook library")], scope: { kind: "trip" }, draft: { commands: [], inserts } }).then(
+        chunksOf,
+      );
+    const heldDays = (count: number) => Array.from({ length: count }, () => ({ savedDayId: randomUUID(), name: "Held day" }));
+
+    it("counts the draft's library days toward the cap: the last one fits, one more is refused", async () => {
+      const { tripId, savedDayId } = await tripAndPublishedDay();
+      const fits = finishOf(await addLibraryDay(tripId, heldDays(MAX_PROPOSAL_INSERTS - 1)))?.proposal as { inserts: { savedDayId: string }[] };
+      expect(fits.inserts).toHaveLength(MAX_PROPOSAL_INSERTS);
+      expect(fits.inserts.at(-1)?.savedDayId).toBe(savedDayId);
+
+      // The ninth day is not queued, so the turn proposed nothing of its own and the old card keeps waiting.
+      const over = finishOf(await addLibraryDay(tripId, heldDays(MAX_PROPOSAL_INSERTS)));
+      expect(over?.proposal).toBeUndefined();
+    });
+
+    it("does not carry a library day twice when the draft already holds it", async () => {
+      const { tripId, savedDayId } = await tripAndPublishedDay();
+      const outcome = finishOf(await addLibraryDay(tripId, [{ savedDayId, name: "A day in Kyoto" }]));
+      expect(outcome?.proposal).toBeUndefined();
+    });
+
+    it("drops a draft of more library days than one approval may carry, and still answers", async () => {
+      const tripId = await seedTrip();
+      const { model } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("add ramen on day 2")], scope: { kind: "trip" }, draft: { commands: [], inserts: heldDays(MAX_PROPOSAL_INSERTS + 1) } }),
+        tripId,
+        model,
+        () => {},
+      );
+      expect(res.status).toBe(200);
+      const outcome = finishOf(await chunksOf(res));
+      // The turn still proposes its own change; the old card stays waiting.
+      expect((outcome?.proposal as { commands: unknown[] }).commands).toHaveLength(1);
+      expect(outcome?.draftDropped).toBe(true);
     });
   });
 
@@ -3130,7 +3576,8 @@ describe("POST /api/trips/:id/ask", () => {
     // **Reserve-then-reconcile (KI-94), not admit-one-then-settle.** Admission
     // charges the FULL per-request step budget up front and refunds what the
     // turn does not use — see `reserveAiSteps`'s own comment. `/ask` reserves
-    // its REAL budget (`MAX_ASK_STEPS`), not the defensive
+    // its REAL budget (`MAX_ASK_STEPS` and the classifier's round-trip; a plan
+    // turn tops it up after classification, M68), not the defensive
     // `AI_MAX_STEPS_PER_REQUEST` default (final review, IMPORTANT 4 ruling) —
     // so a ceiling configured below `MAX_ASK_STEPS` can never admit a single
     // request: the very first reservation is already bigger than the
@@ -3160,6 +3607,21 @@ describe("POST /api/trips/:id/ask", () => {
         );
         expect(hitsByBucket.get(`${aiStepQuotas()[0]!.name}:user:${ACTOR_ID}`)).toBe(0);
         expect(hitsByBucket.get(`${aiStepQuotas()[0]!.name}:global`)).toBeUndefined();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    // A plan turn's 16 steps are reserved only once it is one (M68 decision
+    // 6): a question that fits in what every turn needs is not refused for
+    // lack of the room a plan would take.
+    it("admits a question with exactly the headroom every turn reserves", async () => {
+      vi.stubEnv("AI_STEP_LIMIT_PER_USER_HOURLY", String(MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS));
+      try {
+        const tripId = await seedTrip();
+        const res = await ask(tripId, { messages: [userMessage("how long is this trip?")], scope: { kind: "trip" } });
+        expect(res.status).toBe(200);
+        await res.text();
       } finally {
         vi.unstubAllEnvs();
       }
@@ -3250,7 +3712,8 @@ describe("POST /api/trips/:id/ask", () => {
       expect(res.headers.get("x-vercel-ai-ui-message-stream")).toBe("v1");
 
       const chunks = await chunksOf(res);
-      expect(chunks[0]).toEqual({ type: "start" });
+      // The first chunk names the turn, so Stop can (M68 decision 2); the outcome still waits for the last.
+      expect(chunks[0]).toEqual({ type: "start", messageMetadata: { turnId: expect.any(String) } });
       expect(chunks.at(-1)).toMatchObject({ type: "finish" });
       expect(chunks.map((c) => c.type)).toContain("start-step");
       expect(chunks.map((c) => c.type)).toContain("text-delta");
@@ -3570,6 +4033,187 @@ describe("POST /api/trips/:id/ask", () => {
       const added = rows.filter((row) => !usageRowsBefore.some((before) => before.id === row.id));
       expect(added).toHaveLength(1);
       expect(added[0]!.outcome).toBe("abort");
+    });
+
+    // **M68 decision 2: Stop keeps what the turn had built.** An aborted board
+    // turn used to propose nothing: the proposal rode only on `finish`, and an
+    // abort has none. The partial one is a card, never a stored suggestion.
+    describe("a board turn stopped part-way", () => {
+      const threeStops = [
+        toolCall("AddActivity", { title: "Coffee", dayRef: "day 1" }),
+        toolCall("AddActivity", { title: "Stroll", dayRef: "day 1" }),
+        toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" }),
+      ];
+      const proposalOf = (chunks: Record<string, unknown>[]) =>
+        chunks
+          .map((chunk) => (chunk as { messageMetadata?: { proposal?: { commands: unknown[]; changes: { text: string }[] } } }).messageMetadata)
+          .find((meta) => meta?.proposal)?.proposal;
+
+      it("returns a proposal built from the change calls made before the abort, and still records abort", async () => {
+        const tripId = await seedTrip();
+        const { model, turnOffers } = scriptedPageModel("edit", [threeStops, "hang"]);
+        const records: AskAnalyticsRecord[] = [];
+        const controller = new AbortController();
+        const res = await handleAskRequest(
+          req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }, controller.signal),
+          tripId,
+          model,
+          (r) => records.push(r),
+        );
+        const chunks = chunksOf(res);
+        // The second step is the one that hangs: the three calls are in the buffer.
+        await vi.waitFor(() => expect(turnOffers().length).toBeGreaterThanOrEqual(2));
+        controller.abort();
+
+        const proposal = proposalOf(await chunks);
+        expect(proposal?.changes.map((change) => change.text)).toEqual([
+          "Add “Coffee” to day 1",
+          "Add “Stroll” to day 1",
+          "Add “Ramen” to day 2",
+        ]);
+        expect(proposal?.commands).toHaveLength(3);
+        expect(records).toHaveLength(1);
+        expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
+      });
+
+      // The real Stop: the browser's fetch is NOT dropped (a dropped connection
+      // has nowhere to carry a proposal), a second request names the turn, and
+      // the first response ends with the card.
+      it("is stopped by a request naming the turn, and the open response carries the proposal", async () => {
+        const tripId = await seedTrip();
+        const { model, turnOffers } = scriptedPageModel("edit", [threeStops, "hang"]);
+        const records: AskAnalyticsRecord[] = [];
+        const res = await handleAskRequest(
+          req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }),
+          tripId,
+          model,
+          (r) => records.push(r),
+        );
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let body = "";
+        const startFrame = /"type":"start"[^\n]*"turnId":"([0-9a-f-]{36})"/;
+        while (!startFrame.test(body)) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          body += decoder.decode(value, { stream: true });
+        }
+        const turnId = startFrame.exec(body)?.[1];
+        expect(turnId).toBeDefined();
+        await vi.waitFor(() => expect(turnOffers().length).toBeGreaterThanOrEqual(2));
+
+        const stop = (id: string) =>
+          handleStopTurnRequest(
+            new Request(`http://test/api/trips/${tripId}/ask/stop`, { method: "POST", body: JSON.stringify({ turnId: id }) }),
+            tripId,
+          );
+        // Another turn's id stops nothing here.
+        expect((await stop(randomUUID())).status).toBe(404);
+        // ...and neither does anyone but the person who asked it.
+        await grantViewer(tripId, VIEWER_ID);
+        currentUserId = VIEWER_ID;
+        expect((await stop(turnId!)).status).toBe(404);
+        currentUserId = ACTOR_ID;
+        expect((await stop(turnId!)).status).toBe(200);
+        // A second Stop (a double click) while the turn winds down is not a 404:
+        // the client would read that as "cannot stop" and hang up on the card.
+        expect((await stop(turnId!)).status).toBe(200);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          body += decoder.decode(value, { stream: true });
+        }
+        const chunks = body
+          .split("\n")
+          .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+          .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
+
+        expect(proposalOf(chunks)?.commands).toHaveLength(3);
+        expect(records).toHaveLength(1);
+        expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
+        // Once its response has ended, the turn is no longer there to stop.
+        expect((await stop(turnId!)).status).toBe(404);
+      });
+
+      // The loop is done and the last chunk is waiting on the store: a Stop here
+      // must still be answered 200, or the client reads "cannot stop" and hangs up
+      // on a proposal the server is about to deliver.
+      it("answers a Stop that arrives while the final proposal is being stored, and the proposal still arrives", async () => {
+        const tripId = await seedTrip();
+        const { model } = scriptedPageModel("edit", [threeStops, "Done."]);
+        let entered!: () => void;
+        const inStore = new Promise<void>((resolve) => (entered = resolve));
+        let release!: () => void;
+        proposalStoreGate = { entered, release: new Promise<void>((resolve) => (release = resolve)) };
+        try {
+          const res = await handleAskRequest(
+            req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }),
+            tripId,
+            model,
+          );
+          const reader = res.body!.getReader();
+          const decoder = new TextDecoder();
+          let body = "";
+          const startFrame = /"type":"start"[^\n]*"turnId":"([0-9a-f-]{36})"/;
+          while (!startFrame.test(body)) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            body += decoder.decode(value, { stream: true });
+          }
+          const turnId = startFrame.exec(body)?.[1];
+          expect(turnId).toBeDefined();
+          // Keep reading: the stream only advances as the client pulls it.
+          const drained = (async () => {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              body += decoder.decode(value, { stream: true });
+            }
+          })();
+          await inStore;
+          const stopRes = await handleStopTurnRequest(
+            new Request(`http://test/api/trips/${tripId}/ask/stop`, { method: "POST", body: JSON.stringify({ turnId }) }),
+            tripId,
+          );
+          expect(stopRes.status).toBe(200);
+          release();
+          await drained;
+          const chunks = body
+            .split("\n")
+            .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+            .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
+          const finish = chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined;
+          expect(finish?.messageMetadata?.suggested).toMatchObject({ changeCount: 3 });
+        } finally {
+          proposalStoreGate = null;
+        }
+      });
+
+      // A stream that errors never flushes, and a turn that fails to start has no
+      // response at all: neither may leave its entry answering a later Stop 200
+      // until the hard deadline.
+      it("frees the turn when its stream errors instead of finishing", async () => {
+        const turnId = randomUUID();
+        registerStoppableTurn(turnId, { tripId: "t", userId: "u", stop: () => undefined }, 60_000);
+        const failing = new ReadableStream({ start: (c) => c.error(new Error("stream failed")) });
+        await failing.pipeThrough(endsStoppableTurn(turnId)).pipeTo(new WritableStream()).catch(() => undefined);
+        expect(stopTurn(turnId, "t", "u")).toBe(false);
+      });
+
+      it("proposes nothing when it was stopped before any change call", async () => {
+        const tripId = await seedTrip();
+        const { model, turnOffers } = scriptedPageModel("edit", ["hang"]);
+        const controller = new AbortController();
+        const res = await handleAskRequest(
+          req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }, controller.signal),
+          tripId,
+          model,
+        );
+        const chunks = chunksOf(res);
+        await vi.waitFor(() => expect(turnOffers().length).toBeGreaterThanOrEqual(1));
+        controller.abort();
+        expect(proposalOf(await chunks)).toBeUndefined();
+      });
     });
   });
 

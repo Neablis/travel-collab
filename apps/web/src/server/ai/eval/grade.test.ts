@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { demoTripDetail } from "@/server/demoTrip";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
-import { ASK_RETRACT_CHUNK, TripCommand } from "@tc/contracts";
+import { randomUUID } from "node:crypto";
+import { ASK_RETRACT_CHUNK, TripCommand, type BatchableCommand, type TripDetail } from "@tc/contracts";
+import { tripDetailFactory } from "@tc/factories";
 import {
   DAYTIME_END_MINUTES,
   DAYTIME_START_MINUTES,
@@ -16,6 +18,7 @@ import {
 import { JAPAN_STOPS, japanTripCommands } from "@tc/fixtures";
 import { clockIn, tripNow } from "@tc/pages";
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
+import { PLAN_STEP_BUDGET } from "@/server/assistant/taskClass";
 import { OVERVIEW_ABOVE_DAYS } from "@/server/assistant/tools/read";
 import { accountExpectationFor, expectationFor, mostFreeDays, playbookExpectationFor, type SeededAccountTrip } from "./cases";
 import {
@@ -28,8 +31,10 @@ import {
   longTripCommands,
   phaseFor,
   planningStart,
+  TOKYO_EMPTY_DAYS,
+  tokyoEmptyCommands,
 } from "./trips";
-import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalTurn } from "./grade";
+import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
 
 // The fields `grade` reads, on an otherwise ordinary completed turn.
 function turn(over: Partial<AskAnalyticsRecord> = {}, text = "Day 3 is the most open.", proposalCommands = 0): EvalTurn {
@@ -368,7 +373,14 @@ describe("the cases", () => {
       prompts: { id: string; trip?: string }[];
     };
     const named = set.prompts.filter((prompt) => prompt.trip !== undefined);
-    expect(named.map((prompt) => prompt.id)).toEqual(["q-summarise-long-trip", "d-coffee-near-now", "d-running-late", "d-closed-find-similar"]);
+    expect(named.map((prompt) => prompt.id)).toEqual([
+      "q-summarise-long-trip",
+      "d-coffee-near-now",
+      "d-running-late",
+      "d-closed-find-similar",
+      "w-tokyo-two-weeks",
+      "w-tokyo-four-days",
+    ]);
     for (const prompt of named) expect(EVAL_TRIPS as readonly string[], prompt.id).toContain(prompt.trip);
 
     const dates = longTripCommands("00000000-0000-4000-8000-000000000000", "2027-04-01").find((c) => c.type === "SetTripDates");
@@ -432,8 +444,17 @@ describe("the cases", () => {
         "long-100": phase(longTripCommands(tripId, planningStart(at))),
         today: phase(japanTripCommands(tripId, { startDate: japanTodayStart(at) })),
         account: phase(accountTripCommands(tripId, ACCOUNT_TRIPS[0]!, planningStart(at))),
+        "tokyo-14-empty": phase(tokyoEmptyCommands(tripId, planningStart(at), TOKYO_EMPTY_DAYS["tokyo-14-empty"])),
+        "tokyo-4-empty": phase(tokyoEmptyCommands(tripId, planningStart(at), TOKYO_EMPTY_DAYS["tokyo-4-empty"])),
       };
-      expect(seeded, run).toEqual({ japan: phaseFor(undefined), "long-100": phaseFor("long-100"), today: phaseFor("today"), account: "planning" });
+      expect(seeded, run).toEqual({
+        japan: phaseFor(undefined),
+        "long-100": phaseFor("long-100"),
+        today: phaseFor("today"),
+        account: "planning",
+        "tokyo-14-empty": phaseFor("tokyo-14-empty"),
+        "tokyo-4-empty": phaseFor("tokyo-4-empty"),
+      });
     }
     expect([phaseFor(undefined), phaseFor("today")]).toEqual(["planning", "underway"]);
   });
@@ -718,5 +739,239 @@ describe("grade, the persona path", () => {
     expect(pathOf("s-named-place")).toMatchObject({ switchesTo: "discover", switchesBefore: ["search_places", "AddActivity"] });
     expect(pathOf("s-move-museum")).toMatchObject({ switchesTo: null, mustNotCall: ["search_places", "find_places_near_now"] });
     expect(pathOf("d-coffee-near-now")).toMatchObject({ switchesTo: "discover", mustCall: ["find_places_near_now"] });
+  });
+});
+
+
+// M68 part 8: a whole-trip plan, graded on the trip the turn's commands make
+// (decision 10). The commands are applied through the same predictor the
+// server's coverage check uses, so these hold a hand-built plan to the rules
+// without a model or a database.
+describe("grade, a whole-trip plan", () => {
+  const japan = demoTripDetail(DEMO_TRIP_ID);
+  const empty = (dayCount: number): TripDetail => tripDetailFactory.build({}, { transient: { dayCount, activitiesPerDay: 0 } });
+  const stop = (trip: TripDetail, day: number, start: string, end: string, over: Record<string, unknown> = {}): BatchableCommand =>
+    ({
+      type: "AddActivity",
+      tripId: trip.tripId,
+      activityId: randomUUID(),
+      dayId: trip.days[day - 1]!.dayId,
+      title: "Stop",
+      timeWindow: { start, end },
+      // Located by default, all at one spot, so a plan reads as judged and no stop is far from the next.
+      location: { name: "Tokyo Station", city: "Tokyo", lat: 35.681, lng: 139.767 },
+      ...over,
+    }) as BatchableCommand;
+  const lunch = (trip: TripDetail, day: number) => stop(trip, day, "12:00", "13:00", { title: "Lunch", tags: ["meal"] });
+  const dinner = (trip: TripDetail, day: number) => stop(trip, day, "18:30", "19:30", { title: "Dinner", tags: ["meal"] });
+  /** Four days, a main activity each, and both meals on the two full days (2 and 3). */
+  const fourDays = (trip: TripDetail): BatchableCommand[] => [
+    ...[1, 2, 3, 4].map((day) => stop(trip, day, "09:30", "11:30", { title: `Museum ${day}` })),
+    lunch(trip, 2),
+    dinner(trip, 2),
+    lunch(trip, 3),
+    dinner(trip, 3),
+  ];
+  const planned = (trip: TripDetail, commands: BatchableCommand[], expect: EvalExpectation, over: Partial<AskAnalyticsRecord> = {}) =>
+    failing(grade({ ...turn(over, "Done.", commands.length), plan: { before: trip, commands } }, expect));
+
+  it("passes a plan that times every day and puts both meals on the full days", () => {
+    const trip = empty(4);
+    const expected = { timedEveryDay: true, mealsOnFullDays: true, noTightTransfer: true };
+    expect(planned(trip, fourDays(trip), expected)).toEqual([]);
+  });
+
+  it("names the days left with no timed activity", () => {
+    const trip = empty(4);
+    const commands = fourDays(trip).filter((c) => !(c.type === "AddActivity" && c.title === "Museum 4"));
+    const checks = grade({ ...turn(), plan: { before: trip, commands } }, { timedEveryDay: true });
+    expect(checks.filter((check) => !check.pass)).toEqual([{ name: "a timed activity every day", pass: false, detail: "no timed activity on day 4" }]);
+  });
+
+  it("holds the full days, and only those, to a lunch and a dinner", () => {
+    const trip = empty(4);
+    const all = fourDays(trip);
+    const without = (title: string, day: number) => all.filter((c) => !(c.type === "AddActivity" && c.title === title && c.dayId === trip.days[day - 1]!.dayId));
+    const expected = { mealsOnFullDays: true };
+    expect(planned(trip, without("Dinner", 3), expected)).toEqual(["lunch and dinner on every full day"]);
+    expect(planned(trip, without("Lunch", 2), expected)).toEqual(["lunch and dinner on every full day"]);
+    // Days 1 and 4 are the arrival and the departure: no meal there is asked for.
+    expect(planned(trip, all, expected)).toEqual([]);
+  });
+
+  it("counts a meal only when it is tagged a meal and falls at a meal hour", () => {
+    const trip = empty(3);
+    const base = [stop(trip, 1, "09:00", "10:00"), stop(trip, 3, "09:00", "10:00"), dinner(trip, 2)];
+    const expected = { mealsOnFullDays: true };
+    expect(planned(trip, [...base, lunch(trip, 2)], expected)).toEqual([]);
+    expect(planned(trip, [...base, stop(trip, 2, "12:00", "13:00", { title: "Lunch" })], expected)).toEqual(["lunch and dinner on every full day"]);
+    expect(planned(trip, [...base, stop(trip, 2, "16:00", "17:00", { title: "Lunch", tags: ["meal"] })], expected)).toEqual(["lunch and dinner on every full day"]);
+  });
+
+  it("fails a plan that leaves a tight transfer, and names it", () => {
+    const trip = empty(1);
+    const kyoto = { name: "Kyoto Station", lat: 34.985, lng: 135.758 };
+    const osaka = { name: "Osaka Castle", lat: 34.687, lng: 135.526 };
+    const rushed = [
+      stop(trip, 1, "09:00", "10:00", { title: "Kyoto", location: kyoto }),
+      stop(trip, 1, "10:05", "11:00", { title: "Osaka", location: osaka }),
+    ];
+    const eased = [rushed[0]!, stop(trip, 1, "11:30", "12:30", { title: "Osaka", location: osaka })];
+    expect(planned(trip, rushed, { noTightTransfer: true })).toEqual(["no tight transfer"]);
+    expect(planned(trip, eased, { noTightTransfer: true })).toEqual([]);
+  });
+
+  it("does not pass a tight transfer it could not see: stops with no coordinates fail the coverage check, by name", () => {
+    const trip = empty(1);
+    const unlocated = [
+      stop(trip, 1, "09:00", "10:00", { title: "Senso-ji", location: undefined }),
+      stop(trip, 1, "10:05", "11:00", { title: "Shibuya lunch", location: undefined }),
+    ];
+    const checks = grade({ ...turn({}, "Done.", 2), plan: { before: trip, commands: unlocated } }, { noTightTransfer: true, minTransfersChecked: 0.5 });
+    expect(failing(checks)).toEqual(["transfers checked ≥ 50%"]);
+    expect(checks.find((c) => c.name === "transfers checked ≥ 50%")!.detail).toContain("0 of 1");
+    // A day of one stop has no pair at all: nothing was looked at, so it is not a pass.
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00")], { noTightTransfer: true, minTransfersChecked: 0.5 })).toEqual(["transfers checked ≥ 50%"]);
+  });
+
+  it("judges located pending stops: a tight gap fails no tight transfer, whatever the stop's kind", () => {
+    const trip = empty(1);
+    const kyoto = { name: "Kyoto Station", lat: 34.985, lng: 135.758 };
+    const osaka = { name: "Osaka Castle", lat: 34.687, lng: 135.526 };
+    const rushed = [
+      stop(trip, 1, "09:00", "10:00", { title: "Kyoto", location: kyoto, kind: "pending" }),
+      stop(trip, 1, "10:05", "11:00", { title: "Osaka", location: osaka, kind: "pending" }),
+    ];
+    const expected = { noTightTransfer: true, minTransfersChecked: 0.5 };
+    expect(planned(trip, rushed, expected)).toEqual(["no tight transfer"]);
+    expect(planned(trip, [rushed[0]!, stop(trip, 1, "11:30", "12:30", { title: "Osaka", location: osaka, kind: "pending" })], expected)).toEqual([]);
+  });
+
+  it("judges a pending stop that carries a pendingReason, and fails every plan check when the trip refuses the plan", () => {
+    const trip = empty(1);
+    const kyoto = { name: "Kyoto Station", lat: 34.985, lng: 135.758 };
+    const osaka = { name: "Osaka Castle", lat: 34.687, lng: 135.526 };
+    const rushed = [
+      stop(trip, 1, "09:00", "10:00", { title: "Kyoto", location: kyoto }),
+      stop(trip, 1, "10:05", "11:00", { title: "Osaka", location: osaka, kind: "pending", pendingReason: "book tickets" }),
+    ];
+    expect(planned(trip, rushed, { noTightTransfer: true, minTransfersChecked: 0.5 })).toEqual(["no tight transfer"]);
+    // A refused application is a failure of the checks, never an empty trip graded clean.
+    const refused = [stop(trip, 1, "09:00", "10:00", { kind: "planned", pendingReason: "book" })];
+    const checks = grade({ ...turn({}, "Done.", 2), plan: { before: trip, commands: refused } }, { noTightTransfer: true, minTransfersChecked: 0.5 });
+    expect(failing(checks)).toEqual(["no tight transfer", "transfers checked ≥ 50%"]);
+    expect(checks.find((c) => c.name === "no tight transfer")!.detail).toContain("the trip refuses the plan");
+  });
+
+  it("holds the share of pairs checked to the floor, and fails only the coverage check for it", () => {
+    const trip = empty(1);
+    const here = [stop(trip, 1, "09:00", "10:00"), stop(trip, 1, "11:00", "12:00")];
+    // Two pairs, one of them over an unlocated stop: 1 of 2.
+    const half = [...here, stop(trip, 1, "13:00", "14:00", { location: undefined })];
+    expect(planned(trip, half, { noTightTransfer: true, minTransfersChecked: 0.5 })).toEqual([]);
+    expect(planned(trip, half, { noTightTransfer: true, minTransfersChecked: 0.6 })).toEqual(["transfers checked ≥ 60%"]);
+  });
+
+  it("does not count a sight that is also a meal as lunch or dinner", () => {
+    const trip = empty(3);
+    const base = [stop(trip, 1, "09:00", "10:00"), stop(trip, 3, "09:00", "10:00"), dinner(trip, 2)];
+    const expected = { mealsOnFullDays: true };
+    expect(planned(trip, [...base, stop(trip, 2, "12:00", "13:00", { title: "Senso-ji", tags: ["sight", "meal"] })], expected)).toEqual(["lunch and dinner on every full day"]);
+    // The modifier says what the stop needs, not what it is.
+    expect(planned(trip, [...base, stop(trip, 2, "12:00", "13:00", { title: "Lunch", tags: ["meal", "ticketed"] })], expected)).toEqual([]);
+    // An izakaya dinner is a meal that serves drinks, not a sight.
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00"), stop(trip, 3, "09:00", "10:00"), lunch(trip, 2), stop(trip, 2, "19:00", "20:30", { title: "Izakaya", tags: ["meal", "drinks"] })], expected)).toEqual([]);
+  });
+
+  it("holds a day to a timed activity that is not a transit leg, and every stop to a time and a day", () => {
+    const trip = empty(3);
+    const full = [stop(trip, 1, "09:00", "10:00"), stop(trip, 3, "09:00", "10:00")];
+    const untimed = stop(trip, 2, "09:00", "10:00", { title: "Drawer stop", timeWindow: null });
+    const leg = stop(trip, 2, "09:00", "11:00", { title: "Shinkansen", kind: "transit", mode: "train" });
+    const expected = { timedEveryDay: true };
+    // A day whose only stop is untimed, or only a transit leg, is not planned.
+    expect(planned(trip, [...full, untimed], expected)).toEqual(["a timed activity every day", "every stop timed and on a day"]);
+    expect(planned(trip, [...full, leg], expected)).toEqual(["a timed activity every day"]);
+    // An untimed stop beside a timed one on a day still leaves the drawer holding something.
+    expect(planned(trip, [...full, stop(trip, 2, "09:00", "10:00"), untimed], expected)).toEqual(["every stop timed and on a day"]);
+    // A hotel is not a stop the person times: untimed lodging is no drawer stop (and `nightIn` reads it).
+    const hotel = stop(trip, 2, "09:00", "10:00", { title: "Hotel", tags: ["lodging"], timeWindow: null });
+    expect(planned(trip, [...full, stop(trip, 2, "09:00", "10:00"), hotel], expected)).toEqual([]);
+  });
+
+  it("fails a car leg, and a night in a city only a lodging or two days running give", () => {
+    const trip = empty(3);
+    const kyoto = { name: "Fushimi Inari", city: "Kyoto", lat: 34.967, lng: 135.773 };
+    const car = stop(trip, 1, "09:00", "10:00", { title: "Taxi", kind: "transit", mode: "car" });
+    expect(planned(trip, [car], { transitOnly: true })).toEqual(["public transit only"]);
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00", { title: "Train", kind: "transit", mode: "train" })], { transitOnly: true })).toEqual([]);
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00", { location: kyoto }), stop(trip, 3, "09:00", "10:00", { location: kyoto })], { nightIn: "Kyoto" })).toEqual(["a night in Kyoto"]);
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00", { location: kyoto }), stop(trip, 2, "09:00", "10:00", { location: kyoto })], { nightIn: "Kyoto" })).toEqual([]);
+    expect(planned(trip, [stop(trip, 3, "20:00", "21:00", { title: "Inn", tags: ["lodging"], location: kyoto })], { nightIn: "Kyoto" })).toEqual([]);
+  });
+
+  it("holds a plan turn to its class and to the server not cutting it short", () => {
+    const trip = empty(1);
+    const commands = [stop(trip, 1, "09:00", "10:00")];
+    const expected: EvalExpectation = { taskClass: "plan", noWrapUp: true };
+    expect(planned(trip, commands, expected, { classification: { taskClass: "plan" } as AskAnalyticsRecord["classification"], wrapUp: null })).toEqual([]);
+    expect(planned(trip, commands, expected, { classification: { taskClass: "edit" } as AskAnalyticsRecord["classification"], wrapUp: "input-tokens" })).toEqual(["ran as a plan turn", "not cut short by the server"]);
+  });
+
+  it("wants each of the brief's must-dos among the stops, by title, place name or city", () => {
+    const trip = empty(2);
+    const commands = [
+      stop(trip, 1, "09:00", "12:00", { title: "teamLab Planets" }),
+      stop(trip, 2, "09:00", "12:00", { title: "A day out", location: { name: "Fushimi Inari", city: "Kyoto", lat: 35.03, lng: 135.77 } }),
+    ];
+    const mustPlan = [["teamlab"], ["Kyoto"], ["DisneySea"], ["Shinkansen", "bullet train"]];
+    expect(planned(trip, commands, { mustPlan })).toEqual(["plans DisneySea", "plans Shinkansen or bullet train"]);
+    expect(planned(trip, [...commands, stop(trip, 2, "13:00", "14:00", { title: "Tokyo DisneySea" })], { mustPlan: [["DisneySea"]] })).toEqual([]);
+    // Not a stop left untimed in the drawer, and not a word inside a longer one.
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00", { title: "teamLab", timeWindow: null })], { mustPlan: [["teamLab"]] })).toEqual(["plans teamLab"]);
+    expect(planned(trip, [stop(trip, 1, "09:00", "10:00", { title: "Kyoto-style ramen", location: { name: "Ramen bar", city: "Tokyo", lat: 35.7, lng: 139.7 } })], { mustPlan: [["Kyoto"]] })).toEqual(["plans Kyoto"]);
+  });
+
+  it("fails a plan the trip refuses, and a turn whose plan the runner did not read", () => {
+    const trip = empty(2);
+    const twice = stop(trip, 1, "09:00", "10:00");
+    const expected = { timedEveryDay: true, noTightTransfer: true };
+    expect(planned(trip, [twice, twice], expected)).toEqual(["a timed activity every day", "every stop timed and on a day", "no tight transfer"]);
+    expect(failing(grade(turn(), expected))).toEqual(["a timed activity every day", "every stop timed and on a day", "no tight transfer"]);
+  });
+
+  it("holds a plan turn to its steps and tokens", () => {
+    const trip = empty(1);
+    const commands = [stop(trip, 1, "09:00", "10:00")];
+    const over = { steps: 17, usage: { inputTokens: 3_000, outputTokens: 9_000, totalTokens: 12_000 } } as Partial<AskAnalyticsRecord>;
+    expect(planned(trip, commands, { maxSteps: 16, maxOutputTokens: 8_000 }, over)).toEqual(["≤ 16 steps", "≤ 8000 output tokens"]);
+    expect(planned(trip, commands, { maxSteps: 17, maxOutputTokens: 9_000 }, { ...over, finishReason: "stop" })).toEqual([]);
+  });
+
+  it("passes a turn that answers on the last step of the budget, and fails one the budget cut off", () => {
+    const trip = empty(1);
+    const commands = [stop(trip, 1, "09:00", "10:00")];
+    expect(planned(trip, commands, { maxSteps: 16 }, { steps: 16, finishReason: "stop" })).toEqual([]);
+    expect(planned(trip, commands, { maxSteps: 16 }, { steps: 16, finishReason: "tool-calls" })).toEqual(["≤ 16 steps"]);
+    expect(planned(trip, commands, { maxSteps: 16 }, { steps: 15, finishReason: "tool-calls" })).toEqual([]);
+  });
+
+  it("sets plan ceilings under the server's own stops, so they can fail", () => {
+    for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"]) {
+      const expected = expectationFor(id, japan)!;
+      expect(expected.maxSteps!, id).toBe(PLAN_STEP_BUDGET);
+      expect(expected.minTransfersChecked!, id).toBeGreaterThan(0);
+      expect(expected.maxInputTokens!, id).toBeLessThanOrEqual(150_000);
+      expect(expected, id).toMatchObject({ noWrapUp: true, taskClass: "plan", transitOnly: true });
+    }
+  });
+
+  it("holds both plan cases to the plan checks and the budget, and the Tokyo brief to its must-dos", () => {
+    for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"]) {
+      expect(expectationFor(id, japan), id).toMatchObject({ proposes: true, timedEveryDay: true, mealsOnFullDays: true, noTightTransfer: true });
+    }
+    const names = (id: string) => expectationFor(id, japan)?.mustPlan?.map((alternatives) => alternatives[0]);
+    expect(names("w-tokyo-two-weeks")).toEqual(["teamLab", "DisneySea", "Kyoto", "Shinkansen"]);
+    expect(names("w-tokyo-four-days")).toEqual(["teamLab", "DisneySea"]);
   });
 });

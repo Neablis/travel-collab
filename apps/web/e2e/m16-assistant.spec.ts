@@ -295,3 +295,94 @@ test("the Ask button is exactly as tall as the box beside it", async ({ page }) 
   // the line above while looking exactly as wrong as the report described.
   expect(Math.abs(askBox!.y - inputBox!.y)).toBeLessThan(1);
 });
+
+// M68 decision 2: while a turn streams the Ask button reads Stop, and a message
+// typed meanwhile is held, shown under the box, and sent when the turn ends.
+// The first ask is held at the network (`route.continue()` later hands it to the
+// real simulated server) so "while a turn streams" lasts as long as the test
+// needs; the simulated model alone answers too fast to catch. The proposal a
+// Stop keeps is covered below this layer (the route int test and the hook's own
+// suite), because a held request has no turn id yet and so Stop hangs up here.
+test("a message typed during a turn is held and sent when the answer finishes", async ({ page }) => {
+  const tripName = e2eTripName("HeldMsg");
+  await page.goto("/home");
+  const tripId = await createMappedTrip(page, tripName, 2);
+  await page.goto(`/trips/${tripId}?view=Plan`);
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await openAssistantRail(page);
+
+  const askPath = /\/api\/trips\/[^/]+\/ask$/;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = true;
+  await page.route(askPath, async (route) => {
+    if (held) {
+      held = false;
+      await gate;
+    }
+    await route.continue();
+  });
+
+  const input = page.getByPlaceholder(/^Ask about this/);
+  const log = page.getByRole("log", { name: "Conversation" });
+  await input.fill("how is the trip looking?");
+  await page.getByRole("button", { name: "Ask the assistant" }).click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+
+  await input.fill("what is on day 1?");
+  const [second] = await Promise.all([
+    page.waitForRequest((r) => askPath.test(new URL(r.url()).pathname) && (r.postData() ?? "").includes("what is on day 1?")),
+    (async () => {
+      await input.press("Enter");
+      await expect(page.getByText("Sends when this answer finishes")).toBeVisible();
+      await expect(input).toHaveValue("");
+      release();
+    })(),
+  ]);
+  expect(second).toBeTruthy();
+  await expect(page.getByText("Sends when this answer finishes")).toBeHidden();
+  await expect(log).toContainText("what is on day 1?");
+  await expect(page.getByRole("button", { name: "Ask the assistant" })).toBeVisible();
+});
+
+test("Stop ends a turn that has not answered, and the box is ready again", async ({ page }) => {
+  const tripName = e2eTripName("StopTurn");
+  await page.goto("/home");
+  const tripId = await createMappedTrip(page, tripName, 1);
+  await page.goto(`/trips/${tripId}?view=Plan`);
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await openAssistantRail(page);
+
+  // Never answered: the request is parked until the page goes.
+  await page.route(/\/api\/trips\/[^/]+\/ask$/, () => new Promise<void>(() => {}));
+  await page.getByPlaceholder(/^Ask about this/).fill("plan days 1 to 5");
+  await page.getByRole("button", { name: "Ask the assistant" }).click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Ask the assistant" })).toBeVisible();
+});
+
+// M68 decision 4: a card waiting on a decision is previewed on the board, but
+// only where the board draws it. The simulated model's one-change proposal is an
+// untimed stop, which the river draws nowhere (W42), so its card offers no eye
+// and no tappable sentence, and Not now settles it as before. The ghosts
+// themselves are the board test's (`suggestions.test.tsx`): the simulated model
+// has no timed proposal for a browser test to see one appear.
+test("a waiting proposal the board does not draw has no preview control on its card", async ({ page }) => {
+  const tripName = e2eTripName("ProposalNoEye");
+  await page.goto("/home");
+  const tripId = await createMappedTrip(page, tripName, 2);
+  await page.goto(`/trips/${tripId}?view=Plan`);
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await openAssistantRail(page);
+
+  await page.getByPlaceholder("Ask about this trip…").fill("add a coffee stop to day 1");
+  await page.getByRole("button", { name: "Ask the assistant" }).click();
+  const card = page.getByRole("group", { name: "Suggested change" });
+  await expect(card).toContainText("Ready when you are");
+
+  await expect(card.getByRole("button", { name: "Make the change" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Preview on the board" })).toHaveCount(0);
+
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(card).toContainText("Left as it is.");
+});

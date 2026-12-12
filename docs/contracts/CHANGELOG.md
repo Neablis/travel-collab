@@ -13,6 +13,25 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-12 — `AskStreamMetadata` gains `missingDays` (M68 part 7)
+- `AskStreamMetadata` gains the optional sibling `missingDays: number[]` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the 1-based days a plan turn was asked to plan that still have no timed activity once its draft and its own changes are counted. Absent when none, and on every turn that is not a plan. An older client ignores it, as it ignores any unknown key.
+- A message of the form `Continue with days 12–14` classifies as `plan` by rule, without a classifier call; the card's *Continue with days…* sends it.
+- Why: ADR-095 decision 6.
+- Consumers updated: `apps/web` (`handleAskRequest`, `planCoverage`, `apiClient` (`missing-days` event), `useAskThread`, `Transcript`, `AssistantRail`, `ProposalCard`).
+- Breaking? no: an additive optional field.
+
+## 2026-12-12 — `/ask` request gains an optional `draft` (M68 part 5)
+- `POST /api/trips/{tripId}/ask` accepts `draft: { commands, inserts? }`, the commands (and library inserts) of a card the asker has not decided. The turn reads and proposes against the trip with them applied, and its proposal holds the draft's changes first, then its own. Commands are parsed and dry-run server-side; a draft that is malformed, names another trip, no longer fits, or holds more than `MAX_DRAFT_COMMANDS` changes or `MAX_PROPOSAL_INSERTS` library days is dropped with a sentence in the proposal's `skipped`, never a 400 or 500 (only a draft that is not an object of arrays is a 400). An old client that omits it gets today's behaviour. The request schema is `AskRequest` in `server/assistant/admission.ts` (the turn's own library days count toward the same `MAX_PROPOSAL_INSERTS` cap as the draft's); the client's `ProposalDraft` is derived from `AssistantProposal`.
+- `AskStreamMetadata` gains the optional sibling `draftDropped: true` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the draft the asker sent was dropped, so the earlier card is not replaced and stays waiting. An older client ignores it, as it ignores any unknown key.
+- The web client's `ProposalStatus` gains `replaced`: the older card once a follow-up's proposal (card or stored suggestion) lands. Client state only; nothing is stored.
+- Why: ADR-095 decision 1.
+- Consumers updated: `apps/web` (`useAskThread`, `apiClient` (`draft-dropped` event, `askAssistant`), `ProposalCard`, `handleAskRequest`, `admission`, `proposalDraft`).
+- Breaking? no: an additive optional field.
+
+## 2026-12-12 — New conflict kind `tight-transfer` (M68 part 3)
+- `Conflict.kind` is a free `z.string()`, so no schema changes. `detectConflicts` now also emits `tight-transfer`: two consecutive timed, located stops on a day whose gap is shorter than straight-line km x 1.3 / a per-mode speed (walk 4.5, transit 25, drive 40 km/h; a timed transit stop between them names the mode, else transit). Consumers (banner, chip, editor, assistant reads) show `description` and are unchanged.
+- Breaking? no. Stored conflicts re-derive on rebuild.
+
 ## 2026-12-07 — Pins: `nameMatch` on place-search candidates, `name-mismatch` Playbook warning (public API 2.13.0, M66 part 4)
 - `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode`: each candidate is a `Location` plus `nameMatch` (`match`, `mismatch` or `not-comparable`): whether its own name is the place `q` asked for, by the rule a stop write's name lookup uses. `GeocodeCandidates.results` is now `GeocodeCandidate[]` (`packages/contracts/src/publicApi.ts`); `Location` is unchanged, and a candidate sent back as a stop's `location` still writes (see `LocationWrite` below).
 - `LocationWrite` (a stop's `location` and `endLocation` on the activity writes) accepts an optional `nameMatch` and drops it, so a candidate can be sent back unchanged: the schema is strict, and without this a candidate was a 400.
