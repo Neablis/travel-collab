@@ -96,10 +96,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24246,
-      "instructionChars": 6503,
-      "totalChars": 30749,
-      "approxTokens": 9290
+      "toolChars": 24325,
+      "instructionChars": 6594,
+      "totalChars": 30919,
+      "approxTokens": 9341
     },
     "trip · unsure": {
       "tools": [
@@ -125,10 +125,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 25305,
+      "toolChars": 25384,
       "instructionChars": 4658,
-      "totalChars": 29963,
-      "approxTokens": 9052
+      "totalChars": 30042,
+      "approxTokens": 9076
     },
     "trip · question · switched to discover": {
       "tools": [
@@ -204,10 +204,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 26790,
-      "instructionChars": 6775,
-      "totalChars": 33565,
-      "approxTokens": 10140
+      "toolChars": 26869,
+      "instructionChars": 6866,
+      "totalChars": 33735,
+      "approxTokens": 10192
     },
     "page · compose": {
       "tools": [
@@ -307,6 +307,10 @@
       "chars": 1288,
       "approxTokens": 389
     },
+    "schedule_day": {
+      "chars": 1248,
+      "approxTokens": 377
+    },
     "hand_off": {
       "chars": 1248,
       "approxTokens": 377
@@ -318,10 +322,6 @@
     "find_free_time": {
       "chars": 1239,
       "approxTokens": 374
-    },
-    "schedule_day": {
-      "chars": 1169,
-      "approxTokens": 353
     },
     "find_days": {
       "chars": 1072,

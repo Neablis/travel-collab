@@ -765,12 +765,18 @@ interface AdmissionDraft {
  * replace timing by hand, and the narrower turn still holds the tool that
  * does that (`AddActivity`). Counting it told every edit turn "some change
  * tools are not available" (M68 part 9). Compared by membership, not length,
- * so the exception stays this one named case.
+ * so the exception stays the named list below.
  */
 export function withheldByClass(offerable: readonly AnyAssistantTool[], held: readonly AnyAssistantTool[]): boolean {
-  const planOnly = (tool: AnyAssistantTool) => tool.taskClasses !== undefined && tool.taskClasses.every((taskClass) => taskClass === "plan");
-  return offerable.some((tool) => !held.includes(tool) && !planOnly(tool));
+  return offerable.some((tool) => !held.includes(tool) && !PLAN_ONLY_TOOLS.has(tool.name));
 }
+
+/**
+ * The tools tagged for `plan` alone that a narrower turn does without. A name
+ * is added on purpose, for a tool whose counterpart the narrower turn keeps; a
+ * test fails when a tool is tagged plan-only and not listed.
+ */
+export const PLAN_ONLY_TOOLS: ReadonlySet<string> = new Set(["schedule_day"]);
 
 /**
  * A stage's answer, or a throw naming the stage that should have filled it in.

@@ -49,13 +49,20 @@ const roundUp = (minutes: number) => Math.ceil(minutes / GRID) * GRID;
 
 const hhmm = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
 /**
  * The window of each place, index for index with `places`, or null for a place
  * the day has no room for. A null place is skipped, not squeezed: the next
  * place is timed from the last one that was kept.
+ *
+ * `busy` is what the day already holds (a ticket, a check-in, an earlier
+ * call's stops). A stop is never put within the pace's buffer of one: it moves
+ * to after the window instead, so the plan cannot overlap a fixed point.
  */
-export function scheduleDay(places: readonly SchedulePlace[], pace: TripPace | null): (TimeWindow | null)[] {
+export function scheduleDay(places: readonly SchedulePlace[], pace: TripPace | null, busy: readonly TimeWindow[] = []): (TimeWindow | null)[] {
   const shape = PACE_SHAPE[pace ?? "balanced"];
+  const held = busy.map((window) => ({ start: toMinutes(window.start), end: toMinutes(window.end) })).sort((a, b) => a.start - b.start);
   let cursor = shape.start;
   let previous: SchedulePlace | null = null;
   // A day holds one lunch and one dinner; a third meal has no slot.
@@ -72,15 +79,25 @@ export function scheduleDay(places: readonly SchedulePlace[], pace: TripPace | n
       }
       start += Math.max(shape.buffer, hop);
     }
+    let meal: typeof LUNCH | typeof DINNER | null = null;
     if (place.kind === "meal") {
       const slot = !taken.has(LUNCH) && start <= LUNCH.latest ? LUNCH : DINNER;
       start = Math.max(start, slot.from);
-      if (taken.has(slot) || start > slot.latest) return null;
-      taken.add(slot);
+      if (taken.has(slot)) return null;
+      meal = slot;
     }
     start = roundUp(start);
+    // Sorted by start, so one pass settles it: moving past a window can only
+    // run into a later one.
+    for (const window of held) {
+      if (start < window.end + shape.buffer && start + place.minutes > window.start - shape.buffer) start = roundUp(window.end + shape.buffer);
+    }
+    // The slot is spent only by a meal that is kept: one dropped for the day's
+    // end leaves it for a shorter meal that would fit.
+    if (meal !== null && start > meal.latest) return null;
     const end = start + place.minutes;
     if (end > shape.end) return null;
+    if (meal !== null) taken.add(meal);
     cursor = end;
     previous = place;
     return { start: hhmm(start), end: hhmm(end) };
