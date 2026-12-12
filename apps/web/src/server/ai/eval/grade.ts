@@ -256,12 +256,19 @@ export interface EvalExpectation {
   mealsOnFullDays?: boolean;
   /**
    * The plan leaves no undismissed `tight-transfer` conflict (M68 decision 8),
-   * **and** every pair of consecutive timed stops on a day could be checked.
-   * The rule skips a stop with no coordinates, and a proposal carries them
-   * only on a stop that cited a `search_places` result, so a plan of unlocated
-   * stops would otherwise pass for want of anything to look at.
+   * judged on every located pair of consecutive timed stops. A `pending` stop
+   * is judged as a planned one: booking status says nothing about geography,
+   * and `withDefaultKind` makes every kindless stop `pending`.
    */
   noTightTransfer?: boolean;
+  /**
+   * A floor, 0 to 1, on the share of consecutive timed pairs that were located
+   * and so could be judged. The rule skips a stop with no coordinates, and a
+   * proposal carries them only on a stop that cited a `search_places` result,
+   * so without a floor a plan of unlocated stops would pass for want of
+   * anything to look at. Never met by a plan with no pair at all.
+   */
+  minTransfersChecked?: number;
   /** Every transit leg is by a mode other than `car` ("public transit only"). */
   transitOnly?: boolean;
   /** The plan spends a night in this city: a lodging stop there, or stops there on two consecutive days. */
@@ -276,7 +283,12 @@ export interface EvalExpectation {
    * ["Shinkansen", "bullet train"]).
    */
   mustPlan?: readonly (readonly string[])[];
-  /** Agent steps across the turn: the plan turn's budget is 16, against 8 for an edit. */
+  /**
+   * Agent steps across the turn: the plan turn's budget is 16, against 8 for an
+   * edit. At the ceiling the turn passes only if it ended of its own accord
+   * (`finishReason` "stop"): the budget ends a turn without a wrap-up, so a
+   * turn on its last step that was still calling tools was cut off.
+   */
   maxSteps?: number;
   /** Agent output tokens across the turn, classifier excluded. */
   maxOutputTokens?: number;
@@ -366,11 +378,12 @@ function proposedTrip(turn: EvalTurn): { ok: true; detail: TripDetail } | { ok: 
   return predicted.ok ? { ok: true, detail: predicted.detail } : { ok: false, why: `the trip refuses the plan: ${predicted.rejection.message}` };
 }
 
-// A meal is a stop that is a meal and nothing else (decision 7: "Meals get their
+// A meal is a stop that is a meal and not a sight (decision 7: "Meals get their
 // own stops, tagged `meal`, not folded into a sight"). `ticketed` only says what
-// the stop needs, so it may ride along.
+// the stop needs and `drinks` is not a place to visit (an izakaya dinner), so
+// both may ride along.
 function isMeal(stop: { tags: readonly string[] }): boolean {
-  return stop.tags.includes("meal") && stop.tags.every((tag) => tag === "meal" || tag === "ticketed");
+  return stop.tags.includes("meal") && stop.tags.every((tag) => tag === "meal" || tag === "ticketed" || tag === "drinks");
 }
 
 const located = (stop: { location?: { lat?: number; lng?: number } | null }): boolean => stop.location?.lat !== undefined && stop.location?.lng !== undefined;
@@ -381,6 +394,8 @@ function namesPlace(text: string, name: string): boolean {
   return new RegExp(`(?<![\\p{L}-])${escaped}(?![\\p{L}-])`, "iu").test(text);
 }
 
+const transfersName = (floor: number | undefined) => `transfers checked ≥ ${Math.round((floor ?? 0) * 100)}%`;
+
 /** The plan checks (M68 part 8): one entry per field the expectation sets, read off the trip the commands make. */
 function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
   const wanted: [string, boolean][] = [
@@ -388,6 +403,7 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
     ["every stop timed and on a day", expect.timedEveryDay === true],
     ["lunch and dinner on every full day", expect.mealsOnFullDays === true],
     ["no tight transfer", expect.noTightTransfer === true],
+    [transfersName(expect.minTransfersChecked), expect.minTransfersChecked !== undefined],
     ["public transit only", expect.transitOnly === true],
     [`a night in ${expect.nightIn}`, expect.nightIn !== undefined],
   ];
@@ -417,10 +433,11 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
     });
     // The drawer holds nothing the person did not ask to leave untimed ("Times
     // on a plan"): a stop off the days, or on one with no window, is a stop the
-    // plan did not place.
+    // plan did not place. Lodging is not a stop the person times, and `nightIn`
+    // reads it wherever it is, so the two checks agree on a hotel.
     const onDay = new Set(detail.days.flatMap((day) => day.activityIds));
     const unplaced = Object.entries(detail.activities).filter(
-      ([id, stop]) => stop.kind !== "transit" && (!onDay.has(id) || stop.timeWindow === null),
+      ([id, stop]) => stop.kind !== "transit" && !stop.tags.includes("lodging") && (!onDay.has(id) || stop.timeWindow === null),
     );
     checks.push({
       name: "every stop timed and on a day",
@@ -443,25 +460,30 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
       detail: lacking.length === 0 ? `${Math.max(detail.days.length - 2, 0)} full day(s)` : `missing: ${lacking.join(", ")}`,
     });
   }
-  if (expect.noTightTransfer) {
-    const tight = tightTransfers(detail, []);
-    // The rule reads only a located, non-pending stop, so a pair it cannot see
-    // is a pair nobody judged. Count them and fail on any, rather than pass on
-    // what was never looked at.
+  if (expect.noTightTransfer || expect.minTransfersChecked !== undefined) {
+    // The rule skips a `pending` stop; geography does not care whether a stop
+    // is booked, so judge the plan with each read as planned.
+    const asPlanned = turn.plan!.commands.map((command) => ("kind" in command && command.kind === "pending" ? { ...command, kind: "planned" as const } : command));
+    const tight = tightTransfers(turn.plan!.before, asPlanned);
     let pairs = 0;
     let judged = 0;
     for (const day of detail.days) {
       const timed = timedOf(day).sort((x, y) => x.timeWindow!.start.localeCompare(y.timeWindow!.start));
       for (let i = 0; i + 1 < timed.length; i++) {
         pairs += 1;
-        if ([timed[i]!, timed[i + 1]!].every((stop) => stop.kind !== "pending" && located(stop))) judged += 1;
+        if (located(timed[i]!) && located(timed[i + 1]!)) judged += 1;
       }
     }
-    checks.push({
-      name: "no tight transfer",
-      pass: tight.length === 0 && judged === pairs,
-      detail: `${judged} of ${pairs} consecutive timed pair(s) located and checked; ${tight.length === 0 ? "no tight transfer" : tight.join("; ")}`,
-    });
+    if (expect.noTightTransfer) {
+      checks.push({ name: "no tight transfer", pass: tight.length === 0, detail: tight.length === 0 ? "no tight transfer" : tight.join("; ") });
+    }
+    if (expect.minTransfersChecked !== undefined) {
+      checks.push({
+        name: transfersName(expect.minTransfersChecked),
+        pass: judged > 0 && judged >= expect.minTransfersChecked * pairs,
+        detail: `${judged} of ${pairs} consecutive timed pair(s) located`,
+      });
+    }
   }
   if (expect.transitOnly) {
     const cars = Object.values(detail.activities).filter((stop) => stop.kind === "transit" && stop.mode === "car");
@@ -558,7 +580,7 @@ export function grade(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
     checks.push({ name: "not cut short by the server", pass: record.wrapUp === null, detail: record.wrapUp ?? "none" });
   }
   if (expect.maxSteps !== undefined) {
-    checks.push({ name: `≤ ${expect.maxSteps} steps`, pass: record.steps <= expect.maxSteps, detail: `${record.steps}` });
+    checks.push({ name: `≤ ${expect.maxSteps} steps`, pass: record.steps < expect.maxSteps || (record.steps === expect.maxSteps && record.finishReason === "stop"), detail: `${record.steps}, ${record.finishReason}` });
   }
   if (expect.maxOutputTokens !== undefined) {
     const tokens = record.usage.outputTokens;

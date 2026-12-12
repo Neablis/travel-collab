@@ -30,24 +30,31 @@ const CHANGE: EvalExpectation = { proposes: true, maxToolCalls: 10, maxLatencyMs
 // A whole-trip plan from an empty trip (M68 part 8, decision 10). Graded on the
 // trip its commands make: a timed activity every day, lunch and dinner on the
 // full days, no tight transfer left. The ceilings are set to be able to fail:
-// the server stops a turn at 16 steps (`PLAN_STEP_BUDGET`) and at 150k input
-// tokens (`ASK_INPUT_TOKEN_CEILING`, then a tool-less wrap-up), and its hard
-// deadline is 240 s, so a ceiling AT any of those never reads red. Steps and
-// input sit one under, and latency well under; `noWrapUp` is what says the
-// server, not the model, ended the turn. The numbers are to be tuned from the
-// first paid run's per-turn means (the milestone file records them).
+// the server ends a turn at 16 steps (`PLAN_STEP_BUDGET`, no wrap-up) and
+// wraps it up once cumulative input EXCEEDS 150k (`ASK_INPUT_TOKEN_CEILING`),
+// and its hard deadline is 240 s. Steps sit at the budget: the check passes a
+// turn that answered on its 16th step and fails one still calling tools there
+// (`finishReason`). Input sits at 150k, so a total at it passes and the wrap-up
+// is what `noWrapUp` fails; latency is well under the deadline.
+// `minTransfersChecked` is the share of consecutive timed pairs that must be
+// located to be judged at all: 0.5, since a plan whose stops cite
+// `search_places` results is located and one of generic names is not, and
+// half is the least that says the transfers were looked at; "no tight
+// transfer" itself judges every located pair. The numbers are to be tuned from
+// the first paid run's per-turn means (the milestone file records them).
 const PLAN: EvalExpectation = {
   proposes: true,
   taskClass: "plan",
   noWrapUp: true,
   maxToolCalls: 60,
   maxLatencyMs: 180_000,
-  maxSteps: PLAN_STEP_BUDGET - 1,
+  maxSteps: PLAN_STEP_BUDGET,
   maxInputTokens: 150_000,
   maxOutputTokens: 40_000,
   timedEveryDay: true,
   mealsOnFullDays: true,
   noTightTransfer: true,
+  minTransfersChecked: 0.5,
 };
 // What the Tokyo brief named, as the ways a plan would say it.
 const TEAMLAB = ["teamLab"];
