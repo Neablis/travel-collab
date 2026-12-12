@@ -21,11 +21,11 @@ general setup.
 
 ## Where the work is right now
 
-**M65 is the current milestone** (*Umami knows who a visitor became, and what they paid*), gate 0 of 10, part 0 PR 807 (`claude/m65-plan`) open; see `docs/milestones/M65-umami-knows-who-a-visitor-became.md`.
+**M68 is the current milestone** (*The assistant plans a whole trip, and you see it before you take it*), scoped 2026-12-12 and moved ahead of M65 by Mitchell; all ten decisions answered as recommended; gate 0 of 11, part 0 on `claude/gracious-franklin-828qtd`; ADR-095; plan `docs/plans/2026-12-12-M68-the-assistant-plans-a-whole-trip.md`, eight parts as one stack (`claude/m68-part1-…` to `claude/m68-part8-…`). Every paid eval run is asked of Mitchell first. See `docs/milestones/M68-the-assistant-plans-a-whole-trip.md`.
+
+**M65 is PAUSED 2026-12-12** for M68 (*Umami knows who a visitor became, and what they paid*), gate 0 of 10, not scoped; part 0 PR 807 (`claude/m65-plan`) stays open as a draft. It is next after M68. See `docs/milestones/M65-umami-knows-who-a-visitor-became.md`.
 
 **M67 closed 2026-12-12, gate 10 of 10** (*Plan retrieval embeds on our own box*, started 2026-12-11 beside M65; decisions, evidence, retro and spend in `docs/milestones/M67-plan-retrieval-embeds-on-our-own-box.md`, ADR-094). Code on `main` through PR 841 (1ecb058), PR 842 (gate evidence), PR 843 (`recall-eval` dispatch-only, cd29f9a) and PR 844 (retro, plan deleted); `0080_tei_embeddings_384` applied. Production embeds through the TEI service `caesura-embeddings` (`BAAI/bge-small-en-v1.5`, recall 0.827 against a 0.7 bar), `embed-days` every 15 minutes, `RAG_PLAN_RETRIEVAL=1`; KI-2026-11-09-a resolved. Memory was ticked on a bar Mitchell amended (TEI under its 1536 MB limit), and the [walk] on his report, not read from logs. Open question: the first planning turn retrieved 5 examples and used none; Gate 2 (`TODO.md`) is the follow-up.
-
-**M68 minted 2026-12-12, placed after M67, not scoped** (*The assistant plans a whole trip, and you see it before you take it*), from Mitchell's dogfood of an AI-planned trip; ten recommended decisions wait on him; see `docs/milestones/M68-the-assistant-plans-a-whole-trip.md`.
 
 **Neon is deleted** (2026-12-11, project `caesura`, on Mitchell's word; recoverable until 2026-12-18). It was still woken twice a day by the old Vercel project's last deployment, whose crons outlived the move.
 

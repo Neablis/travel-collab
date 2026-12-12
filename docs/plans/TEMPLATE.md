@@ -18,10 +18,11 @@ Line numbers are from `main` at `<sha>`, so treat them as a starting point, not 
 | Part | Branch | Depends on | Can run beside |
 |---|---|---|---|
 | 1 <title> | `claude/m<?>-part1-<slug>` | — | — |
-| 2 <title> | `claude/m<?>-part2-<slug>` | 1 merged | — |
+| 2 <title> | `claude/m<?>-part2-<slug>` | 1 (stacked) | — |
 
-Every part targets `main`. A part that depends on another branches from `main` after that part
-has merged. <Note any files two parts both touch, and which one takes `main` first.>
+One stack: part 1 branches from `main` and its PR targets `main`; part K+1 branches from part
+K's head and its PR targets part K's branch (`plan-a-milestone` step 5). <Note any files two
+parts both touch, and in which order they change them.>
 
 Facts the parts share (the survey, <date>):
 - <One bullet per shared fact: migrations and their numbering, access seams, demo rules,
