@@ -9,8 +9,13 @@
 // In-memory and per instance on purpose: the turn's loop lives in one process,
 // and only that process can abort it. A Stop that lands on another instance finds
 // nothing, says so, and the client falls back to hanging up (no proposal, which
-// is what Stop did before). Entries expire at the turn's hard deadline instead of
-// being removed on every end path, so a path that forgets cannot leak one.
+// is what Stop did before). That also depends on there being ONE web container
+// per environment (docs/ops/coolify-vps.md).
+//
+// An entry stays until the turn's response ends (`endStoppableTurn`), so a
+// second Stop on a turn already stopping still answers 200 rather than 404, which
+// the client would read as "cannot stop" and hang up on, losing the card. The
+// expiry at the hard deadline is the backstop for an end path that forgets.
 
 interface StoppableTurn {
   tripId: string;
@@ -31,7 +36,12 @@ export function registerStoppableTurn(turnId: string, turn: Omit<StoppableTurn, 
 export function stopTurn(turnId: string, tripId: string, userId: string, now = Date.now()): boolean {
   const turn = live.get(turnId);
   if (turn === undefined || turn.expiresAt <= now || turn.tripId !== tripId || turn.userId !== userId) return false;
-  live.delete(turnId);
+  // Repeatable: aborting twice is a no-op, and removal is the turn's end.
   turn.stop();
   return true;
+}
+
+/** The turn's response ended, however it ended: nothing is left to stop. */
+export function endStoppableTurn(turnId: string): void {
+  live.delete(turnId);
 }

@@ -1946,6 +1946,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               restoreDraft={ask.restoredDraft}
               onRestoreTaken={ask.clearRestoredDraft}
               onNewConversation={ask.startNewConversation}
+              heldMessage={ask.heldMessage}
               onAsk={(text, answer) => submitAssistantAsk(text, answer)}
               onApproveProposal={(turnId) => void approveProposal(turnId)}
               onRejectProposal={rejectProposal}

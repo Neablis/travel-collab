@@ -13,7 +13,7 @@ import { MAX_ASK_MESSAGES } from "@/lib/askLimits";
 import { postTurnOutcome, type AskScope } from "@/lib/apiClient";
 import type { AskAnswer, CarriedAsk } from "@tc/contracts";
 import { clearAskDraft, loadAskDraft, saveAskDraft } from "./askThreadStore";
-import { useOwnedAskName } from "./useAskThread";
+import { useOwnedAskName, type HeldMessage } from "./useAskThread";
 import { cn } from "@/lib/cn";
 import { Transcript, type AssistantTurn } from "./Transcript";
 import { AskDebugPanel } from "./AskDebugPanel";
@@ -260,6 +260,7 @@ export function AssistantRail({
   onUndoProposal,
   undoFor,
   onNewConversation,
+  heldMessage,
   asking = false,
   onStop,
   askError = null,
@@ -382,6 +383,8 @@ export function AssistantRail({
    * anything a Stop could keep.
    */
   onStop?: () => void;
+  /** The message held while a turn streams, kept by the thread so it outlives this rail. Omitted, Enter mid-turn does nothing. */
+  heldMessage?: HeldMessage;
   /** Set when the last ask failed — rendered inline, not a toast, so it
    * stays visible next to the box the user just submitted from. */
   askError?: string | null;
@@ -539,9 +542,9 @@ export function AssistantRail({
 )) {
   const [ask, setAsk] = useState("");
   // **A message typed while a turn streams** (M68 decision 2): held, never sent
-  // into the turn and never dropped. An object, so the effect below can tell one
-  // hold from the next by identity and StrictMode's second run cannot send it twice.
-  const [held, setHeld] = useState<{ text: string } | null>(null);
+  // into the turn and never dropped. Held by the caller's thread (`heldMessage`),
+  // not here, so it survives this rail unmounting while the turn runs.
+  const held = heldMessage?.value ?? null;
   // Under the signed-in user, like the thread, so another account on this
   // browser never finds this draft in its box.
   const draftName = useOwnedAskName(rememberDraftAs);
@@ -883,7 +886,7 @@ export function AssistantRail({
   const holdAsk = () => {
     const text = ask.trim();
     if (text === "") return;
-    setHeld((current) => ({ text: current === null ? text : `${current.text} ${text}` }));
+    heldMessage?.hold(text);
     setAsk("");
     if (draftName !== undefined) clearAskDraft(draftName);
   };
@@ -938,13 +941,9 @@ export function AssistantRail({
   // hand-in: refused or full, it lands in the box instead of vanishing.
   useEffect(() => {
     if (asking || held === null) return;
-    setHeld(null);
+    heldMessage?.clear();
     void sendHandedInLatest.current.send(held.text);
-  }, [asking, held]);
-  const startNewConversation = () => {
-    setHeld(null);
-    onNewConversation();
-  };
+  }, [asking, held, heldMessage]);
 
   const panel = (
     <>
@@ -975,6 +974,14 @@ export function AssistantRail({
       <aside
         ref={panelRef}
         aria-label="Assistant"
+        // Escape stops a streaming turn from anywhere inside the panel, not only
+        // the composer (M68 decision 2). A sheet's Escape is the dialog's.
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && asking && onStop !== undefined && !isSheet) {
+            e.preventDefault();
+            onStop();
+          }
+        }}
         // **The dragged position, and only once there is one.** Until a drag
         // gives the panel a point it keeps `.assistant-float`'s own
         // `right`/`bottom`, which is what holds §9's planted bottom-right
@@ -1114,7 +1121,7 @@ export function AssistantRail({
                 variant="ghost"
                 size={isSheet ? "touch" : "sm"}
                 aria-label="New conversation"
-                onClick={startNewConversation}
+                onClick={onNewConversation}
               >
                 New
               </Button>
@@ -1358,7 +1365,7 @@ export function AssistantRail({
                 This conversation has reached its limit of {MAX_ASK_MESSAGES} messages. Start a new one to keep asking —
                 this one stays on screen until you do.
               </p>
-              <Button variant="primary" size={isSheet ? "touch" : "sm"} onClick={startNewConversation}>
+              <Button variant="primary" size={isSheet ? "touch" : "sm"} onClick={onNewConversation}>
                 Start a new conversation
               </Button>
             </div>
@@ -1412,17 +1419,14 @@ export function AssistantRail({
                   // the box; since M68 decision 2 it HOLDS the text, shown
                   // under the box and sent when the turn ends — pressed on
                   // purpose, so sending it is the user's own confirmation.
-                  // Enter mid-turn holds the text (M68 decision 2), which this
-                  // used to leave sitting in the box. Escape stops the turn; a
-                  // sheet's Escape is taken at the dialog (`onEscapeKeyDown`).
+                  // Escape stops the turn from anywhere in the panel (on the
+                  // <aside>); a sheet's Escape is taken at the dialog
+                  // (`onEscapeKeyDown`).
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       if (asking) holdAsk();
                       else void submitAsk();
-                    } else if (e.key === "Escape" && asking && onStop !== undefined && !isSheet) {
-                      e.preventDefault();
-                      onStop();
                     }
                   }}
                 />
@@ -1463,10 +1467,10 @@ export function AssistantRail({
                   <Input
                     aria-label="Held message"
                     value={held.text}
-                    onChange={(e) => setHeld({ text: e.target.value })}
+                    onChange={(e) => heldMessage?.edit(e.target.value)}
                     className={cn(isSheet && "h-11")}
                   />
-                  <Button variant="ghost" size={isSheet ? "touch" : "sm"} aria-label="Clear held message" onClick={() => setHeld(null)}>
+                  <Button variant="ghost" size={isSheet ? "touch" : "sm"} aria-label="Clear held message" onClick={() => heldMessage?.clear()}>
                     Clear
                   </Button>
                 </div>

@@ -164,7 +164,7 @@ import {
   parseRequest,
 } from "@/server/assistant/admission";
 import { admissionPorts, logCapabilityGap } from "@/server/ai/admissionPorts";
-import { registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
+import { endStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
 import {
   ASK_ANSWER_PART,
   ASK_FAILED_MESSAGE,
@@ -1117,6 +1117,8 @@ export async function handleAskRequest(
     const stopped = new AbortController();
     stopped.signal.addEventListener("abort", noteAbandoned, { once: true });
     registerStoppableTurn(turnId, { tripId, userId, stop: () => stopped.abort() }, deadlines.hardMs);
+    // A client that hung up has no response left to end the entry.
+    request.signal.addEventListener("abort", () => endStoppableTurn(turnId), { once: true });
 
     const modelMessages = await convertToModelMessages(validated.data, { tools, convertDataPart: askAnswerPart });
     const result = await agent.stream({
@@ -1251,7 +1253,7 @@ export async function handleAskRequest(
     return createUIMessageStreamResponse({
       // Text written beside a tool call is taken back (KI-2026-10-12-e). Upstream
       // of `suggestOnFinish`, so the `finish` chunk it swaps is unchanged.
-      stream: stream.pipeThrough(retractTextBesideTools()).pipeThrough(
+      stream: stream.pipeThrough(retractTextBesideTools()).pipeThrough(endsStoppableTurn(turnId)).pipeThrough(
         suggestOnFinish(
           () => finalProposal,
           fromChat ? storesFromChat : storesAsSuggestion,
@@ -1282,6 +1284,14 @@ export async function handleAskRequest(
       { status: modelSide ? 503 : 500 },
     );
   }
+}
+
+/**
+ * Takes the turn off the Stop registry when its response ends (finished,
+ * errored or aborted), so a Stop afterwards is honestly "not live here".
+ */
+function endsStoppableTurn(turnId: string): TransformStream {
+  return new TransformStream({ flush: () => endStoppableTurn(turnId) });
 }
 
 /**
