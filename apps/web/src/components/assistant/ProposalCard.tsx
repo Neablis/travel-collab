@@ -557,7 +557,7 @@ function PendingCard({
           <Button
             variant="ghost"
             onClick={onTitle}
-            className="h-auto w-full justify-start rounded-sm p-0 text-left font-[inherit] text-[length:inherit] leading-[inherit] text-pretty text-brand-pressed underline-offset-2 hover:bg-transparent hover:underline fine:min-h-0"
+            className={`h-auto w-full justify-start rounded-sm p-0 text-left font-semibold ${touch ? "text-base" : "text-a-chat"} text-pretty text-brand-pressed underline-offset-2 hover:bg-transparent hover:underline fine:min-h-0`}
           >
             {title}
           </Button>
