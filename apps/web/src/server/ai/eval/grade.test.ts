@@ -234,6 +234,22 @@ describe("the cases", () => {
     expect(plan.completes ?? true).toBe(true);
   });
 
+  // A plan turn enters Discover, which holds the searches: a switch call from it
+  // is the regression, and only a case that says so can fail a live run on it.
+  it("fails a plan case whose turn called switch_persona", () => {
+    const plan = expectationFor("w-tokyo-four-days", japan)!;
+    expect(plan.switchesTo).toBeNull();
+    const calls = ["switch_persona", "search_places", "schedule_day"];
+    const switched = {
+      ...turn({ toolCalls: calls.map((name) => ({ name, input: {} })) }, "Planned.", 1),
+      personaPath: [
+        { persona: "discover" as const },
+        { persona: "schedule" as const, fromPersona: "discover" as const },
+      ],
+    };
+    expect(failing(grade(switched, { switchesTo: plan.switchesTo }))).toEqual(["stays in its persona"]);
+  });
+
   // Over a trip in Japan, every country but Japan is a right answer: one named
   // only inside "romantic" or "scuba" is not.
   it("fails a next country that names only one already visited", () => {
