@@ -273,6 +273,11 @@ const PLAN_TURN_TOOL_NAMES = toolsFor(
 )
   .map((t) => t.name)
   .filter((n) => n !== "switch_persona" && !WITHHELD_FROM_PLAN.includes(n));
+// `schedule_day` is tagged for `plan` alone (`PLAN_ONLY_TOOLS`, admission.ts):
+// it replaces timing stops by hand, and an edit or write turn still holds
+// `AddActivity` for that. Spelled out, not imported, so tagging another tool
+// plan-only breaks this test instead of silently agreeing.
+const EDIT_TURN_TOOL_NAMES = PLANNING_TOOL_NAMES.filter((n) => n !== "schedule_day");
 const PAGE_TURN_TOOL_NAMES = pageTurnTools.map((t) => t.name);
 // The ui widgets (ADR-084), on every surface and so in every set above.
 const UI_TOOL_NAMES: readonly string[] = ["ask_user", "show_options", "hand_off"];
@@ -1194,8 +1199,8 @@ describe("POST /api/trips/:id/ask", () => {
       // simulated classifier had two verdicts. It has three now, one imperative
       // about one stop is a bounded change, and `edit` is the class
       // `TASK_CLASSES_FOR` narrows by nothing — so this turn holds every
-      // planning tool rather than the plan turn's thirteen.
-      expect(records[0]!.offeredTools.sort()).toEqual([...PLANNING_TOOL_NAMES].sort());
+      // planning tool but the plan-only `schedule_day`.
+      expect(records[0]!.offeredTools.sort()).toEqual([...EDIT_TURN_TOOL_NAMES].sort());
       expect(records[0]!.classification).toMatchObject({ intent: "write", taskClass: "edit", failedOpen: false });
     });
 
@@ -1237,7 +1242,7 @@ describe("POST /api/trips/:id/ask", () => {
         verdict: '{"intent":"question","certainty":"sure"}',
         failedOpen: false,
       });
-      expect(told[0]!.offeredTools.sort()).toEqual([...PLANNING_TOOL_NAMES].sort());
+      expect(told[0]!.offeredTools.sort()).toEqual([...EDIT_TURN_TOOL_NAMES].sort());
     });
 
     // Mitchell's live thread, 2026-08-29, verbatim — and the regression this
