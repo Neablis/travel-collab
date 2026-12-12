@@ -27,6 +27,7 @@ import { isIPv6 } from "node:net";
 import { and, eq, lte, sql } from "drizzle-orm";
 import { NO_CEILINGS, type EntitlementCeilings } from "./assistant/entitlements";
 import { db } from "./db/client";
+import { stepQuotaWeight } from "./entitlements/modelRates";
 import type { Db, Queryable } from "./db/client";
 import { rateLimitCounters } from "./db/schema";
 
@@ -212,6 +213,12 @@ export const AI_MAX_STEPS_PER_REQUEST = 32;
  * their meaning, so no operator's configured value silently changes unit. A
  * request is refused if it exceeds EITHER layer, so this can only ever tighten
  * the ceiling, never loosen it.
+ *
+ * **Metered in dollars since M68 part 11.** The reservation is still a count
+ * of round-trips (the most a turn can take); what a turn settles is each
+ * round-trip's cost at its model's rate, in units of one mid-tier step
+ * (`stepQuotaUnits`). The paragraph below is why it was steps first, and the
+ * product decision it names (per token or per currency) is now made: currency.
  *
  * **Why steps and not tokens.** `meta.usage.totalTokens` is the truer cost
  * signal and is already computed, but a token budget has to answer "per token
@@ -841,6 +848,39 @@ export async function consumeQuotaUnits(
   };
 }
 
+/** What `stepQuotaUnits` reads of a turn's ledger: its steps' spend, the classifier's, and the count. */
+export interface StepQuotaLedger {
+  readonly stepSpend: readonly {
+    model: string;
+    tokensIn: number | null;
+    tokensOut: number | null;
+    cacheReadTokens: number | null;
+    cacheWriteTokens: number | null;
+  }[];
+  readonly classifier: { model: string; tokensIn: number | null; tokensOut: number | null } | null;
+  readonly steps: number;
+}
+
+/**
+ * **What a turn settles against the step quotas: dollars, in step-sized units**
+ * (M68 part 11). Each round-trip weighs what it cost at its model's rate
+ * (`stepQuotaWeight`), so a cheap-tier step uses less of the allowance than a
+ * mid-tier one did. A round-trip nobody can price, or one the ledger counted
+ * but did not record, weighs a whole step: unmeasured is the conservative
+ * charge, as it is in `settleAiSteps`. May be fractional; `settleAiSteps`
+ * rounds the total up.
+ */
+export function stepQuotaUnits(ledger: StepQuotaLedger, at: Date = new Date()): number {
+  const weigh = (spend: { model: string; tokensIn: number | null; tokensOut: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null }) =>
+    stepQuotaWeight(spend.model, spend.tokensIn, spend.tokensOut, at, spend.cacheReadTokens ?? null, spend.cacheWriteTokens ?? null) ?? 1;
+  const unrecorded = Math.max(0, ledger.steps - ledger.stepSpend.length);
+  return (
+    ledger.stepSpend.reduce((sum, spend) => sum + weigh(spend), 0) +
+    unrecorded +
+    (ledger.classifier === null ? 0 : weigh(ledger.classifier))
+  );
+}
+
 /**
  * What a reservation charged, and where. The `windowStarts` map is the whole
  * reason this is a value rather than a number: a release must target the exact
@@ -1014,7 +1054,9 @@ export async function settleAiSteps(
   // count is garbage rather than a measurement of zero. Only a real, non-
   // negative number is trusted, which is what keeps "a genuine zero" and
   // "nobody knows" distinguishable.
-  const counted = Math.trunc(steps);
+  // Rounded UP: the weight is fractional now, and a turn is never charged less
+  // than it spent.
+  const counted = Math.ceil(steps);
   const used =
     Number.isFinite(steps) && counted >= 0 ? Math.min(counted, reservation.reserved) : reservation.reserved;
   const unused = reservation.reserved - used;

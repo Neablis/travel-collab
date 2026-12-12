@@ -93,6 +93,28 @@ export const DEFAULT_STEP_BUDGET = 8;
 export const PLAN_STEP_BUDGET = 16;
 
 /**
+ * What one step of a plan turn re-sends, on average: a 16-step plan turn
+ * measured 180k to 190k input tokens (M68 part 11), about 11.5k a step, and
+ * the history only grows. Rounded up so the cap errs toward fewer steps.
+ */
+export const PLAN_STEP_INPUT_TOKENS = 12_000;
+
+/**
+ * **A plan turn's steps, sized to the days it has left to plan** (M68 part 11):
+ * about one step per three days, plus three to read the trip, look places up
+ * and answer. A turn that needs fewer steps stops asking for more, which is
+ * what keeps it under the input ceiling instead of ending on it.
+ *
+ * Bounded by `PLAN_STEP_BUDGET`, and by how many steps of `PLAN_STEP_INPUT_TOKENS`
+ * fit in `inputCeiling`. The ceiling is a parameter because its home,
+ * `handleAskRequest`, imports this file.
+ */
+export function planStepBudget(missingDays: number, inputCeiling: number): number {
+  const needed = Math.ceil(Math.max(0, missingDays) / 3) + 3;
+  return Math.max(1, Math.min(needed, PLAN_STEP_BUDGET, Math.floor(inputCeiling / PLAN_STEP_INPUT_TOKENS)));
+}
+
+/**
  * How hard each tier's model is asked to think before it answers — the AI
  * SDK's `reasoning` call setting, which the Gateway forwards to whichever
  * provider serves the step.

@@ -12,6 +12,8 @@ import { witness } from "@/test-support/witness";
 import {
   capTier,
   MODEL_TIERS,
+  PLAN_STEP_BUDGET,
+  planStepBudget,
   strongerTier,
   TASK_CLASSES,
   tierFor,
@@ -108,3 +110,24 @@ describe("an entitlement caps the tier a class proposed", () => {
   });
 });
 
+
+describe("a plan turn's step budget follows the days still missing", () => {
+  const CEILING = 150_000;
+
+  // The two figures the plan names: 3 missing is 4 steps, 12 missing is 7.
+  it.each([
+    [3, 4],
+    [12, 7],
+    [1, 4],
+  ])("gives %i missing days %i steps", (missing, steps) => {
+    expect(planStepBudget(missing, CEILING)).toBe(steps);
+  });
+
+  // Never above the fixed budget it replaces, and never so many steps that the
+  // estimated input (a step re-sends the history) passes the turn's ceiling.
+  it("stops short of both the fixed budget and the input ceiling, however many days are missing", () => {
+    const steps = planStepBudget(60, CEILING);
+    expect(steps).toBeLessThan(PLAN_STEP_BUDGET);
+    expect(planStepBudget(60, 30_000)).toBeLessThan(steps);
+  });
+});

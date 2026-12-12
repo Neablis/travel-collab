@@ -71,7 +71,7 @@ import {
 import { WIDGET_SHAPE_WORDS } from "@/server/assistant/tools/widgets";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { guard } from "@/server/pages-guard";
-import { reserveAiSteps, settleAiSteps, type StepReservation } from "@/server/quota";
+import { reserveAiSteps, settleAiSteps, stepQuotaUnits, type StepReservation } from "@/server/quota";
 import { recordTurnOutcome } from "@/server/turnOutcomes";
 import { OFF_TOPIC } from "@/server/ai/askIntent";
 import { clockTimesLine, nowBlocks, turnNowOf, type AskScope, type TurnNow } from "@/server/assistant/context";
@@ -197,7 +197,7 @@ import {
   type AskStepPlan,
   type AskWrapUp,
 } from "@/server/assistant/askAnalytics";
-import { billableRoundTrips, newTurnMeter, type TurnMeter } from "@/server/assistant/ledger";
+import { newTurnMeter, type TurnLedger, type TurnMeter } from "@/server/assistant/ledger";
 import { recordTurnLedger } from "@/server/entitlements/usage";
 import { recordAskMetrics, recordProposalApplyMetrics } from "@/server/ai/aiMetrics";
 import { repairToolInput } from "@/server/assistant/repairToolInput";
@@ -207,7 +207,7 @@ import { SWITCH_PERSONA_TOOL_NAME } from "@/server/assistant/tools/switchPersona
 import { ASK_HARD_DEADLINE_MS, ASK_STEP_DEADLINE_MS, AskDeadlineError, type AskDeadlines } from "@/server/ai/askDeadline";
 import { citiesOfDay } from "@tc/domain";
 import { newIntentLatch, type AskPivot } from "@/server/assistant/intents";
-import { DEFAULT_STEP_BUDGET, PLAN_STEP_BUDGET, REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
+import { DEFAULT_STEP_BUDGET, planStepBudget, REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
 import { continueDaysOf, formatDays, keptFreeDaysOf, requestedDaysOf } from "@/lib/planDays";
 import { missingDays, PLAN_NOTE_PREFIX, planScope, tightTransfers } from "@/server/ai/planCoverage";
 
@@ -299,6 +299,15 @@ export const CLASSIFIER_ROUND_TRIPS = 1;
  */
 export const ASK_INPUT_TOKEN_CEILING = 150_000;
 
+/**
+ * What a finished turn settles against the step quotas: its round-trips
+ * weighed in dollars at their models' rates (M68 part 11). The classifier's
+ * round-trip is in it exactly when the ledger has a `cost.classifier`.
+ */
+function quotaUnitsOf(ledger: TurnLedger): number {
+  return stepQuotaUnits({ stepSpend: ledger.stepSpend, classifier: ledger.cost.classifier, steps: ledger.cost.steps });
+}
+
 /** The input tokens `steps` reported between them; a step that reported none counts as none. */
 export function inputTokensSpent(steps: readonly { usage?: { inputTokens?: number | undefined } }[]): number {
   return steps.reduce((sum, step) => sum + (step.usage?.inputTokens ?? 0), 0);
@@ -383,32 +392,14 @@ export async function handleAskRequest(
   // is what an approval commits against.
   const draft = applyDraft(grant.detail, tripId, grant.draft ?? undefined);
   const detail = draft.detail;
-  // **A plan turn** (M68 decisions 5 to 7): its own instruction, a wider step
-  // budget, and a server count of the days it has not planned. Only a class
+  // **A plan turn** (M68 decisions 5 to 7): its own instruction, a step
+  // budget sized to the days it has left, and a server count of the days it
+  // has not planned. Only a class
   // somebody determined: a classifier that failed open answers `plan` to get
-  // the widest tools, and must not also turn a question into a 16-step draft
+  // the widest tools, and must not also turn a question into a long draft
   // of the whole trip. A viewer or an unentitled actor cannot propose, so has
   // no plan to draft and no plan budget.
   const planTurn = grant.taskClass === "plan" && grant.posture === "propose" && classification?.failedOpen !== true;
-  // **The rest of a plan turn's steps, reserved once it is known to be one.**
-  // A second reservation, settled on its own (`settleSteps`), because it may
-  // land in a later window than admission's. Refused, the turn plans on the
-  // eight steps every turn has: a ceiling close enough to refuse it is no
-  // reason to refuse the turn.
-  const planTopUp: StepReservation | null =
-    planTurn && grant.stepReservation
-      ? (await reserveAiSteps(grant.stepReservation.policies, userId, undefined, new Date(), PLAN_STEP_BUDGET - DEFAULT_STEP_BUDGET))
-          .reservation
-      : null;
-  const stepBudget = planTopUp === null ? DEFAULT_STEP_BUDGET : PLAN_STEP_BUDGET;
-  // Admission's reservation takes the first round-trips, the top-up the rest.
-  const settleSteps = (steps: number): Promise<unknown> => {
-    const first = grant.stepReservation;
-    return Promise.all([
-      first ? settleAiSteps(first, steps) : null,
-      planTopUp ? settleAiSteps(planTopUp, Math.max(0, steps - (first?.reserved ?? 0))) : null,
-    ]);
-  };
   // The days the request named, in the card's *Continue with days…* or in its
   // own words ("plan days 2 and 3"); null when it named none.
   const namedDays = planTurn ? (continueDaysOf(question) ?? requestedDaysOf(question)) : null;
@@ -423,6 +414,29 @@ export async function handleAskRequest(
   const scopeDays = planTurn
     ? planScope(detail.days.length, namedDays, firstOpenDay(grant.now, detail.days.length), keptFreeDaysOf(question))
     : null;
+  // **How many steps the turn plans on** (M68 part 11): about a step per three
+  // days still missing, under the input ceiling, rather than a fixed 16 that
+  // re-sent 180k tokens. Counted before the reservation because it sizes it.
+  const wantedBudget = planTurn ? planStepBudget(missingDays(detail, [], scopeDays).length, ASK_INPUT_TOKEN_CEILING) : DEFAULT_STEP_BUDGET;
+  // **The steps beyond the eight every turn has, reserved once it is known to
+  // want them.** A second reservation, settled on its own (`settleSteps`),
+  // because it may land in a later window than admission's. Refused, the turn
+  // plans on the eight: a ceiling close enough to refuse it is no reason to
+  // refuse the turn.
+  const planTopUp: StepReservation | null =
+    wantedBudget > DEFAULT_STEP_BUDGET && grant.stepReservation
+      ? (await reserveAiSteps(grant.stepReservation.policies, userId, undefined, new Date(), wantedBudget - DEFAULT_STEP_BUDGET))
+          .reservation
+      : null;
+  const stepBudget = wantedBudget > DEFAULT_STEP_BUDGET && planTopUp === null ? DEFAULT_STEP_BUDGET : wantedBudget;
+  // Admission's reservation takes the first round-trips, the top-up the rest.
+  const settleSteps = (steps: number): Promise<unknown> => {
+    const first = grant.stepReservation;
+    return Promise.all([
+      first ? settleAiSteps(first, steps) : null,
+      planTopUp ? settleAiSteps(planTopUp, Math.max(0, steps - (first?.reserved ?? 0))) : null,
+    ]);
+  };
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -816,7 +830,7 @@ export async function handleAskRequest(
       // throw for a turn the user is already being served.
       settled = Promise.all([
         settled,
-        settleSteps(billableRoundTrips(ledger)),
+        settleSteps(quotaUnitsOf(ledger)),
         recorded,
       ]).then(() => undefined);
     },
@@ -1725,7 +1739,7 @@ export async function handleBeyondTripAskRequest(
       recordAskMetrics(record, ledger);
       settled = Promise.all([
         settled,
-        grant.stepReservation ? settleAiSteps(grant.stepReservation, billableRoundTrips(ledger)) : Promise.resolve(),
+        grant.stepReservation ? settleAiSteps(grant.stepReservation, quotaUnitsOf(ledger)) : Promise.resolve(),
         recordTurnLedger(ledger),
       ]).then(() => undefined);
     },

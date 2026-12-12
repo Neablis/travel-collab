@@ -13,6 +13,7 @@ import {
   registrationAddress,
   reserveAiSteps,
   settleAiSteps,
+  stepQuotaUnits,
   type QuotaCounters,
   type QuotaDecision,
   type QuotaPolicy,
@@ -712,5 +713,29 @@ describe("memoryCounters", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("the step quota is charged in dollars", () => {
+  const at = new Date("2026-12-12T12:00:00Z");
+  const step = (model: string) => ({
+    model,
+    tokensIn: 12_000,
+    tokensOut: 500,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+  });
+
+  // The same two steps, one tier apart: one step per step would charge them alike.
+  it("charges a cheap-tier step less than a mid-tier one", () => {
+    const cheap = stepQuotaUnits({ stepSpend: [step("anthropic/claude-haiku-5.5")], classifier: null, steps: 1 }, at);
+    const mid = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier: null, steps: 1 }, at);
+    expect(cheap).toBeLessThan(mid);
+  });
+
+  // Unmeasured stays the conservative charge: a step nobody can price is one step.
+  it("charges a step it cannot price as one", () => {
+    expect(stepQuotaUnits({ stepSpend: [step("nobody/unpriced")], classifier: null, steps: 1 }, at)).toBe(1);
+    expect(stepQuotaUnits({ stepSpend: [], classifier: null, steps: 2 }, at)).toBe(2);
   });
 });

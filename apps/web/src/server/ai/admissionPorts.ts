@@ -132,6 +132,12 @@ export const admissionPorts: AdmissionPorts = {
   // step budget at admission instead, so in-flight exposure is exactly the
   // reservation (`quota.ts`'s own comment has the rest).
   //
+  // **Step units are dollars since M68 part 11.** The reservation below is still
+  // a count of round-trips, the most a turn could take, because it is made
+  // before a model has been paid. What a turn SETTLES is weighed by
+  // `stepQuotaUnits` (quota.ts): each round-trip at its model's rate, so a
+  // cheap-tier step gives back more of the reservation than a mid-tier one.
+  //
   // Refused if EITHER layer refuses — unchanged from the combined call, and
   // still checked in this order: an actor already over their request ceiling
   // is refused before a step reservation is ever charged.
