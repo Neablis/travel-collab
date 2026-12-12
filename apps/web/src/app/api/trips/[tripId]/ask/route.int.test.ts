@@ -852,6 +852,7 @@ function scriptedPageModel(
   verdict: "compose" | "question" | "edit" | "off_topic",
   steps: (Record<string, unknown>[] | string)[],
   inputTokensPerStep = 0,
+  modelId = "test/scripted-page",
 ) {
   const offers: string[][] = [];
   let next = 0;
@@ -871,7 +872,7 @@ function scriptedPageModel(
   const model = {
     specificationVersion: "v4",
     provider: "test",
-    modelId: "test/scripted-page",
+    modelId,
     supportedUrls: {},
     doGenerate: async (options: { prompt?: { role?: string; content?: unknown }[] }) => {
       if (!isAskIntentCall(systemOf(options))) throw new Error("scripted page model: unexpected doGenerate");
@@ -3584,6 +3585,27 @@ describe("POST /api/trips/:id/ask", () => {
       expect(hitsByBucket.get(`${stepPolicy}:user:${ACTOR_ID}`)).toBe(expected);
       expect(hitsByBucket.get(`${stepPolicy}:global`)).toBe(expected);
       expect(hitsByBucket.get(`ai-hourly:user:${ACTOR_ID}`)).toBe(1);
+    });
+
+    // **The step quotas settle dollars, not round-trips** (M68 part 11). A
+    // priced model at 100k input tokens a step costs 13,000 micro-dollars, 0.87
+    // of a 15,000 unit: two such steps are 1.73 units, settled as 2, where the
+    // old count (two steps and the classifier) would have settled 3. Unpriced
+    // test models weigh one a step, so only a priced one tells the two apart.
+    it("charges the step bucket the turn's dollars, rounded up, not its round-trips", async () => {
+      const tripId = await seedTrip();
+      const { model } = scriptedPageModel("question", [[toolCall("read_trip", {})], "Day 1 has two stops."], 100_000, "deepseek/deepseek-v4-flash-0731");
+      const records: AskAnalyticsRecord[] = [];
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("what's on day 1?")], scope: { kind: "trip" } }),
+        tripId,
+        model,
+        (r) => records.push(r),
+      );
+      await res.text();
+      expect(records[0]!.steps).toBe(2);
+      const hits = new Map((await db.select().from(rateLimitCounters)).map((row) => [row.bucket, row.hits] as const));
+      expect(hits.get(`${aiStepQuotas()[0]!.name}:user:${ACTOR_ID}`)).toBe(2);
     });
 
     // The same settlement on a page turn, because that is the shape that just
