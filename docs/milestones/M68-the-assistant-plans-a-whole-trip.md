@@ -149,7 +149,11 @@ written**, with no amendments. The specifics he added are under each one, marked
     multi-day plan from an empty trip (this Tokyo brief among them), asserting: every day has a
     timed activity, lunch and dinner on full days, no `tight-transfer` left, the brief's
     must-dos present, and the step and token cost per turn. They run through
-    `EVAL_CONFIRM=1 pnpm --filter web eval`, paid and capped, before and after the prompt changes.
+    `EVAL_CONFIRM=1 EVAL_ONLY=w-tokyo-two-weeks,w-tokyo-four-days pnpm --filter web eval`, paid and
+    capped, before and after the prompt changes. `EVAL_ONLY` is needed: the two plan cases are last
+    in the set, so a bare run under the default $0.10 cap never reaches them
+    (`apps/web/src/server/ai/eval/live.eval.ts` :9; size `EVAL_MAX_USD` to two 16-step turns per
+    repeat).
     - *Answered:* every paid eval run is still asked of Mitchell first. The builder writes the
       cases and the offline grading; the runs are his to start.
 
@@ -164,6 +168,23 @@ Each follows from the answers or from the survey:
   The next free number stays `0081`.
 - **The plan step budget is separate from `MAX_PROPOSAL_INSERTS`**, which caps playbook inserts
   (`assistant/limits.ts` :56), not `AddActivity`.
+
+### Known gaps at the close of the build
+
+Recorded so the walk and the retro do not rediscover them:
+
+- **Distant stops with no transit leg between them are not graded.** The eval checks transit
+  between stops in different areas only where a transit leg exists; two far-apart consecutive
+  stops with none pass. `haversineKm` is exported for it; the check is not added.
+- **Untimed proposed stops get no ghost** (part 6). A stop without a time has no slot to draw on
+  the board, so it shows on the card only.
+- **Plan §Part 6 touched 16 files against ~11 estimated.**
+- **The `writeTools` `timeWindow` hint was dropped**; the plan-turn instruction carries it.
+- **Token measurement** (PR 854 body, scripted 14-day plan, 8 stops a day): passes of 3 days cost
+  about 91k to 106k input tokens over 7 steps, against 90k over 6 for passes of 4. The 150k input
+  cap was not raised (a cost decision for Mitchell); about 44k is left at 8 stops a day.
+- **Check on the walk:** part 6's `ProposalCard` title button lost `leading-[inherit]`; confirm the
+  title's line height has not changed.
 
 ## Parts
 
