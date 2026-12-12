@@ -45,7 +45,23 @@ const PLAN_VERB_BEFORE =
 const NOT_A_DAY_AFTER = /^\s*(?:[:.]\d|am\b|pm\b|h\b|o'?clock\b|or\b|(?:to|until|till)\s+(?:noon|midnight)\b)/i;
 // What makes a list days the person keeps out of the plan: "keep day 3 free",
 // "leave days 2 and 3 empty", "day 5 off", "day 4 is free", "keep day 3 open".
-const KEPT_FREE_AFTER = /^\s*(?:(?:is|are|stays?)\s+)?(?:free|empty|off|open|unplanned)\b/i;
+// "we'll do day 3 ourselves" keeps it free too.
+const KEPT_FREE_AFTER =
+  /^\s*(?:(?:(?:is|are|stays?)\s+)?(?:free|empty|off|open|unplanned)\b|(?:by\s+)?ourselves\b|on\s+our\s+own\b)/i;
+// What makes a list in a whole-trip message days left out of it: "plan
+// everything except day 3", "but don't plan day 3", "all the days but day 3".
+const EXCLUDED_BEFORE =
+  /\b(?:except|excluding|without|apart\s+from|other\s+than|but|not|skip)\b(?:\s+[\w'’]+){0,3}\s+$|n['’]t(?:\s+[\w'’]+){0,3}\s+$/i;
+// A subject right before the verb makes it a clause about the trip, not a
+// request: "we do a concert on day 3".
+const SUBJECT_BEFORE = /\b(?:we|i|they)(?:['’]\w+)?\s+$/i;
+
+/** A plan verb governs the list that ends `before`, in the same clause and as a request. */
+function planVerbGoverns(before: string): boolean {
+  const clause = before.slice(Math.max(...[",", ";", ".", ":", "!", "?"].map((p) => before.lastIndexOf(p))) + 1);
+  const verb = PLAN_VERB_BEFORE.exec(clause);
+  return verb !== null && !SUBJECT_BEFORE.test(clause.slice(0, verb.index));
+}
 
 /**
  * The days a list such as `3, 5–6` or `2 and 3` names, ascending, or null when
@@ -87,8 +103,10 @@ function dayMentionsOf(message: string): { named: Set<number>; kept: Set<number>
     const days = daysOfList(match[1]!);
     if (days === null) return { named, kept, doubtful: true };
     const keptFree = KEPT_FREE_AFTER.test(after);
-    if (!keptFree && wholeTrip && !PLAN_VERB_BEFORE.test(message.slice(0, match.index))) continue;
-    for (const day of days) (keptFree ? kept : named).add(day);
+    const before = message.slice(0, match.index);
+    const excluded = wholeTrip && EXCLUDED_BEFORE.test(before);
+    if (!keptFree && !excluded && wholeTrip && !planVerbGoverns(before)) continue;
+    for (const day of days) (keptFree || excluded ? kept : named).add(day);
   }
   return { named, kept, doubtful: false };
 }
