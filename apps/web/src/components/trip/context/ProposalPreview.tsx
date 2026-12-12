@@ -44,8 +44,8 @@ type ProposalPreviewCtx = {
    * the sheet to hand focus back to its opener first. This is the board's
    * `afterSheet` close-then-focus (`TripBoardScreen`) over again, and it stays
    * a second one: that one lives in the screen that owns the assistant's open
-   * state, which this provider sits below and cannot reach, and a card's tap
-   * has the sheet's `onGlance` to close it with. Both lean on the same Radix
+   * state, which this provider sits above (inside `TripProvider`) and so cannot
+   * read, and a card's tap has the sheet's `onGlance` to close it with. Both lean on the same Radix
    * timing; a change to the sheet's close must be made in both.
    */
   reveal: (changeId: string, afterClose?: boolean) => void;
