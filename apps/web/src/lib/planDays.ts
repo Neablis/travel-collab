@@ -48,7 +48,7 @@ const NOT_A_DAY_AFTER = /^\s*(?:[:.]\d|am\b|pm\b|h\b|o'?clock\b|or\b|(?:to|until
 // "we'll do day 3 ourselves" keeps it free too.
 const KEPT_FREE_AFTER =
   /^\s*(?:(?:(?:is|are|stays?)\s+)?(?:free|empty|off|open|unplanned)\b|(?:by\s+)?ourselves\b|on\s+our\s+own\b)/i;
-// What makes a list in a whole-trip message days left out of it: "plan
+// What makes a list days left out of the request, whatever its scope: "plan
 // everything except day 3", "but don't plan day 3", "all the days but day 3".
 const EXCLUDED_BEFORE =
   /\b(?:except|excluding|without|apart\s+from|other\s+than|but|not|skip)\b(?:\s+[\w'’]+){0,3}\s+$|n['’]t(?:\s+[\w'’]+){0,3}\s+$/i;
@@ -104,7 +104,8 @@ function dayMentionsOf(message: string): { named: Set<number>; kept: Set<number>
     if (days === null) return { named, kept, doubtful: true };
     const keptFree = KEPT_FREE_AFTER.test(after);
     const before = message.slice(0, match.index);
-    const excluded = wholeTrip && EXCLUDED_BEFORE.test(before);
+    // Whatever the message is about: a skipped day is never a requested one.
+    const excluded = EXCLUDED_BEFORE.test(before);
     if (!keptFree && !excluded && wholeTrip && !planVerbGoverns(before)) continue;
     for (const day of days) (keptFree || excluded ? kept : named).add(day);
   }
