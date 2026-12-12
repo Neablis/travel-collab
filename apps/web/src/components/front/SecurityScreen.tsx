@@ -5,13 +5,16 @@ import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
 import { FrontDoorHeader } from "@/components/front/FrontDoorHeader";
 import { cn } from "@/lib/cn";
+import type { InferenceHosts } from "@/lib/inferenceHosts";
 import type { FaqEntry } from "@/lib/jsonLd";
 import { SECURITY_CONTACTS } from "@/lib/securityContacts";
 
 // `/security`: what protects a Caesura account, in plain words (M63 D10 to D14).
 // It states outcomes, never configuration: no header names, hosting vendors or
 // libraries, and no certification (`SecurityScreen.test.tsx` holds it to both). The one
-// exception is who serves the assistant's models, which a reader is owed (M68 decision 12).
+// exception is who sees an assistant turn: its model companies, and OpenRouter when
+// one of them is not Anthropic, which a reader is owed (M68 decision 12). That
+// paragraph is derived from the tier config by `inferenceHosts`, not typed here.
 // Every sentence is a claim the PR body lists with its code location, for the
 // milestone gate to check on production.
 //
@@ -36,9 +39,7 @@ export const SECURITY_FAQ: readonly FaqEntry[] = [
   },
 ];
 
-// Who may serve an assistant model (M68 decision 12: cheapest model for the value, said
-// truthfully). Company names for the people who read this, not the model ids in the config.
-const INFERENCE_HOSTS = ["DeepSeek", "Alibaba (Qwen)", "Moonshot (Kimi)", "Zhipu (GLM)", "Anthropic"];
+const joinNames = (names: readonly string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 
 const linkClass = "text-brand underline";
 
@@ -61,7 +62,7 @@ function SectionHeading({ id, children }: { id: string; children: React.ReactNod
 }
 
 /** The public security page: sign-in, what an AI tool can do, taking access back, data, and how to report a problem. */
-export function SecurityScreen() {
+export function SecurityScreen({ hosts }: { hosts: InferenceHosts }) {
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">
       <FrontDoorHeader
@@ -149,9 +150,13 @@ export function SecurityScreen() {
             Privacy Control.
           </Text>
           <Text className="text-pretty">
-            The assistant answers through OpenRouter, a service that passes each request to whichever model serves it
-            best for the price. That model may run at {INFERENCE_HOSTS.join(", ")}, some of them in China. To answer a
-            question, your trip text and your messages are sent to that host.
+            {hosts.viaOpenRouter
+              ? `The assistant's answers are written by models from ${joinNames(hosts.vendors)}. Some requests go through OpenRouter, a service that sends each one to the model we chose, or to a backup if that one is down. OpenRouter may route a request to a host of that model, and we ask it to use only hosts that do not store prompts.${
+                  hosts.inChina.length > 0 ? ` ${joinNames(hosts.inChina)} are companies in China.` : ""
+                }`
+              : `The assistant's answers are written by ${joinNames(hosts.vendors)}'s models.`}{" "}
+            To answer a question, your trip text and your messages, the results of the tools it uses, and the first
+            step that sorts what you asked all go to the same hosts.
           </Text>
         </section>
 

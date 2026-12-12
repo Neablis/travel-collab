@@ -1,7 +1,9 @@
 import { JsonLd } from "@/components/JsonLd";
 import { SECURITY_FAQ, SecurityScreen } from "@/components/front/SecurityScreen";
+import { aiModelsFromEnv } from "@/lib/aiModelConfig";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { faqPageJsonLd, webPageJsonLd } from "@/lib/jsonLd";
+import { inferenceHosts } from "@/lib/inferenceHosts";
 import { pageMetadata } from "@/lib/siteMetadata";
 
 // M63 static-copy PROPOSAL: the build drafts the words and Mitchell approves
@@ -27,6 +29,14 @@ export const metadata = pageMetadata({
 /** `/security`: what protects a Caesura account, in plain words. */
 export default function SecurityPage() {
   const origin = deploymentOrigin();
+  // The page names the companies the tier config names, so a config change moves
+  // the words: the same parse `server/config.ts` uses, from the same env. The page
+  // is static, so this is read when it is built, not per request.
+  const { aiModelTiers, aiClassifierModel, aiModel, aiModelFallbacks } = aiModelsFromEnv(process.env);
+  const hosts = inferenceHosts(
+    [...Object.values(aiModelTiers), aiClassifierModel, aiModel],
+    Object.values(aiModelFallbacks).flat(),
+  );
   return (
     <>
       <JsonLd
@@ -35,7 +45,7 @@ export default function SecurityPage() {
           faqPageJsonLd(SECURITY_FAQ),
         ]}
       />
-      <SecurityScreen />
+      <SecurityScreen hosts={hosts} />
     </>
   );
 }

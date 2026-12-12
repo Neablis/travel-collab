@@ -18,6 +18,6 @@ test("/security answers HTML with exactly one h1, signed out", async ({ page }) 
 test("/security says where the assistant runs, signed out", async ({ page }) => {
   await page.goto("/security");
   const data = page.getByRole("region", { name: "Your data" });
-  await expect(data).toContainText("OpenRouter");
-  await expect(data).toContainText("some of them in China");
+  await expect(data).toContainText("The assistant's answers are written by");
+  await expect(data).toContainText("go to the same hosts");
 });

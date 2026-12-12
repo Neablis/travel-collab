@@ -17,6 +17,7 @@ vi.mock("@/components/JsonLd", () => ({
 import SecurityPage, { metadata } from "./page";
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanup();
   jsonLd.mockReset();
 });
@@ -91,17 +92,58 @@ describe("/security on measurement", () => {
   });
 });
 
-// M68 decision 12: the cheapest model for the value wins, so the page says
-// truthfully where inference runs and what is sent there.
+// M68 decision 12: the page says truthfully who sees an assistant turn, and
+// follows the tier config rather than a list typed beside it.
 describe("/security on where the assistant runs", () => {
-  it("names the gateway, every host that may serve a model, that some are in China, and what is sent", () => {
+  const ANTHROPIC = ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"];
+  // Every vendor prefix the host map knows, with the name the page prints for it.
+  const NAMES: Record<string, string> = {
+    anthropic: "Anthropic",
+    deepseek: "DeepSeek",
+    qwen: "Alibaba (Qwen)",
+    moonshotai: "Moonshot (Kimi)",
+    "z-ai": "Zhipu (GLM)",
+  };
+
+  // The page parses the same env the server config does, so a case sets the
+  // tier variables the way a deployment would.
+  function dataFor(config: { tiers: string[] }) {
+    const [cheap, mid, strong = mid] = config.tiers;
+    vi.stubEnv("AI_MODEL_CHEAP", cheap);
+    vi.stubEnv("AI_MODEL_MID", mid);
+    vi.stubEnv("AI_MODEL_STRONG", strong);
+    vi.stubEnv("AI_CLASSIFIER_MODEL", cheap);
     render(<SecurityPage />);
-    const data = screen.getByRole("region", { name: "Your data" }).textContent!;
-    expect(data).toContain("OpenRouter");
-    for (const host of ["DeepSeek", "Alibaba (Qwen)", "Moonshot (Kimi)", "Zhipu (GLM)", "Anthropic"]) {
-      expect(data, host).toContain(host);
+    return screen.getByRole("region", { name: "Your data" }).textContent!;
+  }
+
+  it("with every tier on Anthropic, names Anthropic only: no OpenRouter, no other vendor, no China", () => {
+    const data = dataFor({ tiers: ANTHROPIC });
+    expect(data).toContain("written by Anthropic's models");
+    expect(data).not.toContain("OpenRouter");
+    expect(data).not.toContain("China");
+    for (const [prefix, name] of Object.entries(NAMES)) {
+      if (prefix !== "anthropic") expect(data, name).not.toContain(name);
     }
-    expect(data).toContain("some of them in China");
-    expect(data).toContain("trip text and your messages");
+  });
+
+  it("with OpenRouter ids in the config, names OpenRouter and exactly the vendors those ids belong to", () => {
+    const ids = ["deepseek/deepseek-v3.2", "moonshotai/kimi-k2", "anthropic/claude-sonnet-5.5"];
+    const data = dataFor({ tiers: ids });
+    expect(data).toContain("OpenRouter");
+    expect(data).toContain("may route a request to a host of that model");
+    expect(data).toContain("only hosts that do not store prompts");
+    for (const prefix of ["deepseek", "moonshotai", "anthropic"]) expect(data, prefix).toContain(NAMES[prefix]!);
+    for (const prefix of ["qwen", "z-ai"]) expect(data, prefix).not.toContain(NAMES[prefix]!);
+    expect(data).toContain("DeepSeek and Moonshot (Kimi) are companies in China");
+  });
+
+  it("says the classifier step and tool results go to the same hosts, and claims nothing about training, price or never leaving", () => {
+    const data = dataFor({ tiers: ANTHROPIC });
+    expect(data).toContain("the results of the tools it uses");
+    expect(data).toContain("the first step that sorts what you asked all go to the same hosts");
+    for (const word of ["train", "retain", "retention", "for the price", "never leaves"]) {
+      expect(data.toLowerCase(), word).not.toContain(word);
+    }
   });
 });
