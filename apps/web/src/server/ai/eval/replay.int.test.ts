@@ -30,9 +30,9 @@ import { listSuggestionChanges } from "@/server/suggestions/list";
 import { writeTravelling } from "@/server/access/members";
 import { simulatedModel } from "@/server/ai/simulatedModel";
 import { replayTranscript, type AskTranscript } from "./transcript";
-import { accountExpectationFor, type SeededAccountTrip } from "./cases";
+import { accountExpectationFor, expectationFor, type SeededAccountTrip } from "./cases";
 import { endedIn, grade, navigatedTo, retractedText, textBeforeToolCall, visibleText, type EvalCheck } from "./grade";
-import { ACCOUNT_TRIPS, accountTripCommands, planningStart } from "./trips";
+import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, planningStart, tokyoEmptyCommands } from "./trips";
 
 const ACTOR_ID = "replay-actor";
 
@@ -492,5 +492,31 @@ describe("the live set's account questions, on the simulated model", () => {
     expect(checks.filter((check) => !check.pass).map((check) => `${check.name}: ${check.detail}`)).toEqual([]);
     // The notes were written, streamed and taken back, not never sent.
     expect(retractedText(chunks).parts).toBeGreaterThan(0);
+  });
+});
+
+// M68 part 8: the plan cases start from a trip with its days and nothing on
+// them. Seeded through the real command pipeline, so a fixture the domain
+// refuses, or one that is not empty, fails here and not on a paid run.
+describe("the live set's plan cases, on their empty trips", () => {
+  it.each(Object.entries(TOKYO_EMPTY_DAYS))("seeds %s as %i dated days with no stop, and an unplanned turn fails its plan checks", async (name, dayCount) => {
+    const tripId = randomUUID();
+    const created = await executeTripCommand({ type: "CreateTrip", tripId, name: "Tokyo (eval)" }, ACTOR_ID);
+    if (!created.ok) throw new Error(`seed: ${created.error.message}`);
+    const built = await executeTripCommandBatch(tokyoEmptyCommands(tripId, planningStart(Date.now()), dayCount), ACTOR_ID);
+    if (!built.ok) throw new Error(`seed: ${built.error.message}`);
+    expect(built.detail.days).toHaveLength(dayCount);
+    expect(Object.keys(built.detail.activities)).toEqual([]);
+
+    const id = name === "tokyo-14-empty" ? "w-tokyo-two-weeks" : "w-tokyo-four-days";
+    const prompt = (JSON.parse(readFileSync(join(import.meta.dirname, "live-set.json"), "utf8")) as { prompts: { id: string; trip?: string }[] }).prompts.find((p) => p.id === id);
+    expect(prompt?.trip).toBe(name);
+    const record = { outcome: "completed", answered: true, cause: null, toolCalls: [], steps: 1, latencyMs: 1, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } as unknown as AskAnalyticsRecord;
+    const checks = grade(
+      { record, text: "Done.", proposalCommands: 0, textBeforeToolCall: false, retracted: { parts: 0, chars: 0 }, plan: { before: built.detail, commands: [] } },
+      expectationFor(id, built.detail)!,
+    );
+    const failed = checks.filter((check) => !check.pass).map((check) => check.name);
+    expect(failed).toEqual(expect.arrayContaining(["a timed activity every day", "lunch and dinner on every full day", "plans teamLab", "plans DisneySea"]));
   });
 });

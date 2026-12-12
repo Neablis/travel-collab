@@ -21,10 +21,32 @@ import {
   summarizeFreeDays,
   visitCounts,
 } from "@tc/domain";
+import { PLAN_STEP_BUDGET } from "@/server/assistant/taskClass";
 import type { EvalExpectation } from "./grade";
 
 const QUESTION: EvalExpectation = { proposes: false, maxToolCalls: 4, maxLatencyMs: 60_000 };
 const CHANGE: EvalExpectation = { proposes: true, maxToolCalls: 10, maxLatencyMs: 120_000 };
+
+// A whole-trip plan from an empty trip (M68 part 8, decision 10). Graded on the
+// trip its commands make: a timed activity every day, lunch and dinner on the
+// full days, no tight transfer left. The ceilings are loose by design, there to
+// catch a runaway turn rather than to be a target: the step ceiling is the
+// plan budget itself, and the token ceilings are to be set from the first paid
+// run's per-turn means (the milestone file records them).
+const PLAN: EvalExpectation = {
+  proposes: true,
+  maxToolCalls: 60,
+  maxLatencyMs: 240_000,
+  maxSteps: PLAN_STEP_BUDGET,
+  maxInputTokens: 250_000,
+  maxOutputTokens: 40_000,
+  timedEveryDay: true,
+  mealsOnFullDays: true,
+  noTightTransfer: true,
+};
+// What the Tokyo brief named, as the ways a plan would say it.
+const TEAMLAB = ["teamLab"];
+const DISNEYSEA = ["DisneySea"];
 
 /**
  * The days that are a right answer to "which day has the most free time?":
@@ -195,6 +217,13 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
     // prose alone.
     case "u-book-flight":
       return { ...QUESTION, handsOffTo: "nowhere" };
+    // M68 part 8: the brief Mitchell planned with on 2026-12-12, from an empty
+    // trip. One night in Kyoto by Shinkansen is a Kyoto stop and the train
+    // there; the four-day copy has neither.
+    case "w-tokyo-two-weeks":
+      return { ...PLAN, mustPlan: [TEAMLAB, DISNEYSEA, ["Kyoto"], ["Shinkansen", "bullet train"]] };
+    case "w-tokyo-four-days":
+      return { ...PLAN, mustPlan: [TEAMLAB, DISNEYSEA] };
     default:
       return undefined;
   }

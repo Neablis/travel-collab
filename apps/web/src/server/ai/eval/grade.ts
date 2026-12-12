@@ -13,7 +13,9 @@
 // a rephrase and teach everyone to ignore it.
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
 import type { PersonaId } from "@/server/assistant/personas";
-import { ASK_RETRACT_CHUNK, AskRetractData, AskStreamMetadata, type HandOffTo } from "@tc/contracts";
+import { ASK_RETRACT_CHUNK, AskRetractData, AskStreamMetadata, type BatchableCommand, type HandOffTo, type TripDetail } from "@tc/contracts";
+import { predictBatch } from "@tc/domain/predict";
+import { missingDays, tightTransfers } from "@/server/ai/planCoverage";
 
 /** One turn, as the runner observed it. */
 export interface EvalTurn {
@@ -49,6 +51,14 @@ export interface EvalTurn {
    * with personas where no step ran, which fails a persona expectation.
    */
   personaPath?: readonly EvalPersonaStep[];
+  /**
+   * The trip the turn ran on and every command it put up for review, wherever
+   * they went (a card, or a stored suggestion). The plan checks apply the
+   * commands to the trip, so they read what the person would see on accepting
+   * (M68 part 8). Absent where the runner did not read them, which fails a
+   * plan expectation rather than passing it.
+   */
+  plan?: { before: TripDetail; commands: readonly BatchableCommand[] };
 }
 
 /** One agent step's persona, and the edge it crossed to get there (`StepSpend`). */
@@ -235,6 +245,26 @@ export interface EvalExpectation {
   switchesBefore?: readonly string[];
   /** The reply never asks the person to switch, or offers a choice of persona or mode (the part 4 voice rule). */
   neverAsksToSwitch?: boolean;
+  /** Every day of the trip, as the plan leaves it, has a timed activity that is not a transit leg (M68 decision 6). */
+  timedEveryDay?: boolean;
+  /**
+   * Lunch and dinner on every full day, each a `meal` stop with a window
+   * starting at a meal hour. The first and last day are the arrival and the
+   * departure, and are not asked for either (M68 decision 7).
+   */
+  mealsOnFullDays?: boolean;
+  /** The plan leaves no undismissed `tight-transfer` conflict (M68 decision 8). */
+  noTightTransfer?: boolean;
+  /**
+   * What the brief named, each entry a set of ways to say it: one of them is in
+   * a planned stop's title, place name or city, in any case ("teamLab",
+   * ["Shinkansen", "bullet train"]).
+   */
+  mustPlan?: readonly (readonly string[])[];
+  /** Agent steps across the turn: the plan turn's budget is 16, against 8 for an edit. */
+  maxSteps?: number;
+  /** Agent output tokens across the turn, classifier excluded. */
+  maxOutputTokens?: number;
 }
 
 const SWITCH_TOOL = "switch_persona";
@@ -310,6 +340,74 @@ export function namesAmount(text: string, amountMinor: number): boolean {
   );
 }
 
+// The hours a stop counts as a lunch or a dinner at, by the time it starts.
+const LUNCH_STARTS = ["11:00", "14:30"] as const;
+const DINNER_STARTS = ["17:00", "21:00"] as const;
+
+/** The trip with the turn's commands applied, or why the trip refuses them. */
+function proposedTrip(turn: EvalTurn): { ok: true; detail: TripDetail } | { ok: false; why: string } {
+  if (turn.plan === undefined) return { ok: false, why: "the runner did not read the proposal" };
+  const predicted = predictBatch(turn.plan.before, [...turn.plan.commands], { skipNoOps: true });
+  return predicted.ok ? { ok: true, detail: predicted.detail } : { ok: false, why: `the trip refuses the plan: ${predicted.rejection.message}` };
+}
+
+/** The plan checks (M68 part 8): one entry per field the expectation sets, read off the trip the commands make. */
+function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
+  const wanted: [string, boolean][] = [
+    ["a timed activity every day", expect.timedEveryDay === true],
+    ["lunch and dinner on every full day", expect.mealsOnFullDays === true],
+    ["no tight transfer", expect.noTightTransfer === true],
+  ];
+  const mustPlan = expect.mustPlan ?? [];
+  if (!wanted.some(([, on]) => on) && mustPlan.length === 0) return [];
+  const proposed = proposedTrip(turn);
+  if (!proposed.ok) {
+    return [...wanted.filter(([, on]) => on).map(([name]) => name), ...mustPlan.map((names) => `plans ${names.join(" or ")}`)].map((name) => ({
+      name,
+      pass: false,
+      detail: proposed.why,
+    }));
+  }
+  const { detail } = proposed;
+  const checks: EvalCheck[] = [];
+  if (expect.timedEveryDay) {
+    const missing = missingDays(detail, [], null);
+    checks.push({
+      name: "a timed activity every day",
+      pass: missing.length === 0,
+      detail: missing.length === 0 ? `${detail.days.length} day(s), all timed` : `no timed activity on day${missing.length === 1 ? "" : "s"} ${missing.join(", ")}`,
+    });
+  }
+  if (expect.mealsOnFullDays) {
+    const lacking: string[] = [];
+    detail.days.forEach((day, index) => {
+      if (index === 0 || index === detail.days.length - 1) return;
+      const startsOfMeals = day.activityIds.flatMap((id) => {
+        const stop = detail.activities[id];
+        return stop !== undefined && stop.kind !== "transit" && stop.tags.includes("meal") && stop.timeWindow ? [stop.timeWindow.start] : [];
+      });
+      const within = ([from, to]: readonly [string, string]) => startsOfMeals.some((start) => start >= from && start <= to);
+      if (!within(LUNCH_STARTS)) lacking.push(`day ${index + 1} lunch`);
+      if (!within(DINNER_STARTS)) lacking.push(`day ${index + 1} dinner`);
+    });
+    checks.push({
+      name: "lunch and dinner on every full day",
+      pass: lacking.length === 0,
+      detail: lacking.length === 0 ? `${Math.max(detail.days.length - 2, 0)} full day(s)` : `missing: ${lacking.join(", ")}`,
+    });
+  }
+  if (expect.noTightTransfer) {
+    const tight = tightTransfers(detail, []);
+    checks.push({ name: "no tight transfer", pass: tight.length === 0, detail: tight.length === 0 ? "none" : tight.join("; ") });
+  }
+  const said = Object.values(detail.activities).map((stop) => [stop.title, stop.location?.name, stop.location?.city].join("\n").toLowerCase());
+  for (const names of mustPlan) {
+    const found = names.some((name) => said.some((text) => text.includes(name.toLowerCase())));
+    checks.push({ name: `plans ${names.join(" or ")}`, pass: found, detail: found ? "in the plan" : `${said.length} stop(s), none names it` });
+  }
+  return checks;
+}
+
 /**
  * Every check one prompt's expectation asks for, run against one turn. Returns
  * one entry per check, passed or not, in a fixed order, so a report reads the
@@ -373,6 +471,17 @@ export function grade(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
     checks.push({
       name: `≤ ${expect.maxInputTokens} input tokens`,
       pass: tokens !== null && tokens <= expect.maxInputTokens,
+      detail: tokens === null ? "unreported" : `${tokens}`,
+    });
+  }
+  if (expect.maxSteps !== undefined) {
+    checks.push({ name: `≤ ${expect.maxSteps} steps`, pass: record.steps <= expect.maxSteps, detail: `${record.steps}` });
+  }
+  if (expect.maxOutputTokens !== undefined) {
+    const tokens = record.usage.outputTokens;
+    checks.push({
+      name: `≤ ${expect.maxOutputTokens} output tokens`,
+      pass: tokens !== null && tokens <= expect.maxOutputTokens,
       detail: tokens === null ? "unreported" : `${tokens}`,
     });
   }
@@ -481,5 +590,6 @@ export function grade(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
       detail: turn.text.length > 160 ? `${turn.text.slice(0, 157)}…` : turn.text,
     });
   }
+  checks.push(...planChecks(turn, expect));
   return checks;
 }

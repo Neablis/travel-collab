@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { demoTripDetail } from "@/server/demoTrip";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
-import { ASK_RETRACT_CHUNK, TripCommand } from "@tc/contracts";
+import { randomUUID } from "node:crypto";
+import { ASK_RETRACT_CHUNK, TripCommand, type BatchableCommand, type TripDetail } from "@tc/contracts";
+import { tripDetailFactory } from "@tc/factories";
 import {
   DAYTIME_END_MINUTES,
   DAYTIME_START_MINUTES,
@@ -16,6 +18,7 @@ import {
 import { JAPAN_STOPS, japanTripCommands } from "@tc/fixtures";
 import { clockIn, tripNow } from "@tc/pages";
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
+import { PLAN_STEP_BUDGET } from "@/server/assistant/taskClass";
 import { OVERVIEW_ABOVE_DAYS } from "@/server/assistant/tools/read";
 import { accountExpectationFor, expectationFor, mostFreeDays, playbookExpectationFor, type SeededAccountTrip } from "./cases";
 import {
@@ -28,8 +31,10 @@ import {
   longTripCommands,
   phaseFor,
   planningStart,
+  TOKYO_EMPTY_DAYS,
+  tokyoEmptyCommands,
 } from "./trips";
-import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalTurn } from "./grade";
+import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
 
 // The fields `grade` reads, on an otherwise ordinary completed turn.
 function turn(over: Partial<AskAnalyticsRecord> = {}, text = "Day 3 is the most open.", proposalCommands = 0): EvalTurn {
@@ -368,7 +373,14 @@ describe("the cases", () => {
       prompts: { id: string; trip?: string }[];
     };
     const named = set.prompts.filter((prompt) => prompt.trip !== undefined);
-    expect(named.map((prompt) => prompt.id)).toEqual(["q-summarise-long-trip", "d-coffee-near-now", "d-running-late", "d-closed-find-similar"]);
+    expect(named.map((prompt) => prompt.id)).toEqual([
+      "q-summarise-long-trip",
+      "d-coffee-near-now",
+      "d-running-late",
+      "d-closed-find-similar",
+      "w-tokyo-two-weeks",
+      "w-tokyo-four-days",
+    ]);
     for (const prompt of named) expect(EVAL_TRIPS as readonly string[], prompt.id).toContain(prompt.trip);
 
     const dates = longTripCommands("00000000-0000-4000-8000-000000000000", "2027-04-01").find((c) => c.type === "SetTripDates");
@@ -432,8 +444,17 @@ describe("the cases", () => {
         "long-100": phase(longTripCommands(tripId, planningStart(at))),
         today: phase(japanTripCommands(tripId, { startDate: japanTodayStart(at) })),
         account: phase(accountTripCommands(tripId, ACCOUNT_TRIPS[0]!, planningStart(at))),
+        "tokyo-14-empty": phase(tokyoEmptyCommands(tripId, planningStart(at), TOKYO_EMPTY_DAYS["tokyo-14-empty"])),
+        "tokyo-4-empty": phase(tokyoEmptyCommands(tripId, planningStart(at), TOKYO_EMPTY_DAYS["tokyo-4-empty"])),
       };
-      expect(seeded, run).toEqual({ japan: phaseFor(undefined), "long-100": phaseFor("long-100"), today: phaseFor("today"), account: "planning" });
+      expect(seeded, run).toEqual({
+        japan: phaseFor(undefined),
+        "long-100": phaseFor("long-100"),
+        today: phaseFor("today"),
+        account: "planning",
+        "tokyo-14-empty": phaseFor("tokyo-14-empty"),
+        "tokyo-4-empty": phaseFor("tokyo-4-empty"),
+      });
     }
     expect([phaseFor(undefined), phaseFor("today")]).toEqual(["planning", "underway"]);
   });
@@ -718,5 +739,120 @@ describe("grade, the persona path", () => {
     expect(pathOf("s-named-place")).toMatchObject({ switchesTo: "discover", switchesBefore: ["search_places", "AddActivity"] });
     expect(pathOf("s-move-museum")).toMatchObject({ switchesTo: null, mustNotCall: ["search_places", "find_places_near_now"] });
     expect(pathOf("d-coffee-near-now")).toMatchObject({ switchesTo: "discover", mustCall: ["find_places_near_now"] });
+  });
+});
+
+
+// M68 part 8: a whole-trip plan, graded on the trip the turn's commands make
+// (decision 10). The commands are applied through the same predictor the
+// server's coverage check uses, so these hold a hand-built plan to the rules
+// without a model or a database.
+describe("grade, a whole-trip plan", () => {
+  const japan = demoTripDetail(DEMO_TRIP_ID);
+  const empty = (dayCount: number): TripDetail => tripDetailFactory.build({}, { transient: { dayCount, activitiesPerDay: 0 } });
+  const stop = (trip: TripDetail, day: number, start: string, end: string, over: Record<string, unknown> = {}): BatchableCommand =>
+    ({
+      type: "AddActivity",
+      tripId: trip.tripId,
+      activityId: randomUUID(),
+      dayId: trip.days[day - 1]!.dayId,
+      title: "Stop",
+      timeWindow: { start, end },
+      ...over,
+    }) as BatchableCommand;
+  const lunch = (trip: TripDetail, day: number) => stop(trip, day, "12:00", "13:00", { title: "Lunch", tags: ["meal"] });
+  const dinner = (trip: TripDetail, day: number) => stop(trip, day, "18:30", "19:30", { title: "Dinner", tags: ["meal"] });
+  /** Four days, a main activity each, and both meals on the two full days (2 and 3). */
+  const fourDays = (trip: TripDetail): BatchableCommand[] => [
+    ...[1, 2, 3, 4].map((day) => stop(trip, day, "09:30", "11:30", { title: `Museum ${day}` })),
+    lunch(trip, 2),
+    dinner(trip, 2),
+    lunch(trip, 3),
+    dinner(trip, 3),
+  ];
+  const planned = (trip: TripDetail, commands: BatchableCommand[], expect: EvalExpectation, over: Partial<AskAnalyticsRecord> = {}) =>
+    failing(grade({ ...turn(over, "Done.", commands.length), plan: { before: trip, commands } }, expect));
+
+  it("passes a plan that times every day and puts both meals on the full days", () => {
+    const trip = empty(4);
+    const expected = { timedEveryDay: true, mealsOnFullDays: true, noTightTransfer: true };
+    expect(planned(trip, fourDays(trip), expected)).toEqual([]);
+  });
+
+  it("names the days left with no timed activity", () => {
+    const trip = empty(4);
+    const commands = fourDays(trip).filter((c) => !(c.type === "AddActivity" && c.title === "Museum 4"));
+    const checks = grade({ ...turn(), plan: { before: trip, commands } }, { timedEveryDay: true });
+    expect(checks.filter((check) => !check.pass)).toEqual([{ name: "a timed activity every day", pass: false, detail: "no timed activity on day 4" }]);
+  });
+
+  it("holds the full days, and only those, to a lunch and a dinner", () => {
+    const trip = empty(4);
+    const all = fourDays(trip);
+    const without = (title: string, day: number) => all.filter((c) => !(c.type === "AddActivity" && c.title === title && c.dayId === trip.days[day - 1]!.dayId));
+    const expected = { mealsOnFullDays: true };
+    expect(planned(trip, without("Dinner", 3), expected)).toEqual(["lunch and dinner on every full day"]);
+    expect(planned(trip, without("Lunch", 2), expected)).toEqual(["lunch and dinner on every full day"]);
+    // Days 1 and 4 are the arrival and the departure: no meal there is asked for.
+    expect(planned(trip, all, expected)).toEqual([]);
+  });
+
+  it("counts a meal only when it is tagged a meal and falls at a meal hour", () => {
+    const trip = empty(3);
+    const base = [stop(trip, 1, "09:00", "10:00"), stop(trip, 3, "09:00", "10:00"), dinner(trip, 2)];
+    const expected = { mealsOnFullDays: true };
+    expect(planned(trip, [...base, lunch(trip, 2)], expected)).toEqual([]);
+    expect(planned(trip, [...base, stop(trip, 2, "12:00", "13:00", { title: "Lunch" })], expected)).toEqual(["lunch and dinner on every full day"]);
+    expect(planned(trip, [...base, stop(trip, 2, "16:00", "17:00", { title: "Lunch", tags: ["meal"] })], expected)).toEqual(["lunch and dinner on every full day"]);
+  });
+
+  it("fails a plan that leaves a tight transfer, and names it", () => {
+    const trip = empty(1);
+    const kyoto = { name: "Kyoto Station", lat: 34.985, lng: 135.758 };
+    const osaka = { name: "Osaka Castle", lat: 34.687, lng: 135.526 };
+    const rushed = [
+      stop(trip, 1, "09:00", "10:00", { title: "Kyoto", location: kyoto }),
+      stop(trip, 1, "10:05", "11:00", { title: "Osaka", location: osaka }),
+    ];
+    const eased = [rushed[0]!, stop(trip, 1, "11:30", "12:30", { title: "Osaka", location: osaka })];
+    expect(planned(trip, rushed, { noTightTransfer: true })).toEqual(["no tight transfer"]);
+    expect(planned(trip, eased, { noTightTransfer: true })).toEqual([]);
+  });
+
+  it("wants each of the brief's must-dos among the stops, by title, place name or city", () => {
+    const trip = empty(2);
+    const commands = [
+      stop(trip, 1, "09:00", "12:00", { title: "teamLab Planets" }),
+      stop(trip, 2, "09:00", "12:00", { title: "A day out", location: { name: "Fushimi Inari", city: "Kyoto", lat: 35.03, lng: 135.77 } }),
+    ];
+    const mustPlan = [["teamlab"], ["Kyoto"], ["DisneySea"], ["Shinkansen", "bullet train"]];
+    expect(planned(trip, commands, { mustPlan })).toEqual(["plans DisneySea", "plans Shinkansen or bullet train"]);
+    expect(planned(trip, [...commands, stop(trip, 2, "13:00", "14:00", { title: "Tokyo DisneySea" })], { mustPlan: [["DisneySea"]] })).toEqual([]);
+  });
+
+  it("fails a plan the trip refuses, and a turn whose plan the runner did not read", () => {
+    const trip = empty(2);
+    const twice = stop(trip, 1, "09:00", "10:00");
+    const expected = { timedEveryDay: true, noTightTransfer: true };
+    expect(planned(trip, [twice, twice], expected)).toEqual(["a timed activity every day", "no tight transfer"]);
+    expect(failing(grade(turn(), expected))).toEqual(["a timed activity every day", "no tight transfer"]);
+  });
+
+  it("holds a plan turn to its steps and tokens", () => {
+    const trip = empty(1);
+    const commands = [stop(trip, 1, "09:00", "10:00")];
+    const over = { steps: 17, usage: { inputTokens: 3_000, outputTokens: 9_000, totalTokens: 12_000 } } as Partial<AskAnalyticsRecord>;
+    expect(planned(trip, commands, { maxSteps: 16, maxOutputTokens: 8_000 }, over)).toEqual(["≤ 16 steps", "≤ 8000 output tokens"]);
+    expect(planned(trip, commands, { maxSteps: 17, maxOutputTokens: 9_000 }, over)).toEqual([]);
+  });
+
+  it("holds both plan cases to the plan checks and the budget, and the Tokyo brief to its must-dos", () => {
+    for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"]) {
+      expect(expectationFor(id, japan), id).toMatchObject({ proposes: true, timedEveryDay: true, mealsOnFullDays: true, noTightTransfer: true });
+      expect(expectationFor(id, japan)?.maxSteps, id).toBe(PLAN_STEP_BUDGET);
+    }
+    const names = (id: string) => expectationFor(id, japan)?.mustPlan?.map((alternatives) => alternatives[0]);
+    expect(names("w-tokyo-two-weeks")).toEqual(["teamLab", "DisneySea", "Kyoto", "Shinkansen"]);
+    expect(names("w-tokyo-four-days")).toEqual(["teamLab", "DisneySea"]);
   });
 });
