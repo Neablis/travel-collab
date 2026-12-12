@@ -1,8 +1,8 @@
 # M67 — Plan retrieval embeds on our own box
 
-**Status (2026-12-11): scoped; every decision answered by Mitchell on 2026-12-11; started beside M65,
-which stays current.** Plan: `docs/plans/2026-12-11-M67-plan-retrieval-embeds-on-our-own-box.md`.
-ADR-094. Part 0 on `claude/happy-bohr-otd1pa`.
+**Status (2026-12-12): shipped (PR 840 and PR 841, merge commit 1ecb058); gate 9 of 10, the
+[walk] open. Started 2026-12-11 beside M65, which stays current.** ADR-094. The plan was deleted at
+the gate close; its content is in this file, ADR-094 and `docs/ops/coolify-vps.md`, *TEI*.
 
 Mitchell, 2026-12-11, after hearing that new Playbooks have not been embedded since M59: *"I
 believe we still aren't vectoring in the new playbooks since the migration and needs to be
@@ -118,3 +118,122 @@ Two code parts as one stack, then an ops track on the box. Details are in the pl
 - [x] **KI-2026-11-09-a is resolved**, moved to `resolved/`. `docs/ops/coolify-vps.md` names
   the TEI service, its memory, and `EMBEDDING_URL` for production and previews.
   *Evidence:* `docs/known-issues/resolved/KI-20261109-a-plan-retrieval-paused-without-an-openai-key.md` (its *Resolved* line); `docs/ops/coolify-vps.md`, *TEI* (app and uuid, 1536 MB limit and why, `EMBEDDING_URL` on `caesura-web` and `caesura-preview`).
+
+## Retro — written 2026-12-12 (9 of 10 boxes ticked; the [walk] is Mitchell's)
+
+### What went well
+
+- **The eval chose the model, not a guess.** `recall-eval` ran gate 1 against TEI in Actions for
+  both candidates: bge 0.827, e5 0.820, bar 0.7, OpenAI's old 0.84 (run 48869413165), and bge again
+  on main (run 48911654999, 0.827). Recall dropped about 1.3 points for no per-call cost and no key.
+- **Every box with code behind it was proven red first.** PR 840's body records the source edit
+  and failure text for each fail-open case, the per-kind prefix and the model-mismatch re-embed.
+- **The queue drained clean.** Migration `0080` re-queued every day; 17 hand runs of `embed-days`
+  embedded 833 and tombstoned 26 with `dead` 0, and the `*/15` schedule has run empty since.
+- **Production retrieves again.** Off since M59 part 4 (2026-11-09); Mitchell's first planning
+  question after the flip retrieved 5 examples (turn `10fd8b66-…`).
+- **The whole ops track ran over Coolify's API** (app, env, schedule, task execution, container
+  logs), so only `free -m` and `docker stats` needed Mitchell at the console.
+
+### What could be better
+
+- **The memory estimate was wrong by 2×, and the box was written on it.** The plan said 300–500 MB
+  and the box said under 600 MB; TEI's CPU image with bge-small sat at 1015 MiB of a 1 GB limit and
+  1.138 GiB at 1.5 GB. Mitchell amended the bar. A box that bounds a number nobody has measured
+  should say "record it" and set the bar after the first reading.
+- **The preview could not run a sweep.** `caesura-preview` had no `CRON_SECRET` and no scheduled
+  task, so the Previews box needed new Coolify config at gate time (its own secret, a disabled
+  manual task). The plan should have named that step.
+- **The recall eval's score lives only in the job log.** The workflow wrote no job summary, so
+  reading a result meant downloading the log. The header now says where to look (PR 843); writing
+  `$GITHUB_STEP_SUMMARY` would be better.
+- **Retrieval runs, but the answer used none of the 5 examples** (`used: []` on the first turn).
+  That is the question the [walk] and Gate 2 answer; this milestone does not.
+- **Two sessions closed the gate at once.** A second session ticked Memory and added the Gate 2
+  TODO onto PR 842 while this one worked the same PR; nothing collided, by luck.
+- **Orchestrator share missed again** (below), for the usual reason: ops with Mitchell was run
+  inline.
+
+### Leftovers
+
+- **Gate 2, the Anthropic quality eval, on TEI embeddings:** `TODO.md`, *Gate 2* (Mitchell,
+  2026-12-12: a follow-up, not a gate box). It also answers whether retrieved examples get used.
+- **`recall-eval` writes no job summary:** small; carried with the Gate 2 workflow work above.
+- **KI-2026-11-11-b** recurred on PR 841 (run 48878226919); the entry has the occurrence.
+- **The stale "Hetzner Cloud API token" secret** in this environment (the box is Netcup):
+  Mitchell's call.
+
+## Spend
+<!-- session-metrics:milestone v1 -->
+
+1 agents, 98 API calls, 2.04M units, $5.50 recorded. One call is one assistant `message.id`; units = input + 1.25 × cache write + 0.1 × cache read (output excluded, transcripts understate it).
+
+**By agent type**
+
+| Who | Agents | Calls | Avg context | Peak context | Units | ≈ $ | Share |
+|---|---|---|---|---|---|---|---|
+| `orchestrator` | 1 | 98 | 186k | 254k | 2.04M | $5.50 | 100.0% |
+
+**Costliest agents**
+
+No subagent transcripts found.
+
+**Orchestrator turns, by what started them**
+
+| What started the turn | Turns | Units | ≈ $ | Share of orchestrator | Idle |
+|---|---|---|---|---|---|
+| GitHub / trigger notification | 0 | 0 | $0.00 | 0.0% | 0 of 0 (0 units) |
+| Subagent report | 0 | 0 | $0.00 | 0.0% | – |
+| Subagent finished | 13 | 920k | $2.48 | 45.1% | – |
+| Harness | 1 | 71k | $0.19 | 3.5% | – |
+| Human | 5 | 1.05M | $2.83 | 51.4% | – |
+| Other (unrecognised frame) | 0 | 0 | $0.00 | 0.0% | – |
+
+**Follow-ups and cache re-writes**
+
+| Measure | Count | Tokens |
+|---|---|---|
+| `SendMessage` calls by the orchestrator | 0 | – |
+| Coordinator messages received mid-life, by 0 subagent(s) | 0 | – |
+| Full cache re-writes in subagents | 0 | 0 |
+| — directly after a coordinator message | 0 | 0 |
+
+**Guard hooks**
+
+None recorded.
+
+**Targets**
+
+| Target | Result | Measured |
+|---|---|---|
+| Orchestrator share of units < 15% | missed | 100.0% |
+| No phase-implementer averaging > 250k context | not measurable | no phase-implementer transcripts |
+| GitHub wakes per merged part < 5 | met | 0 / 2 = 0.0 |
+| Dollars per 1k lines added < 20 | not measurable | needs --cost-usd and --lines-added |
+| Coordinator-message re-writes <= 2 | met | 0 |
+
+**Every session, summed.** Cost by model: all three sessions ran on Opus 5.5 only.
+
+| Session | Role | Agents | Calls | Units | $ |
+|---|---|---|---|---|---|
+| `session_01PDLEVRTEjeaK7F3fMVTiaP` | build (parts 0–2, ops) | 16 | 326 | 5.53M | 16.11 |
+| `session_01PDLEVS3nsRGsr5R4y54QcZ` | gate close (block above) | 1 | 98 | 2.04M | 5.50 |
+| `session_01PDLEVRkv83YHneBFWB69Kk` | gate close, side session | – | – | not measured | 1.78 |
+| **Total** | | | | **7.57M+** | **23.39** |
+
+The build session's breakdown, from its own `session-metrics --milestone` run: orchestrator 1 agent,
+141 calls, 3.24M (58.7%, peak 272k); phase-implementer 8 / 110 / 1.13M; part-reviewer 4 / 51 /
+614k; general-purpose (triage) 3 / 24 / 539k. Costliest: build part 1 421k, review part 1 362k,
+build part 2 230k. Lines added (PR 841's merge, without `docs/`, generated JSON and the lockfile):
+5,979.
+
+### Spend against the last milestone
+
+- **Dollars per 1,000 lines added under 20: met,** $3.91 ($23.39 / 5.98k). M66: not measurable.
+- **Orchestrator share under 15%: missed,** 69% across the two measured sessions (5.28M of
+  7.57M; build session 58.7%, close 100%). M66: 55.3%. The ops track (Coolify, the drain, the
+  flag) and the close were run inline with Mitchell, with no subagent.
+- **A builder's average context under 250k: not measured here.** The handoff carried the build
+  session's totals, not each builder's average; its orchestrator peaked at 272k.
+- **GitHub wakes per merged part under 5: met,** 0 of 2 in the close; check-ins only.
+- **Cache re-writes after a coordinator message, 2 or fewer: met,** 0.
