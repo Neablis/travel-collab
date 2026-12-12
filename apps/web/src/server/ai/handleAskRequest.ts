@@ -88,6 +88,7 @@ import {
   parseApprovedCommands,
 } from "@/server/ai/writeTools";
 import { pageInsertsMetadata, pageOutcomeOf } from "@/server/ai/pageTools";
+import { applyDraft, withDraft } from "@/server/ai/proposalDraft";
 import { retractTextBesideTools } from "@/server/ai/finalStepText";
 import {
   detectUsedExamples,
@@ -360,7 +361,13 @@ export async function handleAskRequest(
   });
   if (!admission.ok) return admission.refusal.response;
   const { grant } = admission;
-  const { userId, detail, scope, page, messages, question, turn, classification } = grant;
+  const { userId, scope, page, messages, question, turn, classification } = grant;
+  // **The trip this turn reads and proposes against is the saved one with the
+  // waiting card's changes applied** (M68 decision 3), so a follow-up plans on
+  // what the person is looking at. `grant.detail` stays the saved trip, which
+  // is what an approval commits against.
+  const draft = applyDraft(grant.detail, tripId, grant.draft ?? undefined);
+  const detail = draft.detail;
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -1138,11 +1145,9 @@ export async function handleAskRequest(
       if (!proposesPlan()) return undefined;
       let proposal: AssistantProposal | null;
       try {
-        proposal = buildProposal(
-          proposalBuffer.collected(),
-          detail,
-          { tripId, actorId: userId, placeCache },
-          proposalBuffer.inserts(),
+        proposal = withDraft(
+          buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts()),
+          draft,
         );
       } catch (error) {
         // KI-2026-09-24-w: a throw here used to error the response body — the

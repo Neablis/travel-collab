@@ -9,6 +9,7 @@ import {
   type AskEvent,
   type AskWhere,
   type AskWireMessage,
+  type ProposalDraft,
   withoutRetracted,
 } from "@/lib/apiClient";
 import { MAX_ASK_MESSAGES } from "@/lib/askLimits";
@@ -144,7 +145,27 @@ function highestTurnSeq(thread: readonly AssistantTurn[]): number {
  * nor turned down. A failed apply keeps its Approve, so it is still waiting.
  */
 function awaitsDecision(turn: AssistantTurn): boolean {
-  return turn.role === "assistant" && turn.proposal != null && turn.proposal.status !== "applied" && turn.proposal.status !== "rejected";
+  return (
+    turn.role === "assistant" &&
+    turn.proposal != null &&
+    turn.proposal.status !== "applied" &&
+    turn.proposal.status !== "rejected" &&
+    turn.proposal.status !== "replaced"
+  );
+}
+
+/**
+ * The card the next turn takes as its draft (M68 decision 3): the newest one
+ * still open for a decision. One mid-apply is left out: its batch is in flight,
+ * so a draft carrying it would apply twice.
+ */
+function waitingDraft(thread: readonly AssistantTurn[]): { turnId: string; draft: ProposalDraft } | undefined {
+  for (const turn of [...thread].reverse()) {
+    if (turn.role !== "assistant" || turn.proposal == null || !awaitsDecision(turn) || turn.proposal.status === "applying") continue;
+    const { commands, inserts } = turn.proposal.proposal;
+    return { turnId: turn.id, draft: { commands, inserts } };
+  }
+  return undefined;
 }
 
 /**
@@ -361,6 +382,7 @@ export function useAskThread({
     // `thread` from this render's closure is the thread the user is looking at:
     // only one turn can be in flight (the composer and the suggestion chips are
     // both disabled while asking), so there is no newer one.
+    const waiting = waitingDraft(thread);
     const posted: AskWireMessage[] = [
       ...thread
         // A turn that failed before it produced any text is dropped below, but
@@ -450,8 +472,21 @@ export function useAskThread({
           delivered = true;
         } else if (event.type === "stopped") {
           stopped = true;
-        } else if (event.type === "proposal") {
-          proposed = true;
+        } else if (event.type === "proposal" || event.type === "suggested") {
+          // Only a card waits for Approve, so only a card holds a leaving back.
+          if (event.type === "proposal") proposed = true;
+          // The new outcome holds the draft's changes, so the card they came
+          // from is history. Only on arrival: a turn that proposes nothing
+          // leaves the old card waiting.
+          if (waiting !== undefined) {
+            setThread((current) =>
+              current.map((t) =>
+                t.id === waiting.turnId && t.role === "assistant" && t.proposal != null
+                  ? { ...t, proposal: { ...t.proposal, status: "replaced" } }
+                  : t,
+              ),
+            );
+          }
         } else if (event.type === "not-applied") {
           // Said in the answer itself, after the model's own words — which may
           // well claim the changes were made: the model is told its write calls
@@ -490,6 +525,7 @@ export function useAskThread({
         onEventRef.current?.(event, patchAnswer);
       },
       controller.signal,
+      waiting?.draft,
     );
     // Before the identity guard: a turn abandoned by `cancel` or "New
     // conversation" may still have stored something server-side.

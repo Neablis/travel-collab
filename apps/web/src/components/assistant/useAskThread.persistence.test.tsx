@@ -708,6 +708,62 @@ describe("useAskThread — where a reply takes you", () => {
     expect(openNotebook).toHaveBeenCalledTimes(1);
   });
 
+  // M68 decision 3 (ADR-095): a card nobody has decided is the next turn's
+  // draft. It rides in the request, and the new card replaces it.
+  describe("a waiting card", () => {
+    const bodies = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string));
+    const NEXT = { ...PROPOSAL, proposalId: "p2", changes: [...PROPOSAL.changes, { type: "AddActivity", text: "Add “Ramen” to day 3" }] };
+    const statusOfFirst = (result: ReturnType<typeof mountBoard>["result"]) =>
+      (result.current.thread.find((turn) => turn.role === "assistant" && turn.proposal != null) as Extract<AssistantTurn, { role: "assistant" }>).proposal!.status;
+
+    it("is sent as the draft of the next turn, and the first turn sent none", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      await act(() => result.current.runAsk("and make it earlier"));
+
+      const [first, second] = bodies();
+      expect(first.draft).toBeUndefined();
+      expect(second.draft).toEqual({ commands: PROPOSAL.commands, inserts: [] });
+    });
+
+    it("sends nothing once the card is decided", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      const card = result.current.thread.find((turn) => turn.role === "assistant" && turn.proposal != null)!;
+      act(() =>
+        result.current.patchTurn(card.id, (turn) =>
+          turn.role === "assistant" && turn.proposal != null ? { ...turn, proposal: { ...turn.proposal, status: "rejected" } } : turn,
+        ),
+      );
+      await act(() => result.current.runAsk("and a walk"));
+      expect(bodies()[1].draft).toBeUndefined();
+    });
+
+    it("reads Replaced once the follow-up's own proposal lands", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      vi.stubGlobal("fetch", replying([], { proposal: NEXT }));
+      await act(() => result.current.runAsk("and ramen on day 3"));
+
+      expect(statusOfFirst(result)).toBe("replaced");
+      const last = result.current.thread.at(-1) as Extract<AssistantTurn, { role: "assistant" }>;
+      expect(last.proposal?.status).toBe("pending");
+    });
+
+    it("stays waiting when the follow-up proposed nothing", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));
+      await act(() => result.current.runAsk("add coffee on day 2"));
+      vi.stubGlobal("fetch", replying([]));
+      await act(() => result.current.runAsk("what time is it there?"));
+
+      expect(statusOfFirst(result)).toBe("pending");
+    });
+  });
+
   // ADR-072 §4: an open stop editor is unmounted by leaving the board, and its
   // typed fields with it. The caller says so; moving on the board still runs.
   it("leaves the page for nothing while the caller holds it, says why, and still moves on it", async () => {

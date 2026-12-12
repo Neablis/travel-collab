@@ -2297,6 +2297,77 @@ describe("POST /api/trips/:id/ask", () => {
   });
 
   // -------------------------------------------------------------------------
+  // M68 decision 3 (ADR-095): a waiting proposal is the next turn's draft
+  // -------------------------------------------------------------------------
+  describe("a turn sent with a waiting draft", () => {
+    // A stop the first turn proposed and nobody approved: its commands, as the
+    // card holds them.
+    async function draftOn(tripId: string, title: string) {
+      const detail = await getTripDetail(tripId);
+      return {
+        activityId: randomUUID(),
+        command: (activityId: string) => ({ type: "AddActivity", tripId, activityId, dayId: detail!.days[0]!.dayId, title }),
+      };
+    }
+
+    const finishOf = (chunks: Record<string, unknown>[]) =>
+      (chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined)?.messageMetadata;
+
+    it("reads the trip with the draft applied, and keeps the draft's changes in what it proposes", async () => {
+      const tripId = await seedTrip();
+      const before = await getTripDetail(tripId);
+      const { activityId, command } = await draftOn(tripId, "Museum visit");
+      const { model } = scriptedPageModel("edit", [
+        [toolCall("read_day", { days: 1 }), toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })],
+        "Added ramen on day 2.",
+      ]);
+      const chunks = await chunksOf(
+        await handleAskRequest(
+          req(tripId, {
+            messages: [userMessage("add ramen on day 2")],
+            scope: { kind: "trip" },
+            draft: { commands: [command(activityId)] },
+          }),
+          tripId,
+          model,
+          () => {},
+        ),
+      );
+
+      // The model's read shows the stop nobody has approved.
+      const readCall = chunks.find((c) => c.type === "tool-input-available" && c.toolName === "read_day");
+      const read = chunks.find((c) => c.type === "tool-output-available" && c.toolCallId === readCall?.toolCallId) as
+        | { output?: unknown }
+        | undefined;
+      expect(JSON.stringify(read?.output)).toContain("Museum visit");
+      // Two commands, so the turn is stored as one suggestion, holding the draft's first.
+      const outcome = finishOf(chunks);
+      expect(outcome?.suggested).toMatchObject({ changeCount: 2 });
+      const listed = await listSuggestionChanges(tripId, ACTOR_ID);
+      const titles = (listed.ok ? listed.value.changes : []).map((c) => (c.commands[0] as { title?: string }).title);
+      expect(titles).toEqual(["Museum visit", "Ramen"]);
+      // And, as ever, the trip itself did not move.
+      expect(JSON.stringify(await getTripDetail(tripId))).toBe(JSON.stringify(before));
+    });
+
+    it("drops a draft that no longer fits the trip, and says so, rather than failing the turn", async () => {
+      const tripId = await seedTrip();
+      const stale = { type: "RemoveActivity", tripId, activityId: randomUUID() };
+      const { model } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
+      const res = await handleAskRequest(
+        req(tripId, { messages: [userMessage("add ramen on day 2")], scope: { kind: "trip" }, draft: { commands: [stale, { nonsense: true }] } }),
+        tripId,
+        model,
+        () => {},
+      );
+      expect(res.status).toBe(200);
+      const proposal = finishOf(await chunksOf(res))?.proposal as { commands: { title?: string }[]; skipped: string[] };
+      expect(proposal.commands.map((c) => c.title)).toEqual(["Ramen"]);
+      expect(proposal.skipped.join(" ")).toMatch(/earlier changes/i);
+    });
+  });
+
+  // -------------------------------------------------------------------------
   // ADR-067: a turn of more than one change is stored as suggestions
   // -------------------------------------------------------------------------
   describe("a multi-change turn", () => {

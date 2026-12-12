@@ -188,6 +188,14 @@ describe("ProposalCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  // M68 decision 3: a newer card holds this one's changes, so this one is
+  // history. Approving both would apply the draft's changes twice.
+  it("reads Replaced once a newer card holds its changes, and offers nothing to approve", () => {
+    renderCard({ state: state({ status: "replaced" }) });
+    expect(card().textContent).toContain("Replaced");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("stays open after a refused batch, and says why it was refused", () => {
     renderCard({ state: state({ status: "failed", note: "someone else changed this trip" }) });
     expect(screen.getByText("someone else changed this trip")).not.toBeNull();

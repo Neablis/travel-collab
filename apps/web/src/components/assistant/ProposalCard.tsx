@@ -7,8 +7,8 @@ import { usePaletteCommands } from "@/components/palette/paletteRegistry";
 import { alreadyThere, decideOffer, useOfferStatus, type OfferStatus } from "./runPaletteCommands";
 
 /**
- * Where a proposal is in its life. Five states, and the two that matter are
- * terminal in opposite directions:
+ * Where a proposal is in its life. Six states, and the three that matter are
+ * terminal:
  *
  *   * `pending` — the assistant has drafted it; the trip is untouched.
  *   * `applying` — *Make the change* was clicked and the batch is in flight.
@@ -17,8 +17,11 @@ import { alreadyThere, decideOffer, useOfferStatus, type OfferStatus } from "./r
  *     the apply endpoint not being called, not an operation that undoes one.
  *   * `failed` — the batch was refused (a stale ref, a lost race). The trip is
  *     unchanged, and the card says which.
+ *   * `replaced` — a follow-up took this card's changes as its draft (M68
+ *     decision 3), so the newer card holds them and this one is history, with
+ *     nothing to approve: approving both would apply them twice.
  */
-export type ProposalStatus = "pending" | "applying" | "applied" | "rejected" | "failed";
+export type ProposalStatus = "pending" | "applying" | "applied" | "rejected" | "failed" | "replaced";
 
 export interface ProposalState {
   proposal: AssistantProposal;
@@ -189,10 +192,10 @@ export function ProposalCard({
   // A receipt decided while the card was open is new, and rises in even under
   // a turn that holds still. Keyed on the status at mount, not on a change of
   // status: pending to applying would start the open card rising on Approve.
-  const [settledAtMount] = useState(status === "applied" || status === "rejected");
+  const [settledAtMount] = useState(status === "applied" || status === "rejected" || status === "replaced");
   const arrives = rise || !settledAtMount;
 
-  if (status === "applied" || status === "rejected") {
+  if (status === "applied" || status === "rejected" || status === "replaced") {
     return (
       <div
         role="group"
@@ -200,7 +203,11 @@ export function ProposalCard({
         data-rise-in={arrives ? "" : undefined}
         className="flex min-h-7.5 flex-wrap items-center gap-x-2 gap-y-1 text-a-note"
       >
-        {status === "rejected" ? (
+        {status === "replaced" ? (
+          <span role="status" className="text-slate">
+            Replaced by the newer suggestion below.
+          </span>
+        ) : status === "rejected" ? (
           // Nothing happened, so there is nothing to undo — said as such.
           <span role="status" className="text-slate">
             Left as it is.

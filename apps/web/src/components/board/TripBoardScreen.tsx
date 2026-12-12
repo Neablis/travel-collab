@@ -1310,7 +1310,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
     const turn = thread.find((t) => t.id === turnId);
     if (!turn || turn.role !== "assistant" || turn.proposal == null) return;
     // Guards a double click and a re-approval of something already applied.
-    if (turn.proposal.status === "applying" || turn.proposal.status === "applied") return;
+    if (turn.proposal.status === "applying" || turn.proposal.status === "applied" || turn.proposal.status === "replaced") return;
     const { proposal } = turn.proposal;
     patchProposal(turnId, (state) => ({ ...state, status: "applying", note: null }));
 

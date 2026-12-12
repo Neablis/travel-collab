@@ -13,6 +13,13 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-12 — `/ask` request gains an optional `draft` (M68 part 5)
+- `POST /api/trips/{tripId}/ask` accepts `draft: { commands, inserts? }`, the commands (and library inserts) of a card the asker has not decided. The turn reads and proposes against the trip with them applied, and its proposal holds the draft's changes first, then its own. Commands are parsed and dry-run server-side; a draft that is malformed, names another trip or no longer fits is dropped with a sentence in the proposal's `skipped`, never a 400 or 500. An old client that omits it gets today's behaviour. `packages/contracts` is untouched: the request schema is `AskRequest` in `server/assistant/admission.ts`, and the client's `ProposalDraft` is derived from `AssistantProposal`.
+- The web client's `ProposalStatus` gains `replaced`: the older card once a follow-up's proposal (card or stored suggestion) lands. Client state only; nothing is stored.
+- Why: ADR-095 decision 1.
+- Consumers updated: `apps/web` (`useAskThread`, `apiClient.askAssistant`, `ProposalCard`, `handleAskRequest`, `admission`, `proposalDraft`).
+- Breaking? no: an additive optional field.
+
 ## 2026-12-12 — New conflict kind `tight-transfer` (M68 part 3)
 - `Conflict.kind` is a free `z.string()`, so no schema changes. `detectConflicts` now also emits `tight-transfer`: two consecutive timed, located stops on a day whose gap is shorter than straight-line km x 1.3 / a per-mode speed (walk 4.5, transit 25, drive 40 km/h; a timed transit stop between them names the mode, else transit). Consumers (banner, chip, editor, assistant reads) show `description` and are unchanged.
 - Breaking? no. Stored conflicts re-derive on rebuild.

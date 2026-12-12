@@ -55,6 +55,12 @@ export const MAX_ASK_BODY_BYTES = 128 * 1024;
 // a blast-radius ceiling, not a second copy of the prompt's rule.
 export const MAX_PROPOSAL_INSERTS = 8;
 
+// Changes one waiting card may carry back as the next turn's draft (M68
+// decision 3). A plan turn proposes a few dozen (a 14-day trip at six stops a
+// day is 84 adds), and the 128 KiB body cap already bounds the bytes; this
+// bounds the dry run, which is one `decideTripCommand` per command.
+export const MAX_DRAFT_COMMANDS = 400;
+
 // Distinct days `read_day` may return in full across ONE turn (2026-10-10).
 //
 // `MAX_READ_DAYS` caps a call at five, but calls in one step run in parallel,

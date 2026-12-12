@@ -39,7 +39,7 @@
 // is the point of the array.
 import { z } from "zod";
 import type { LanguageModel } from "ai";
-import { ASK_FAILED_MESSAGE, ActivityTagDescribed, type Page, type TripDetail, type TripRole } from "@tc/contracts";
+import { ASK_FAILED_MESSAGE, ActivityTagDescribed, ProposedInsert, type Page, type TripDetail, type TripRole } from "@tc/contracts";
 import { isDemoTripId } from "@/lib/demoTrip";
 import {
   BudgetBand,
@@ -54,7 +54,7 @@ import {
 import { hasAtLeast } from "@/server/accessPolicy";
 import type { AskScope, TurnNow } from "@/server/assistant/context";
 import type { AskIntentRecord } from "@/server/assistant/askAnalytics";
-import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_PROMPT_CHARS } from "@/server/assistant/limits";
+import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_DRAFT_COMMANDS, MAX_PROMPT_CHARS } from "@/server/assistant/limits";
 import type { AnyAssistantTool, EffectLevel, TurnOrigin } from "./defineTool";
 import { PERMITS_EVERYTHING, type EntitlementCeilings, type ResolvedEntitlements } from "./entitlements";
 import { capTier, tierFor, type ModelTier, type TaskClass, type TierModels } from "./taskClass";
@@ -195,9 +195,22 @@ export const AskRequest = z.object({
   // own is read on it (ADR-080 decision 1, `turnNowOf`); a zone this runtime
   // does not know is passed over there, so it is only bounded here.
   timeZone: z.string().min(1).max(64).optional(),
+  // A card the asker has not decided, sent back as the turn's draft (M68
+  // decision 3, ADR-095). `commands` stay untyped here: each is parsed and dry-run
+  // by `applyDraft`, which drops a stale or malformed draft with a note, where a
+  // schema failure would be a 400 that costs the person their follow-up.
+  draft: z
+    .object({
+      commands: z.array(z.unknown()).max(MAX_DRAFT_COMMANDS, `a draft may hold at most ${MAX_DRAFT_COMMANDS} changes`),
+      inserts: z.array(ProposedInsert).max(MAX_DRAFT_COMMANDS).optional(),
+    })
+    .optional(),
 });
 
 export type AskUiMessage = z.infer<typeof AskUiMessage>;
+
+/** The waiting card the client sent as the turn's draft: its shape checked, its commands not (`applyDraft` parses and dry-runs them). */
+export type RawDraft = NonNullable<z.infer<typeof AskRequest>["draft"]>;
 
 /** Every text part of a message, concatenated — what the cap is measured against. */
 export function textOf(message: AskUiMessage): string {
@@ -483,6 +496,8 @@ export interface AiGrant {
    */
   taskClass: TaskClass;
   messages: AskUiMessage[];
+  /** The waiting card the asker sent as this turn's draft (M68 decision 3), still unchecked: `applyDraft` is what validates it. Null when none. */
+  draft: RawDraft | null;
   /** The latest user message, verbatim — what the caps were measured against. */
   question: string;
   turn: "opening" | "follow-up";
@@ -720,6 +735,8 @@ interface AdmissionDraft {
     turn: "opening" | "follow-up";
     /** The zone the asker's client sent, or null. */
     timeZone: string | null;
+    /** The waiting card the client sent as this turn's draft, or null. Unvalidated beyond its shape: see `applyDraft`. */
+    draft: RawDraft | null;
   };
   /**
    * Present once `resolveSurface` has run: the page row (null on every
@@ -875,7 +892,7 @@ const parseRequestStage: AdmissionStage = {
   run: async (draft) => {
     const parsed = parseRequest(required(draft.raw, "capRawBody"), AskRequest);
     if (!parsed.ok) return refuse("parseRequest", parsed.error, badRequest(parsed.error));
-    const { messages, scope, timeZone = null } = parsed.value;
+    const { messages, scope, timeZone = null, draft: sentDraft = null } = parsed.value;
 
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (!lastUser) {
@@ -893,7 +910,7 @@ const parseRequestStage: AdmissionStage = {
     // (Design note in askAnalytics.ts) its tool-call shape is genuinely
     // different from an opening question's.
     const turn: "opening" | "follow-up" = messages.length > 1 ? "follow-up" : "opening";
-    draft.parsed = { messages, scope, question, turn, timeZone };
+    draft.parsed = { messages, scope, question, turn, timeZone, draft: sentDraft };
     return null;
   },
 };
@@ -1217,7 +1234,7 @@ const grantTools: AdmissionStage = {
   name: "grantTools",
   run: async (draft) => {
     const { userId, detail, canWrite } = required(draft.actor, "identifyActor");
-    const { messages, scope, question, turn, timeZone } = required(draft.parsed, "parseRequest");
+    const { messages, scope, question, turn, timeZone, draft: sentDraft } = required(draft.parsed, "parseRequest");
     const { page, kind: surface } = required(draft.surface, "resolveSurface");
     const selected = required(draft.selected, "selectModel");
     const { classification } = required(draft.classified, "classifyTask");
@@ -1488,6 +1505,7 @@ const grantTools: AdmissionStage = {
       classification,
       taskClass,
       messages,
+      draft: sentDraft,
       question,
       turn,
       stepReservation: draft.stepReservation ?? null,
