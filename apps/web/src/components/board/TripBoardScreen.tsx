@@ -638,6 +638,8 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
     assistant.hide();
   };
   useBoardFocusEntry(chatTargets, fromChat(focusDay), fromChat(focusActivity));
+  // `ProposalPreview`'s `reveal` keeps a second copy of this close-then-focus;
+  // change the sheet's close in both.
   // The sheet's close hands focus back to its opener on a zero timeout,
   // scheduled as it unmounts (`AssistantRail`'s `onCloseAutoFocus`), and an
   // unmount's cleanup runs before this effect: a timeout set here comes after
