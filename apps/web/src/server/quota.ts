@@ -179,8 +179,9 @@ export function aiQuotas(ceilings: EntitlementCeilings = NO_CEILINGS): QuotaPoli
  * used to derive and document the step ceilings below, and to bound what
  * `settleAiSteps` will accept from a caller.
  *
- * It deliberately sits ABOVE the only budget compiled in today — a `/ask` turn
- * is 8 (`MAX_ASK_STEPS`, handleAskRequest.ts), and since ADR-033 there is no
+ * It deliberately sits ABOVE the only budgets compiled in today — a `/ask` turn
+ * is 8 (`MAX_ASK_STEPS`, handleAskRequest.ts), a plan turn 16 in two
+ * reservations (M68 decision 6), and since ADR-033 there is no
  * other AI entry point to have one. It used to equal the board surface's 32-step
  * planning budget, which ADR-033 Decision 4 retired; the number is kept as a
  * bound on a bad caller, not as a mirror of a real budget. Lowering it to the
@@ -866,7 +867,8 @@ export interface StepReservation {
  * **`budget` defaults to the defensive bound, not to a real one.**
  * `AI_MAX_STEPS_PER_REQUEST` exists to cap a caller this module knows nothing
  * about; a caller that DOES know its own per-request ceiling (`/ask`'s
- * `MAX_ASK_STEPS`) passes it explicitly, so in-flight exposure is the real
+ * `MAX_ASK_STEPS`, and a plan turn's top-up once it is classified) passes it
+ * explicitly, so in-flight exposure is the real
  * budget rather than 4x it. This keeps the AI loop's actual step count out of
  * `quota.ts` entirely — the caller supplies the number, this module never
  * imports it.

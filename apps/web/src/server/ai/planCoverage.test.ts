@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { BatchableCommand, TripDetail } from "@tc/contracts";
 import { tripDetailFactory } from "@tc/factories";
-import { missingDays, tightTransfers } from "./planCoverage";
+import { missingDays, planScope, tightTransfers } from "./planCoverage";
 
 function tripOf(dayCount: number): TripDetail {
   return tripDetailFactory.build({}, { transient: { dayCount, activitiesPerDay: 0 } });
@@ -34,18 +34,20 @@ describe("missingDays", () => {
     expect(missingDays(trip, [add(trip, 1), add(trip, 3)], null)).toEqual([2]);
   });
 
-  it("counts the draft already applied to the trip", () => {
+  it("does not count an untimed stop as a planned day", () => {
     const trip = tripOf(2);
-    const drafted = tripDetailFactory.build({}, { transient: { dayCount: 2, activitiesPerDay: 1 } });
-    expect(missingDays(drafted, [], null)).toEqual([]);
-    expect(missingDays(trip, [], null)).toEqual([1, 2]);
+    expect(missingDays(trip, [add(trip, 1, { timeWindow: undefined })], null)).toEqual([1, 2]);
   });
 
-  it("does not count an untimed stop, or a transit leg, as a planned day", () => {
+  // A day spent on the flight is planned by the flight (decision 7's fixed
+  // point): asking for another stop on it would push the model to invent one.
+  // A transit leg beside an untimed sight is still a day with nothing planned.
+  it("does not ask for a day whose only stops are transit legs", () => {
     const trip = tripOf(3);
-    const untimed = add(trip, 1, { timeWindow: undefined });
-    const transit = add(trip, 2, { kind: "transit", mode: "walk" });
-    expect(missingDays(trip, [untimed, transit], null)).toEqual([1, 2, 3]);
+    const flight = add(trip, 1, { kind: "transit", mode: "flight" });
+    const walk = add(trip, 2, { kind: "transit", mode: "walk" });
+    const untimed = add(trip, 2, { timeWindow: undefined });
+    expect(missingDays(trip, [flight, walk, untimed], null)).toEqual([2, 3]);
   });
 
   it("counts a timed stop that has no pin yet, which is how a stop with no place is stored", () => {
@@ -59,6 +61,19 @@ describe("missingDays", () => {
   });
 });
 
+describe("planScope", () => {
+  it("is every day from today on when the request names none", () => {
+    expect(planScope(5, null, 1)).toEqual([1, 2, 3, 4, 5]);
+    expect(planScope(5, null, 3)).toEqual([3, 4, 5]);
+  });
+
+  it("keeps the named days the trip has and that are not past", () => {
+    expect(planScope(5, [2, 3], 1)).toEqual([2, 3]);
+    expect(planScope(5, [2, 3, 9], 3)).toEqual([3]);
+    expect(planScope(5, [9], 1)).toEqual([]);
+  });
+});
+
 describe("tightTransfers", () => {
   it("reads the turn's own buffer, not only the saved trip", () => {
     const trip = tripOf(1);
@@ -68,7 +83,21 @@ describe("tightTransfers", () => {
       add(trip, 1, { title: "Kyoto", location: kyoto, timeWindow: { start: "09:00", end: "10:00" } }),
       add(trip, 1, { title: "Osaka", location: osaka, timeWindow: { start: "10:05", end: "11:00" } }),
     ];
-    expect(tightTransfers(trip, [])).toEqual([]);
-    expect(tightTransfers(trip, buffer)).toHaveLength(1);
+    expect(tightTransfers(trip, [], null)).toEqual([]);
+    expect(tightTransfers(trip, buffer, null)).toHaveLength(1);
+  });
+
+  // A continuation of days 2 and 3 is not told to rearrange a rushed hop the
+  // person made on day 1 themselves.
+  it("only names the transfers on the days in scope", () => {
+    const trip = tripOf(2);
+    const kyoto = { name: "Kyoto Station", lat: 34.985, lng: 135.758 };
+    const osaka = { name: "Osaka Castle", lat: 34.687, lng: 135.526 };
+    const buffer = [
+      add(trip, 1, { title: "Kyoto", location: kyoto, timeWindow: { start: "09:00", end: "10:00" } }),
+      add(trip, 1, { title: "Osaka", location: osaka, timeWindow: { start: "10:05", end: "11:00" } }),
+    ];
+    expect(tightTransfers(trip, buffer, [1])).toHaveLength(1);
+    expect(tightTransfers(trip, buffer, [2])).toEqual([]);
   });
 });

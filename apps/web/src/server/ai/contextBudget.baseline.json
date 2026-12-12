@@ -96,9 +96,9 @@
         "switch_persona"
       ],
       "toolChars": 23069,
-      "instructionChars": 6044,
-      "totalChars": 29113,
-      "approxTokens": 8795
+      "instructionChars": 5974,
+      "totalChars": 29043,
+      "approxTokens": 8774
     },
     "trip · unsure": {
       "tools": [
@@ -202,9 +202,9 @@
         "hand_off"
       ],
       "toolChars": 25613,
-      "instructionChars": 6316,
-      "totalChars": 31929,
-      "approxTokens": 9646
+      "instructionChars": 6246,
+      "totalChars": 31859,
+      "approxTokens": 9625
     },
     "page · compose": {
       "tools": [

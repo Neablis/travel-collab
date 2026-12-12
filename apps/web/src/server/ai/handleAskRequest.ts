@@ -52,6 +52,7 @@ import {
   createUIMessageStream,
   createUIMessageStreamResponse,
   EmptyResponseBodyError,
+  experimental_createSteering,
   InvalidResponseDataError,
   InvalidToolInputError,
   isStepCount,
@@ -70,10 +71,10 @@ import {
 import { WIDGET_SHAPE_WORDS } from "@/server/assistant/tools/widgets";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { guard } from "@/server/pages-guard";
-import { settleAiSteps } from "@/server/quota";
+import { reserveAiSteps, settleAiSteps, type StepReservation } from "@/server/quota";
 import { recordTurnOutcome } from "@/server/turnOutcomes";
 import { OFF_TOPIC } from "@/server/ai/askIntent";
-import { clockTimesLine, nowBlocks, turnNowOf, type AskScope } from "@/server/assistant/context";
+import { clockTimesLine, nowBlocks, turnNowOf, type AskScope, type TurnNow } from "@/server/assistant/context";
 import { buildTripGlobals } from "@/server/tripGlobals";
 import type { SurfaceKind } from "@/server/assistant/grants";
 import { readPreferences } from "@/server/users";
@@ -205,9 +206,9 @@ import { SWITCH_PERSONA_TOOL_NAME } from "@/server/assistant/tools/switchPersona
 import { ASK_HARD_DEADLINE_MS, ASK_STEP_DEADLINE_MS, AskDeadlineError, type AskDeadlines } from "@/server/ai/askDeadline";
 import { citiesOfDay } from "@tc/domain";
 import { newIntentLatch, type AskPivot } from "@/server/assistant/intents";
-import { DEFAULT_STEP_BUDGET, PLAN_STEP_BUDGET, REASONING_FOR, stepBudgetFor, type TaskClass } from "@/server/assistant/taskClass";
-import { continueDaysOf, formatDays } from "@/lib/planDays";
-import { missingDays, tightTransfers } from "@/server/ai/planCoverage";
+import { DEFAULT_STEP_BUDGET, PLAN_STEP_BUDGET, REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
+import { continueDaysOf, formatDays, requestedDaysOf } from "@/lib/planDays";
+import { missingDays, PLAN_NOTE_PREFIX, planScope, tightTransfers } from "@/server/ai/planCoverage";
 
 // The admission pipeline's public names, re-exported so that the one door has
 // one module to import: `route.ts`, the client-facing refusal codes and the two
@@ -252,6 +253,9 @@ export {
 // `stepBudget` below so in-flight exposure is the real number, not 4x it.
 // Exported so a test asserting on the reservation size has one number to
 // import rather than a second copy of `8`.
+//
+// **A plan turn may take `PLAN_STEP_BUDGET` (M68 decision 6)**, and reserves
+// the difference on top once it is known to be one: see `planTopUp` below.
 export const MAX_ASK_STEPS = DEFAULT_STEP_BUDGET;
 
 /** The most one agent step may generate, thinking included (see the agent's `maxOutputTokens`). */
@@ -357,10 +361,13 @@ export async function handleAskRequest(
     // on every classified turn. `billableRoundTrips` counts it, so the
     // reservation has to as well. (CodeRabbit, PR #178.)
     //
-    // **The widest budget, because the class is not known yet** (M68 decision
-    // 6): a plan turn spends `PLAN_STEP_BUDGET`, and what an edit does not use
-    // is refunded when the turn settles.
-    stepBudget: PLAN_STEP_BUDGET + CLASSIFIER_ROUND_TRIPS,
+    // **Every turn's budget, not a plan turn's** (M68 decision 6). The class
+    // is not known here: `classifyTask` runs after `admitQuota`, and it has to,
+    // or an actor already over their ceiling would still spend a classifier
+    // round-trip. Reserving a plan turn's 16 for every turn refused a question
+    // that fit in the 9 steps it needs, so a plan turn reserves the rest once
+    // it is known to be one (`planTopUp` below).
+    stepBudget: MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS,
     origin,
     // Where the trip is at the turn's own start (M52 decision 14a): the tool
     // set, the *now* line and `find_places_near_now` all read this one value.
@@ -376,11 +383,41 @@ export async function handleAskRequest(
   const draft = applyDraft(grant.detail, tripId, grant.draft ?? undefined);
   const detail = draft.detail;
   // **A plan turn** (M68 decisions 5 to 7): its own instruction, a wider step
-  // budget, and a server count of the days it has not planned. `scopeDays` is
-  // the days a *Continue with days…* names, null for a turn about the whole trip.
-  const planTurn = grant.taskClass === "plan" && grant.posture === "propose";
-  const stepBudget = stepBudgetFor(grant.taskClass);
-  const scopeDays = planTurn ? continueDaysOf(question) : null;
+  // budget, and a server count of the days it has not planned. Only a class
+  // somebody determined: a classifier that failed open answers `plan` to get
+  // the widest tools, and must not also turn a question into a 16-step draft
+  // of the whole trip. A viewer or an unentitled actor cannot propose, so has
+  // no plan to draft and no plan budget.
+  const planTurn = grant.taskClass === "plan" && grant.posture === "propose" && classification?.failedOpen !== true;
+  // **The rest of a plan turn's steps, reserved once it is known to be one.**
+  // A second reservation, settled on its own (`settleSteps`), because it may
+  // land in a later window than admission's. Refused, the turn plans on the
+  // eight steps every turn has: a ceiling close enough to refuse it is no
+  // reason to refuse the turn.
+  const planTopUp: StepReservation | null =
+    planTurn && grant.stepReservation
+      ? (await reserveAiSteps(grant.stepReservation.policies, userId, undefined, new Date(), PLAN_STEP_BUDGET - DEFAULT_STEP_BUDGET))
+          .reservation
+      : null;
+  const stepBudget = planTopUp === null ? DEFAULT_STEP_BUDGET : PLAN_STEP_BUDGET;
+  // Admission's reservation takes the first round-trips, the top-up the rest.
+  const settleSteps = (steps: number): Promise<unknown> => {
+    const first = grant.stepReservation;
+    return Promise.all([
+      first ? settleAiSteps(first, steps) : null,
+      planTopUp ? settleAiSteps(planTopUp, Math.max(0, steps - (first?.reserved ?? 0))) : null,
+    ]);
+  };
+  // The days the request named, in the card's *Continue with days…* or in its
+  // own words ("plan days 2 and 3"); null when it named none.
+  const namedDays = planTurn ? (continueDaysOf(question) ?? requestedDaysOf(question)) : null;
+  // **The days the turn is checked against**: the named ones, or the whole
+  // trip, less days the trip does not have and days already past. "Past" is
+  // before today on an under-way trip, where today is the day whose own
+  // midnight, in that day's time zone, has come (`tripNow`); every day on an
+  // ended trip. A past day cannot be planned, and asking for it would hold
+  // the turn open for nothing.
+  const scopeDays = planTurn ? planScope(detail.days.length, namedDays, firstOpenDay(grant.now, detail.days.length)) : null;
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -774,7 +811,7 @@ export async function handleAskRequest(
       // throw for a turn the user is already being served.
       settled = Promise.all([
         settled,
-        grant.stepReservation ? settleAiSteps(grant.stepReservation, billableRoundTrips(ledger)) : Promise.resolve(),
+        settleSteps(billableRoundTrips(ledger)),
         recorded,
       ]).then(() => undefined);
     },
@@ -840,7 +877,7 @@ export async function handleAskRequest(
   if (grant.taskClass === "plan" && planRetrievalEnabled()) planExampleCount = promptExamples.length;
 
   // **The plan turn's coverage note** (M68 decisions 6 and 8): which days still
-  // have no timed activity, and which transfers its own plan makes too tight,
+  // have no timed activity, and which transfers on its days are too tight,
   // counted over the trip the turn sees (the draft applied) plus the changes it
   // has collected so far. Sent as a message at the END of the history, never as
   // a change to the instruction: the instruction and everything before the note
@@ -848,37 +885,64 @@ export async function handleAskRequest(
   let lastCoverageNote: string | null = null;
   const collectedCommands = () => {
     try {
-      return buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache })?.commands ?? [];
+      return buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts())?.commands ?? [];
     } catch {
       // A note is advice; a throw building it must not end the turn.
       return [];
     }
   };
-  const coverageNote = (): string => {
-    const commands = collectedCommands();
-    const missing = missingDays(detail, commands, scopeDays);
-    const tight = tightTransfers(detail, commands);
-    return [
-      scopeDays === null ? null : `You were asked to plan only day${scopeDays.length === 1 ? "" : "s"} ${formatDays(scopeDays)}.`,
-      missing.length === 0
-        ? "Coverage check: every day you were asked to plan has a timed activity."
-        : `Coverage check: no timed activity yet: ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, a few days at a time, and do not finish before they are planned.`,
+  // Each note stays in the history for every later step, so it is kept short
+  // and the tight list is capped: a long imported trip can carry dozens.
+  const coverageNote = (missing: number[], tight: string[], lastStep: boolean): string =>
+    [
+      PLAN_NOTE_PREFIX,
+      namedDays === null ? null : `Asked for ${namedDays.length === 1 ? "day" : "days"} ${formatDays(namedDays)}.`,
+      scopeDays?.length === 0
+        ? "None of those days is still ahead in this trip, so there is nothing to plan: say so."
+        : missing.length === 0
+          ? "Every day asked for has a timed activity."
+          : `No timed activity yet on ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, a few days at a time.`,
       tight.length === 0
         ? null
-        : `These transfers are too tight for the time between the stops. Move a stop or give the gap more time before you finish: ${tight.map(untrusted).join(" ")}`,
+        : `Too tight for the time between the stops, so fix these: ${tight.slice(0, MAX_TIGHT_LISTED).map(untrusted).join(" ")}${tight.length > MAX_TIGHT_LISTED ? ` And ${tight.length - MAX_TIGHT_LISTED} more.` : ""}`,
+      lastStep && missing.length > 0
+        ? "This is the turn's last step: answer now, and name the days still unplanned. The person can continue them from the card."
+        : null,
     ]
       .filter((line) => line !== null)
       .join(" ");
+  // The note for where the turn stands now, and whether a day in scope is still missing.
+  const coverage = (lastStep: boolean): { note: string; missing: number[] } => {
+    const commands = collectedCommands();
+    const missing = missingDays(detail, commands, scopeDays);
+    return { note: coverageNote(missing, tightTransfers(detail, commands, scopeDays), lastStep), missing };
   };
-  // The messages to send this step: the history with a fresh note at its end
-  // when the count changed since the last one. An unchanged count adds nothing,
-  // so the carried-forward history grows only when there is news.
-  const withCoverageNote = (messages: ModelMessage[]): { messages?: ModelMessage[] } => {
+  // What a plan step adds: a fresh note at the end of the history when the
+  // count changed since the last one. An unchanged count adds nothing, so the
+  // carried-forward history grows only when there is news.
+  const planStep = (messages: ModelMessage[], stepNumber: number, wrapUp = false): { messages?: ModelMessage[] } => {
     if (!planTurn) return {};
-    const note = coverageNote();
+    const { note } = coverage(wrapUp || stepNumber >= stepBudget - 1);
     if (note === lastCoverageNote) return {};
     lastCoverageNote = note;
     return { messages: [...messages, { role: "user", content: note }] };
+  };
+  // **The server, not the model, keeps a plan turn going** (ADR-095 section
+  // 4). The loop ends on the first step with no tool call, so a model that
+  // answers "here are your first four days" would end the turn with days
+  // missing and most of its steps unspent. When such a step leaves a day in
+  // scope unplanned, the note is steered in as the next message, and the SDK
+  // runs another step for it (`experimental_steering`), up to the budget.
+  // Steering rather than `toolChoice: "required"`: a forced tool call is
+  // refused by a provider whose model is thinking, and the SDK throws when a
+  // model answers without one.
+  const steering = experimental_createSteering();
+  const continuePlan = (step: { toolCalls: readonly unknown[] }, stepsSoFar: number) => {
+    if (!planTurn || step.toolCalls.length > 0 || wrapUpStep !== null || stepsSoFar >= stepBudget) return;
+    const { note, missing } = coverage(stepsSoFar >= stepBudget - 1);
+    if (missing.length === 0) return;
+    lastCoverageNote = note;
+    void steering.steer(note);
   };
 
   const agent = new ToolLoopAgent({
@@ -993,7 +1057,7 @@ export async function handleAskRequest(
         else if (inputTokensSpent(steps) > ASK_INPUT_TOKEN_CEILING) wrapUpReason = "input-tokens";
         if (wrapUpReason !== null) wrapUpStep = stepNumber;
       }
-      if (wrapUpStep !== null) return { activeTools: [], toolChoice: "none" as const };
+      if (wrapUpStep !== null) return { ...planStep(messages, stepNumber, true), activeTools: [], toolChoice: "none" as const };
       // **A persona switch** (M57): the persona the latch holds now serves the
       // step, with its own tools and instruction. Escalating inside it is the
       // same lookup, so a switched persona is not a third special case.
@@ -1025,7 +1089,7 @@ export async function handleAskRequest(
             ),
             ...switchedBlock(persona, limit),
           ]),
-          ...withCoverageNote(messages),
+          ...planStep(messages, stepNumber),
         };
       }
       // **A page pivot** (ADR-058): the intent the latch holds now, with its
@@ -1052,14 +1116,14 @@ export async function handleAskRequest(
           ),
         };
       }
-      if (escalation.escalated() === null || grant.escalation === null) return withCoverageNote(messages);
+      if (escalation.escalated() === null || grant.escalation === null) return planStep(messages, stepNumber);
       stepPlans.set(stepNumber, {
         model: modelIdOf(grant.escalation.model),
         tier: grant.escalation.tier,
         escalated: true,
         pivoted: false,
       });
-      return { activeTools: escalatedNames, model: grant.escalation.model, ...withCoverageNote(messages) };
+      return { activeTools: escalatedNames, model: grant.escalation.model, ...planStep(messages, stepNumber) };
     },
     stopWhen: [
       isStepCount(stepBudget),
@@ -1083,6 +1147,7 @@ export async function handleAskRequest(
       stepsTaken += 1;
       recorder.observeStep(step);
       uiOutcome.noteDays(shownDaysOf(step));
+      continuePlan(step, stepsTaken);
     },
     // `proposalBuffer` is the SAME collection `messageMetadata`'s `buildProposal`
     // reads below — `onEnd` just runs first, before the stream's `finish`
@@ -1145,7 +1210,7 @@ export async function handleAskRequest(
     // caller-controlled — repeatable in a loop. `steps: 0` is the honest
     // count here, not an approximation: zero round-trips happened.
     clearTimeout(hardDeadline);
-    if (grant.stepReservation) await settleAiSteps(grant.stepReservation, 0);
+    await settleSteps(0);
     return badRequest(`malformed thread: ${validated.error.message}`);
   }
 
@@ -1193,6 +1258,7 @@ export async function handleAskRequest(
       // Without this the loop runs to completion on the operator's key after
       // the client has already hung up.
       abortSignal: AbortSignal.any([request.signal, deadline.signal, stopped.signal]),
+      experimental_steering: steering,
     });
     // The proposal `messageMetadata` built for the final chunk, when it is one
     // ADR-067 stores on the board instead. `messageMetadata` is synchronous and
@@ -1206,12 +1272,11 @@ export async function handleAskRequest(
       if (proposesPage) return pageInsertsMetadata(pageBuffer.inserted());
       if (!proposesPlan()) return undefined;
       let proposal: AssistantProposal | null;
-      // What this turn proposed on its own, before the draft is put in front of
-      // it: the coverage count applies these to `detail`, which already holds the draft.
-      let own: AssistantProposal | null;
       try {
-        own = buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts());
-        proposal = withDraft(own, draft);
+        proposal = withDraft(
+          buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts()),
+          draft,
+        );
       } catch (error) {
         // KI-2026-09-24-w: a throw here used to error the response body — the
         // answer had already streamed, so the person got neither it nor a
@@ -1230,14 +1295,15 @@ export async function handleAskRequest(
       finalProposal = proposal;
       // The old card is the only place a dropped draft's changes still live, so
       // the client is told to keep it waiting (`WITH_SIBLINGS`, contracts).
-      // A plan turn that ends short says which days it left, for the card's
-      // *Continue with days…* (M68 decision 6).
-      const missing = planTurn && own !== null ? missingDays(detail, own.commands, scopeDays) : [];
-      return {
-        proposal,
-        ...(draft.dropped === null ? {} : { draftDropped: true as const }),
-        ...(missing.length === 0 ? {} : { missingDays: missing }),
-      };
+      return { proposal, ...(draft.dropped === null ? {} : { draftDropped: true as const }) };
+    };
+    // **A plan turn that ends short says which days it left**, for the card's
+    // *Continue with days…* (M68 decision 6). Beside whatever outcome the turn
+    // has, and beside none: a turn that proposed nothing, or had every write
+    // refused, is the shortest a plan turn can stop.
+    const withMissingDays = (outcome: AskStreamMetadata | undefined): AskStreamMetadata | undefined => {
+      const missing = planTurn ? missingDays(detail, collectedCommands(), scopeDays) : [];
+      return missing.length === 0 ? outcome : ({ ...outcome, missingDays: missing } as AskStreamMetadata);
     };
     const stream = result.toUIMessageStream({
       originalMessages: validated.data,
@@ -1290,12 +1356,17 @@ export async function handleAskRequest(
         // by the same branch. No `finish` follows an abort, so the proposal is
         // never stored as a suggestion: it is the card Stop promised. Nothing
         // collected is no outcome at all, as it is for a turn that finishes so.
-        if (part.type === "abort" && !proposesPage && proposalBuffer.collected().length > 0) {
-          return withTurnId(finalOutcome(), turnId);
+        // A plan turn stopped before it wrote anything still names its days.
+        if (part.type === "abort" && !proposesPage) {
+          const outcome = withMissingDays(finalOutcome());
+          if (proposalBuffer.collected().length > 0 || outcome !== undefined) return withTurnId(outcome, turnId);
         }
         if (part.type !== "finish") return undefined;
         return withTurnId(
-          withPaletteCommands(withUiOutcome(finalOutcome(), uiOutcome, { turnId, surface: grant.surface, persona: grant.persona, track }), paletteCommands),
+          withPaletteCommands(
+            withMissingDays(withUiOutcome(finalOutcome(), uiOutcome, { turnId, surface: grant.surface, persona: grant.persona, track })),
+            paletteCommands,
+          ),
           turnId,
         );
       },
@@ -1328,7 +1399,7 @@ export async function handleAskRequest(
     return createUIMessageStreamResponse({
       // Text written beside a tool call is taken back (KI-2026-10-12-e). Upstream
       // of `suggestOnFinish`, so the `finish` chunk it swaps is unchanged.
-      stream: stream.pipeThrough(retractTextBesideTools()).pipeThrough(
+      stream: stream.pipeThrough(dropSteeringMessages()).pipeThrough(retractTextBesideTools()).pipeThrough(
         suggestOnFinish(
           () => finalProposal,
           fromChat ? storesFromChat : storesAsSuggestion,
@@ -1362,6 +1433,19 @@ export async function handleAskRequest(
       { status: modelSide ? 503 : 500 },
     );
   }
+}
+
+/**
+ * The coverage note a plan turn steers in (`continuePlan`) is the server
+ * talking to the model mid-turn, not a message in the person's thread, so it
+ * never reaches the client.
+ */
+function dropSteeringMessages(): TransformStream<UIMessageChunk, UIMessageChunk> {
+  return new TransformStream({
+    transform(chunk, controller) {
+      if (chunk.type !== "steering-message") controller.enqueue(chunk);
+    },
+  });
 }
 
 /**
@@ -2429,6 +2513,21 @@ function styleRule(style: NonNullable<TripStanding["style"]>): string {
   return `The Trip pace and tags line is ${what}. Answer from it when asked, and fit what you suggest to it unless they ask for something else.`;
 }
 
+/** The most tight transfers one coverage note names; the rest are counted. */
+const MAX_TIGHT_LISTED = 5;
+
+/**
+ * The first day a plan turn may still plan, 1-based: today on an under-way
+ * trip (`TurnNow.dayIndex`, `tripNow`'s day on its own clock), one past the
+ * last day on an ended one, and day 1 before the trip starts or when the trip
+ * has no dates to tell.
+ */
+function firstOpenDay(now: TurnNow | null, dayCount: number): number {
+  if (now?.phase === "ended") return dayCount + 1;
+  if (now?.phase === "underway" && now.dayIndex !== null) return now.dayIndex + 1;
+  return 1;
+}
+
 /**
  * **What a plan turn is told that an edit is not** (M68 decisions 5 to 7,
  * ADR-095 section 4).
@@ -2439,10 +2538,10 @@ function styleRule(style: NonNullable<TripStanding["style"]>): string {
  * the model, decides whether the trip is covered.
  */
 const PLAN_RULES: string[] = [
-  "You are planning, so work in passes of a few days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names. Do not finish while it names a day.",
+  "You are planning, so work in passes of a few days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names.",
   "Every activity you add gets a `timeWindow`: from the opening hours the tools returned where a place has them, a typical duration otherwise, and the pace of the day. Leave a stop untimed only when the person asked for that.",
   "Build each day in this order: 1) fixed points first (tickets, a Shinkansen or flight, a hotel check-in or check-out); 2) one or two main activities, near each other, sized to the trip's pace and who is going (with children, shorter, with a rest gap); 3) meals in the gaps, near the activity before or after, lunch and dinner on every full day: each meal is its own stop tagged `meal`, never folded into a sight; 4) transit between consecutive stops in different areas, using the trip's mode, with enough time for the distance.",
-  "The coverage note also lists transfers the plan makes too tight for the time between two stops. Fix them (move a stop, lengthen the gap or change what comes next) before you finish.",
+  "The coverage note also lists transfers too tight for the time between two stops. Fix them: move a stop, lengthen the gap or change what comes next.",
 ];
 
 /**

@@ -210,6 +210,7 @@ const {
   standingOf,
   tripShapeOf,
   MAX_ASK_STEPS,
+  CLASSIFIER_ROUND_TRIPS,
   ASK_INPUT_TOKEN_CEILING,
 } = await import("@/server/ai/handleAskRequest");
 const { SIMULATED_HEADER } = await import("@tc/contracts");
@@ -760,8 +761,9 @@ function toolCall(toolName: string, input: unknown): Record<string, unknown> {
  */
 function scriptedStepsModel(
   steps: (string | Record<string, unknown>)[][],
-  // `verdict` is what the classifier answers; `prompts` collects what each step was sent, system and messages as one string.
-  { verdict = "question", prompts }: { verdict?: "question" | "plan" | "edit"; prompts?: string[] } = {},
+  // `verdict` is what the classifier answers (`unreadable`: a reply it cannot parse, so it fails open); `prompts`
+  // collects what each step was sent, system and messages as one string.
+  { verdict = "question", prompts }: { verdict?: "question" | "plan" | "edit" | "unreadable"; prompts?: string[] } = {},
 ) {
   let next = 0;
   const usage = {
@@ -773,7 +775,7 @@ function scriptedStepsModel(
       .filter((m) => m.role === "system" && typeof m.content === "string")
       .map((m) => m.content as string)
       .join("\n");
-    if (isAskIntentCall(system)) return [askIntentVerdictText(verdict, "sure")];
+    if (isAskIntentCall(system)) return [verdict === "unreadable" ? "not a verdict" : askIntentVerdictText(verdict, "sure")];
     prompts?.push(JSON.stringify(options.prompt ?? []));
     return steps[next++] ?? [];
   }
@@ -2330,10 +2332,16 @@ describe("POST /api/trips/:id/ask", () => {
       toolCall("AddActivity", { title, dayRef, timeWindow: { start, end } });
     const finishOf = (chunks: Record<string, unknown>[]) =>
       (chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined)?.messageMetadata;
-    const planTurn = async (tripId: string, steps: (string | Record<string, unknown>)[][], question: string, extra: object = {}) => {
+    const planTurn = async (
+      tripId: string,
+      steps: (string | Record<string, unknown>)[][],
+      question: string,
+      extra: object = {},
+      verdict: "plan" | "unreadable" = "plan",
+    ) => {
       const prompts: string[] = [];
       const records: AskAnalyticsRecord[] = [];
-      const model = scriptedStepsModel(steps, { verdict: "plan", prompts });
+      const model = scriptedStepsModel(steps, { verdict, prompts });
       const chunks = await chunksOf(
         await handleAskRequest(
           req(tripId, { messages: [userMessage(question)], scope: { kind: "trip" }, ...extra }),
@@ -2344,11 +2352,24 @@ describe("POST /api/trips/:id/ask", () => {
       );
       return { chunks, prompts, records };
     };
+    // Three dated days ahead of today, none planned: so a request about days 2
+    // and 3 that were checked against the whole trip would also name day 1.
+    const seedEmptyTrip = async (): Promise<string> => {
+      const tripId = randomUUID();
+      const create = await executeTripCommand({ type: "CreateTrip", tripId, name: "Kyoto 2027" }, ACTOR_ID);
+      if (!create.ok) throw new Error("failed to seed trip");
+      const dated = await executeTripCommand(
+        { type: "SetTripDates", tripId, startDate: "2027-04-01", endDate: "2027-04-03", newDayIds: [randomUUID(), randomUUID(), randomUUID()] },
+        ACTOR_ID,
+      );
+      if (!dated.ok) throw new Error("failed to date trip");
+      return tripId;
+    };
+    const reads = (n: number) => Array.from({ length: n }, () => [toolCall("read_day", { days: 1 })]);
+    const replies = (n: number) => Array.from({ length: n }, () => ["Here is a start on your days."]);
 
-    // The seeded trip has three days and day 1 is already planned, so a turn
-    // that plans day 2 alone leaves day 3.
-    it("a simulated plan turn that stops short reports missing days", async () => {
-      const tripId = await seedTrip();
+    it("a simulated plan turn that stops short reports the missing days it was asked for", async () => {
+      const tripId = await seedEmptyTrip();
       const { chunks, records } = await planTurn(
         tripId,
         [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
@@ -2358,8 +2379,8 @@ describe("POST /api/trips/:id/ask", () => {
       expect(finishOf(chunks)?.missingDays).toEqual([3]);
     });
 
-    it("reports nothing when the turn covers every day", async () => {
-      const tripId = await seedTrip();
+    it("reports nothing when the turn covers every day it was asked for", async () => {
+      const tripId = await seedEmptyTrip();
       const { chunks } = await planTurn(
         tripId,
         [[stop("Museum", "day 2", "10:00", "12:00"), stop("Garden", "day 3", "10:00", "12:00")], ["Planned days 2 and 3."]],
@@ -2369,8 +2390,14 @@ describe("POST /api/trips/:id/ask", () => {
       expect(finishOf(chunks)).not.toHaveProperty("missingDays");
     });
 
+    it("reports the missing days when the turn proposed nothing at all", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks } = await planTurn(tripId, [["Which part of Kyoto are you staying in?"]], "plan days 2 and 3 of my Kyoto trip");
+      expect(finishOf(chunks)?.missingDays).toEqual([2, 3]);
+    });
+
     it("counts the waiting draft, so a day the draft planned is not missing", async () => {
-      const tripId = await seedTrip();
+      const tripId = await seedEmptyTrip();
       const detail = await getTripDetail(tripId);
       const draftStop = {
         type: "AddActivity",
@@ -2391,19 +2418,18 @@ describe("POST /api/trips/:id/ask", () => {
     });
 
     it("only asks about the days a continuation names, and classifies it as a plan without a model call", async () => {
-      const tripId = await seedTrip();
-      // Day 2 and day 3 are both empty; the continuation names day 3 alone.
+      const tripId = await seedEmptyTrip();
       const { chunks, records } = await planTurn(
         tripId,
         [[stop("Tea", "day 1", "16:00", "17:00")], ["Added tea."]],
         "Continue with days 3",
       );
-      expect(records[0]!.classification).toMatchObject({ taskClass: "plan", source: "affirmation" });
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan", source: "continuation" });
       expect(finishOf(chunks)?.missingDays).toEqual([3]);
     });
 
-    it("tells the model the order, that every stop is timed, and which days still need planning", async () => {
-      const tripId = await seedTrip();
+    it("tells the model the order, that every stop is timed, and which of its days still need planning", async () => {
+      const tripId = await seedEmptyTrip();
       const { prompts } = await planTurn(
         tripId,
         [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
@@ -2412,13 +2438,75 @@ describe("POST /api/trips/:id/ask", () => {
       expect(prompts[0]).toContain("timeWindow");
       expect(prompts[0]).toContain("fixed points");
       expect(prompts[0]).not.toContain("you never guess a time");
-      // Step 0 sees the trip's own gaps; the step after a write sees that day 2 is covered.
-      expect(prompts[0]).toContain("no timed activity yet: days 2–3");
-      expect(prompts[1]).toContain("no timed activity yet: day 3");
+      // Step 0 sees the gaps among the days asked for; the step after a write sees that day 2 is covered.
+      expect(prompts[0]).toContain("No timed activity yet on days 2–3.");
+      expect(prompts[1]).toContain("No timed activity yet on day 3.");
+    });
+
+    // ADR-095 section 4: the server keeps the loop going while a day is
+    // missing, rather than asking the model to. A step that answers in prose
+    // with a day still unplanned is followed by the coverage note and another step.
+    it("keeps the turn going while a day it was asked for is missing, and lets it end once none is", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."], [stop("Garden", "day 3", "10:00", "12:00")], ["Planned days 2 and 3."]],
+        "plan days 2 and 3",
+      );
+      expect(prompts).toHaveLength(4);
+      expect(prompts[2]).toContain("No timed activity yet on day 3.");
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+      // The note is the server's to the model, not a message in the person's thread.
+      expect(chunks.map((c) => c.type)).not.toContain("steering-message");
+    });
+
+    it("stops at its 16-step budget, and tells the last step to answer", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
+      expect(prompts).toHaveLength(16);
+      expect(prompts[15]).toContain("This is the turn's last step");
+      expect(prompts[15]).not.toContain("do not finish");
+      expect(finishOf(chunks)?.missingDays).toEqual([1, 2, 3]);
+    });
+
+    // A failed-open classifier answers `plan` for the widest tools; that must
+    // not also make a question a 16-step draft of the whole trip.
+    it("is not what a classifier failure becomes", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts, records } = await planTurn(tripId, [...reads(10), ["Done."]], "what time is our flight?", {}, "unreadable");
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan", failedOpen: true });
+      expect(prompts).toHaveLength(MAX_ASK_STEPS);
+      expect(prompts[0]).not.toContain("Coverage check");
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+    });
+
+    it("plans on eight steps when the ceiling has no room for the other eight", async () => {
+      vi.stubEnv("AI_STEP_LIMIT_PER_USER_HOURLY", String(MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS));
+      try {
+        const tripId = await seedEmptyTrip();
+        const { prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
+        expect(prompts).toHaveLength(MAX_ASK_STEPS);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    // Two reservations, admission's and the plan's, both settled back to what
+    // the turn spent: three steps and the classifier, not the 17 reserved.
+    it("settles both reservations to the round-trips it made", async () => {
+      const tripId = await seedEmptyTrip();
+      const { records } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00"), stop("Garden", "day 3", "10:00", "12:00")], ...reads(1), ["Done."]],
+        "plan days 2 and 3",
+      );
+      const hits = new Map((await db.select().from(rateLimitCounters)).map((row) => [row.bucket, row.hits] as const));
+      expect(records[0]!.steps).toBe(3);
+      expect(hits.get(`${aiStepQuotas()[0]!.name}:user:${ACTOR_ID}`)).toBe(records[0]!.steps + CLASSIFIER_ROUND_TRIPS);
     });
 
     it("checks tight transfers against its own plan, draft and collected changes together", async () => {
-      const tripId = await seedTrip();
+      const tripId = await seedEmptyTrip();
       const detail = await getTripDetail(tripId);
       const draftStop = (title: string, lat: number, lng: number, start: string, end: string) => ({
         type: "AddActivity",
@@ -2442,15 +2530,8 @@ describe("POST /api/trips/:id/ask", () => {
           },
         },
       );
-      expect(prompts[0]).toContain("too tight");
+      expect(prompts[0]).toContain("Too tight");
       expect(prompts[0]).toContain("Osaka Castle");
-    });
-
-    it("runs on 16 steps, where an edit has 8", async () => {
-      const tripId = await seedTrip();
-      const reads = Array.from({ length: 12 }, () => [toolCall("read_day", { days: 1 })]);
-      const { prompts } = await planTurn(tripId, [...reads, ["Done."]], "plan days 2 and 3 of my Kyoto trip");
-      expect(prompts).toHaveLength(13);
     });
   });
 
@@ -3442,7 +3523,8 @@ describe("POST /api/trips/:id/ask", () => {
     // **Reserve-then-reconcile (KI-94), not admit-one-then-settle.** Admission
     // charges the FULL per-request step budget up front and refunds what the
     // turn does not use — see `reserveAiSteps`'s own comment. `/ask` reserves
-    // its REAL budget (`MAX_ASK_STEPS`), not the defensive
+    // its REAL budget (`MAX_ASK_STEPS` and the classifier's round-trip; a plan
+    // turn tops it up after classification, M68), not the defensive
     // `AI_MAX_STEPS_PER_REQUEST` default (final review, IMPORTANT 4 ruling) —
     // so a ceiling configured below `MAX_ASK_STEPS` can never admit a single
     // request: the very first reservation is already bigger than the
@@ -3472,6 +3554,21 @@ describe("POST /api/trips/:id/ask", () => {
         );
         expect(hitsByBucket.get(`${aiStepQuotas()[0]!.name}:user:${ACTOR_ID}`)).toBe(0);
         expect(hitsByBucket.get(`${aiStepQuotas()[0]!.name}:global`)).toBeUndefined();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    // A plan turn's 16 steps are reserved only once it is one (M68 decision
+    // 6): a question that fits in what every turn needs is not refused for
+    // lack of the room a plan would take.
+    it("admits a question with exactly the headroom every turn reserves", async () => {
+      vi.stubEnv("AI_STEP_LIMIT_PER_USER_HOURLY", String(MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS));
+      try {
+        const tripId = await seedTrip();
+        const res = await ask(tripId, { messages: [userMessage("how long is this trip?")], scope: { kind: "trip" } });
+        expect(res.status).toBe(200);
+        await res.text();
       } finally {
         vi.unstubAllEnvs();
       }

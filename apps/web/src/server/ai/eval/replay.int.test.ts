@@ -213,7 +213,8 @@ beforeAll(async () => {
 });
 
 // **The step quota is keyed by ACTOR, and every replay here is the same one.**
-// `MAX_ASK_STEPS + 1` steps are reserved per turn against a daily ceiling, so
+// `MAX_ASK_STEPS + 1` steps are reserved per turn (and a plan turn reserves
+// eight more once classified) against a daily ceiling, so
 // without this the file runs out of budget partway through and the rest of the
 // transcripts get a 429 instead of a turn — which reads as the harness being
 // broken rather than as the quota doing its job. The /ask route's own suite
