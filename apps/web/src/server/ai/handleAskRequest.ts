@@ -1095,7 +1095,7 @@ export async function handleAskRequest(
               persona,
               planTurn,
             ),
-            ...switchedBlock(persona, limit),
+            ...switchedBlock(persona),
           ]),
           ...planStep(messages, stepNumber),
         };
@@ -2435,6 +2435,15 @@ export function instructionsFor(
  * (`withTurnContext`), and the instruction is the same text on every turn.
  * The rules inside stay server-authored and the examples stay `data` blocks,
  * so moving them changes where they sit and not what fences them.
+ *
+ * **What it does not save:** the message is not kept in the history the page
+ * sends back, so the next turn's prefix diverges where this one's context was,
+ * and the previous question and its answer are billed again. The tools, the
+ * instruction and the history before that exchange still hit.
+ *
+ * **Trust:** the examples are other people's text (ADR-043) and now arrive in a
+ * user-role message, not the system one. `UNTRUSTED_DATA_RULE` stays in the
+ * instruction and the fence is unchanged; the role is the difference.
  */
 export function turnContextBlocks(clock: TimeFormat, now: PromptBlock[], examples: DayChunk[]): PromptBlock[] {
   return [rule(clockTimesLine(clock)), ...now, ...formatExampleBlocks(examples)];
@@ -2442,8 +2451,9 @@ export function turnContextBlocks(clock: TimeFormat, now: PromptBlock[], example
 
 /**
  * The history with the turn's context as a user message just before the last
- * message, which is the person's question: everything earlier is the same text
- * it was on the last turn, so the cached history still hits.
+ * message, which is the person's question. Within a turn, every step after the
+ * first shares this prefix; across turns it holds up to the previous question
+ * (see `turnContextBlocks`).
  */
 export function withTurnContext(messages: ModelMessage[], context: string | null): ModelMessage[] {
   if (context === null) return messages;

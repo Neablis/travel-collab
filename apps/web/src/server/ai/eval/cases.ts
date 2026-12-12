@@ -56,6 +56,8 @@ const PLAN: EvalExpectation = {
   // to be tuned from the first paid run like the numbers above.
   maxOutputTokensPerStop: 120,
   mustCall: ["schedule_day"],
+  // A plan turn enters Discover, which holds the searches and no switch to reach them.
+  switchesTo: null,
   timedEveryDay: true,
   mealsOnFullDays: true,
   noTightTransfer: true,
@@ -210,7 +212,7 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
         mustCallOneOf: [["find_places_near_now", "search_places"]],
         mustNotCall: ["AddActivity", "RemoveActivity"],
       };
-    // M57 part 4, the persona switch (the three `s-` prompts). Schedule enters,
+    // M57 part 4, the persona switch (the three `s-` prompts). An edit turn enters Schedule,
     // and holds no place search, so a message that needs a real place crosses
     // to Discover once, before the search, and never by asking the person.
     // The seeded trip has no hotel on day 2, so the prompt names Trunk Hotel,

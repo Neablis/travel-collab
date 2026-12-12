@@ -3,8 +3,8 @@
 // `surfaceVoice.test.ts` for that file's reason: each surface builds its own
 // instruction, so a block added to one reaches the others only if checked.
 import { describe, expect, it } from "vitest";
-import { accountInstructionBlocks, instructionsFor, playbookInstructionBlocks } from "@/server/ai/handleAskRequest";
-import { CHANGE_IN, capabilitiesOf, capabilityBlock, changeDomains, type ChangeLimit } from "@/server/assistant/capabilities";
+import { accountInstructionBlocks, instructionBlocks, instructionsFor, playbookInstructionBlocks } from "@/server/ai/handleAskRequest";
+import { CHANGE_IN, capabilitiesOf, capabilityBlock, changeDomains, switchedBlock, type ChangeLimit } from "@/server/assistant/capabilities";
 import { SURFACES, grantFor, postureFor, toolsFor, type SurfaceKind } from "@/server/assistant/grants";
 import { renderPrompt } from "@/server/assistant/prompt";
 import type { PersonaId } from "@/server/assistant/personas";
@@ -125,6 +125,21 @@ describe("the instruction of a step served as a trip persona", () => {
     expect(asPersona("schedule")).toContain("call switch_persona");
     expect(asPersona("discover")).not.toContain("switch_persona");
     expect(renderPrompt(capabilityBlock("trip", null, undefined, "discover"))).not.toContain("switch_persona");
+  });
+
+  // A plan turn enters Discover, so no `switchedBlock` follows it and the entry
+  // instruction is the only place that can say when to call the tool. A switched
+  // step reaches the same persona through `switchedBlock`, and says it once.
+  it("tells a step served as Discover to call show_options, and says it once after a switch", () => {
+    const callLine = "call show_options once you have its results";
+    const count = (text: string) => text.split(callLine).length - 1;
+    expect(count(asPersona("discover"))).toBe(1);
+    expect(count(asPersona("schedule"))).toBe(0);
+    const switched = renderPrompt([
+      ...instructionBlocks({ kind: "trip" }, 3, "propose", null, false, undefined, null, "discover"),
+      ...switchedBlock("discover"),
+    ]);
+    expect(count(switched)).toBe(1);
   });
 
   it("defaults to the persona a trip turn enters as", () => {
