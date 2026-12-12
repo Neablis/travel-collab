@@ -2432,17 +2432,20 @@ describe("POST /api/trips/:id/ask", () => {
       expect(outcome?.proposal).toBeUndefined();
     });
 
-    it("refuses a draft of more library days than one approval may carry, as a 400", async () => {
+    it("drops a draft of more library days than one approval may carry, and still answers", async () => {
       const tripId = await seedTrip();
-      const inserts = Array.from({ length: MAX_PROPOSAL_INSERTS + 1 }, () => ({ savedDayId: randomUUID(), name: "Day" }));
-      const { model } = scriptedPageModel("edit", ["Nothing."]);
+      const { model } = scriptedPageModel("edit", [[toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" })], "Added ramen."]);
       const res = await handleAskRequest(
-        req(tripId, { messages: [userMessage("hi")], scope: { kind: "trip" }, draft: { commands: [], inserts } }),
+        req(tripId, { messages: [userMessage("add ramen on day 2")], scope: { kind: "trip" }, draft: { commands: [], inserts: heldDays(MAX_PROPOSAL_INSERTS + 1) } }),
         tripId,
         model,
         () => {},
       );
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(200);
+      const outcome = finishOf(await chunksOf(res));
+      // The turn still proposes its own change; the old card stays waiting.
+      expect((outcome?.proposal as { commands: unknown[] }).commands).toHaveLength(1);
+      expect(outcome?.draftDropped).toBe(true);
     });
   });
 

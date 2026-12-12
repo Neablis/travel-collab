@@ -11,6 +11,7 @@
 import { BatchableCommand, type AssistantProposal, type TripDetail } from "@tc/contracts";
 import { predictBatch } from "@tc/domain/predict";
 import type { RawDraft } from "@/server/assistant/admission";
+import { MAX_DRAFT_COMMANDS, MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import { describeCommand } from "@/server/ai/planSummary";
 
 export interface AppliedDraft {
@@ -33,6 +34,10 @@ export function applyDraft(detail: TripDetail, tripId: string, raw: RawDraft | u
   const none: AppliedDraft = { detail, commands: [], inserts: [], changes: [], dropped: null };
   if (raw === undefined || (raw.commands.length === 0 && (raw.inserts ?? []).length === 0)) return none;
   const dropped = (reason: string): AppliedDraft => ({ ...none, dropped: `${DROPPED} (${reason}); they are kept aside on the earlier card.` });
+
+  // The ceilings `/ask/apply` puts on an approval: a card carrying more could never be approved.
+  if (raw.commands.length > MAX_DRAFT_COMMANDS) return dropped(`more than ${MAX_DRAFT_COMMANDS} changes`);
+  if ((raw.inserts ?? []).length > MAX_PROPOSAL_INSERTS) return dropped(`more than ${MAX_PROPOSAL_INSERTS} library days`);
 
   const parsed = raw.commands.map((command) => BatchableCommand.safeParse(command));
   const commands: BatchableCommand[] = [];
