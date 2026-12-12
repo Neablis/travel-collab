@@ -18,7 +18,7 @@ describe("the vendor map behind the /security page", () => {
     const ids = [
       DEFAULT_AI_MODEL,
       ...Object.values(ANTHROPIC_TIER_MODEL),
-      ...Object.values(MODELS.tiers).map((t) => t.model ?? ""),
+      ...Object.entries(MODELS.tiers).map(([tier, t]) => t.model ?? `${tier}: no model set`),
       ...Object.values(MODELS.candidates).flat(),
     ];
     expect(ids.length).toBeGreaterThan(5);

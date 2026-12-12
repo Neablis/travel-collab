@@ -23,9 +23,9 @@ export const metadata = pageMetadata({
   image: { url: "/og/security.png", alt: "Security at Caesura. Your account, your data." },
 });
 
-// Public on purpose, like `/ai`: outside `proxy.ts`'s matcher, so a crawler, a
-// CDN and a signed-out visitor all get the same page. Rendered per request, not
-// prerendered: the "Your data" words follow `AI_MODEL_*`, which the image build
+// Public on purpose, like `/ai`: outside `proxy.ts`'s matcher, so a crawler and
+// a signed-out visitor get the same page. Rendered per request (so no CDN caches
+// it), not prerendered: the "Your data" words follow `AI_MODEL_*`, which the image build
 // never has (runtime-only on Coolify), so a static page would always say Anthropic.
 export const dynamic = "force-dynamic";
 
