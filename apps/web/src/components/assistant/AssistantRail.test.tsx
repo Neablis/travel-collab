@@ -122,6 +122,20 @@ describe("AssistantRail", () => {
   // The refusal half of the same rule. TripBoardScreen returns false when
   // unsent edits are still queued; the ask never reaches the model, so making
   // the user retype it would read as the box being broken.
+  // M68 decision 6: a plan turn that stopped short names the days it left, and
+  // the control asks for exactly those as the next turn.
+  it("offers Continue with the days the latest plan turn left, and asks for them", async () => {
+    const onAsk = vi.fn();
+    const turns: AssistantTurn[] = [
+      { id: "q", role: "user", text: "plan all fourteen days" },
+      { id: "a", role: "assistant", text: "Planned days 1 to 11.", tools: [], pending: false, missingDays: [12, 13, 14] },
+    ];
+    renderRail({ turns, onAsk });
+    expect(screen.getByRole("group", { name: "Days still to plan" }).textContent).toContain("Missing days 12–14");
+    fireEvent.click(screen.getByRole("button", { name: "Continue with days 12–14" }));
+    expect(onAsk).toHaveBeenCalledWith("Continue with days 12–14");
+  });
+
   it("keeps the typed prompt when onAsk refuses the ask", async () => {
     const onAsk = vi.fn().mockResolvedValue(false);
     renderRail({ onAsk });

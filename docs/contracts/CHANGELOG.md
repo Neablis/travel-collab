@@ -13,6 +13,13 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-12 — `AskStreamMetadata` gains `missingDays` (M68 part 7)
+- `AskStreamMetadata` gains the optional sibling `missingDays: number[]` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the 1-based days a plan turn was asked to plan that still have no timed activity once its draft and its own changes are counted. Absent when none, and on every turn that is not a plan. An older client ignores it, as it ignores any unknown key.
+- A message of the form `Continue with days 12–14` classifies as `plan` by rule, without a classifier call; the card's *Continue with days…* sends it.
+- Why: ADR-095 decision 6.
+- Consumers updated: `apps/web` (`handleAskRequest`, `planCoverage`, `apiClient` (`missing-days` event), `useAskThread`, `Transcript`, `AssistantRail`, `ProposalCard`).
+- Breaking? no: an additive optional field.
+
 ## 2026-12-12 — `/ask` request gains an optional `draft` (M68 part 5)
 - `POST /api/trips/{tripId}/ask` accepts `draft: { commands, inserts? }`, the commands (and library inserts) of a card the asker has not decided. The turn reads and proposes against the trip with them applied, and its proposal holds the draft's changes first, then its own. Commands are parsed and dry-run server-side; a draft that is malformed, names another trip, no longer fits, or holds more than `MAX_DRAFT_COMMANDS` changes or `MAX_PROPOSAL_INSERTS` library days is dropped with a sentence in the proposal's `skipped`, never a 400 or 500 (only a draft that is not an object of arrays is a 400). An old client that omits it gets today's behaviour. The request schema is `AskRequest` in `server/assistant/admission.ts` (the turn's own library days count toward the same `MAX_PROPOSAL_INSERTS` cap as the draft's); the client's `ProposalDraft` is derived from `AssistantProposal`.
 - `AskStreamMetadata` gains the optional sibling `draftDropped: true` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the draft the asker sent was dropped, so the earlier card is not replaced and stays waiting. An older client ignores it, as it ignores any unknown key.

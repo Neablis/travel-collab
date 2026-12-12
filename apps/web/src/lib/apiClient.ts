@@ -1852,6 +1852,8 @@ export type AskEvent =
   | { type: "turn"; turnId: string }
   /** The waiting card sent as this turn's draft was dropped, so it stays waiting (M68 part 5); precedes the outcome. */
   | { type: "draft-dropped" }
+  /** The days a plan turn left without a timed activity (M68 part 7); precedes the outcome. */
+  | { type: "missing-days"; days: number[] }
   /** The turn's proposal, carried on the stream's final chunk. At most one. */
   | { type: "proposal"; proposal: AssistantProposal }
   /**
@@ -2051,6 +2053,7 @@ export function askEventsFromFrame(frame: string): (AskEvent | AskRetractFrame)[
     return [
       ...(metadata.data.turnId === undefined ? [] : [{ type: "turn" as const, turnId: metadata.data.turnId }]),
       ...(metadata.data.draftDropped === true ? [{ type: "draft-dropped" as const }] : []),
+      ...(metadata.data.missingDays === undefined ? [] : [{ type: "missing-days" as const, days: metadata.data.missingDays }]),
       ...(outcome === null ? [] : [outcome]),
       ...(commands.length === 0 ? [] : [{ type: "palette" as const, commands }]),
     ];

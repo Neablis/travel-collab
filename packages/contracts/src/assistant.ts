@@ -564,11 +564,17 @@ export type AssistantHandOff = z.infer<typeof AssistantHandOff>;
  * turn's draft was not carried into the outcome beside it (stale, malformed),
  * so that card still holds changes nothing else does and must stay waiting.
  * Only ever `true`, and only beside a `proposal` or `suggested`.
+ *
+ * `missingDays` (M68 part 7) names the days a plan turn was asked to plan that
+ * still have no timed activity when it ended, 1-based and ascending; absent
+ * when every day is covered, and on every turn that is not a plan. The card
+ * offers *Continue with days…* for them.
  */
 const WITH_SIBLINGS = {
   paletteCommands: PaletteCommands.optional(),
   turnId: z.string().guid().optional(),
   draftDropped: z.literal(true).optional(),
+  missingDays: z.array(z.number().int().min(1)).min(1).optional(),
 };
 
 /**

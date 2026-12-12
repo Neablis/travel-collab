@@ -31,6 +31,7 @@ import { useAssistantPosition } from "./useAssistantShape";
 import { usePinToBottom } from "./usePinToBottom";
 import { UnreadDot, unreadWords } from "@/components/nav/askOrChat";
 import { useAiEntitled } from "@/lib/useAiEntitled";
+import { continueMessage } from "@/lib/planDays";
 
 /**
  * The device's safe-area insets in px, for clamping a dragged card to the
@@ -914,6 +915,14 @@ export function AssistantRail({
     composerRef.current?.focus();
   };
 
+  // The card's *Continue with days…*: the same gates and the same box, with
+  // the sentence the server reads back as a plan turn (`continueDaysOf`).
+  const continueDays = (days: number[]) => {
+    if (answerShut) return;
+    void onAsk(continueMessage(days));
+    composerRef.current?.focus();
+  };
+
   // ⌘K's hand-off, through the same gate as the Ask button. Unlike a typed
   // question it never clears the box, which may hold a draft of its own: one
   // that has to wait, or is refused, goes in after that draft, not over it.
@@ -1245,6 +1254,7 @@ export function AssistantRail({
               onApproveProposal={onApproveProposal}
               onRejectProposal={onRejectProposal}
               onAnswer={sendAnswer}
+              onContinueDays={continueDays}
               answering={answerShut}
               approvalBlockedReason={approvalBlockedReason}
               touch={isSheet}

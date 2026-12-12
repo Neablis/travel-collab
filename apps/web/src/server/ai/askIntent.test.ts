@@ -303,6 +303,28 @@ describe("classifyAskIntent", () => {
     });
   });
 
+  // M68 decision 6: the card's *Continue with days 12–14* is a plan turn by
+  // construction. A model asked about those words is free to call them a
+  // question or an edit, and the turn would then have eight steps and no plan
+  // instruction for the days it was sent to finish.
+  describe("a plan continuation", () => {
+    it("is a plan, decided by the rule without calling a model", async () => {
+      const { model, seen } = modelReturning("question");
+      const result = await classifyAskIntent(model, "Continue with days 12–14", [
+        { role: "assistant", text: MITCHELL_ASSISTANT },
+      ]);
+      expect(result).toMatchObject({ taskClass: "plan", certainty: "sure", failedOpen: false });
+      expect(seen).toHaveLength(0);
+    });
+
+    it("is only that sentence: anything more is the model's to read", async () => {
+      const { model, seen } = modelReturning("edit");
+      const result = await classifyAskIntent(model, "Continue with days 12–14 but skip the museums");
+      expect(result.taskClass).toBe("edit");
+      expect(seen).toHaveLength(1);
+    });
+  });
+
   describe("conversational context", () => {
     it("shows the classifier the two messages before this one", async () => {
       const { model, seen } = modelReturning("plan");

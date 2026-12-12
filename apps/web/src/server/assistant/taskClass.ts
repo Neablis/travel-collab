@@ -80,6 +80,21 @@ export function tierFor(taskClass: TaskClass, certainty: "sure" | "unsure" = "su
 }
 
 /**
+ * **How many agent steps a turn may take, by what it is for** (M68 decision 6).
+ *
+ * A plan turn works in passes, a few days at a time, and eight steps cannot
+ * read a trip, look places up and write fourteen days. 16 is the number to
+ * tune on the eval (decision 10); everything else keeps the 8 that bounded an
+ * edit.
+ */
+export const DEFAULT_STEP_BUDGET = 8;
+export const PLAN_STEP_BUDGET = 16;
+
+export function stepBudgetFor(taskClass: TaskClass): number {
+  return taskClass === "plan" ? PLAN_STEP_BUDGET : DEFAULT_STEP_BUDGET;
+}
+
+/**
  * How hard each tier's model is asked to think before it answers — the AI
  * SDK's `reasoning` call setting, which the Gateway forwards to whichever
  * provider serves the step.

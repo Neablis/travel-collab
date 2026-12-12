@@ -75,6 +75,7 @@ import { generateText, Output, type LanguageModel } from "ai";
 import { modelIdOf } from "@/server/assistant/admission";
 import { sanitizeForLog, usageOf, type AskIntentRecord, type AskUsage } from "@/server/assistant/askAnalytics";
 import type { TaskClass } from "@/server/assistant/taskClass";
+import { continueDaysOf } from "@/lib/planDays";
 
 export type AskIntent = AskIntentRecord["intent"];
 
@@ -581,6 +582,27 @@ export async function classifyAskIntent(
       source: "affirmation",
       model: null,
       verdict: "bare agreement — no model call",
+      context: null,
+      failedOpen: false,
+      latencyMs: now() - startedAt,
+      usage: NO_USAGE,
+    };
+  }
+
+  // **The card's *Continue with days 12–14*** is a plan turn by construction
+  // (M68 decision 6), so the rule answers it, like the agreement above, and
+  // for the same reason: a model read of those few words is a guess we can
+  // skip. `source` stays `affirmation`, the one rule-decided source the ledger
+  // and the admission filter know; it is a rule's answer, never narrowed.
+  if (surface === "board" && continueDaysOf(question) !== null) {
+    return {
+      taskClass: "plan",
+      certainty: "sure",
+      intent: intentOf("plan", "sure"),
+      offTopic: false,
+      source: "affirmation",
+      model: null,
+      verdict: "plan continuation — no model call",
       context: null,
       failedOpen: false,
       latencyMs: now() - startedAt,

@@ -758,7 +758,11 @@ function toolCall(toolName: string, input: unknown): Record<string, unknown> {
  * else a provider part as given (a tool call, or reasoning). Text BESIDE a tool call is the point — a model's note to
  * itself between reads (KI-2026-10-12-e). An empty step says nothing at all.
  */
-function scriptedStepsModel(steps: (string | Record<string, unknown>)[][]) {
+function scriptedStepsModel(
+  steps: (string | Record<string, unknown>)[][],
+  // `verdict` is what the classifier answers; `prompts` collects what each step was sent, system and messages as one string.
+  { verdict = "question", prompts }: { verdict?: "question" | "plan" | "edit"; prompts?: string[] } = {},
+) {
   let next = 0;
   const usage = {
     inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
@@ -769,7 +773,8 @@ function scriptedStepsModel(steps: (string | Record<string, unknown>)[][]) {
       .filter((m) => m.role === "system" && typeof m.content === "string")
       .map((m) => m.content as string)
       .join("\n");
-    if (isAskIntentCall(system)) return [askIntentVerdictText("question", "sure")];
+    if (isAskIntentCall(system)) return [askIntentVerdictText(verdict, "sure")];
+    prompts?.push(JSON.stringify(options.prompt ?? []));
     return steps[next++] ?? [];
   }
   const finishOf = (parts: (string | Record<string, unknown>)[]) => ({
@@ -2313,6 +2318,139 @@ describe("POST /api/trips/:id/ask", () => {
       const res = await ask(tripId, { messages: [userMessage("what's planned?")], scope: { kind: "trip" } });
       expect(res.headers.get(SIMULATED_HEADER)).toBe("true");
       await res.text();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // M68 decision 6 (ADR-095 section 4): a plan turn plans every day, and says
+  // which it did not
+  // -------------------------------------------------------------------------
+  describe("a plan turn", () => {
+    const stop = (title: string, dayRef: string, start: string, end: string) =>
+      toolCall("AddActivity", { title, dayRef, timeWindow: { start, end } });
+    const finishOf = (chunks: Record<string, unknown>[]) =>
+      (chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined)?.messageMetadata;
+    const planTurn = async (tripId: string, steps: (string | Record<string, unknown>)[][], question: string, extra: object = {}) => {
+      const prompts: string[] = [];
+      const records: AskAnalyticsRecord[] = [];
+      const model = scriptedStepsModel(steps, { verdict: "plan", prompts });
+      const chunks = await chunksOf(
+        await handleAskRequest(
+          req(tripId, { messages: [userMessage(question)], scope: { kind: "trip" }, ...extra }),
+          tripId,
+          model,
+          (r) => records.push(r),
+        ),
+      );
+      return { chunks, prompts, records };
+    };
+
+    // The seeded trip has three days and day 1 is already planned, so a turn
+    // that plans day 2 alone leaves day 3.
+    it("a simulated plan turn that stops short reports missing days", async () => {
+      const tripId = await seedTrip();
+      const { chunks, records } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
+        "plan days 2 and 3 of my Kyoto trip",
+      );
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan" });
+      expect(finishOf(chunks)?.missingDays).toEqual([3]);
+    });
+
+    it("reports nothing when the turn covers every day", async () => {
+      const tripId = await seedTrip();
+      const { chunks } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00"), stop("Garden", "day 3", "10:00", "12:00")], ["Planned days 2 and 3."]],
+        "plan days 2 and 3 of my Kyoto trip",
+      );
+      expect(finishOf(chunks)).toHaveProperty("suggested");
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+    });
+
+    it("counts the waiting draft, so a day the draft planned is not missing", async () => {
+      const tripId = await seedTrip();
+      const detail = await getTripDetail(tripId);
+      const draftStop = {
+        type: "AddActivity",
+        tripId,
+        activityId: randomUUID(),
+        dayId: detail!.days[2]!.dayId,
+        title: "Draft dinner",
+        timeWindow: { start: "18:00", end: "19:30" },
+      };
+      // The turn adds a stop to day 1 only: day 3 is planned by the draft, day 2 by nobody.
+      const { chunks } = await planTurn(
+        tripId,
+        [[stop("Tea", "day 1", "16:00", "17:00")], ["Added tea."]],
+        "plan days 2 and 3 of my Kyoto trip",
+        { draft: { commands: [draftStop] } },
+      );
+      expect(finishOf(chunks)?.missingDays).toEqual([2]);
+    });
+
+    it("only asks about the days a continuation names, and classifies it as a plan without a model call", async () => {
+      const tripId = await seedTrip();
+      // Day 2 and day 3 are both empty; the continuation names day 3 alone.
+      const { chunks, records } = await planTurn(
+        tripId,
+        [[stop("Tea", "day 1", "16:00", "17:00")], ["Added tea."]],
+        "Continue with days 3",
+      );
+      expect(records[0]!.classification).toMatchObject({ taskClass: "plan", source: "affirmation" });
+      expect(finishOf(chunks)?.missingDays).toEqual([3]);
+    });
+
+    it("tells the model the order, that every stop is timed, and which days still need planning", async () => {
+      const tripId = await seedTrip();
+      const { prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
+        "plan days 2 and 3 of my Kyoto trip",
+      );
+      expect(prompts[0]).toContain("timeWindow");
+      expect(prompts[0]).toContain("fixed points");
+      expect(prompts[0]).not.toContain("you never guess a time");
+      // Step 0 sees the trip's own gaps; the step after a write sees that day 2 is covered.
+      expect(prompts[0]).toContain("no timed activity yet: days 2–3");
+      expect(prompts[1]).toContain("no timed activity yet: day 3");
+    });
+
+    it("checks tight transfers against its own plan, draft and collected changes together", async () => {
+      const tripId = await seedTrip();
+      const detail = await getTripDetail(tripId);
+      const draftStop = (title: string, lat: number, lng: number, start: string, end: string) => ({
+        type: "AddActivity",
+        tripId,
+        activityId: randomUUID(),
+        dayId: detail!.days[2]!.dayId,
+        title,
+        location: { name: title, lat, lng },
+        timeWindow: { start, end },
+      });
+      const { prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 2", "10:00", "12:00")], ["Planned day 2."]],
+        "plan days 2 and 3 of my Kyoto trip",
+        {
+          draft: {
+            commands: [
+              draftStop("Kyoto Station", 34.985, 135.758, "09:00", "10:00"),
+              draftStop("Osaka Castle", 34.687, 135.526, "10:05", "11:00"),
+            ],
+          },
+        },
+      );
+      expect(prompts[0]).toContain("too tight");
+      expect(prompts[0]).toContain("Osaka Castle");
+    });
+
+    it("runs on 16 steps, where an edit has 8", async () => {
+      const tripId = await seedTrip();
+      const reads = Array.from({ length: 12 }, () => [toolCall("read_day", { days: 1 })]);
+      const { prompts } = await planTurn(tripId, [...reads, ["Done."]], "plan days 2 and 3 of my Kyoto trip");
+      expect(prompts).toHaveLength(13);
     });
   });
 

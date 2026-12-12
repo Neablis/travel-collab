@@ -781,6 +781,16 @@ describe("useAskThread — where a reply takes you", () => {
       expect(statusOfFirst(result)).toBe("pending");
     });
 
+    // M68 decision 6: the days a plan turn left are the turn's own, so the
+    // card's *Continue with days…* can name them.
+    it("keeps the days a plan turn left on its answer", async () => {
+      const { result } = mountBoard();
+      vi.stubGlobal("fetch", replying([], { suggested: SUGGESTED, missingDays: [12, 13, 14] }));
+      await act(() => result.current.runAsk("plan all fourteen days"));
+      const last = result.current.thread.at(-1) as Extract<AssistantTurn, { role: "assistant" }>;
+      expect(last.missingDays).toEqual([12, 13, 14]);
+    });
+
     it("leaves a card that is mid-apply out of the draft", async () => {
       const { result } = mountBoard();
       vi.stubGlobal("fetch", replying([], { proposal: PROPOSAL }));

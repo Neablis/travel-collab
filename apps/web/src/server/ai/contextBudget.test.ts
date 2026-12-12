@@ -180,9 +180,9 @@ function instructionOf(shape: Shape, posture: ReturnType<typeof postureFor>, cla
   switch (shape.prompt) {
     case "board":
       return shape.switchedTo === undefined
-        ? instructionsFor({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, undefined, shape.underway ? UNDERWAY_NOW : [], undefined, personaOf(shape))
+        ? instructionsFor({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, undefined, shape.underway ? UNDERWAY_NOW : [], undefined, personaOf(shape), shape.narrowBy === "plan")
         : renderPrompt([
-            ...instructionBlocks({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, undefined, shape.underway ? UNDERWAY_NOW : [], undefined, shape.switchedTo),
+            ...instructionBlocks({ kind: "trip" }, 10, posture, null, classWithheld, undefined, undefined, undefined, shape.underway ? UNDERWAY_NOW : [], undefined, shape.switchedTo, shape.narrowBy === "plan"),
             ...switchedBlock(shape.switchedTo),
           ]);
     case "page":

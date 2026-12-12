@@ -145,6 +145,7 @@ import {
   renderPrompt,
   rule,
   UNTRUSTED_DATA_RULE,
+  untrusted,
   untrustedAll,
   type PromptBlock,
 } from "@/server/assistant/prompt";
@@ -185,7 +186,7 @@ import {
   type TripPace,
   type ActivityTagDescribed,
 } from "@tc/contracts";
-import type { LanguageModel } from "ai";
+import type { LanguageModel, ModelMessage } from "ai";
 import type { Geocoder } from "@/server/geocoding";
 import {
   createAskRecorder,
@@ -204,7 +205,9 @@ import { SWITCH_PERSONA_TOOL_NAME } from "@/server/assistant/tools/switchPersona
 import { ASK_HARD_DEADLINE_MS, ASK_STEP_DEADLINE_MS, AskDeadlineError, type AskDeadlines } from "@/server/ai/askDeadline";
 import { citiesOfDay } from "@tc/domain";
 import { newIntentLatch, type AskPivot } from "@/server/assistant/intents";
-import { REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
+import { DEFAULT_STEP_BUDGET, PLAN_STEP_BUDGET, REASONING_FOR, stepBudgetFor, type TaskClass } from "@/server/assistant/taskClass";
+import { continueDaysOf, formatDays } from "@/lib/planDays";
+import { missingDays, tightTransfers } from "@/server/ai/planCoverage";
 
 // The admission pipeline's public names, re-exported so that the one door has
 // one module to import: `route.ts`, the client-facing refusal codes and the two
@@ -249,7 +252,7 @@ export {
 // `stepBudget` below so in-flight exposure is the real number, not 4x it.
 // Exported so a test asserting on the reservation size has one number to
 // import rather than a second copy of `8`.
-export const MAX_ASK_STEPS = 8;
+export const MAX_ASK_STEPS = DEFAULT_STEP_BUDGET;
 
 /** The most one agent step may generate, thinking included (see the agent's `maxOutputTokens`). */
 export const MAX_STEP_OUTPUT_TOKENS = 8_192;
@@ -353,7 +356,11 @@ export async function handleAskRequest(
     // was reserved — so the ninth was silently dropped from quota accounting
     // on every classified turn. `billableRoundTrips` counts it, so the
     // reservation has to as well. (CodeRabbit, PR #178.)
-    stepBudget: MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS,
+    //
+    // **The widest budget, because the class is not known yet** (M68 decision
+    // 6): a plan turn spends `PLAN_STEP_BUDGET`, and what an edit does not use
+    // is refunded when the turn settles.
+    stepBudget: PLAN_STEP_BUDGET + CLASSIFIER_ROUND_TRIPS,
     origin,
     // Where the trip is at the turn's own start (M52 decision 14a): the tool
     // set, the *now* line and `find_places_near_now` all read this one value.
@@ -368,6 +375,12 @@ export async function handleAskRequest(
   // is what an approval commits against.
   const draft = applyDraft(grant.detail, tripId, grant.draft ?? undefined);
   const detail = draft.detail;
+  // **A plan turn** (M68 decisions 5 to 7): its own instruction, a wider step
+  // budget, and a server count of the days it has not planned. `scopeDays` is
+  // the days a *Continue with days…* names, null for a turn about the whole trip.
+  const planTurn = grant.taskClass === "plan" && grant.posture === "propose";
+  const stepBudget = stepBudgetFor(grant.taskClass);
+  const scopeDays = planTurn ? continueDaysOf(question) : null;
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -826,6 +839,48 @@ export async function handleAskRequest(
   // nothing do not read the same in the ledger.
   if (grant.taskClass === "plan" && planRetrievalEnabled()) planExampleCount = promptExamples.length;
 
+  // **The plan turn's coverage note** (M68 decisions 6 and 8): which days still
+  // have no timed activity, and which transfers its own plan makes too tight,
+  // counted over the trip the turn sees (the draft applied) plus the changes it
+  // has collected so far. Sent as a message at the END of the history, never as
+  // a change to the instruction: the instruction and everything before the note
+  // stay byte-identical, so the provider's prompt cache keeps paying off.
+  let lastCoverageNote: string | null = null;
+  const collectedCommands = () => {
+    try {
+      return buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache })?.commands ?? [];
+    } catch {
+      // A note is advice; a throw building it must not end the turn.
+      return [];
+    }
+  };
+  const coverageNote = (): string => {
+    const commands = collectedCommands();
+    const missing = missingDays(detail, commands, scopeDays);
+    const tight = tightTransfers(detail, commands);
+    return [
+      scopeDays === null ? null : `You were asked to plan only day${scopeDays.length === 1 ? "" : "s"} ${formatDays(scopeDays)}.`,
+      missing.length === 0
+        ? "Coverage check: every day you were asked to plan has a timed activity."
+        : `Coverage check: no timed activity yet: ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, a few days at a time, and do not finish before they are planned.`,
+      tight.length === 0
+        ? null
+        : `These transfers are too tight for the time between the stops. Move a stop or give the gap more time before you finish: ${tight.map(untrusted).join(" ")}`,
+    ]
+      .filter((line) => line !== null)
+      .join(" ");
+  };
+  // The messages to send this step: the history with a fresh note at its end
+  // when the count changed since the last one. An unchanged count adds nothing,
+  // so the carried-forward history grows only when there is news.
+  const withCoverageNote = (messages: ModelMessage[]): { messages?: ModelMessage[] } => {
+    if (!planTurn) return {};
+    const note = coverageNote();
+    if (note === lastCoverageNote) return {};
+    lastCoverageNote = note;
+    return { messages: [...messages, { role: "user", content: note }] };
+  };
+
   const agent = new ToolLoopAgent({
     model: grant.model,
     // **Prompt caching, and it is the one saving that trades nothing.**
@@ -889,6 +944,7 @@ export async function handleAskRequest(
       nowBlocks(grant.now, detail),
       limit,
       grant.persona,
+      planTurn,
     ),
     tools,
     // The narrow set is what step 1 sends. `prepareStep` below is the only
@@ -913,7 +969,7 @@ export async function handleAskRequest(
      * where the once-per-turn latch lives — scanning the history for a tool
      * call would reimplement it, one frame later and with a second answer.
      */
-    prepareStep: ({ stepNumber, steps }) => {
+    prepareStep: ({ stepNumber, steps, messages }) => {
       // **The persona the latch holds now, and the edge into it if this step is
       // the first to run as it** (M57). Read before the wrap-up below, so a switch
       // made on the step that tripped a limit still reaches the ledger and the
@@ -965,9 +1021,11 @@ export async function handleAskRequest(
               nowBlocks(grant.now, detail),
               limit,
               persona,
+              planTurn,
             ),
             ...switchedBlock(persona, limit),
           ]),
+          ...withCoverageNote(messages),
         };
       }
       // **A page pivot** (ADR-058): the intent the latch holds now, with its
@@ -994,17 +1052,17 @@ export async function handleAskRequest(
           ),
         };
       }
-      if (escalation.escalated() === null || grant.escalation === null) return {};
+      if (escalation.escalated() === null || grant.escalation === null) return withCoverageNote(messages);
       stepPlans.set(stepNumber, {
         model: modelIdOf(grant.escalation.model),
         tier: grant.escalation.tier,
         escalated: true,
         pivoted: false,
       });
-      return { activeTools: escalatedNames, model: grant.escalation.model };
+      return { activeTools: escalatedNames, model: grant.escalation.model, ...withCoverageNote(messages) };
     },
     stopWhen: [
-      isStepCount(MAX_ASK_STEPS),
+      isStepCount(stepBudget),
       ({ steps }) => wrapUpStep !== null && steps.length > wrapUpStep,
     ],
     // **This is the whole of our AI-agent tracing, and it is one line.**
@@ -1148,11 +1206,12 @@ export async function handleAskRequest(
       if (proposesPage) return pageInsertsMetadata(pageBuffer.inserted());
       if (!proposesPlan()) return undefined;
       let proposal: AssistantProposal | null;
+      // What this turn proposed on its own, before the draft is put in front of
+      // it: the coverage count applies these to `detail`, which already holds the draft.
+      let own: AssistantProposal | null;
       try {
-        proposal = withDraft(
-          buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts()),
-          draft,
-        );
+        own = buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts());
+        proposal = withDraft(own, draft);
       } catch (error) {
         // KI-2026-09-24-w: a throw here used to error the response body — the
         // answer had already streamed, so the person got neither it nor a
@@ -1171,7 +1230,14 @@ export async function handleAskRequest(
       finalProposal = proposal;
       // The old card is the only place a dropped draft's changes still live, so
       // the client is told to keep it waiting (`WITH_SIBLINGS`, contracts).
-      return { proposal, ...(draft.dropped === null ? {} : { draftDropped: true as const }) };
+      // A plan turn that ends short says which days it left, for the card's
+      // *Continue with days…* (M68 decision 6).
+      const missing = planTurn && own !== null ? missingDays(detail, own.commands, scopeDays) : [];
+      return {
+        proposal,
+        ...(draft.dropped === null ? {} : { draftDropped: true as const }),
+        ...(missing.length === 0 ? {} : { missingDays: missing }),
+      };
     };
     const stream = result.toUIMessageStream({
       originalMessages: validated.data,
@@ -1769,9 +1835,9 @@ function suggestOnFinish(
       }
       const { metadata, outcome } = await store(proposal);
       record(proposal, outcome);
-      // Where the turn takes you, and which turn it was, are not part of what
-      // was stored, so both stay.
-      const { paletteCommands, turnId, draftDropped } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
+      // Where the turn takes you, which turn it was, and which days it left
+      // unplanned are not part of what was stored, so all of them stay.
+      const { paletteCommands, turnId, draftDropped, missingDays } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
       controller.enqueue({
         ...chunk,
         messageMetadata: {
@@ -1779,6 +1845,7 @@ function suggestOnFinish(
           ...(paletteCommands === undefined ? {} : { paletteCommands }),
           ...(turnId === undefined ? {} : { turnId }),
           ...(draftDropped === undefined ? {} : { draftDropped }),
+          ...(missingDays === undefined ? {} : { missingDays }),
         },
       });
     },
@@ -2277,8 +2344,9 @@ export function instructionsFor(
   // as, so a caller that names none renders the first step's instruction, the
   // one sent most often.
   persona: PersonaId = "schedule",
+  planning = false,
 ): string {
-  return renderPrompt(instructionBlocks(scope, dayCount, posture, page, classWithheld, standing, clock, examples, now, limit, persona));
+  return renderPrompt(instructionBlocks(scope, dayCount, posture, page, classWithheld, standing, clock, examples, now, limit, persona, planning));
 }
 
 /**
@@ -2362,6 +2430,22 @@ function styleRule(style: NonNullable<TripStanding["style"]>): string {
 }
 
 /**
+ * **What a plan turn is told that an edit is not** (M68 decisions 5 to 7,
+ * ADR-095 section 4).
+ *
+ * The turn works in passes: each pass is ONE message of calls (they are still
+ * one atomic change, so no call depends on another's result), and after it a
+ * coverage note says which days still have no timed activity. The server, not
+ * the model, decides whether the trip is covered.
+ */
+const PLAN_RULES: string[] = [
+  "You are planning, so work in passes of a few days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names. Do not finish while it names a day.",
+  "Every activity you add gets a `timeWindow`: from the opening hours the tools returned where a place has them, a typical duration otherwise, and the pace of the day. Leave a stop untimed only when the person asked for that.",
+  "Build each day in this order: 1) fixed points first (tickets, a Shinkansen or flight, a hotel check-in or check-out); 2) one or two main activities, near each other, sized to the trip's pace and who is going (with children, shorter, with a rest gap); 3) meals in the gaps, near the activity before or after, lunch and dinner on every full day: each meal is its own stop tagged `meal`, never folded into a sight; 4) transit between consecutive stops in different areas, using the trip's mode, with enough time for the distance.",
+  "The coverage note also lists transfers the plan makes too tight for the time between two stops. Fix them (move a stop, lengthen the gap or change what comes next) before you finish.",
+];
+
+/**
  * The instruction as BLOCKS (spec §4).
  *
  * Every sentence below is a `rule` — ours, and a model is meant to obey it.
@@ -2400,6 +2484,10 @@ export function instructionBlocks(
   // the narrower: it offers no `upgrade` that might not help.
   limit: ChangeLimit = posture === "read-only" ? "role" : null,
   persona: PersonaId = "schedule",
+  // A plan turn (M68 decisions 5 to 7): times on every stop, the order a day is
+  // built in, and work in passes. Said once here and never varied per step, so
+  // the cached prefix holds; the per-step count rides at the end of the history.
+  planning = false,
 ): PromptBlock[] {
   // Whether this persona holds the lookup tools the next rules name. An
   // instruction naming a tool the step was not handed is the defect the page
@@ -2444,7 +2532,11 @@ export function instructionBlocks(
           "Some change tools are not available on this turn. If part of what they asked for needs a change you have no tool for, do the rest, then say plainly which part you could not draft and ask them to request that part on its own. Never leave it out silently, and never say the assistant cannot make that change.",
         ]
       : []),
-    "Use ONLY what the tools return. You cannot see the trip any other way, and you never guess a time, a price, a place or a date.",
+    // A plan turn sets times (M68 decision 5), so "never guess a time" is
+    // replaced by `PLAN_RULES` below for it; prices, places and dates stay unguessed.
+    canWrite && planning
+      ? "Use ONLY what the tools return. You cannot see the trip any other way, and you never guess a price, a place or a date."
+      : "Use ONLY what the tools return. You cannot see the trip any other way, and you never guess a time, a price, a place or a date.",
     // **The one line P4 adds to what a live model is told**, and the only one
     // it adds: it sits next to "use ONLY what the tools return" because it says
     // what the tools' answers ARE. Everything else here is verbatim what was
@@ -2481,7 +2573,11 @@ export function instructionBlocks(
     ...(canWrite
       ? [
           "Read before you propose. A change that names a day or a stop you have not read is a guess.",
-          "Emit every change the request needs in ONE message. They are applied together as a single atomic change, so no call depends on seeing an earlier call's result.",
+          ...(planning
+            ? PLAN_RULES
+            : [
+                "Emit every change the request needs in ONE message. They are applied together as a single atomic change, so no call depends on seeing an earlier call's result.",
+              ]),
           'You never write, copy or invent an id. Name an existing stop by its exact title via activityRef, and a day via dayRef: "day N" (1-based), or "backlog"/null for the backlog.',
           // M9's honest unknowns. The 2026-08-02 dogfood run wrote
           // `amountMinor: 0` on all nine activities it planned, which the board

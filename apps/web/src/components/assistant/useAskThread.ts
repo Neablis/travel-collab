@@ -500,6 +500,8 @@ export function useAskThread({
           delivered = true;
         } else if (event.type === "stopped") {
           stopped = true;
+        } else if (event.type === "missing-days") {
+          patchAnswer((turn) => ({ ...turn, missingDays: event.days }));
         } else if (event.type === "draft-dropped") {
           // The server could not carry the waiting card's changes into this
           // outcome, so that card is the only place they live.

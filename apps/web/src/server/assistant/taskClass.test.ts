@@ -12,6 +12,7 @@ import { witness } from "@/test-support/witness";
 import {
   capTier,
   MODEL_TIERS,
+  stepBudgetFor,
   strongerTier,
   TASK_CLASSES,
   tierFor,
@@ -105,5 +106,18 @@ describe("an entitlement caps the tier a class proposed", () => {
     // `numRuns`; a ceiling that actually bit was observed 53-77, so ~half its minimum.
     w.atLeast(200);
     bound.atLeast(26);
+  });
+});
+
+describe("a task class has a step budget", () => {
+  // The numbers, written out: a plan turn writes a whole trip in passes, every
+  // other turn is bounded by what one person asked for.
+  it.each([
+    ["question", 8],
+    ["edit", 8],
+    ["plan", 16],
+    ["compose", 8],
+  ] satisfies [TaskClass, number][])("%s gets %i steps", (taskClass, steps) => {
+    expect(stepBudgetFor(taskClass)).toBe(steps);
   });
 });
