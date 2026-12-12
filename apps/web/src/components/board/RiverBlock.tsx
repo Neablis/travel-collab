@@ -180,6 +180,7 @@ export function RiverBlock({
   suggestion,
   proposed,
   movingTo,
+  movingToProposal = false,
   draft,
 }: {
   activity: ActivityView;
@@ -239,6 +240,8 @@ export function RiverBlock({
    * "Suggested" (Mitchell's preview comment, 2026-10-10).
    */
   movingTo?: string;
+  /** The move in `movingTo` is the assistant's proposal's; false where a collaborator's suggestion makes it. */
+  movingToProposal?: boolean;
   /**
    * A suggester's unsent draft adds this stop, or changes it (W76). An added
    * stop is drawn as a placeholder, as a suggestion's ghost is; a changed one
@@ -346,6 +349,10 @@ export function RiverBlock({
 
   const look = riverLook(activity, window);
   const overlapping = overlapPartners.length > 0;
+  // Whose words the block speaks in. Where a collaborator's suggestion moves the
+  // stop, the day named is theirs, so the block stays "suggested" and the
+  // proposal's part is the "and" (removal is the proposal's alone, and wins).
+  const proposalLeads = proposed !== undefined && (proposed.removing || movingTo === undefined || movingToProposal);
   const range = toClockRange(window.start, window.end, clock);
   // A leg's place is both its ends (Mitchell, 2026-09-30, option "B"): "Taipei
   // → Tainan" in the slot a stop's own place takes, where the map's line was
@@ -377,7 +384,7 @@ export function RiverBlock({
     addedBy !== null ? `added by ${addedBy}` : null,
     hasConflict ? "has conflicts" : null,
     suggestion
-      ? proposed !== undefined
+      ? proposalLeads
         ? [
             proposed.removing ? "proposed to be removed" : movingTo === undefined ? "has a proposed change" : `proposed to move to ${movingTo}`,
             proposed.alsoSuggested ? "and a suggested change" : null,
@@ -386,7 +393,7 @@ export function RiverBlock({
             .join(" ")
         : movingTo === undefined
           ? "has a suggested change"
-          : `suggested to move to ${movingTo}`
+          : `suggested to move to ${movingTo}${proposed !== undefined ? " and a proposed change" : ""}`
       : null,
     draft ? "not sent" : null,
   ]
@@ -398,7 +405,7 @@ export function RiverBlock({
     ? { hook: draft === "added" ? "draft" : "draft-change", word: "Not sent" }
     : suggestion
       ? {
-          hook: proposed ? "proposed" : "suggested",
+          hook: proposalLeads ? "proposed" : "suggested",
           word: proposed?.removing ? "Removing" : movingTo !== undefined ? `Moving to ${movingTo}` : proposed ? "Proposed" : "Suggested",
         }
       : null;
