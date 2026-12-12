@@ -58,6 +58,11 @@ describe("the days a plan request names", () => {
     ["plan the rest of the trip, day 1 is done", null, []],
     ["plan day 2, day 3 is off", [2], [3]],
     ["plan the trip but keep day 3 open", null, [3]],
+    ["plan everything except day 3", null, [3]],
+    ["plan every day except day 3", null, [3]],
+    ["plan the trip but don't plan day 3", null, [3]],
+    ["we'll do day 3 ourselves, plan the rest", null, [3]],
+    ["plan the trip, we do a concert on day 3", null, []],
   ])("reads %j as scope %j, keeping %j free", (message, scope, kept) => {
     expect(requestedDaysOf(message)).toEqual(scope);
     expect(keptFreeDaysOf(message)).toEqual(kept);
