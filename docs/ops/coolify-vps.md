@@ -35,6 +35,10 @@ manager, not here.
   `KV_REST_API_URL` names it by its bare resource ID; with it off the container gets a
   timestamp suffix, the name does not resolve, and the cache fails open silently
   (KI-2026-11-15-a).
+- **One web container each.** Production and preview each run a single web
+  container, and the assistant's Stop registry (`askStop.ts`, in memory) depends on it:
+  a second replica would answer a Stop for a turn it is not running with a miss, and
+  the client would fall back to hanging up, which loses the proposal card.
 - **DNS** is a Cloudflare zone since 2026-11-09 (Vercel DNS stopped taking writes when the
   account was blocked). The domain is a Vercel-resold registration, so its nameservers are
   set in Vercel's domain dashboard. The apex, `www`, `staging.`, `coolify.`, `umami.`

@@ -3,6 +3,8 @@ import { MACRO_NAMES, getMacro } from "@tc/pages";
 import { APICallError, ToolLoopAgent } from "ai";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
+import { handleStopTurnRequest } from "@/server/ai/handleAskRequest";
 import { executeTripCommand } from "@/server/commands";
 import { executePageCommand } from "@/server/pageCommands";
 import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
@@ -169,6 +171,24 @@ vi.mock("@/server/ai/writeTools", async (importOriginal) => {
         throw new TypeError("Cannot read properties of undefined (reading 'type')");
       }
       return actual.buildProposal(...args);
+    },
+  };
+});
+
+// Holds the final proposal's store open so a test can Stop a turn whose loop
+// has finished but whose proposal chunk has not yet been written.
+let proposalStoreGate: { entered: () => void; release: Promise<void> } | null = null;
+vi.mock("@/server/ai/suggestProposal", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/ai/suggestProposal")>();
+  return {
+    ...actual,
+    suggestProposal: async (...args: Parameters<typeof actual.suggestProposal>) => {
+      const gate = proposalStoreGate;
+      if (gate) {
+        gate.entered();
+        await gate.release;
+      }
+      return actual.suggestProposal(...args);
     },
   };
 });
@@ -2176,7 +2196,8 @@ describe("POST /api/trips/:id/ask", () => {
         scope: { kind: "day", dayIndex: 0 },
       });
       const chunks = await chunksOf(res);
-      const withMetadata = chunks.filter((c) => c.messageMetadata !== undefined);
+      // The `start` chunk carries only the turn's id; the proposal is on the last.
+      const withMetadata = chunks.filter((c) => c.messageMetadata !== undefined && c.type !== "start");
       expect(withMetadata).toHaveLength(1);
       expect(withMetadata[0]!.type).toBe("finish");
       expect(chunks.at(-1)).toBe(withMetadata[0]);
@@ -3250,7 +3271,8 @@ describe("POST /api/trips/:id/ask", () => {
       expect(res.headers.get("x-vercel-ai-ui-message-stream")).toBe("v1");
 
       const chunks = await chunksOf(res);
-      expect(chunks[0]).toEqual({ type: "start" });
+      // The first chunk names the turn, so Stop can (M68 decision 2); the outcome still waits for the last.
+      expect(chunks[0]).toEqual({ type: "start", messageMetadata: { turnId: expect.any(String) } });
       expect(chunks.at(-1)).toMatchObject({ type: "finish" });
       expect(chunks.map((c) => c.type)).toContain("start-step");
       expect(chunks.map((c) => c.type)).toContain("text-delta");
@@ -3570,6 +3592,187 @@ describe("POST /api/trips/:id/ask", () => {
       const added = rows.filter((row) => !usageRowsBefore.some((before) => before.id === row.id));
       expect(added).toHaveLength(1);
       expect(added[0]!.outcome).toBe("abort");
+    });
+
+    // **M68 decision 2: Stop keeps what the turn had built.** An aborted board
+    // turn used to propose nothing: the proposal rode only on `finish`, and an
+    // abort has none. The partial one is a card, never a stored suggestion.
+    describe("a board turn stopped part-way", () => {
+      const threeStops = [
+        toolCall("AddActivity", { title: "Coffee", dayRef: "day 1" }),
+        toolCall("AddActivity", { title: "Stroll", dayRef: "day 1" }),
+        toolCall("AddActivity", { title: "Ramen", dayRef: "day 2" }),
+      ];
+      const proposalOf = (chunks: Record<string, unknown>[]) =>
+        chunks
+          .map((chunk) => (chunk as { messageMetadata?: { proposal?: { commands: unknown[]; changes: { text: string }[] } } }).messageMetadata)
+          .find((meta) => meta?.proposal)?.proposal;
+
+      it("returns a proposal built from the change calls made before the abort, and still records abort", async () => {
+        const tripId = await seedTrip();
+        const { model, turnOffers } = scriptedPageModel("edit", [threeStops, "hang"]);
+        const records: AskAnalyticsRecord[] = [];
+        const controller = new AbortController();
+        const res = await handleAskRequest(
+          req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }, controller.signal),
+          tripId,
+          model,
+          (r) => records.push(r),
+        );
+        const chunks = chunksOf(res);
+        // The second step is the one that hangs: the three calls are in the buffer.
+        await vi.waitFor(() => expect(turnOffers().length).toBeGreaterThanOrEqual(2));
+        controller.abort();
+
+        const proposal = proposalOf(await chunks);
+        expect(proposal?.changes.map((change) => change.text)).toEqual([
+          "Add “Coffee” to day 1",
+          "Add “Stroll” to day 1",
+          "Add “Ramen” to day 2",
+        ]);
+        expect(proposal?.commands).toHaveLength(3);
+        expect(records).toHaveLength(1);
+        expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
+      });
+
+      // The real Stop: the browser's fetch is NOT dropped (a dropped connection
+      // has nowhere to carry a proposal), a second request names the turn, and
+      // the first response ends with the card.
+      it("is stopped by a request naming the turn, and the open response carries the proposal", async () => {
+        const tripId = await seedTrip();
+        const { model, turnOffers } = scriptedPageModel("edit", [threeStops, "hang"]);
+        const records: AskAnalyticsRecord[] = [];
+        const res = await handleAskRequest(
+          req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }),
+          tripId,
+          model,
+          (r) => records.push(r),
+        );
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let body = "";
+        const startFrame = /"type":"start"[^\n]*"turnId":"([0-9a-f-]{36})"/;
+        while (!startFrame.test(body)) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          body += decoder.decode(value, { stream: true });
+        }
+        const turnId = startFrame.exec(body)?.[1];
+        expect(turnId).toBeDefined();
+        await vi.waitFor(() => expect(turnOffers().length).toBeGreaterThanOrEqual(2));
+
+        const stop = (id: string) =>
+          handleStopTurnRequest(
+            new Request(`http://test/api/trips/${tripId}/ask/stop`, { method: "POST", body: JSON.stringify({ turnId: id }) }),
+            tripId,
+          );
+        // Another turn's id stops nothing here.
+        expect((await stop(randomUUID())).status).toBe(404);
+        // ...and neither does anyone but the person who asked it.
+        await grantViewer(tripId, VIEWER_ID);
+        currentUserId = VIEWER_ID;
+        expect((await stop(turnId!)).status).toBe(404);
+        currentUserId = ACTOR_ID;
+        expect((await stop(turnId!)).status).toBe(200);
+        // A second Stop (a double click) while the turn winds down is not a 404:
+        // the client would read that as "cannot stop" and hang up on the card.
+        expect((await stop(turnId!)).status).toBe(200);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          body += decoder.decode(value, { stream: true });
+        }
+        const chunks = body
+          .split("\n")
+          .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+          .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
+
+        expect(proposalOf(chunks)?.commands).toHaveLength(3);
+        expect(records).toHaveLength(1);
+        expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
+        // Once its response has ended, the turn is no longer there to stop.
+        expect((await stop(turnId!)).status).toBe(404);
+      });
+
+      // The loop is done and the last chunk is waiting on the store: a Stop here
+      // must still be answered 200, or the client reads "cannot stop" and hangs up
+      // on a proposal the server is about to deliver.
+      it("answers a Stop that arrives while the final proposal is being stored, and the proposal still arrives", async () => {
+        const tripId = await seedTrip();
+        const { model } = scriptedPageModel("edit", [threeStops, "Done."]);
+        let entered!: () => void;
+        const inStore = new Promise<void>((resolve) => (entered = resolve));
+        let release!: () => void;
+        proposalStoreGate = { entered, release: new Promise<void>((resolve) => (release = resolve)) };
+        try {
+          const res = await handleAskRequest(
+            req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }),
+            tripId,
+            model,
+          );
+          const reader = res.body!.getReader();
+          const decoder = new TextDecoder();
+          let body = "";
+          const startFrame = /"type":"start"[^\n]*"turnId":"([0-9a-f-]{36})"/;
+          while (!startFrame.test(body)) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            body += decoder.decode(value, { stream: true });
+          }
+          const turnId = startFrame.exec(body)?.[1];
+          expect(turnId).toBeDefined();
+          // Keep reading: the stream only advances as the client pulls it.
+          const drained = (async () => {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              body += decoder.decode(value, { stream: true });
+            }
+          })();
+          await inStore;
+          const stopRes = await handleStopTurnRequest(
+            new Request(`http://test/api/trips/${tripId}/ask/stop`, { method: "POST", body: JSON.stringify({ turnId }) }),
+            tripId,
+          );
+          expect(stopRes.status).toBe(200);
+          release();
+          await drained;
+          const chunks = body
+            .split("\n")
+            .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+            .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
+          const finish = chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined;
+          expect(finish?.messageMetadata?.suggested).toMatchObject({ changeCount: 3 });
+        } finally {
+          proposalStoreGate = null;
+        }
+      });
+
+      // A stream that errors never flushes, and a turn that fails to start has no
+      // response at all: neither may leave its entry answering a later Stop 200
+      // until the hard deadline.
+      it("frees the turn when its stream errors instead of finishing", async () => {
+        const turnId = randomUUID();
+        registerStoppableTurn(turnId, { tripId: "t", userId: "u", stop: () => undefined }, 60_000);
+        const failing = new ReadableStream({ start: (c) => c.error(new Error("stream failed")) });
+        await failing.pipeThrough(endsStoppableTurn(turnId)).pipeTo(new WritableStream()).catch(() => undefined);
+        expect(stopTurn(turnId, "t", "u")).toBe(false);
+      });
+
+      it("proposes nothing when it was stopped before any change call", async () => {
+        const tripId = await seedTrip();
+        const { model, turnOffers } = scriptedPageModel("edit", ["hang"]);
+        const controller = new AbortController();
+        const res = await handleAskRequest(
+          req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }, controller.signal),
+          tripId,
+          model,
+        );
+        const chunks = chunksOf(res);
+        await vi.waitFor(() => expect(turnOffers().length).toBeGreaterThanOrEqual(1));
+        controller.abort();
+        expect(proposalOf(await chunks)).toBeUndefined();
+      });
     });
   });
 

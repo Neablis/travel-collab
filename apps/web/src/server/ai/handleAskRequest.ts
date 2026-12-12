@@ -155,6 +155,7 @@ import type { AskToolPosture } from "@/server/assistant/grants";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
 import {
   APPLY_MINIMUM_ROLE,
+  ASK_MINIMUM_ROLE,
   DEMO_TRIP_UNSUPPORTED_CODE,
   badRequest,
   capRawBody,
@@ -163,6 +164,7 @@ import {
   parseRequest,
 } from "@/server/assistant/admission";
 import { admissionPorts, logCapabilityGap } from "@/server/ai/admissionPorts";
+import { endStoppableTurn, endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
 import {
   ASK_ANSWER_PART,
   ASK_FAILED_MESSAGE,
@@ -1109,13 +1111,21 @@ export async function handleAskRequest(
     const noteDeadline = () => recorder.abandon("abort", deadline.signal.reason);
     if (deadline.signal.aborted) noteDeadline();
     else deadline.signal.addEventListener("abort", noteDeadline, { once: true });
+    // **Stop (M68 decision 2)** is the person ending the turn while still
+    // listening: recorded as an abort with no cause, like a person leaving, and
+    // unlike the deadline. See `askStop.ts` for why it is a request of its own.
+    const stopped = new AbortController();
+    stopped.signal.addEventListener("abort", noteAbandoned, { once: true });
+    registerStoppableTurn(turnId, { tripId, userId, stop: () => stopped.abort() }, deadlines.hardMs);
+    // A client that hung up has no response left to end the entry.
+    request.signal.addEventListener("abort", () => endStoppableTurn(turnId), { once: true });
 
     const modelMessages = await convertToModelMessages(validated.data, { tools, convertDataPart: askAnswerPart });
     const result = await agent.stream({
       prompt: modelMessages,
       // Without this the loop runs to completion on the operator's key after
       // the client has already hung up.
-      abortSignal: AbortSignal.any([request.signal, deadline.signal]),
+      abortSignal: AbortSignal.any([request.signal, deadline.signal, stopped.signal]),
     });
     // The proposal `messageMetadata` built for the final chunk, when it is one
     // ADR-067 stores on the board instead. `messageMetadata` is synchronous and
@@ -1185,6 +1195,9 @@ export async function handleAskRequest(
         // and went on to answer. M33's eval measured it: "how long is this
         // trip?" recorded as failed 4 times in 5 on the cheap tier, each with
         // a correct answer (KI-2026-10-05-a, KI-2026-09-16-a).
+        // The turn's id, on the first chunk: Stop names it, and the final chunk
+        // that used to be its only carrier is too late for a turn that is stopped.
+        if (part.type === "start") return { turnId };
         if (part.type === "error") {
           clearTimeout(hardDeadline);
           recorder.abandon("error", part.error);
@@ -1197,6 +1210,13 @@ export async function handleAskRequest(
         if (proposesPage && (part.type === "abort" || part.type === "error")) {
           const outcome = pageInsertsMetadata(pageBuffer.inserted());
           return Object.keys(outcome).length === 0 ? undefined : outcome;
+        }
+        // **A board turn's abort keeps what it had collected** (M68 decision 2),
+        // by the same branch. No `finish` follows an abort, so the proposal is
+        // never stored as a suggestion: it is the card Stop promised. Nothing
+        // collected is no outcome at all, as it is for a turn that finishes so.
+        if (part.type === "abort" && !proposesPage && proposalBuffer.collected().length > 0) {
+          return withTurnId(finalOutcome(), turnId);
         }
         if (part.type !== "finish") return undefined;
         return withTurnId(
@@ -1240,7 +1260,8 @@ export async function handleAskRequest(
           (proposal) => suggestProposal(proposal, { tripId, userId, question, turnId, ...(fromChat ? { requestedBy: userId } : {}) }),
           (proposal, outcome) => recordAskOutcome(askOutcomeRecord({ turnId, tripId, userId }, proposal.commands.length, outcome)),
         ),
-      ),
+      // Last, so the entry outlives the final proposal chunk a Stop is waiting for.
+      ).pipeThrough(endsStoppableTurn(turnId)),
       // Ruling B. Set once, before a byte of the stream, so it is readable on
       // the failure path too — a half-written simulated answer still gets
       // badged, which sniffing the closing sentence could not manage.
@@ -1257,6 +1278,8 @@ export async function handleAskRequest(
     // fixed sentence the stream's error chunk would, and the cause is recorded
     // by `abandon`.
     clearTimeout(hardDeadline);
+    // Registered before the throw, and no response is left to end it.
+    endStoppableTurn(turnId);
     recorder.abandon("error", err);
     const modelSide = isModelSideFailure(err);
     return Response.json(
@@ -1986,6 +2009,27 @@ const APPLY_STATUS: Record<string, number> = {
   "not-found": 404,
   "concurrency-conflict": 409,
 };
+
+const StopTurnRequest = z.object({ turnId: z.string().guid() });
+
+/**
+ * POST /api/trips/:id/ask/stop { turnId } — Stop (M68 decision 2). Ends the
+ * caller's own turn at its next await; the turn's response, still open, then
+ * ends on an `abort` part carrying a proposal from the change calls so far.
+ * `404` when the turn is not live HERE (finished, someone else's, or on
+ * another instance): the client then hangs up instead.
+ */
+export async function handleStopTurnRequest(request: Request, tripId: string): Promise<Response> {
+  const g = await guard(tripId, ASK_MINIMUM_ROLE);
+  if ("error" in g) return g.error;
+  const read = await capRawBody(request);
+  if (!read.ok) return badRequest(read.error);
+  const parsed = parseRequest(read.raw, StopTurnRequest);
+  if (!parsed.ok) return badRequest(parsed.error);
+  return stopTurn(parsed.value.turnId, tripId, g.userId)
+    ? Response.json({ stopped: true })
+    : Response.json({ stopped: false }, { status: 404 });
+}
 
 const ApplyProposalRequest = z.object({
   /**

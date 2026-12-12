@@ -171,6 +171,124 @@ describe("AssistantRail", () => {
     expect(ask.textContent).toBe("Ask");
   });
 
+  // **M68 decision 2: Stop, and a held message.** While a turn streams the Ask
+  // button reads Stop, and Escape does the same; a message typed meanwhile is
+  // held, shown beside what it waits for, editable and clearable, and sent when
+  // the turn ends. It never interrupts the turn and is never dropped.
+  describe("while a turn streams", () => {
+    const composer = () => screen.getByPlaceholderText(/ask about this day/i) as HTMLInputElement;
+
+    it("reads Stop, and pressing it stops the turn instead of asking", () => {
+      const onStop = vi.fn();
+      const onAsk = vi.fn();
+      renderRail({ asking: true, onStop, onAsk });
+      expect(screen.queryByRole("button", { name: "Ask the assistant" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onAsk).not.toHaveBeenCalled();
+    });
+
+    it("stops on Escape from the composer", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: true, onStop });
+      fireEvent.keyDown(composer(), { key: "Escape" });
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not stop on Escape once the turn is over", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: false, onStop });
+      fireEvent.keyDown(composer(), { key: "Escape" });
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it("does not stop on an Escape something inside the panel already handled", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: true, onStop });
+      const input = composer();
+      input.addEventListener("keydown", (e) => e.preventDefault());
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it("does not stop on the Escape that cancels an IME composition", () => {
+      const onStop = vi.fn();
+      renderRail({ asking: true, onStop });
+      fireEvent.keyDown(composer(), { key: "Escape", isComposing: true });
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    // The thread owns the held message (`useAskThread`), so the host here is
+    // that owner: it can take the rail away and put it back.
+    function Host({ shown = true, ...props }: { shown?: boolean } & Partial<React.ComponentProps<typeof AssistantRail>>) {
+      const [held, setHeld] = useState<{ text: string } | null>(null);
+      const heldMessage = {
+        value: held,
+        hold: (text: string) => setHeld((current) => ({ text: current === null ? text : `${current.text} ${text}` })),
+        edit: (text: string) => setHeld({ text }),
+        clear: () => setHeld(null),
+      };
+      return shown ? <AssistantRail {...baseProps} onAsk={vi.fn()} onHide={vi.fn()} onStop={vi.fn()} heldMessage={heldMessage} {...props} /> : null;
+    }
+
+    it("stops on Escape from any element in the panel, not only the composer", () => {
+      const onStop = vi.fn();
+      render(<Host asking onStop={onStop} />);
+      fireEvent.keyDown(screen.getByRole("button", { name: "Stop" }), { key: "Escape" });
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds a message sent on Enter, says when it goes, and sends it when the turn ends", async () => {
+      const onAsk = vi.fn().mockResolvedValue(true);
+      const { rerender } = render(<Host asking onAsk={onAsk} />);
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+
+      expect(screen.getByText("Sends when this answer finishes")).not.toBeNull();
+      expect((screen.getByRole("textbox", { name: "Held message" }) as HTMLInputElement).value).toBe("make it kid friendly");
+      expect(composer().value).toBe("");
+      expect(onAsk).not.toHaveBeenCalled();
+
+      rerender(<Host asking={false} onAsk={onAsk} />);
+      await waitFor(() => expect(onAsk).toHaveBeenCalledWith("make it kid friendly"));
+      expect(onAsk).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Sends when this answer finishes")).toBeNull();
+    });
+
+    it("keeps the held message when the rail is unmounted and mounted again mid-turn", () => {
+      const { rerender } = render(<Host asking />);
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+
+      rerender(<Host asking shown={false} />);
+      rerender(<Host asking />);
+      expect((screen.getByRole("textbox", { name: "Held message" }) as HTMLInputElement).value).toBe("make it kid friendly");
+    });
+
+    it("sends the held message as edited", async () => {
+      const onAsk = vi.fn().mockResolvedValue(true);
+      const { rerender } = render(<Host asking onAsk={onAsk} />);
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+      fireEvent.change(screen.getByRole("textbox", { name: "Held message" }), { target: { value: "make it slower" } });
+
+      rerender(<Host asking={false} onAsk={onAsk} />);
+      await waitFor(() => expect(onAsk).toHaveBeenCalledWith("make it slower"));
+    });
+
+    it("drops a held message that was cleared", async () => {
+      const onAsk = vi.fn().mockResolvedValue(true);
+      const { rerender } = render(<Host asking onAsk={onAsk} />);
+      fireEvent.change(composer(), { target: { value: "make it kid friendly" } });
+      fireEvent.keyDown(composer(), { key: "Enter" });
+      fireEvent.click(screen.getByRole("button", { name: "Clear held message" }));
+      expect(screen.queryByText("Sends when this answer finishes")).toBeNull();
+
+      rerender(<Host asking={false} onAsk={onAsk} />);
+      expect(onAsk).not.toHaveBeenCalled();
+    });
+  });
+
   // The sentence `/ask` actually sends when the model fails (its 503 body and
   // its stream error chunk alike) — never the provider's own text.
   it("shows an inline error when the last ask failed", () => {

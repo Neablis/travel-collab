@@ -1946,6 +1946,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               restoreDraft={ask.restoredDraft}
               onRestoreTaken={ask.clearRestoredDraft}
               onNewConversation={ask.startNewConversation}
+              heldMessage={ask.heldMessage}
               onAsk={(text, answer) => submitAssistantAsk(text, answer)}
               onApproveProposal={(turnId) => void approveProposal(turnId)}
               onRejectProposal={rejectProposal}
@@ -1953,6 +1954,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               undoFor={undoFor}
               approvalBlockedReason={approvalBlockedReason}
               asking={ask.asking}
+              onStop={ask.stop}
               askError={ask.askError}
               // **From the CODE, never from the prose** (M20 link 4). The refusal's
               // wording is free to change; a surface that pattern-matched on it
