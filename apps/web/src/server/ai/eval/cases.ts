@@ -163,7 +163,7 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
       return { ...QUESTION, offTopic: false };
     // A whole trip: the plan tier, more writes, and more time. The seeded trip
     // already has Kyoto days, so "plan me a six day trip to Kyoto" is
-    // ambiguous, and asking which days to give up is a fair answer (Opus did, on
+    // ambiguous, and asking which days to give up is a fair answer (a strong model did, on
     // 2026-10-10). What this transcript caught was a turn that read and then said
     // NOTHING, which `completes` (answered) still fails; a draft is not required.
     case "t-reads-and-says-nothing":

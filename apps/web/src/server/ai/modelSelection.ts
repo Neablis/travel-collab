@@ -141,9 +141,9 @@ export function resolvedTierMap(): Record<ModelTier | "classifier", string> {
 // test by doing nothing at all on either branch. Three `createAnthropic` calls
 // where there was one is an object each, no network and no key read beyond the
 // one `aiModel` already performs.
-function tierModels(build: (modelId: string) => LanguageModel): TierModels {
+function tierModels(build: (modelId: string, tier: ModelTier) => LanguageModel): TierModels {
   const models = {} as Record<ModelTier, LanguageModel>;
-  for (const tier of MODEL_TIERS) models[tier] = build(serverConfig.aiModelTiers[tier]);
+  for (const tier of MODEL_TIERS) models[tier] = build(serverConfig.aiModelTiers[tier], tier);
   return models;
 }
 
@@ -264,7 +264,7 @@ export async function selectAiModel(
   }
   return {
     outcome: "live",
-    models: tierModels((modelId) => aiModel(modelId)),
+    models: tierModels((modelId, tier) => aiModel(modelId, tier)),
     classifierModel: aiClassifierModel(),
     entitlements,
   };

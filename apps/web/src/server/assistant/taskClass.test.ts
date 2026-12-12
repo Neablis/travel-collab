@@ -28,7 +28,7 @@ describe("a task class picks a tier", () => {
   it.each([
     ["question", "cheap"],
     ["edit", "mid"],
-    ["plan", "strong"],
+    ["plan", "mid"],
     ["compose", "mid"],
   ] as [TaskClass, ModelTier][])("routes %s to the %s tier", (taskClass, tier) => {
     expect(tierFor(taskClass)).toBe(tier);

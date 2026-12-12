@@ -71,3 +71,37 @@ describe("serverConfig, Search performance keys", () => {
     expect(serverConfig.umamiApiKey).toBe("key");
   });
 });
+
+// M68 part 12: an OpenRouter model falls back, and the list always ends on the
+// tier's Anthropic model, so a provider outage never leaves a tier with nothing.
+describe("serverConfig, OpenRouter", () => {
+  // Read once at module load, so each case re-imports after stubbing.
+  it("is empty when OPENROUTER_API_KEY is unset, and trims a pasted newline", async () => {
+    vi.resetModules();
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    expect((await import("./config")).serverConfig.openrouterApiKey).toBe("");
+    vi.resetModules();
+    vi.stubEnv("OPENROUTER_API_KEY", " or-key\n");
+    expect((await import("./config")).serverConfig.openrouterApiKey).toBe("or-key");
+    vi.resetModules();
+  });
+
+  it("ends each tier's fallback list on that tier's Anthropic model, with nothing above Sonnet", async () => {
+    vi.resetModules();
+    for (const name of ["AI_FALLBACK_CHEAP", "AI_FALLBACK_MID", "AI_FALLBACK_STRONG"]) vi.stubEnv(name, undefined);
+    const { serverConfig: fresh } = await import("./config");
+    expect(fresh.aiModelFallbacks).toEqual({
+      cheap: ["anthropic/claude-haiku-5.5"],
+      mid: ["anthropic/claude-sonnet-5.5"],
+      strong: ["anthropic/claude-sonnet-5.5"],
+    });
+  });
+
+  it("puts the configured fallbacks before the Anthropic model, once", async () => {
+    vi.resetModules();
+    vi.stubEnv("AI_FALLBACK_MID", " qwen/qwen3-x , anthropic/claude-sonnet-5.5\n");
+    const { serverConfig: fresh } = await import("./config");
+    expect(fresh.aiModelFallbacks.mid).toEqual(["qwen/qwen3-x", "anthropic/claude-sonnet-5.5"]);
+    vi.resetModules();
+  });
+});

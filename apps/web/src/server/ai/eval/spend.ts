@@ -11,7 +11,7 @@
 // **A part that reported no usage is charged an estimate, never nothing**
 // (KI-2026-10-13-c). The ledger's own price is null for it — unmeasured is not
 // free — but the cap is the run's one guard on paid spend, and a null used to
-// add $0 to it: a 3-step Opus turn went by as "unpriced" and the run reported
+// add $0 to it: a 3-step turn on a dear model went by as "unpriced" and the run reported
 // $0.38 against about $0.47 spent. Here such a part is priced at the model's
 // rate on a generous guess, and the turn says which part it guessed.
 import type { TurnLedger } from "@/server/assistant/ledger";
@@ -165,4 +165,53 @@ export function summariseRows(rows: readonly SpendRow[]): RunSummary {
       microUsd: known(rows.map((row) => row.microUsd)).length,
     },
   };
+}
+
+/** The share of a candidate's tool calls that must parse and apply (M68 decision 14). */
+export const MIN_VALID_CALL_SHARE = 0.98;
+
+/** How far below the tier's current model a candidate's score may fall and still pass. */
+export const SCORE_TOLERANCE = 0.05;
+
+/** One model's bake-off result on one tier: its quality, its tool-call validity and its price per turn. */
+export interface BakeOffResult {
+  model: string;
+  /** The eval's score for the tier's cases, 0 to 1. */
+  score: number;
+  validCalls: number;
+  totalCalls: number;
+  /** Mean micro-dollars per turn; null when any turn could not be priced. */
+  meanMicroUsd: number | null;
+}
+
+export interface BakeOffRow extends BakeOffResult {
+  validShare: number;
+  passes: boolean;
+}
+
+/**
+ * **One tier's bake-off table, and its winner** (M68 decisions 13 and 14). A
+ * candidate passes on a score within 5% of the tier's current model (`baseline`)
+ * and at least 98% valid tool calls; the cheapest passing model wins, the
+ * baseline included. A candidate with no price cannot be ranked, so it never
+ * wins. When nothing passes the baseline stays: a bake-off does not move a
+ * tier it cannot justify moving.
+ */
+export function bakeOffTable(
+  tier: string,
+  baseline: BakeOffResult,
+  candidates: readonly BakeOffResult[],
+): { tier: string; rows: BakeOffRow[]; winner: string } {
+  const row = (result: BakeOffResult, isBaseline: boolean): BakeOffRow => {
+    const validShare = result.totalCalls === 0 ? 1 : result.validCalls / result.totalCalls;
+    const passes =
+      isBaseline ||
+      (result.score >= baseline.score * (1 - SCORE_TOLERANCE) && validShare >= MIN_VALID_CALL_SHARE && result.meanMicroUsd !== null);
+    return { ...result, validShare, passes };
+  };
+  const rows = [row(baseline, true), ...candidates.map((candidate) => row(candidate, false))];
+  // The baseline's own price may be unknown; it then ranks last among the passers.
+  const price = (r: BakeOffRow) => r.meanMicroUsd ?? Number.POSITIVE_INFINITY;
+  const winner = rows.filter((r) => r.passes).reduce((best, r) => (price(r) < price(best) ? r : best));
+  return { tier, rows, winner: winner.model };
 }

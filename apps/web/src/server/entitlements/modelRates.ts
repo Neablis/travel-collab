@@ -144,8 +144,8 @@ export const MODEL_RATES: readonly ModelRate[] = [
     cacheReadInputMicroUsdPerMTok: 140_000,
   },
   // **The Anthropic tiers, through the Gateway on our own key** (BYOK, decided
-  // 2026-10-10): classifier and cheap on Haiku 5.5, mid on Sonnet 5.5, strong
-  // on Opus 5.5. With BYOK the request is billed by Anthropic, not by the
+  // 2026-10-10): classifier and cheap on Haiku 5.5, mid on Sonnet 5.5, and
+  // strong on Sonnet 5.5 too since M68. With BYOK the request is billed by Anthropic, not by the
   // Gateway, so these are ANTHROPIC'S list prices (base, not the Gateway's US
   // regional +10%), read 2026-10-10. Cache writes are 1.25x input and cached
   // reads 0.1x, as Anthropic prices them. One disagreement, resolved to the
@@ -171,13 +171,38 @@ export const MODEL_RATES: readonly ModelRate[] = [
     cacheReadInputMicroUsdPerMTok: 200_000,
     cacheWriteInputMicroUsdPerMTok: 2_500_000,
   },
+  // **The bake-off candidates, on OpenRouter** (M68 part 12), priced before
+  // anyone runs them so the eval's cap holds. Input and output per MTok at
+  // OpenRouter's list, recalled by the builder and NOT read from the live
+  // catalogue (unreachable from the build session): confirm each against
+  // https://openrouter.ai/models before the run is approved. Prompt caching
+  // differs by model, so a cached-read price is entered only where the host
+  // is known to cache (DeepSeek); the rest price cached reads as fresh input,
+  // which overstates.
   {
-    model: "anthropic/claude-opus-5.5",
-    effectiveFrom: "2026-10-10",
-    inputMicroUsdPerMTok: 4_000_000,
-    outputMicroUsdPerMTok: 20_000_000,
-    cacheReadInputMicroUsdPerMTok: 200_000,
-    cacheWriteInputMicroUsdPerMTok: 5_000_000,
+    model: "deepseek/deepseek-v3.2",
+    effectiveFrom: "2026-12-12",
+    inputMicroUsdPerMTok: 280_000,
+    outputMicroUsdPerMTok: 420_000,
+    cacheReadInputMicroUsdPerMTok: 28_000,
+  },
+  {
+    model: "qwen/qwen3-235b-a22b-2507",
+    effectiveFrom: "2026-12-12",
+    inputMicroUsdPerMTok: 70_000,
+    outputMicroUsdPerMTok: 460_000,
+  },
+  {
+    model: "moonshotai/kimi-k2",
+    effectiveFrom: "2026-12-12",
+    inputMicroUsdPerMTok: 500_000,
+    outputMicroUsdPerMTok: 2_400_000,
+  },
+  {
+    model: "z-ai/glm-4.6",
+    effectiveFrom: "2026-12-12",
+    inputMicroUsdPerMTok: 400_000,
+    outputMicroUsdPerMTok: 1_750_000,
   },
 ];
 

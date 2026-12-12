@@ -1,6 +1,6 @@
 {
   "about": "The models production runs, per tier, so the eval measures what users get (M33). Model ids, never keys. Each entry says where it was read from; refresh by reading the ledger (`ai_usage_steps.tier, model` and `ai_usage.classifier_model` on the production branch). Production's Vercel env holds these encrypted, so they are copied from what production actually ran, not from the dashboard. A tier production has never run is taken from Mitchell, and says so; a null tier is refused, never guessed.",
-  "verified": "2026-10-10",
+  "verified": "2026-12-12",
   "tiers": {
     "cheap": {
       "model": "anthropic/claude-haiku-5.5",
@@ -11,12 +11,27 @@
       "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
     },
     "strong": {
-      "model": "anthropic/claude-opus-5.5",
-      "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
+      "model": "anthropic/claude-sonnet-5.5",
+      "source": "M68 part 12, 2026-12-12: no model above Sonnet (decision 15), so the strong slot is Sonnet, as `config.ts` falls back to. Production's AI_MODEL_STRONG, if still set to the old model, is Mitchell's to change in Coolify; `plan` turns run on mid, so this tier is rarely reached"
     },
     "classifier": {
       "model": "anthropic/claude-haiku-5.5",
       "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
     }
+  },
+  "candidatesAbout": "Bake-off entrants (M68 decisions 13 to 16), all served by OpenRouter and tried against the tier's current model above. A candidate passes on a score within 5% of that model and at least 98% valid tool calls; the cheapest that passes wins (`bakeOffTable`, spend.ts). Ids and rates are from the builder's recall of OpenRouter's catalogue, unverified (the build session could not reach it): check each against https://openrouter.ai/models and the rate entries in modelRates.ts before the run is approved.",
+  "candidates": {
+    "cheap": [
+      "deepseek/deepseek-v3.2",
+      "qwen/qwen3-235b-a22b-2507",
+      "moonshotai/kimi-k2",
+      "z-ai/glm-4.6"
+    ],
+    "mid": [
+      "deepseek/deepseek-v3.2",
+      "qwen/qwen3-235b-a22b-2507",
+      "moonshotai/kimi-k2",
+      "z-ai/glm-4.6"
+    ]
   }
 }

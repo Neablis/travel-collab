@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { microUsdFor } from "@/server/entitlements/modelRates";
 import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { capMicroUsdFrom, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
+import { bakeOffTable, capMicroUsdFrom, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
 
 const AT = new Date("2026-10-05T12:00:00Z");
 
@@ -50,23 +50,23 @@ describe("turnSpend", () => {
 
   // KI-2026-10-13-c: a step on a priced model that reported no usage was
   // null, and the runner added null to nothing — the cap never saw it.
-  const OPUS = "anthropic/claude-opus-5.5";
-  // Opus has a rate from 2026-10-10 on.
+  const SONNET = "anthropic/claude-sonnet-5.5";
+  // Sonnet has a rate from 2026-10-10 on.
   const LATER = new Date("2026-10-20T12:00:00Z");
-  const opus = (tokensIn: number, tokensOut: number) => microUsdFor(OPUS, tokensIn, tokensOut, LATER)!;
+  const sonnet = (tokensIn: number, tokensOut: number) => microUsdFor(SONNET, tokensIn, tokensOut, LATER)!;
 
   it("charges a step that reported no usage the turn's unattributed input and the step output ceiling, and says so", () => {
     const turn = ledger(
       [
-        { model: OPUS, tokensIn: 5_000, tokensOut: 100 },
-        { model: OPUS, tokensIn: null, tokensOut: null },
+        { model: SONNET, tokensIn: 5_000, tokensOut: 100 },
+        { model: SONNET, tokensIn: null, tokensOut: null },
       ],
       null,
       20_000,
     );
     expect(turnSpend(turn, LATER)).toEqual({
-      microUsd: opus(5_000, 100) + opus(15_000, MAX_STEP_OUTPUT_TOKENS),
-      estimated: [`step 2 (${OPUS}) reported no usage; charged 15000 in / ${MAX_STEP_OUTPUT_TOKENS} out`],
+      microUsd: sonnet(5_000, 100) + sonnet(15_000, MAX_STEP_OUTPUT_TOKENS),
+      estimated: [`step 2 (${SONNET}) reported no usage; charged 15000 in / ${MAX_STEP_OUTPUT_TOKENS} out`],
     });
   });
 
@@ -75,29 +75,29 @@ describe("turnSpend", () => {
   it("charges at least the largest input another step reported", () => {
     const turn = ledger(
       [
-        { model: OPUS, tokensIn: 12_000, tokensOut: 100 },
-        { model: OPUS, tokensIn: null, tokensOut: 80 },
+        { model: SONNET, tokensIn: 12_000, tokensOut: 100 },
+        { model: SONNET, tokensIn: null, tokensOut: 80 },
       ],
       null,
       12_000,
     );
-    expect(turnSpend(turn, LATER).microUsd).toBe(opus(12_000, 100) + opus(12_000, 80));
+    expect(turnSpend(turn, LATER).microUsd).toBe(sonnet(12_000, 100) + sonnet(12_000, 80));
   });
 
   it("charges the input ceiling when nothing in the turn says how large a step was", () => {
     const { microUsd, estimated } = turnSpend(
-      ledger([{ model: OPUS, tokensIn: null, tokensOut: null }], { model: "zai/glm-4.7-flash", tokensIn: null, tokensOut: null }),
+      ledger([{ model: SONNET, tokensIn: null, tokensOut: null }], { model: "zai/glm-4.7-flash", tokensIn: null, tokensOut: null }),
       LATER,
     );
     expect(microUsd).toBe(
-      opus(UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS) + microUsdFor("zai/glm-4.7-flash", UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS, LATER)!,
+      sonnet(UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS) + microUsdFor("zai/glm-4.7-flash", UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS, LATER)!,
     );
     expect(estimated).toHaveLength(2);
     expect(estimated[1]).toMatch(/^the classifier \(zai\/glm-4\.7-flash\) reported no usage/);
   });
 
   it("estimates nothing for a turn that reported everything", () => {
-    expect(turnSpend(ledger([{ model: OPUS, tokensIn: 5_000, tokensOut: 100 }], null, 5_000), LATER).estimated).toEqual([]);
+    expect(turnSpend(ledger([{ model: SONNET, tokensIn: 5_000, tokensOut: 100 }], null, 5_000), LATER).estimated).toEqual([]);
   });
 
   it("is null, not zero, when any part has no rate", () => {
@@ -169,5 +169,42 @@ describe("turnTokens", () => {
     const withClassifier = ledger([{ model: "m", tokensIn: 1, tokensOut: 1 }], { model: "c", tokensIn: 300, tokensOut: null });
     expect(turnTokens({ inputTokens: null, outputTokens: 200 }, withClassifier)).toEqual({ inputTokens: null, outputTokens: 200 });
     expect(turnTokens({ inputTokens: 5, outputTokens: 5 }, undefined)).toEqual({ inputTokens: 5, outputTokens: 5 });
+  });
+});
+
+// M68 decisions 13 and 14: a candidate passes on a score within 5% of today's
+// model and at least 98% valid tool calls, and the cheapest that passes wins.
+describe("bakeOffTable", () => {
+  const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({
+    model, score, validCalls, totalCalls: 100, meanMicroUsd,
+  });
+  const baseline = run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000);
+
+  it("names the cheapest model that passes, not the best scorer", () => {
+    const table = bakeOffTable("mid", baseline, [
+      run("deepseek/a", 0.88, 99, 9_000),
+      run("qwen/b", 0.95, 100, 12_000),
+      run("moonshotai/c", 0.89, 98, 6_000),
+    ]);
+    expect(table.winner).toBe("moonshotai/c");
+    expect(table.rows.map((row) => row.passes)).toEqual([true, true, true, true]);
+  });
+
+  it("fails a candidate that scores more than 5% below the baseline, or has under 98% valid calls", () => {
+    const table = bakeOffTable("mid", baseline, [
+      run("deepseek/low-score", 0.8549, 100, 1_000),
+      run("qwen/bad-calls", 0.9, 97, 1_000),
+      run("zai/edge", 0.855, 98, 2_000),
+    ]);
+    expect(table.rows.filter((row) => row.passes).map((row) => row.model)).toEqual([
+      "anthropic/claude-sonnet-5.5",
+      "zai/edge",
+    ]);
+    expect(table.winner).toBe("zai/edge");
+  });
+
+  it("keeps today's model when no candidate passes, and never ranks an unpriced one", () => {
+    const table = bakeOffTable("mid", baseline, [run("deepseek/unpriced", 0.9, 100, null), run("qwen/weak", 0.5, 100, 1)]);
+    expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
   });
 });

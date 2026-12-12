@@ -50,11 +50,14 @@ export const MODEL_TIERS: readonly ModelTier[] = ["cheap", "mid", "strong"];
  * `compose` is `mid` for the same reason `edit` is: a page turn writes a
  * bounded amount into one page. It is a decision about the surface, not about
  * the sentence, which is why it is a row here and not a classifier verdict.
+ *
+ * `plan` is `mid` too (M68 decision 11): the top tier's model is gone (decision 15),
+ * and a plan turn is bounded by its step budget, not by a heavier model.
  */
 const TIER_FOR: Readonly<Record<TaskClass, ModelTier>> = {
   question: "cheap",
   edit: "mid",
-  plan: "strong",
+  plan: "mid",
   compose: "mid",
 };
 
@@ -74,8 +77,8 @@ export function tierFor(taskClass: TaskClass, certainty: "sure" | "unsure" = "su
   // merely hesitated over; that is the double-counting the instruction change
   // removed, and this is the other half of it.
   //
-  // `strongerTier` rather than a literal, so `plan` + `unsure` stays `strong`
-  // instead of being quietly downgraded by a floor.
+  // `strongerTier` rather than a literal, so a verdict already above the floor
+  // is never quietly downgraded by it.
   return certainty === "unsure" ? strongerTier(TIER_FOR[taskClass], "mid") : TIER_FOR[taskClass];
 }
 

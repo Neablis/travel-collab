@@ -16,6 +16,22 @@ export const DATABASE_URL = process.env.DATABASE_URL;
 // by two copies of a string that can drift.
 const DEFAULT_AI_MODEL = "anthropic/claude-haiku-4-5";
 
+// The Anthropic model each tier falls back to when its configured model is an
+// OpenRouter id (M68 decision 16): the last entry of every fallback list, so a
+// provider outage still ends on a model that is paid for and known to work.
+// `strong` is Sonnet too: nothing above Sonnet (decision 15).
+const ANTHROPIC_TIER_MODEL = {
+  cheap: "anthropic/claude-haiku-5.5",
+  mid: "anthropic/claude-sonnet-5.5",
+  strong: "anthropic/claude-sonnet-5.5",
+} as const;
+
+/** A comma-separated env list, trimmed, with the tier's Anthropic model last and appearing once. */
+function fallbackList(raw: string | undefined, anthropic: string): string[] {
+  const listed = (raw ?? "").split(",").map((id) => id.trim().replace(/(\\n|\s)+$/, "")).filter((id) => id !== "" && id !== anthropic);
+  return [...listed, anthropic];
+}
+
 /**
  * A positive-int env var with a safe default: unparsable, zero, negative, or
  * fractional values fall back to `fallback` rather than silently reshaping a
@@ -51,6 +67,9 @@ export const serverConfig = {
   // Direct provider keys (M59 part 4; the Vercel AI Gateway key is gone). Trimmed:
   // a pasted secret can carry a newline.
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
+  // Optional (M68 part 12). Unset, a model id that is not Anthropic's is
+  // refused and the app keeps today's Anthropic path.
+  openrouterApiKey: (process.env.OPENROUTER_API_KEY ?? "").trim(),
   aiModel: process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
   // The pre-turn intent classifier's model (askIntent.ts). Falls through to
   // AI_MODEL, not to the literal: setting AI_MODEL alone must move both, so
@@ -158,6 +177,14 @@ export const serverConfig = {
     cheap: process.env.AI_MODEL_CHEAP ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
     mid: process.env.AI_MODEL_MID ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
     strong: process.env.AI_MODEL_STRONG ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
+  },
+  // What an OpenRouter model falls back to, per tier, in order: the optional
+  // `AI_FALLBACK_<TIER>` list, then the tier's Anthropic model. Unused while a
+  // tier's model is Anthropic's own.
+  aiModelFallbacks: {
+    cheap: fallbackList(process.env.AI_FALLBACK_CHEAP, ANTHROPIC_TIER_MODEL.cheap),
+    mid: fallbackList(process.env.AI_FALLBACK_MID, ANTHROPIC_TIER_MODEL.mid),
+    strong: fallbackList(process.env.AI_FALLBACK_STRONG, ANTHROPIC_TIER_MODEL.strong),
   },
   // Plan-turn RAG examples (Part 4 of the RAG stack, `server/ai/planExamples.ts`).
   // Off unless RAG_PLAN_RETRIEVAL=1: with it off a plan turn looks up no
