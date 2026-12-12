@@ -216,12 +216,38 @@ describe("UnscheduledRack — a day's untimed stops", () => {
         reveal: { dayId: "d3", seq: 1 },
       });
 
-      expect(screen.getByRole("group", { name: "Day 3 · Kyoto" }).getAttribute("data-revealed")).toBe("true");
+      const lit = screen.getByRole("group", { name: "Day 3 · Kyoto" });
+      expect(lit.getAttribute("data-revealed")).toBe("true");
+      // The attribute alone is invisible: the flash is this variant's tint.
+      expect(lit.getAttribute("class")).toContain("data-[revealed=true]:bg-brand-tint");
       expect(screen.queryByRole("group", { name: "Day 4 · Osaka" })!.getAttribute("data-revealed")).toBeNull();
       act(() => {
         vi.advanceTimersByTime(3000);
       });
       expect(screen.queryByRole("group", { name: "Day 3 · Kyoto" })!.getAttribute("data-revealed")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The board keeps the last reveal after it is spent, so reopening the drawer
+  // from its bar hands the same reveal back: it must not light the old day.
+  it("does not light a group again when the drawer reopens with the reveal already spent", () => {
+    vi.useFakeTimers();
+    try {
+      const reveal = { dayId: "d3", seq: 1 };
+      const props = { items: withDays, onToggle: vi.fn(), onEdit: vi.fn(), onCreate: vi.fn(), reveal };
+      const { rerender } = render(<UnscheduledRack {...props} open />);
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      rerender(<UnscheduledRack {...props} open={false} />);
+      rerender(<UnscheduledRack {...props} open />);
+      expect(screen.queryByRole("group", { name: "Day 3 · Kyoto" })!.getAttribute("data-revealed")).toBeNull();
+
+      // A fresh click on the chip is a new reveal, and lights it again.
+      rerender(<UnscheduledRack {...props} open reveal={{ dayId: "d3", seq: 2 }} />);
+      expect(screen.getByRole("group", { name: "Day 3 · Kyoto" }).getAttribute("data-revealed")).toBe("true");
     } finally {
       vi.useRealTimers();
     }

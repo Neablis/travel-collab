@@ -166,15 +166,23 @@ export function UnscheduledRack({
   // DOM until this effect runs. Focus rather than only scroll, so a keyboard
   // reader who pressed the chip is taken to the stops it counted.
   // `scrollIntoView` is guarded because jsdom does not implement it.
+  // The board keeps a spent reveal, so reopening from the bar re-runs this
+  // with the same object: only a reveal not yet handled lights, scrolls, focuses.
+  const handled = useRef<typeof reveal>(null);
   useEffect(() => {
-    if (!open || reveal === null) return;
+    if (!open || reveal === null || handled.current === reveal) return;
     const group = ref.current?.querySelector<HTMLElement>(`[data-rack-day="${reveal.dayId}"]`);
     if (!group) return;
+    handled.current = reveal;
     group.scrollIntoView?.({ block: "nearest", inline: "start", behavior: "smooth" });
     group.focus({ preventScroll: true });
     setLit(reveal.dayId);
     const timer = setTimeout(() => setLit(null), REVEAL_LIGHT_MS);
-    return () => clearTimeout(timer);
+    // Letting go on close too, or a drawer shut mid-flash reopens still lit.
+    return () => {
+      clearTimeout(timer);
+      setLit(null);
+    };
   }, [open, reveal]);
 
   // Registered on the outer <section>, which is always rendered — the card row
