@@ -31,6 +31,7 @@ function stateFromCommands(scenario: ScenarioName, tripId: string): TripState {
 }
 
 const timeOverlaps = (conflicts: Conflict[]) => conflicts.filter((c) => c.kind === "time-overlap");
+const tightTransfers = (conflicts: Conflict[]) => conflicts.filter((c) => c.kind === "tight-transfer");
 
 describe("commandsFor('overlappingDay') actually overlaps", () => {
   it("produces a real time-overlap conflict from the domain conflict engine", () => {
@@ -174,5 +175,24 @@ describe("the projection side clashes only where it says it does", () => {
     // Whether the factory should populate `conflicts` is a design question
     // about what the factory is for; it is recorded here, not decided.
     expect(scenarios.overlappingDay().conflicts).toEqual([]);
+  });
+});
+
+// M68 decision 8. Every scenario stacks hourly stops back to back, so a day of
+// them has a zero gap; a scenario that also gave same-day stops different
+// coordinates would be a tight-transfer on every board. None does.
+describe("no scenario is a tight transfer", () => {
+  it.each(scenarioNames)("%s produces no tight-transfer conflict from either door", (name) => {
+    expect(tightTransfers(detectConflicts(hydrate(buildScenario(name))))).toEqual([]);
+    expect(tightTransfers(detectConflicts(stateFromCommands(name, randomUUID())))).toEqual([]);
+  });
+
+  it("a scenario's back-to-back stops become one once they sit in two far-apart places", () => {
+    const state = stateFromCommands("threeDayTrip", randomUUID());
+    const [first, second] = state.days[0]!.activityIds;
+    state.activities[first!]!.location = { name: "Shibuya", lat: 35.658, lng: 139.7016 };
+    state.activities[second!]!.location = { name: "Asakusa", lat: 35.7148, lng: 139.7967 };
+    const [conflict] = tightTransfers(detectConflicts(state));
+    expect(conflict?.subjects).toEqual([first, second].sort());
   });
 });

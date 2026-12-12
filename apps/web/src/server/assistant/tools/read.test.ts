@@ -314,6 +314,24 @@ describe("read_trip on a long trip", () => {
     ]);
   });
 
+  // M68 decision 8: the plan turn reads its own tight transfers here and fixes them.
+  it("read_day carries a tight transfer on its day, with the minutes the words name", () => {
+    const trip = structuredClone(LONG);
+    const [first, second] = trip.days[7]!.activityIds;
+    trip.conflicts = [{
+      id: "tight-transfer:d8:a:b",
+      kind: "tight-transfer",
+      severity: "warn",
+      subjects: [first!, second!],
+      description: '10 min from "Shibuya Sky" to "Senso-ji" (~11 km); about 33 min by transit.',
+      resolutions: [],
+    }];
+    const day = readDay(trip, 8, []);
+    if ("error" in day) throw new Error(day.error);
+    expect(day.conflicts).toEqual([{ ref: 1, kind: "tight-transfer", description: expect.stringContaining("about 33 min by transit") }]);
+    expect((readTripForModel(trip) as TripOverviewReadout).conflicts).toEqual({ "tight-transfer": 1 });
+  });
+
   it("tells the model where to go next, in a field nobody can type into", () => {
     const overview = readTripForModel(LONG) as TripOverviewReadout;
     expect(overview.overview).toMatch(/find_days/);

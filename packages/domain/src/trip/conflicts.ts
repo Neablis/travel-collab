@@ -1,4 +1,4 @@
-import { travellerIds, type Anchor, type Conflict, type TimeWindow } from "@tc/contracts";
+import { travellerIds, type ActivityMode, type Anchor, type Conflict, type TimeWindow } from "@tc/contracts";
 import type { TripState } from "./state";
 import { deriveDayDates } from "./dates";
 import { anchorKey } from "./equality";
@@ -23,6 +23,39 @@ function fmt(minor: number, currency: string): string {
 // geography. Deliberately crude in M1 — travel-time/gap math belongs with
 // real dates in M3.
 export const GEO_INFEASIBLE_KM = 150;
+
+// Tight transfers (M68 decision 8). No routing API and no trip travel-mode
+// field: a straight line, stretched by a detour factor, over a per-mode speed.
+// Crude on purpose, and tuned to under-flag: a plan the rule calls tight is
+// tight on a map, so the assistant's own plan turn can trust it.
+export const TRANSFER_DETOUR_FACTOR = 1.3;
+// A hop needing less than this is the same neighbourhood: back-to-back stops a
+// few hundred metres apart are the plan, not a rush.
+export const TRANSFER_MIN_FLAGGED_MINUTES = 10;
+export type TransferSpeed = "walk" | "transit" | "drive";
+export const TRANSFER_SPEED_KMH: Record<TransferSpeed, number> = { walk: 4.5, transit: 25, drive: 40 };
+
+// A transit stop's `mode` between two stops decides the speed; no such stop
+// means transit. Bike rides at transit pace here, there being no bike speed.
+// `flight` is not a transfer at all, so it returns null and the pair is skipped.
+export function transferSpeed(mode: ActivityMode | null): TransferSpeed | null {
+  switch (mode) {
+    case "walk":
+      return "walk";
+    case "car":
+      return "drive";
+    case "flight":
+      return null;
+    default:
+      return "transit";
+  }
+}
+
+/** Minutes a transfer of `km` straight-line kilometres needs by `mode` (null = the default, transit). */
+export function transferMinutes(km: number, mode: ActivityMode | null): number {
+  const speed = TRANSFER_SPEED_KMH[transferSpeed(mode) ?? "transit"];
+  return Math.ceil(((km * TRANSFER_DETOUR_FACTOR) / speed) * 60);
+}
 
 // Facts the pure engine cannot compute itself, injected by the caller (ADR-006).
 export type ConflictContext = {
@@ -206,6 +239,57 @@ const geographyRule: Rule = (state, _ctx) => {
   return conflicts;
 };
 
+// Two consecutive timed stops on a day with less time between them than the
+// straight line, stretched and walked/ridden/driven, needs (M68 decision 8).
+// Pending and unlocated stops take no part, as in the other rules; transit
+// stops are the legs, not the stops either side of them. A pair further apart
+// than GEO_INFEASIBLE_KM is not this rule's: `impossible-geography` reports it,
+// or the day's own transit leg (a shinkansen day, measured on the Japan
+// fixture: Tokyo to Kyoto 4 h after breakfast) is what crosses it.
+const tightTransferRule: Rule = (state, _ctx) => {
+  const conflicts: Conflict[] = [];
+  for (const day of state.days) {
+    const stops = day.activityIds.flatMap((id) => {
+      const a = state.activities[id];
+      return a ? [{ id, a }] : [];
+    });
+    const legs = stops.flatMap(({ a }) => (a.kind === "transit" && a.timeWindow ? [a] : []));
+    const timed = stops
+      .flatMap(({ id, a }) =>
+        a.kind !== "transit" && a.kind !== "pending" && a.timeWindow !== null &&
+        a.location && a.location.lat !== undefined && a.location.lng !== undefined
+          ? [{ id, title: a.title, window: a.timeWindow, lat: a.location.lat, lng: a.location.lng }]
+          : [],
+      )
+      .sort((x, y) => x.window.start.localeCompare(y.window.start) || x.window.end.localeCompare(y.window.end));
+    for (let i = 0; i + 1 < timed.length; i++) {
+      const a = timed[i]!;
+      const b = timed[i + 1]!;
+      const gap = minutesOf(b.window.start) - minutesOf(a.window.end);
+      if (gap < 0) continue; // overlapping stops are time-overlap's
+      const km = haversineKm(a, b);
+      if (km > GEO_INFEASIBLE_KM) continue;
+      const leg = legs.find((l) => l.timeWindow!.start >= a.window.end && l.timeWindow!.start <= b.window.start);
+      const mode = leg?.mode ?? null;
+      if (transferSpeed(mode) === null) continue;
+      const need = transferMinutes(km, mode);
+      if (need < TRANSFER_MIN_FLAGGED_MINUTES || gap >= need) continue;
+      const by = { walk: "on foot", transit: "by transit", drive: "by car" }[transferSpeed(mode)!];
+      const s1 = a.id < b.id ? a.id : b.id;
+      const s2 = a.id < b.id ? b.id : a.id;
+      conflicts.push({
+        id: `tight-transfer:${day.dayId}:${s1}:${s2}`,
+        kind: "tight-transfer",
+        severity: "warn",
+        subjects: [s1, s2],
+        description: `${gap} min from "${a.title}" to "${b.title}" (~${Math.round(km)} km); about ${need} min ${by}.`,
+        resolutions: ["Leave more time between the two", "Move one stop to another day"],
+      });
+    }
+  }
+  return conflicts;
+};
+
 const anchorRule: Rule = (state, ctx) => {
   const conflicts: Conflict[] = [];
   const dayDates = deriveDayDates(state.startDate, state.days.length);
@@ -262,7 +346,7 @@ const budgetRule: Rule = (state, _ctx) =>
 // Rules are registered here; each is pure and individually testable
 // (docs/guidelines/building-the-parts.md). Sorted output keeps the
 // projection deterministic for the golden rebuild test.
-const rules: Rule[] = [timeOverlapRule, geographyRule, anchorRule, budgetRule];
+const rules: Rule[] = [timeOverlapRule, geographyRule, tightTransferRule, anchorRule, budgetRule];
 
 export function detectConflicts(state: TripState, ctx: ConflictContext = DEFAULT_CONFLICT_CONTEXT): Conflict[] {
   return sortConflicts(rules.flatMap((rule) => rule(state, ctx)));
