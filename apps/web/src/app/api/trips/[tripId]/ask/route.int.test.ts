@@ -2392,7 +2392,9 @@ describe("POST /api/trips/:id/ask", () => {
 
     it("reports the missing days when the turn proposed nothing at all", async () => {
       const tripId = await seedEmptyTrip();
-      const { chunks } = await planTurn(tripId, [["Which part of Kyoto are you staying in?"]], "plan days 2 and 3 of my Kyoto trip");
+      const { chunks, prompts } = await planTurn(tripId, [["Which part of Kyoto are you staying in?"]], "plan days 2 and 3 of my Kyoto trip");
+      // Steered once; the step after it planned nothing either, so the turn ends.
+      expect(prompts).toHaveLength(2);
       expect(finishOf(chunks)?.missingDays).toEqual([2, 3]);
     });
 
@@ -2456,13 +2458,36 @@ describe("POST /api/trips/:id/ask", () => {
       expect(prompts).toHaveLength(4);
       expect(prompts[2]).toContain("No timed activity yet on day 3.");
       expect(finishOf(chunks)).not.toHaveProperty("missingDays");
-      // The note is the server's to the model, not a message in the person's thread.
+      // The note is the server's to the model, not a message in the person's thread,
+      // and the summary it steered past is taken back: one answer, the last.
       expect(chunks.map((c) => c.type)).not.toContain("steering-message");
+      expect(visibleText(chunks)).toBe("Planned days 2 and 3.");
+    });
+
+    // After the first steer, another only once a pass has covered a new day: a
+    // day the model will not plan, or a question it asks, must not run the turn
+    // to its budget.
+    it("steers again after a pass that covered a day, and stops once one covers none", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 1", "10:00", "12:00")], ["Planned day 1."], [stop("Garden", "day 2", "10:00", "12:00")], ["Planned day 2."], ["Shall I go on?"], ...replies(12)],
+        "plan my Kyoto trip",
+      );
+      expect(prompts).toHaveLength(5);
+      expect(finishOf(chunks)?.missingDays).toEqual([3]);
+    });
+
+    it("steers a model that answers in prose once, then lets it end", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
+      expect(prompts).toHaveLength(2);
+      expect(finishOf(chunks)?.missingDays).toEqual([1, 2, 3]);
     });
 
     it("stops at its 16-step budget, and tells the last step to answer", async () => {
       const tripId = await seedEmptyTrip();
-      const { chunks, prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
+      const { chunks, prompts } = await planTurn(tripId, [...reads(15), ...replies(2)], "plan my Kyoto trip");
       expect(prompts).toHaveLength(16);
       expect(prompts[15]).toContain("This is the turn's last step");
       expect(prompts[15]).not.toContain("do not finish");
@@ -2484,7 +2509,7 @@ describe("POST /api/trips/:id/ask", () => {
       vi.stubEnv("AI_STEP_LIMIT_PER_USER_HOURLY", String(MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS));
       try {
         const tripId = await seedEmptyTrip();
-        const { prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");
+        const { prompts } = await planTurn(tripId, reads(17), "plan my Kyoto trip");
         expect(prompts).toHaveLength(MAX_ASK_STEPS);
       } finally {
         vi.unstubAllEnvs();

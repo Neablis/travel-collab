@@ -901,7 +901,7 @@ export async function handleAskRequest(
         ? "None of those days is still ahead in this trip, so there is nothing to plan: say so."
         : missing.length === 0
           ? "Every day asked for has a timed activity."
-          : `No timed activity yet on ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, a few days at a time.`,
+          : `No timed activity yet on ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, three or four days a pass.`,
       tight.length === 0
         ? null
         : `Too tight for the time between the stops, so fix these: ${tight.slice(0, MAX_TIGHT_LISTED).map(untrusted).join(" ")}${tight.length > MAX_TIGHT_LISTED ? ` And ${tight.length - MAX_TIGHT_LISTED} more.` : ""}`,
@@ -936,11 +936,20 @@ export async function handleAskRequest(
   // Steering rather than `toolChoice: "required"`: a forced tool call is
   // refused by a provider whose model is thinking, and the SDK throws when a
   // model answers without one.
+  //
+  // **Again only after progress**: the first steer is free, and each later one
+  // needs fewer days missing than at the steer before it. A model that only
+  // narrated its plan ("I would add three stops… Shall I?") gets one push to
+  // write it; a day it will not plan ("keep day 3 free"), or a question it
+  // keeps asking, is not steered over to the budget, each time a whole step of
+  // history for nothing. The turn then ends, and the card names the days left.
   const steering = experimental_createSteering();
+  let missingAtLastSteer = Number.POSITIVE_INFINITY;
   const continuePlan = (step: { toolCalls: readonly unknown[] }, stepsSoFar: number) => {
     if (!planTurn || step.toolCalls.length > 0 || wrapUpStep !== null || stepsSoFar >= stepBudget) return;
     const { note, missing } = coverage(stepsSoFar >= stepBudget - 1);
-    if (missing.length === 0) return;
+    if (missing.length === 0 || missing.length >= missingAtLastSteer) return;
+    missingAtLastSteer = missing.length;
     lastCoverageNote = note;
     void steering.steer(note);
   };
@@ -1399,7 +1408,7 @@ export async function handleAskRequest(
     return createUIMessageStreamResponse({
       // Text written beside a tool call is taken back (KI-2026-10-12-e). Upstream
       // of `suggestOnFinish`, so the `finish` chunk it swaps is unchanged.
-      stream: stream.pipeThrough(dropSteeringMessages()).pipeThrough(retractTextBesideTools()).pipeThrough(
+      stream: stream.pipeThrough(retractTextBesideTools()).pipeThrough(
         suggestOnFinish(
           () => finalProposal,
           fromChat ? storesFromChat : storesAsSuggestion,
@@ -1433,19 +1442,6 @@ export async function handleAskRequest(
       { status: modelSide ? 503 : 500 },
     );
   }
-}
-
-/**
- * The coverage note a plan turn steers in (`continuePlan`) is the server
- * talking to the model mid-turn, not a message in the person's thread, so it
- * never reaches the client.
- */
-function dropSteeringMessages(): TransformStream<UIMessageChunk, UIMessageChunk> {
-  return new TransformStream({
-    transform(chunk, controller) {
-      if (chunk.type !== "steering-message") controller.enqueue(chunk);
-    },
-  });
 }
 
 /**
@@ -2538,7 +2534,8 @@ function firstOpenDay(now: TurnNow | null, dayCount: number): number {
  * the model, decides whether the trip is covered.
  */
 const PLAN_RULES: string[] = [
-  "You are planning, so work in passes of a few days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names.",
+  "You are planning, so work in passes of three or four days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names.",
+  "Do not stop to summarise between passes: answer once the coverage note says every day asked for has a timed activity, or that this is the turn's last step. A day the person asked to keep free stays free: say so in the answer.",
   "Every activity you add gets a `timeWindow`: from the opening hours the tools returned where a place has them, a typical duration otherwise, and the pace of the day. Leave a stop untimed only when the person asked for that.",
   "Build each day in this order: 1) fixed points first (tickets, a Shinkansen or flight, a hotel check-in or check-out); 2) one or two main activities, near each other, sized to the trip's pace and who is going (with children, shorter, with a rest gap); 3) meals in the gaps, near the activity before or after, lunch and dinner on every full day: each meal is its own stop tagged `meal`, never folded into a sight; 4) transit between consecutive stops in different areas, using the trip's mode, with enough time for the distance.",
   "The coverage note also lists transfers too tight for the time between two stops. Fix them: move a stop, lengthen the gap or change what comes next.",
