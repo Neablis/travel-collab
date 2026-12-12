@@ -21,7 +21,7 @@ import {
   summarizeFreeDays,
   visitCounts,
 } from "@tc/domain";
-import { PLAN_STEP_BUDGET } from "@/server/assistant/taskClass";
+import { DEFAULT_STEP_BUDGET } from "@/server/assistant/taskClass";
 import type { EvalExpectation } from "./grade";
 
 const QUESTION: EvalExpectation = { proposes: false, maxToolCalls: 4, maxLatencyMs: 60_000 };
@@ -30,10 +30,11 @@ const CHANGE: EvalExpectation = { proposes: true, maxToolCalls: 10, maxLatencyMs
 // A whole-trip plan from an empty trip (M68 part 8, decision 10). Graded on the
 // trip its commands make: a timed activity every day, lunch and dinner on the
 // full days, no tight transfer left. The ceilings are set to be able to fail:
-// the server ends a turn at 16 steps (`PLAN_STEP_BUDGET`, no wrap-up) and
-// wraps it up once cumulative input EXCEEDS 150k (`ASK_INPUT_TOKEN_CEILING`),
-// and its hard deadline is 240 s. Steps sit at the budget: the check passes a
-// turn that answered on its 16th step and fails one still calling tools there
+// the server ends a turn at 8 steps on both Tokyo cases (`planStepBudget` of
+// 14 or 4 missing days at 150k input is its floor, `DEFAULT_STEP_BUDGET`; no
+// wrap-up, and no trip gets above 12) and wraps it up once cumulative input
+// EXCEEDS 150k (`ASK_INPUT_TOKEN_CEILING`), and its hard deadline is 240 s. Steps sit at the budget: the check passes a
+// turn that answered on its 8th step and fails one still calling tools there
 // (`finishReason`). Input sits at 150k, so a total at it passes and the wrap-up
 // is what `noWrapUp` fails; latency is well under the deadline.
 // `minTransfersChecked` is the share of consecutive timed pairs that must be
@@ -48,7 +49,7 @@ const PLAN: EvalExpectation = {
   noWrapUp: true,
   maxToolCalls: 60,
   maxLatencyMs: 180_000,
-  maxSteps: PLAN_STEP_BUDGET,
+  maxSteps: DEFAULT_STEP_BUDGET,
   maxInputTokens: 150_000,
   maxOutputTokens: 40_000,
   // The plan goes through `schedule_day` (decision 17), which is about 40 output
