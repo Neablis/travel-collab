@@ -52,6 +52,7 @@ import {
   createUIMessageStream,
   createUIMessageStreamResponse,
   EmptyResponseBodyError,
+  experimental_createSteering,
   InvalidResponseDataError,
   InvalidToolInputError,
   isStepCount,
@@ -70,10 +71,10 @@ import {
 import { WIDGET_SHAPE_WORDS } from "@/server/assistant/tools/widgets";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { guard } from "@/server/pages-guard";
-import { settleAiSteps } from "@/server/quota";
+import { reserveAiSteps, settleAiSteps, type StepReservation } from "@/server/quota";
 import { recordTurnOutcome } from "@/server/turnOutcomes";
 import { OFF_TOPIC } from "@/server/ai/askIntent";
-import { clockTimesLine, nowBlocks, turnNowOf, type AskScope } from "@/server/assistant/context";
+import { clockTimesLine, nowBlocks, turnNowOf, type AskScope, type TurnNow } from "@/server/assistant/context";
 import { buildTripGlobals } from "@/server/tripGlobals";
 import type { SurfaceKind } from "@/server/assistant/grants";
 import { readPreferences } from "@/server/users";
@@ -145,6 +146,7 @@ import {
   renderPrompt,
   rule,
   UNTRUSTED_DATA_RULE,
+  untrusted,
   untrustedAll,
   type PromptBlock,
 } from "@/server/assistant/prompt";
@@ -185,7 +187,7 @@ import {
   type TripPace,
   type ActivityTagDescribed,
 } from "@tc/contracts";
-import type { LanguageModel } from "ai";
+import type { LanguageModel, ModelMessage } from "ai";
 import type { Geocoder } from "@/server/geocoding";
 import {
   createAskRecorder,
@@ -204,7 +206,9 @@ import { SWITCH_PERSONA_TOOL_NAME } from "@/server/assistant/tools/switchPersona
 import { ASK_HARD_DEADLINE_MS, ASK_STEP_DEADLINE_MS, AskDeadlineError, type AskDeadlines } from "@/server/ai/askDeadline";
 import { citiesOfDay } from "@tc/domain";
 import { newIntentLatch, type AskPivot } from "@/server/assistant/intents";
-import { REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
+import { DEFAULT_STEP_BUDGET, PLAN_STEP_BUDGET, REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
+import { continueDaysOf, formatDays, keptFreeDaysOf, requestedDaysOf } from "@/lib/planDays";
+import { missingDays, PLAN_NOTE_PREFIX, planScope, tightTransfers } from "@/server/ai/planCoverage";
 
 // The admission pipeline's public names, re-exported so that the one door has
 // one module to import: `route.ts`, the client-facing refusal codes and the two
@@ -249,7 +253,10 @@ export {
 // `stepBudget` below so in-flight exposure is the real number, not 4x it.
 // Exported so a test asserting on the reservation size has one number to
 // import rather than a second copy of `8`.
-export const MAX_ASK_STEPS = 8;
+//
+// **A plan turn may take `PLAN_STEP_BUDGET` (M68 decision 6)**, and reserves
+// the difference on top once it is known to be one: see `planTopUp` below.
+export const MAX_ASK_STEPS = DEFAULT_STEP_BUDGET;
 
 /** The most one agent step may generate, thinking included (see the agent's `maxOutputTokens`). */
 export const MAX_STEP_OUTPUT_TOKENS = 8_192;
@@ -353,6 +360,13 @@ export async function handleAskRequest(
     // was reserved — so the ninth was silently dropped from quota accounting
     // on every classified turn. `billableRoundTrips` counts it, so the
     // reservation has to as well. (CodeRabbit, PR #178.)
+    //
+    // **Every turn's budget, not a plan turn's** (M68 decision 6). The class
+    // is not known here: `classifyTask` runs after `admitQuota`, and it has to,
+    // or an actor already over their ceiling would still spend a classifier
+    // round-trip. Reserving a plan turn's 16 for every turn refused a question
+    // that fit in the 9 steps it needs, so a plan turn reserves the rest once
+    // it is known to be one (`planTopUp` below).
     stepBudget: MAX_ASK_STEPS + CLASSIFIER_ROUND_TRIPS,
     origin,
     // Where the trip is at the turn's own start (M52 decision 14a): the tool
@@ -368,6 +382,46 @@ export async function handleAskRequest(
   // is what an approval commits against.
   const draft = applyDraft(grant.detail, tripId, grant.draft ?? undefined);
   const detail = draft.detail;
+  // **A plan turn** (M68 decisions 5 to 7): its own instruction, a wider step
+  // budget, and a server count of the days it has not planned. Only a class
+  // somebody determined: a classifier that failed open answers `plan` to get
+  // the widest tools, and must not also turn a question into a 16-step draft
+  // of the whole trip. A viewer or an unentitled actor cannot propose, so has
+  // no plan to draft and no plan budget.
+  const planTurn = grant.taskClass === "plan" && grant.posture === "propose" && classification?.failedOpen !== true;
+  // **The rest of a plan turn's steps, reserved once it is known to be one.**
+  // A second reservation, settled on its own (`settleSteps`), because it may
+  // land in a later window than admission's. Refused, the turn plans on the
+  // eight steps every turn has: a ceiling close enough to refuse it is no
+  // reason to refuse the turn.
+  const planTopUp: StepReservation | null =
+    planTurn && grant.stepReservation
+      ? (await reserveAiSteps(grant.stepReservation.policies, userId, undefined, new Date(), PLAN_STEP_BUDGET - DEFAULT_STEP_BUDGET))
+          .reservation
+      : null;
+  const stepBudget = planTopUp === null ? DEFAULT_STEP_BUDGET : PLAN_STEP_BUDGET;
+  // Admission's reservation takes the first round-trips, the top-up the rest.
+  const settleSteps = (steps: number): Promise<unknown> => {
+    const first = grant.stepReservation;
+    return Promise.all([
+      first ? settleAiSteps(first, steps) : null,
+      planTopUp ? settleAiSteps(planTopUp, Math.max(0, steps - (first?.reserved ?? 0))) : null,
+    ]);
+  };
+  // The days the request named, in the card's *Continue with days…* or in its
+  // own words ("plan days 2 and 3"); null when it named none.
+  const namedDays = planTurn ? (continueDaysOf(question) ?? requestedDaysOf(question)) : null;
+  // **The days the turn is checked against**: the named ones, or the whole
+  // trip, less days the trip does not have, days already past and days the
+  // person keeps free ("keep day 3 free"). A kept-free day counted as missing
+  // would be steered over and offered as *Continue with day 3*. "Past" is
+  // before today on an under-way trip, where today is the day whose own
+  // midnight, in that day's time zone, has come (`tripNow`); every day on an
+  // ended trip. A past day cannot be planned, and asking for it would hold
+  // the turn open for nothing.
+  const scopeDays = planTurn
+    ? planScope(detail.days.length, namedDays, firstOpenDay(grant.now, detail.days.length), keptFreeDaysOf(question))
+    : null;
   const fromChat = origin === "chat";
   // The trip's guests, read beside the turn's detail — `commands.ts`' pattern
   // from guests spec P2: a committed read, not in the admission transaction,
@@ -761,7 +815,7 @@ export async function handleAskRequest(
       // throw for a turn the user is already being served.
       settled = Promise.all([
         settled,
-        grant.stepReservation ? settleAiSteps(grant.stepReservation, billableRoundTrips(ledger)) : Promise.resolve(),
+        settleSteps(billableRoundTrips(ledger)),
         recorded,
       ]).then(() => undefined);
     },
@@ -826,6 +880,84 @@ export async function handleAskRequest(
   // nothing do not read the same in the ledger.
   if (grant.taskClass === "plan" && planRetrievalEnabled()) planExampleCount = promptExamples.length;
 
+  // **The plan turn's coverage note** (M68 decisions 6 and 8): which days still
+  // have no timed activity, and which transfers on its days are too tight,
+  // counted over the trip the turn sees (the draft applied) plus the changes it
+  // has collected so far. Sent as a message at the END of the history, never as
+  // a change to the instruction: the instruction and everything before the note
+  // stay byte-identical, so the provider's prompt cache keeps paying off.
+  let lastCoverageNote: string | null = null;
+  const collectedCommands = () => {
+    try {
+      return buildProposal(proposalBuffer.collected(), detail, { tripId, actorId: userId, placeCache }, proposalBuffer.inserts())?.commands ?? [];
+    } catch {
+      // A note is advice; a throw building it must not end the turn.
+      return [];
+    }
+  };
+  // Each note stays in the history for every later step, so it is kept short
+  // and the tight list is capped: a long imported trip can carry dozens.
+  const coverageNote = (missing: number[], tight: string[], lastStep: boolean): string =>
+    [
+      PLAN_NOTE_PREFIX,
+      namedDays === null ? null : `Asked for ${namedDays.length === 1 ? "day" : "days"} ${formatDays(namedDays)}.`,
+      scopeDays?.length === 0
+        ? "None of those days is still ahead in this trip, so there is nothing to plan: say so."
+        : missing.length === 0
+          ? "Every day asked for has a timed activity."
+          : `No timed activity yet on ${missing.length === 1 ? "day" : "days"} ${formatDays(missing)}. Plan ${missing.length === 1 ? "it" : "them"} next, three days a pass.`,
+      tight.length === 0
+        ? null
+        : `Too tight for the time between the stops, so fix these: ${tight.slice(0, MAX_TIGHT_LISTED).map(untrusted).join(" ")}${tight.length > MAX_TIGHT_LISTED ? ` And ${tight.length - MAX_TIGHT_LISTED} more.` : ""}`,
+      lastStep && missing.length > 0
+        ? "This is the turn's last step: answer now, and name the days still unplanned. The person can continue them from the card."
+        : null,
+    ]
+      .filter((line) => line !== null)
+      .join(" ");
+  // The note for where the turn stands now, and whether a day in scope is still missing.
+  const coverage = (lastStep: boolean): { note: string; missing: number[] } => {
+    const commands = collectedCommands();
+    const missing = missingDays(detail, commands, scopeDays);
+    return { note: coverageNote(missing, tightTransfers(detail, commands, scopeDays), lastStep), missing };
+  };
+  // What a plan step adds: a fresh note at the end of the history when the
+  // count changed since the last one. An unchanged count adds nothing, so the
+  // carried-forward history grows only when there is news.
+  const planStep = (messages: ModelMessage[], stepNumber: number, wrapUp = false): { messages?: ModelMessage[] } => {
+    if (!planTurn) return {};
+    const { note } = coverage(wrapUp || stepNumber >= stepBudget - 1);
+    if (note === lastCoverageNote) return {};
+    lastCoverageNote = note;
+    return { messages: [...messages, { role: "user", content: note }] };
+  };
+  // **The server, not the model, keeps a plan turn going** (ADR-095 section
+  // 4). The loop ends on the first step with no tool call, so a model that
+  // answers "here are your first four days" would end the turn with days
+  // missing and most of its steps unspent. When such a step leaves a day in
+  // scope unplanned, the note is steered in as the next message, and the SDK
+  // runs another step for it (`experimental_steering`), up to the budget.
+  // Steering rather than `toolChoice: "required"`: a forced tool call is
+  // refused by a provider whose model is thinking, and the SDK throws when a
+  // model answers without one.
+  //
+  // **Again only after progress**: the first steer is free, and each later one
+  // needs fewer days missing than at the steer before it. A model that only
+  // narrated its plan ("I would add three stops… Shall I?") gets one push to
+  // write it; a day it will not plan ("keep day 3 free"), or a question it
+  // keeps asking, is not steered over to the budget, each time a whole step of
+  // history for nothing. The turn then ends, and the card names the days left.
+  const steering = experimental_createSteering();
+  let missingAtLastSteer = Number.POSITIVE_INFINITY;
+  const continuePlan = (step: { toolCalls: readonly unknown[] }, stepsSoFar: number) => {
+    if (!planTurn || step.toolCalls.length > 0 || wrapUpStep !== null || stepsSoFar >= stepBudget) return;
+    const { note, missing } = coverage(stepsSoFar >= stepBudget - 1);
+    if (missing.length === 0 || missing.length >= missingAtLastSteer) return;
+    missingAtLastSteer = missing.length;
+    lastCoverageNote = note;
+    void steering.steer(note);
+  };
+
   const agent = new ToolLoopAgent({
     model: grant.model,
     // **Prompt caching, and it is the one saving that trades nothing.**
@@ -889,6 +1021,7 @@ export async function handleAskRequest(
       nowBlocks(grant.now, detail),
       limit,
       grant.persona,
+      planTurn,
     ),
     tools,
     // The narrow set is what step 1 sends. `prepareStep` below is the only
@@ -913,7 +1046,7 @@ export async function handleAskRequest(
      * where the once-per-turn latch lives — scanning the history for a tool
      * call would reimplement it, one frame later and with a second answer.
      */
-    prepareStep: ({ stepNumber, steps }) => {
+    prepareStep: ({ stepNumber, steps, messages }) => {
       // **The persona the latch holds now, and the edge into it if this step is
       // the first to run as it** (M57). Read before the wrap-up below, so a switch
       // made on the step that tripped a limit still reaches the ledger and the
@@ -937,7 +1070,7 @@ export async function handleAskRequest(
         else if (inputTokensSpent(steps) > ASK_INPUT_TOKEN_CEILING) wrapUpReason = "input-tokens";
         if (wrapUpReason !== null) wrapUpStep = stepNumber;
       }
-      if (wrapUpStep !== null) return { activeTools: [], toolChoice: "none" as const };
+      if (wrapUpStep !== null) return { ...planStep(messages, stepNumber, true), activeTools: [], toolChoice: "none" as const };
       // **A persona switch** (M57): the persona the latch holds now serves the
       // step, with its own tools and instruction. Escalating inside it is the
       // same lookup, so a switched persona is not a third special case.
@@ -965,9 +1098,11 @@ export async function handleAskRequest(
               nowBlocks(grant.now, detail),
               limit,
               persona,
+              planTurn,
             ),
             ...switchedBlock(persona, limit),
           ]),
+          ...planStep(messages, stepNumber),
         };
       }
       // **A page pivot** (ADR-058): the intent the latch holds now, with its
@@ -994,17 +1129,17 @@ export async function handleAskRequest(
           ),
         };
       }
-      if (escalation.escalated() === null || grant.escalation === null) return {};
+      if (escalation.escalated() === null || grant.escalation === null) return planStep(messages, stepNumber);
       stepPlans.set(stepNumber, {
         model: modelIdOf(grant.escalation.model),
         tier: grant.escalation.tier,
         escalated: true,
         pivoted: false,
       });
-      return { activeTools: escalatedNames, model: grant.escalation.model };
+      return { activeTools: escalatedNames, model: grant.escalation.model, ...planStep(messages, stepNumber) };
     },
     stopWhen: [
-      isStepCount(MAX_ASK_STEPS),
+      isStepCount(stepBudget),
       ({ steps }) => wrapUpStep !== null && steps.length > wrapUpStep,
     ],
     // **This is the whole of our AI-agent tracing, and it is one line.**
@@ -1025,6 +1160,7 @@ export async function handleAskRequest(
       stepsTaken += 1;
       recorder.observeStep(step);
       uiOutcome.noteDays(shownDaysOf(step));
+      continuePlan(step, stepsTaken);
     },
     // `proposalBuffer` is the SAME collection `messageMetadata`'s `buildProposal`
     // reads below — `onEnd` just runs first, before the stream's `finish`
@@ -1087,7 +1223,7 @@ export async function handleAskRequest(
     // caller-controlled — repeatable in a loop. `steps: 0` is the honest
     // count here, not an approximation: zero round-trips happened.
     clearTimeout(hardDeadline);
-    if (grant.stepReservation) await settleAiSteps(grant.stepReservation, 0);
+    await settleSteps(0);
     return badRequest(`malformed thread: ${validated.error.message}`);
   }
 
@@ -1135,6 +1271,7 @@ export async function handleAskRequest(
       // Without this the loop runs to completion on the operator's key after
       // the client has already hung up.
       abortSignal: AbortSignal.any([request.signal, deadline.signal, stopped.signal]),
+      experimental_steering: steering,
     });
     // The proposal `messageMetadata` built for the final chunk, when it is one
     // ADR-067 stores on the board instead. `messageMetadata` is synchronous and
@@ -1172,6 +1309,14 @@ export async function handleAskRequest(
       // The old card is the only place a dropped draft's changes still live, so
       // the client is told to keep it waiting (`WITH_SIBLINGS`, contracts).
       return { proposal, ...(draft.dropped === null ? {} : { draftDropped: true as const }) };
+    };
+    // **A plan turn that ends short says which days it left**, for the card's
+    // *Continue with days…* (M68 decision 6). Beside whatever outcome the turn
+    // has, and beside none: a turn that proposed nothing, or had every write
+    // refused, is the shortest a plan turn can stop.
+    const withMissingDays = (outcome: AskStreamMetadata | undefined): AskStreamMetadata | undefined => {
+      const missing = planTurn ? missingDays(detail, collectedCommands(), scopeDays) : [];
+      return missing.length === 0 ? outcome : ({ ...outcome, missingDays: missing } as AskStreamMetadata);
     };
     const stream = result.toUIMessageStream({
       originalMessages: validated.data,
@@ -1224,12 +1369,17 @@ export async function handleAskRequest(
         // by the same branch. No `finish` follows an abort, so the proposal is
         // never stored as a suggestion: it is the card Stop promised. Nothing
         // collected is no outcome at all, as it is for a turn that finishes so.
-        if (part.type === "abort" && !proposesPage && proposalBuffer.collected().length > 0) {
-          return withTurnId(finalOutcome(), turnId);
+        // A plan turn stopped before it wrote anything still names its days.
+        if (part.type === "abort" && !proposesPage) {
+          const outcome = withMissingDays(finalOutcome());
+          if (proposalBuffer.collected().length > 0 || outcome !== undefined) return withTurnId(outcome, turnId);
         }
         if (part.type !== "finish") return undefined;
         return withTurnId(
-          withPaletteCommands(withUiOutcome(finalOutcome(), uiOutcome, { turnId, surface: grant.surface, persona: grant.persona, track }), paletteCommands),
+          withPaletteCommands(
+            withMissingDays(withUiOutcome(finalOutcome(), uiOutcome, { turnId, surface: grant.surface, persona: grant.persona, track })),
+            paletteCommands,
+          ),
           turnId,
         );
       },
@@ -1769,9 +1919,9 @@ function suggestOnFinish(
       }
       const { metadata, outcome } = await store(proposal);
       record(proposal, outcome);
-      // Where the turn takes you, and which turn it was, are not part of what
-      // was stored, so both stay.
-      const { paletteCommands, turnId, draftDropped } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
+      // Where the turn takes you, which turn it was, and which days it left
+      // unplanned are not part of what was stored, so all of them stay.
+      const { paletteCommands, turnId, draftDropped, missingDays } = (chunk.messageMetadata as AskStreamMetadata | undefined) ?? {};
       controller.enqueue({
         ...chunk,
         messageMetadata: {
@@ -1779,6 +1929,7 @@ function suggestOnFinish(
           ...(paletteCommands === undefined ? {} : { paletteCommands }),
           ...(turnId === undefined ? {} : { turnId }),
           ...(draftDropped === undefined ? {} : { draftDropped }),
+          ...(missingDays === undefined ? {} : { missingDays }),
         },
       });
     },
@@ -2277,8 +2428,9 @@ export function instructionsFor(
   // as, so a caller that names none renders the first step's instruction, the
   // one sent most often.
   persona: PersonaId = "schedule",
+  planning = false,
 ): string {
-  return renderPrompt(instructionBlocks(scope, dayCount, posture, page, classWithheld, standing, clock, examples, now, limit, persona));
+  return renderPrompt(instructionBlocks(scope, dayCount, posture, page, classWithheld, standing, clock, examples, now, limit, persona, planning));
 }
 
 /**
@@ -2361,6 +2513,43 @@ function styleRule(style: NonNullable<TripStanding["style"]>): string {
   return `The Trip pace and tags line is ${what}. Answer from it when asked, and fit what you suggest to it unless they ask for something else.`;
 }
 
+/** The most tight transfers one coverage note names; the rest are counted. */
+const MAX_TIGHT_LISTED = 5;
+
+/**
+ * The first day a plan turn may still plan, 1-based: today on an under-way
+ * trip (`TurnNow.dayIndex`, `tripNow`'s day on its own clock), one past the
+ * last day on an ended one, and day 1 before the trip starts or when the trip
+ * has no dates to tell.
+ */
+function firstOpenDay(now: TurnNow | null, dayCount: number): number {
+  if (now?.phase === "ended") return dayCount + 1;
+  if (now?.phase === "underway" && now.dayIndex !== null) return now.dayIndex + 1;
+  return 1;
+}
+
+/**
+ * **What a plan turn is told that an edit is not** (M68 decisions 5 to 7,
+ * ADR-095 section 4).
+ *
+ * The turn works in passes: each pass is ONE message of calls (they are still
+ * one atomic change, so no call depends on another's result), and after it a
+ * coverage note says which days still have no timed activity. The server, not
+ * the model, decides whether the trip is covered.
+ *
+ * Three days a pass, not four: a realistic day is about eight stops at about 75
+ * output tokens a call, so four days is about 2,400 tokens of calls before the
+ * strong tier's thinking, all under `MAX_STEP_OUTPUT_TOKENS`. A step cut off
+ * at the cap loses its last calls.
+ */
+const PLAN_RULES: string[] = [
+  "You are planning, so work in passes of three days at a time: put each pass's changes in ONE message (they are applied together as a single atomic change, so no call depends on seeing an earlier call's result), then read the coverage note that follows and plan the days it names.",
+  "Do not stop to summarise between passes: answer once the coverage note says every day asked for has a timed activity, or that this is the turn's last step. A day the person asked to keep free stays free: say so in the answer.",
+  "Every activity you add gets a `timeWindow`: from the opening hours the tools returned where a place has them, a typical duration otherwise, and the pace of the day. Leave a stop untimed only when the person asked for that.",
+  "Build each day in this order: 1) fixed points first (tickets, a Shinkansen or flight, a hotel check-in or check-out); 2) one or two main activities, near each other, sized to the trip's pace and who is going (with children, shorter, with a rest gap); 3) meals in the gaps, near the activity before or after, lunch and dinner on every full day: each meal is its own stop tagged `meal`, never folded into a sight; 4) transit between consecutive stops in different areas, using the trip's mode, with enough time for the distance.",
+  "The coverage note also lists transfers too tight for the time between two stops. Fix them: move a stop, lengthen the gap or change what comes next.",
+];
+
 /**
  * The instruction as BLOCKS (spec §4).
  *
@@ -2400,6 +2589,10 @@ export function instructionBlocks(
   // the narrower: it offers no `upgrade` that might not help.
   limit: ChangeLimit = posture === "read-only" ? "role" : null,
   persona: PersonaId = "schedule",
+  // A plan turn (M68 decisions 5 to 7): times on every stop, the order a day is
+  // built in, and work in passes. Said once here and never varied per step, so
+  // the cached prefix holds; the per-step count rides at the end of the history.
+  planning = false,
 ): PromptBlock[] {
   // Whether this persona holds the lookup tools the next rules name. An
   // instruction naming a tool the step was not handed is the defect the page
@@ -2444,7 +2637,11 @@ export function instructionBlocks(
           "Some change tools are not available on this turn. If part of what they asked for needs a change you have no tool for, do the rest, then say plainly which part you could not draft and ask them to request that part on its own. Never leave it out silently, and never say the assistant cannot make that change.",
         ]
       : []),
-    "Use ONLY what the tools return. You cannot see the trip any other way, and you never guess a time, a price, a place or a date.",
+    // A plan turn sets times (M68 decision 5), so "never guess a time" is
+    // replaced by `PLAN_RULES` below for it; prices, places and dates stay unguessed.
+    canWrite && planning
+      ? "Use ONLY what the tools return. You cannot see the trip any other way, and you never guess a price, a place or a date."
+      : "Use ONLY what the tools return. You cannot see the trip any other way, and you never guess a time, a price, a place or a date.",
     // **The one line P4 adds to what a live model is told**, and the only one
     // it adds: it sits next to "use ONLY what the tools return" because it says
     // what the tools' answers ARE. Everything else here is verbatim what was
@@ -2481,7 +2678,11 @@ export function instructionBlocks(
     ...(canWrite
       ? [
           "Read before you propose. A change that names a day or a stop you have not read is a guess.",
-          "Emit every change the request needs in ONE message. They are applied together as a single atomic change, so no call depends on seeing an earlier call's result.",
+          ...(planning
+            ? PLAN_RULES
+            : [
+                "Emit every change the request needs in ONE message. They are applied together as a single atomic change, so no call depends on seeing an earlier call's result.",
+              ]),
           'You never write, copy or invent an id. Name an existing stop by its exact title via activityRef, and a day via dayRef: "day N" (1-based), or "backlog"/null for the backlog.',
           // M9's honest unknowns. The 2026-08-02 dogfood run wrote
           // `amountMinor: 0` on all nine activities it planned, which the board

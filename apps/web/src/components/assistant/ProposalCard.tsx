@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { AssistantProposal, TripHistory } from "@tc/contracts";
 import { usePaletteCommands } from "@/components/palette/paletteRegistry";
 import { useProposalPreview } from "@/components/trip/context/ProposalPreview";
+import { formatDays } from "@/lib/planDays";
 import { proposalChangeId } from "@/lib/proposalGhosts";
 import { alreadyThere, decideOffer, useOfferStatus, type OfferStatus } from "./runPaletteCommands";
 
@@ -371,6 +372,46 @@ export function ProposalCard({
         </p>
       )}
     </PendingCard>
+  );
+}
+
+/**
+ * **The days a plan turn left unplanned** (M68 decision 6): the server's count,
+ * named, and one control that asks for exactly those days as the next turn.
+ * Under the card or the board suggestion the turn ended in, never inside it:
+ * what to approve and what is still to plan are two questions.
+ */
+export function MissingDays({
+  days,
+  onContinue,
+  disabled = false,
+  rise = true,
+}: {
+  days: readonly number[];
+  onContinue: (days: number[]) => void;
+  /** True while a turn is in flight or the composer's gates are shut. */
+  disabled?: boolean;
+  rise?: boolean;
+}) {
+  const named = `${days.length === 1 ? "day" : "days"} ${formatDays(days)}`;
+  return (
+    <div
+      role="group"
+      aria-label="Days still to plan"
+      data-rise-in={rise ? "" : undefined}
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-a-note text-slate"
+    >
+      <span>{`Missing ${named}`}</span>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={disabled}
+        onClick={() => onContinue([...days])}
+        className="h-auto px-0 font-semibold text-brand-pressed underline underline-offset-2 hover:bg-transparent"
+      >
+        {`Continue with ${named}`}
+      </Button>
+    </div>
   );
 }
 

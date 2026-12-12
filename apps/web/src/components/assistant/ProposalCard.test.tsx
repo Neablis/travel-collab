@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CommandCard, ProposalCard, proposalUndoFor, proposalWords, type ProposalState } from "./ProposalCard";
+import { CommandCard, MissingDays, ProposalCard, proposalUndoFor, proposalWords, type ProposalState } from "./ProposalCard";
 import { registerPaletteCommands } from "@/components/palette/paletteRegistry";
 import { notebookEditingCommand } from "@/components/palette/commands";
 import { ProposalPreviewProvider } from "@/components/trip/context/ProposalPreview";
@@ -394,5 +394,24 @@ describe("CommandCard", () => {
     offerEditing();
     render(<CommandCard offer={{ id: "notebook-editing", key: "from-before-the-reload" }} />);
     expect(within(action()).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("MissingDays", () => {
+  it("names the days left and sends them back as the continuation", () => {
+    const onContinue = vi.fn();
+    render(<MissingDays days={[12, 13, 14]} onContinue={onContinue} />);
+    const group = screen.getByRole("group", { name: "Days still to plan" });
+    expect(group.textContent).toContain("Missing days 12–14");
+    fireEvent.click(within(group).getByRole("button", { name: "Continue with days 12–14" }));
+    expect(onContinue).toHaveBeenCalledWith([12, 13, 14]);
+  });
+
+  it("says day, not days, for one, and holds still while a turn is in flight", () => {
+    const onContinue = vi.fn();
+    render(<MissingDays days={[3]} onContinue={onContinue} disabled />);
+    const button = screen.getByRole("button", { name: "Continue with day 3" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("group", { name: "Days still to plan" }).textContent).toContain("Missing day 3");
   });
 });

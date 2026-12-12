@@ -151,9 +151,11 @@ export interface AskIntentRecord {
   offTopic: boolean;
   /**
    * What decided it. `affirmation` is the rule that never called a model at
-   * all ("Yes go ahead"); `model` is the classification call.
+   * all ("Yes go ahead"); `continuation` the rule that reads the card's
+   * *Continue with days…* as a plan (M68 decision 6), with no model call
+   * either; `model` is the classification call.
    */
-  source: "affirmation" | "model";
+  source: "affirmation" | "continuation" | "model";
   /**
    * The classifier's entire prompt, exactly as it was fed in — the earlier
    * messages AND `question` again, already truncated by `askIntent.ts`. Null

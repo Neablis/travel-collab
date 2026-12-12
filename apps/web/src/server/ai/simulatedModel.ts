@@ -33,6 +33,7 @@
 // direct dependency) rather than `LanguageModelV4` (from `@ai-sdk/provider`,
 // which is not) — structural typing checks the literal either way. The prompt
 // and stream-part shapes below are structural for the same reason.
+import { PLAN_NOTE_PREFIX } from "@/server/ai/planCoverage";
 import { randomUUID } from "node:crypto";
 import type { LanguageModel } from "ai";
 import type { ActivityTag } from "@tc/contracts";
@@ -517,12 +518,20 @@ function latestUserText(options: CallOptionsLike): string {
   for (let i = prompt.length - 1; i >= 0; i--) {
     const message = prompt[i]!;
     if (message.role !== "user") continue;
-    if (typeof message.content === "string") return message.content;
-    if (!Array.isArray(message.content)) return "";
-    return (message.content as { type?: string; text?: unknown }[])
-      .filter((part) => part.type === "text" && typeof part.text === "string")
-      .map((part) => part.text as string)
-      .join(" ");
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : Array.isArray(message.content)
+          ? (message.content as { type?: string; text?: unknown }[])
+              .filter((part) => part.type === "text" && typeof part.text === "string")
+              .map((part) => part.text as string)
+              .join(" ")
+          : "";
+    // A plan turn's coverage note is the server talking in the user's role
+    // (handleAskRequest `planStep`), not the person: the question is the
+    // message before it.
+    if (text.startsWith(PLAN_NOTE_PREFIX)) continue;
+    return text;
   }
   return "";
 }
