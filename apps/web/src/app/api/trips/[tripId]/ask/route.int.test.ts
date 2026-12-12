@@ -175,6 +175,24 @@ vi.mock("@/server/ai/writeTools", async (importOriginal) => {
   };
 });
 
+// Holds the final proposal's store open so a test can Stop a turn whose loop
+// has finished but whose proposal chunk has not yet been written.
+let proposalStoreGate: { entered: () => void; release: Promise<void> } | null = null;
+vi.mock("@/server/ai/suggestProposal", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/ai/suggestProposal")>();
+  return {
+    ...actual,
+    suggestProposal: async (...args: Parameters<typeof actual.suggestProposal>) => {
+      const gate = proposalStoreGate;
+      if (gate) {
+        gate.entered();
+        await gate.release;
+      }
+      return actual.suggestProposal(...args);
+    },
+  };
+});
+
 // Imported after the mocks so the handler picks them up. Only
 // `handleAskRequest` is exercised directly, never `POST` — which is the one
 // path that could construct a real gateway model.
@@ -3674,6 +3692,60 @@ describe("POST /api/trips/:id/ask", () => {
         expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
         // Once its response has ended, the turn is no longer there to stop.
         expect((await stop(turnId!)).status).toBe(404);
+      });
+
+      // The loop is done and the last chunk is waiting on the store: a Stop here
+      // must still be answered 200, or the client reads "cannot stop" and hangs up
+      // on a proposal the server is about to deliver.
+      it("answers a Stop that arrives while the final proposal is being stored, and the proposal still arrives", async () => {
+        const tripId = await seedTrip();
+        const { model } = scriptedPageModel("edit", [threeStops, "Done."]);
+        let entered!: () => void;
+        const inStore = new Promise<void>((resolve) => (entered = resolve));
+        let release!: () => void;
+        proposalStoreGate = { entered, release: new Promise<void>((resolve) => (release = resolve)) };
+        try {
+          const res = await handleAskRequest(
+            req(tripId, { messages: [userMessage("plan day 1 and 2")], scope: { kind: "trip" } }),
+            tripId,
+            model,
+          );
+          const reader = res.body!.getReader();
+          const decoder = new TextDecoder();
+          let body = "";
+          const startFrame = /"type":"start"[^\n]*"turnId":"([0-9a-f-]{36})"/;
+          while (!startFrame.test(body)) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            body += decoder.decode(value, { stream: true });
+          }
+          const turnId = startFrame.exec(body)?.[1];
+          expect(turnId).toBeDefined();
+          // Keep reading: the stream only advances as the client pulls it.
+          const drained = (async () => {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              body += decoder.decode(value, { stream: true });
+            }
+          })();
+          await inStore;
+          const stopRes = await handleStopTurnRequest(
+            new Request(`http://test/api/trips/${tripId}/ask/stop`, { method: "POST", body: JSON.stringify({ turnId }) }),
+            tripId,
+          );
+          expect(stopRes.status).toBe(200);
+          release();
+          await drained;
+          const chunks = body
+            .split("\n")
+            .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+            .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
+          const finish = chunks.find((c) => c.type === "finish") as { messageMetadata?: Record<string, unknown> } | undefined;
+          expect(finish?.messageMetadata?.suggested).toMatchObject({ changeCount: 3 });
+        } finally {
+          proposalStoreGate = null;
+        }
       });
 
       // A stream that errors never flushes, and a turn that fails to start has no
