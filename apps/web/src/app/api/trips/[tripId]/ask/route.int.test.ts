@@ -2478,6 +2478,20 @@ describe("POST /api/trips/:id/ask", () => {
       expect(finishOf(chunks)?.missingDays).toEqual([3]);
     });
 
+    // A day the person keeps free is not a day the turn missed: no steer over
+    // it, and no *Continue with day 3* on the card to plan it in one click.
+    it("neither steers over nor reports a day the person asked to keep free", async () => {
+      const tripId = await seedEmptyTrip();
+      const { chunks, prompts } = await planTurn(
+        tripId,
+        [[stop("Museum", "day 1", "10:00", "12:00"), stop("Garden", "day 2", "10:00", "12:00")], ["Planned days 1 and 2; day 3 stays free."], ...replies(14)],
+        "plan my Kyoto trip but keep day 3 free",
+      );
+      expect(prompts[0]).toContain("No timed activity yet on days 1–2.");
+      expect(prompts).toHaveLength(2);
+      expect(finishOf(chunks)).not.toHaveProperty("missingDays");
+    });
+
     it("steers a model that answers in prose once, then lets it end", async () => {
       const tripId = await seedEmptyTrip();
       const { chunks, prompts } = await planTurn(tripId, replies(17), "plan my Kyoto trip");

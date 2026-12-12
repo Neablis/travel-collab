@@ -72,6 +72,11 @@ describe("planScope", () => {
     expect(planScope(5, [2, 3, 9], 3)).toEqual([3]);
     expect(planScope(5, [9], 1)).toEqual([]);
   });
+
+  it("leaves out the days the person keeps free", () => {
+    expect(planScope(5, null, 1, [3])).toEqual([1, 2, 4, 5]);
+    expect(planScope(5, [2, 3], 1, [3])).toEqual([2]);
+  });
 });
 
 describe("tightTransfers", () => {

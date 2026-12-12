@@ -24,14 +24,18 @@ export function continueMessage(days: readonly number[]): string {
 // it is not a request we wrote or a day a trip has.
 const MAX_DAY = 366;
 const CONTINUE = /^continue with days? (\d+(?:\s*[–-]\s*\d+)?(?:\s*,\s*\d+(?:\s*[–-]\s*\d+)?)*)\.?$/i;
-// "plan day 3", "plan days 2 and 3", "fill in days 4-6, and day 9", "plan day 1 to day 3":
-// a day list a plan verb governs. A day named anywhere else ("on day 3 we have
-// a concert") is context, not the turn's scope.
-const NAMED =
-  /\b(?:plan|fill|schedule|organi[sz]e|do|cover)\s+(?:(?:out|in|up)\s+)?(?:(?:our|my|the)\s+)?days?\s+(\d+(?:(?:\s*(?:[–-]|&)\s*|\s*,\s*(?:and\s+)?|\s+(?:and|to|through)\s+)(?:days?\s+)?\d+)*)/gi;
-// What makes a list's last number something other than a day: a time of day
-// ("day 2 to 3pm", "day 2 to 3:30") or a choice ("day 2 or 3").
-const NOT_A_DAY_AFTER = /^\s*(?:[:.]\d|am\b|pm\b|h\b|o'?clock\b|or\b)/i;
+// "day 3", "days 2 and 3", "days 4-6, and day 9", "day 1 to day 3": a day list
+// or range, wherever it sits in the request. Any verb may ask for it ("add
+// activities to days 4-6", "days 2–3: museums"), so the list alone is the scope.
+const DAY_LIST =
+  /\bdays?\s+(\d+(?:(?:\s*(?:[–-]|&)\s*|\s*,\s*(?:and\s+)?|\s+(?:and|to|through)\s+)(?:days?\s+)?\d+)*)/gi;
+// What makes a list something other than days: a time of day as its last
+// number or after it ("day 2 to 3pm", "day 2 to 15:00", "day 2 to noon"), or a
+// choice ("day 2 or 3").
+const NOT_A_DAY_AFTER = /^\s*(?:[:.]\d|am\b|pm\b|h\b|o'?clock\b|or\b|(?:to|until|till)\s+(?:noon|midnight)\b)/i;
+// What makes a list days the person keeps out of the plan: "keep day 3 free",
+// "leave days 2 and 3 empty", "day 5 off", "day 4 is free".
+const KEPT_FREE_AFTER = /^\s*(?:(?:is|are|stays?)\s+)?(?:free|empty|off|unplanned)\b/i;
 
 /**
  * The days a list such as `3, 5–6` or `2 and 3` names, ascending, or null when
@@ -57,18 +61,38 @@ export function continueDaysOf(message: string): number[] | null {
 }
 
 /**
- * The days a plan request names in its own words ("plan days 2 and 3"), or
- * null when it names none, which makes the turn about the whole trip. Any
- * malformed or doubtful mention also gives null: the turn is then checked
- * against every day, which the person sees on the card, rather than against a guess.
+ * Every day list in a message, split into the days it asks for and the days
+ * it keeps free. A list that names a time of day or a choice is neither, and a
+ * malformed one (a reversed range, a day 0) makes the whole message doubtful.
+ */
+function dayMentionsOf(message: string): { named: Set<number>; kept: Set<number>; doubtful: boolean } {
+  const named = new Set<number>();
+  const kept = new Set<number>();
+  for (const match of message.matchAll(DAY_LIST)) {
+    const after = message.slice(match.index + match[0].length);
+    if (NOT_A_DAY_AFTER.test(after)) continue;
+    const days = daysOfList(match[1]!);
+    if (days === null) return { named, kept, doubtful: true };
+    for (const day of days) (KEPT_FREE_AFTER.test(after) ? kept : named).add(day);
+  }
+  return { named, kept, doubtful: false };
+}
+
+/**
+ * The days a plan request names in its own words ("plan days 2 and 3", "days
+ * 2–3: museums"), less any it keeps free, or null when it names none, which
+ * makes the turn about the whole trip. A malformed mention also gives null: the
+ * turn is then checked against every day, which the person sees on the card,
+ * rather than against a guess.
  */
 export function requestedDaysOf(message: string): number[] | null {
-  const days = new Set<number>();
-  for (const match of message.matchAll(NAMED)) {
-    if (NOT_A_DAY_AFTER.test(message.slice(match.index + match[0].length))) return null;
-    const named = daysOfList(match[1]!);
-    if (named === null) return null;
-    for (const day of named) days.add(day);
-  }
-  return days.size === 0 ? null : [...days].sort((a, b) => a - b);
+  const { named, kept, doubtful } = dayMentionsOf(message);
+  const days = [...named].filter((day) => !kept.has(day));
+  return doubtful || days.length === 0 ? null : days.sort((a, b) => a - b);
+}
+
+/** The days a request keeps free ("keep day 3 free", "day 5 off"), ascending; empty when none. */
+export function keptFreeDaysOf(message: string): number[] {
+  const { kept, doubtful } = dayMentionsOf(message);
+  return doubtful ? [] : [...kept].sort((a, b) => a - b);
 }

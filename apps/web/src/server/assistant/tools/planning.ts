@@ -189,6 +189,18 @@ const QueuedReceipt = z.union([
 const REFUSED =
   "Not queued: the trip refuses this change, for the reason given. Fix the call and try again, or tell the user why it can't be done.";
 
+// **What the assistant's path does differently from the public API's**, said
+// where the model reads it. A kindless AddActivity from the assistant is stored
+// as `pending` (`withDefaultKind`, KI-86), so the contract's "Omitted =
+// `planned`", true for an API caller, would have a model omit `kind` for a
+// settled stop and flag it pending. The contract text stays the API's.
+const ASSISTANT_FIELD_DOCS: Partial<Record<BatchableCommandType["type"], Record<string, string>>> = {
+  AddActivity: {
+    kind: "`planned` (settled: needs no booking, or is booked), `pending` (not settled yet; see `pendingReason`) or `transit` (a travel leg; see `mode`). Omitted = `pending`, so send `planned` for every stop that is settled.",
+    mode: "How a travel leg travels. Only allowed when `kind` is `transit`, so send `kind: \"transit\"` with it.",
+  },
+};
+
 /**
  * One `BatchableCommand` member as one tool — the derivation ADR-015
  * invariant 5 requires, performed per command.
@@ -211,6 +223,10 @@ function planningToolFor(optionSchema: z.ZodObject<{ type: z.ZodLiteral<string> 
         .omit(drop)
         .extend({ [refParamName(role.entity)]: refSchemaFor(role) }) as unknown as z.ZodObject<z.ZodRawShape>;
     }
+  }
+
+  for (const [field, doc] of Object.entries(ASSISTANT_FIELD_DOCS[type] ?? {})) {
+    schema = schema.extend({ [field]: (schema.shape[field] as z.ZodType).describe(doc) }) as unknown as z.ZodObject<z.ZodRawShape>;
   }
 
   return defineTool({
