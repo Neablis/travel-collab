@@ -3726,6 +3726,9 @@ describe("POST /api/trips/:id/ask", () => {
         expect((await stop(turnId!)).status).toBe(404);
         currentUserId = ACTOR_ID;
         expect((await stop(turnId!)).status).toBe(200);
+        // A second Stop (a double click) while the turn winds down is not a 404:
+        // the client would read that as "cannot stop" and hang up on the card.
+        expect((await stop(turnId!)).status).toBe(200);
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -3739,7 +3742,7 @@ describe("POST /api/trips/:id/ask", () => {
         expect(proposalOf(chunks)?.commands).toHaveLength(3);
         expect(records).toHaveLength(1);
         expect(records[0]).toMatchObject({ outcome: "abort", cause: null });
-        // Once stopped, the turn is no longer there to stop.
+        // Once its response has ended, the turn is no longer there to stop.
         expect((await stop(turnId!)).status).toBe(404);
       });
 

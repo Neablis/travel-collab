@@ -44,12 +44,12 @@ function wireParts(text: string, answer: AskAnswer | undefined): AskWireMessage[
   return [{ type: "text", text }, ...(parsed?.success ? [{ type: `data-${ASK_ANSWER_PART}` as const, data: parsed.data }] : [])];
 }
 
-/** Why a reply's page-leaving command waits while a card above is undecided: the card would not come along. */
 // How long Stop waits for the server to end the turn and send its card before
 // it hangs up on it instead. A stopped turn ends at its next await, so this is
 // for a server that took the request and then went quiet.
 const STOP_GRACE_MS = 8000;
 
+/** Why a reply's page-leaving command waits while a card above is undecided: the card would not come along. */
 const CARD_WAITING = "the change above is waiting for you to approve or turn it down";
 
 // One conversation with the assistant, and everything a rail needs to render
@@ -83,6 +83,15 @@ export type AskEventHandler = (
   patchAnswer: (fn: (turn: Extract<AssistantTurn, { role: "assistant" }>) => AssistantTurn) => void,
 ) => void;
 
+/** What the rail shows of a message held for the turn's end, and how it edits it. */
+export interface HeldMessage {
+  value: { text: string } | null;
+  /** Adds to what is held: a second Enter must not throw the first away. */
+  hold: (text: string) => void;
+  edit: (text: string) => void;
+  clear: () => void;
+}
+
 export interface AskThread {
   thread: AssistantTurn[];
   asking: boolean;
@@ -113,6 +122,11 @@ export interface AskThread {
    * back to `cancel` where the server cannot.
    */
   stop: () => void;
+  /**
+   * The message typed while a turn streams, held here rather than in the rail
+   * so it outlives the rail unmounting mid-turn (M68 decision 2).
+   */
+  heldMessage: HeldMessage;
   /**
    * A refusal the CALLER decided, shown through the same surface as a server
    * error. The board uses it for its two pre-ask refusals; without it those
@@ -253,6 +267,13 @@ export function useAskThread({
   const abort = useRef<AbortController | null>(null);
   // The server's id for the turn in flight, from its first chunk: what Stop names.
   const liveTurnId = useRef<string | null>(null);
+  // Set by the first Stop of a turn: a second must not be sent, because the
+  // server has already taken the turn and would answer it 404, which reads as
+  // "cannot stop" and hangs up on the card the first Stop promised.
+  const stopRequested = useRef(false);
+  // An object, so the rail's effect can tell one hold from the next by identity
+  // and StrictMode's second run cannot send it twice.
+  const [held, setHeld] = useState<{ text: string } | null>(null);
   /** The key `thread` is known to belong to; see the save effect below. */
   const savedKey = useRef<string | undefined>(undefined);
   // Runs on unmount only, so it must not be keyed on anything that changes.
@@ -408,6 +429,7 @@ export function useAskThread({
     const controller = new AbortController();
     abort.current = controller;
     liveTurnId.current = null;
+    stopRequested.current = false;
 
     // Only ever touches the one answer turn this call owns, by id.
     const patchAnswer = (fn: (turn: Extract<AssistantTurn, { role: "assistant" }>) => AssistantTurn) =>
@@ -591,6 +613,7 @@ export function useAskThread({
     setAskErrorCode(null);
     setSimulated(false);
     setRestoredDraft(null);
+    setHeld(null);
   };
 
   /**
@@ -631,6 +654,8 @@ export function useAskThread({
     if (controller === null) return;
     const turnId = liveTurnId.current;
     if (turnId === null || where.tripId === undefined) return cancel();
+    if (stopRequested.current) return;
+    stopRequested.current = true;
     const hangUp = () => {
       if (abort.current === controller) cancel();
     };
@@ -675,6 +700,12 @@ export function useAskThread({
     startNewConversation,
     cancel,
     stop,
+    heldMessage: {
+      value: held,
+      hold: (text) => setHeld((current) => ({ text: current === null ? text : `${current.text} ${text}` })),
+      edit: (text) => setHeld({ text }),
+      clear: () => setHeld(null),
+    },
     refuse,
     patchTurn,
   };

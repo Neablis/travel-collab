@@ -80,6 +80,24 @@ describe("useAskThread stop", () => {
     expect(events.map((event) => event.type)).toContain("proposal");
   });
 
+  it("keeps the partial card when Stop is pressed twice", async () => {
+    // The server answers a repeat Stop 404 once the first has taken the turn; the
+    // hook must not send the second at all, or its 404 hangs up on the card.
+    const server = harness(200);
+    const events: AskEvent[] = [];
+    const { result } = mount(events);
+    void act(() => void result.current.runAsk("plan days 1 to 5"));
+    await waitFor(() => expect(server.signals).toHaveLength(1));
+    await act(async () => server.send({ type: "start", messageMetadata: { turnId: TURN } }));
+
+    await act(async () => {
+      result.current.stop();
+      result.current.stop();
+    });
+    await waitFor(() => expect(server.stopBodies).toHaveLength(1));
+    expect(server.signals[0]!.aborted).toBe(false);
+  });
+
   it("hangs up when the server could not stop that turn", async () => {
     const server = harness(404);
     const { result } = mount([]);

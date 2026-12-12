@@ -78,6 +78,7 @@ export function BeyondTripAssistant({ scope }: { scope: { kind: "account" } }) {
       incoming={handOff}
       onIncomingTaken={() => setHandOff(null)}
       onNewConversation={ask.startNewConversation}
+      heldMessage={ask.heldMessage}
       onAsk={(text: string, answer?: AskAnswer) => void ask.runAsk(text, answer)}
       asking={ask.asking}
       askError={ask.askError}
@@ -209,6 +210,7 @@ function OpenablePlaybookAssistant({ page, contextLine }: { page: PlaybookAskPag
       incoming={handOff}
       onIncomingTaken={() => setHandOff(null)}
       onNewConversation={ask.startNewConversation}
+      heldMessage={ask.heldMessage}
       onAsk={(text: string, answer?: AskAnswer) => void ask.runAsk(text, answer)}
       onApproveProposal={(turnId) => void approve(turnId)}
       onRejectProposal={(turnId) => patchProposal(turnId, (state) => ({ ...state, status: "rejected" }))}
