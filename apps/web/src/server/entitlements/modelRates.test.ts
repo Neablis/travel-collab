@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { serverConfig } from "@/server/config";
-import { MODEL_RATES, microUsdFor, rateAt } from "./modelRates";
+import { MODEL_RATES, microUsdFor, rateAt, ratedModelOf } from "./modelRates";
 
 // Every model production runs has a price (found by M33, 2026-10-05: the cheap
 // tier's `zai/glm-4.7-flashx` and the strong tier's `zai/glm-5.3` had none, so
@@ -62,14 +62,65 @@ describe("no model above Sonnet", () => {
 });
 
 // The bake-off candidates (M68 decision 13) are priced before anyone runs them,
-// so the eval's cap can hold. The cheapest tier of each is priced on OpenRouter.
+// so the eval's cap can hold. Prices are OpenRouter's list as read from its
+// models API on 2026-12-13, in micro-dollars per MTok. A candidate is rated on
+// the day it was read, so each id here is the model the bake-off will send.
 describe("the OpenRouter candidates", () => {
-  const at = new Date("2026-12-12T12:00:00Z");
+  const at = new Date("2026-12-13T12:00:00Z");
   const candidates = readFileSync(join(import.meta.dirname, "../ai/eval/models.json"), "utf8");
 
-  it("are all priced", () => {
-    const listed = Object.values((JSON.parse(candidates) as { candidates: Record<string, string[]> }).candidates).flat();
-    expect(listed.length).toBeGreaterThan(0);
-    for (const model of listed) expect(rateAt(model, at), `${model} has no rate`).not.toBeNull();
+  it.each([
+    ["qwen/qwen3.7-flash", 30_000, 130_000, 6_000, undefined],
+    ["deepseek/deepseek-v4-flash-0731", 60_000, 180_000, 15_000, undefined],
+    ["z-ai/glm-5.3-flash", 74_000, 240_000, 20_000, undefined],
+    ["minimax/minimax-m3", 300_000, 1_200_000, 60_000, undefined],
+    ["z-ai/glm-5.2", 620_000, 2_420_000, 140_000, undefined],
+    ["minimax/minimax-m4", 800_000, 3_100_000, 50_000, undefined],
+    ["google/gemini-3.7-flash", 750_000, 3_750_000, 75_000, 41_700],
+  ])("prices %s at OpenRouter's list", (model, input, output, cacheRead, cacheWrite) => {
+    expect(rateAt(model, at)).toMatchObject({
+      inputMicroUsdPerMTok: input,
+      outputMicroUsdPerMTok: output,
+      cacheReadInputMicroUsdPerMTok: cacheRead,
+      ...(cacheWrite === undefined ? {} : { cacheWriteInputMicroUsdPerMTok: cacheWrite }),
+    });
+  });
+
+  it("prices a dated canonical slug at its candidate's rate, not as unrated", () => {
+    expect(rateAt("minimax/minimax-m3-20260531", at)).toEqual(rateAt("minimax/minimax-m3", at));
+    expect(rateAt("nobody/unrated-20260531", at)).toBeNull();
+  });
+
+  it("are all priced, and each canonical slug read back is its own candidate", () => {
+    const file = JSON.parse(candidates) as { candidates: Record<string, string[]>; canonicalSlugs: Record<string, string> };
+    const listed = Object.values(file.candidates).flat();
+    expect(listed.length).toBe(7);
+    for (const model of listed) {
+      expect(rateAt(model, at), `${model} has no rate`).not.toBeNull();
+      expect(ratedModelOf(file.canonicalSlugs[model]!), `${model} has no canonical slug that reads back`).toBe(model);
+    }
+  });
+});
+
+// OpenRouter answers with the model's dated canonical slug, not the id we
+// asked for, so a served id is read back to the rated id it is a dated form of
+// (and only that one: never across vendors or families).
+describe("ratedModelOf", () => {
+  it.each([
+    ["minimax/minimax-m3", "minimax/minimax-m3"],
+    ["minimax/minimax-m3-20260531", "minimax/minimax-m3"],
+    ["deepseek/deepseek-v4-flash-20260731", "deepseek/deepseek-v4-flash-0731"],
+    ["anthropic/claude-haiku-5.5-20261007", "anthropic/claude-haiku-5.5"],
+  ])("reads %s as %s", (served, rated) => {
+    expect(ratedModelOf(served)).toBe(rated);
+  });
+
+  it.each([
+    "z-ai/minimax-m3-20260531", // another vendor
+    "deepseek/deepseek-v4-flash-20260801", // a date that is not the pinned one
+    "minimax/minimax-m3-mini-20260531",
+    "nobody/unrated",
+  ])("does not read %s as a rated model", (served) => {
+    expect(ratedModelOf(served)).toBeNull();
   });
 });

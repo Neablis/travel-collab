@@ -182,37 +182,62 @@ export const MODEL_RATES: readonly ModelRate[] = [
     cacheWriteInputMicroUsdPerMTok: 5_000_000,
   },
   // **The bake-off candidates, on OpenRouter** (M68 part 12), priced before
-  // anyone runs them so the eval's cap holds. Input and output per MTok at
-  // OpenRouter's list, recalled by the builder and NOT read from the live
-  // catalogue (unreachable from the build session): confirm each against
-  // https://openrouter.ai/models before the run is approved. Prompt caching
-  // differs by model, so a cached-read price is entered only where the host
-  // is known to cache (DeepSeek); the rest price cached reads as fresh input,
-  // which overstates.
+  // anyone runs them so the eval's cap holds. Read 2026-12-13 from OpenRouter's
+  // models API (https://openrouter.ai/api/v1/models), per MTok. Cache writes
+  // are entered only where OpenRouter lists a price the app would be charged
+  // differently for (Gemini's); a cache write on the others is read as fresh
+  // input, which can only overstate. DeepSeek's id was already priced on
+  // 2026-08-16 and 2026-10-03 for the Gateway; this row re-prices it for
+  // OpenRouter from today and leaves the history alone.
   {
-    model: "deepseek/deepseek-v3.2",
-    effectiveFrom: "2026-12-12",
-    inputMicroUsdPerMTok: 280_000,
-    outputMicroUsdPerMTok: 420_000,
-    cacheReadInputMicroUsdPerMTok: 28_000,
+    model: "qwen/qwen3.7-flash",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 30_000,
+    outputMicroUsdPerMTok: 130_000,
+    cacheReadInputMicroUsdPerMTok: 6_000,
   },
   {
-    model: "qwen/qwen3-235b-a22b-2507",
-    effectiveFrom: "2026-12-12",
-    inputMicroUsdPerMTok: 70_000,
-    outputMicroUsdPerMTok: 460_000,
+    model: "deepseek/deepseek-v4-flash-0731",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 60_000,
+    outputMicroUsdPerMTok: 180_000,
+    cacheReadInputMicroUsdPerMTok: 15_000,
   },
   {
-    model: "moonshotai/kimi-k2",
-    effectiveFrom: "2026-12-12",
-    inputMicroUsdPerMTok: 500_000,
-    outputMicroUsdPerMTok: 2_400_000,
+    model: "z-ai/glm-5.3-flash",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 74_000,
+    outputMicroUsdPerMTok: 240_000,
+    cacheReadInputMicroUsdPerMTok: 20_000,
   },
   {
-    model: "z-ai/glm-4.6",
-    effectiveFrom: "2026-12-12",
-    inputMicroUsdPerMTok: 400_000,
-    outputMicroUsdPerMTok: 1_750_000,
+    model: "minimax/minimax-m3",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 300_000,
+    outputMicroUsdPerMTok: 1_200_000,
+    cacheReadInputMicroUsdPerMTok: 60_000,
+  },
+  {
+    model: "z-ai/glm-5.2",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 620_000,
+    outputMicroUsdPerMTok: 2_420_000,
+    cacheReadInputMicroUsdPerMTok: 140_000,
+  },
+  {
+    model: "minimax/minimax-m4",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 800_000,
+    outputMicroUsdPerMTok: 3_100_000,
+    cacheReadInputMicroUsdPerMTok: 50_000,
+  },
+  {
+    model: "google/gemini-3.7-flash",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 750_000,
+    outputMicroUsdPerMTok: 3_750_000,
+    cacheReadInputMicroUsdPerMTok: 75_000,
+    cacheWriteInputMicroUsdPerMTok: 41_700,
   },
 ];
 
@@ -251,7 +276,8 @@ export function rateAt(
   const key = `${model}\u0000${Math.floor(at.getTime() / DAY_MS)}`;
   let rate = committedRateMemo.get(key);
   if (rate === undefined) {
-    rate = scanRates(model, at, history);
+    // A dated canonical slug (what OpenRouter reports) is its rated id's rate.
+    rate = scanRates(model, at, history) ?? scanRates(ratedModelOf(model) ?? model, at, history);
     committedRateMemo.set(key, rate);
   }
   return rate;
@@ -343,3 +369,27 @@ export const STEP_QUOTA_MICRO_USD = 15_000;
  * one flat step, so the quota never makes the unknown the cheapest to meter.
  */
 export const UNRATED_MODEL_STAND_IN = "anthropic/claude-sonnet-5.5";
+
+const DATED_SUFFIX = /-(\d{8})$/;
+
+/**
+ * The rated model a served id is, or null. OpenRouter answers with a model's
+ * dated canonical slug (`minimax/minimax-m3-20260531` for the id
+ * `minimax/minimax-m3`; `deepseek/deepseek-v4-flash-20260731` for the pinned
+ * `-0731`), which keys no rate. A served id is the rated one when it is the id
+ * itself, the id plus `-YYYYMMDD`, or the id's trailing `-MMDD` widened to a
+ * full date ending in the same month and day. Never across vendors or
+ * families: the whole id before the date must equal the rated id's.
+ */
+export function ratedModelOf(served: string): string | null {
+  const date = DATED_SUFFIX.exec(served)?.[1];
+  for (const { model } of MODEL_RATES) {
+    if (served === model) return model;
+    if (date === undefined) continue;
+    const stem = served.slice(0, -9);
+    if (stem === model) return model;
+    const pinned = /^(.*)-(\d{4})$/.exec(model);
+    if (pinned && stem === pinned[1] && date.slice(4) === pinned[2]) return model;
+  }
+  return null;
+}

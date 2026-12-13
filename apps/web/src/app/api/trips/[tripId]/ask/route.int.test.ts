@@ -3588,13 +3588,13 @@ describe("POST /api/trips/:id/ask", () => {
     });
 
     // **The step quotas settle dollars, not round-trips** (M68 part 11). A
-    // priced model at 100k input tokens a step costs 13,000 micro-dollars, 0.87
-    // of a 15,000 unit: two such steps are 1.73 units, settled as 2, where the
+    // priced model at 216k input tokens a step costs about 13,000 micro-dollars
+    // (DeepSeek's OpenRouter rate from 2026-12-13), 0.87 of a 15,000 unit: two such steps are 1.73 units, settled as 2, where the
     // old count (two steps and the classifier) would have settled 3. Unpriced
     // test models weigh one a step, so only a priced one tells the two apart.
     it("charges the step bucket the turn's dollars, rounded up, not its round-trips", async () => {
       const tripId = await seedTrip();
-      const { model } = scriptedPageModel("question", [[toolCall("read_trip", {})], "Day 1 has two stops."], 100_000, "deepseek/deepseek-v4-flash-0731");
+      const { model } = scriptedPageModel("question", [[toolCall("read_trip", {})], "Day 1 has two stops."], 216_000, "deepseek/deepseek-v4-flash-0731");
       const records: AskAnalyticsRecord[] = [];
       const res = await handleAskRequest(
         req(tripId, { messages: [userMessage("what's on day 1?")], scope: { kind: "trip" } }),
