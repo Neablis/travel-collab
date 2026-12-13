@@ -57,7 +57,8 @@ export async function POST(request: Request) {
     // internal caller walks straight past.
     switch (minted.reason) {
       case "not-entitled":
-        return Response.json({ error: "api-not-entitled" }, { status: 402 });
+        // Reading is free; only the Premium scopes named here need the plan.
+        return Response.json({ error: "api-not-entitled", premiumScopes: minted.scopes }, { status: 402 });
       case "invalid-lifetime":
         return Response.json(
           { error: "invalid-token-lifetime", maxDays: minted.maxDays },

@@ -37,14 +37,17 @@ import { isoDateTime } from "./isoDateTime.ts";
  * was a capability, which is the one case ADR-071 lets a published plan
  * version gain in place, so no paying holder lost it when the gate shipped.
  *
- * **`api.tokens` is M22's, and it gates two different acts.** Mitchell,
- * 2026-09-16: *"lets lock creating and using API keys behind top tier for
- * now."* **Minting** — `accountCan(userId, "api.tokens")` before a token is
- * created, refused with 402. **Using** — every token-authenticated request
- * resolves *the token owner's* entitlements and refuses with the same 402 if the
- * answer is no. The second half is the one that is easy to skip and expensive to
- * skip: a token minted while entitled would otherwise outlive the entitlement by
- * months.
+ * **`api.tokens` is M22's, and since 2026-12-12 it gates Premium scopes, not
+ * API access itself.** Mitchell, 2026-09-16: *"lets lock creating and using API
+ * keys behind top tier for now."* Decision 10 (2026-12-12) narrowed that:
+ * reading through a connector or a token is free on every plan, and this
+ * entitlement is what the write scopes and `places:read` need
+ * (`SCOPE_REQUIRES_PREMIUM` in `publicApi.ts`). It is checked at mint and
+ * consent time, so a free account is never handed a Premium scope, and again
+ * on every use, resolving *the credential owner's* entitlements, so a lapse
+ * stops writing while reading carries on. The second half is the one that is
+ * easy to skip and expensive to skip: a token minted while entitled would
+ * otherwise outlive the entitlement by months.
  *
  * **It is granted by `premium` and by no other plan** (Mitchell, 2026-09-16:
  * *"Just do v2 then"*) — a membership fact about one plan, recorded as a named

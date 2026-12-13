@@ -72,15 +72,14 @@ function SecuritySection({ heading, headingId, children }: { heading: string; he
 }
 
 /**
- * Security's Premium half: API tokens and Connected apps, both gated on
- * `api.tokens` (minting a token, and consenting to an app, D6).
+ * Security's API half: API tokens and Connected apps. Reading through either
+ * is free; Premium scopes need `api.tokens` (decision 10).
  *
  * **One upgrade prompt over both, not one per section** (Mitchell, M55 part
  * 6): only the tokens section used to say it, so Connected apps read as free
- * until the consent screen refused. Both sections still render beneath it, so
- * a free account sees what it would get, and only creating is withheld: a
- * lapsed account keeps Revoke and Disconnect, because cutting off a credential
- * must never cost a subscription.
+ * until the consent screen refused. Now both read as free for reading, and
+ * the prompt says where the boundary is. A lapsed account keeps Revoke and
+ * Disconnect, because cutting off a credential must never cost a subscription.
  *
  * `role="status"` from `Banner`, polite and not an alert: it is the page's
  * standing state, not news.
@@ -146,8 +145,8 @@ function PremiumSecurity({ revision }: { revision: number }) {
               here because "not on this plan" beside your own data reads as
               a threat to it. */}
           {plan.lapsed
-            ? "Your Premium subscription has ended, so API tokens and connected apps are off. Restarting it turns them back on — nothing was deleted."
-            : "API tokens and connecting apps like Claude are on the Premium plan. Downloading a trip as a file is not — that is on every plan, from Trip settings."}{" "}
+            ? "Your Premium subscription has ended, so writing through API tokens and connected apps is off. Reading still works, and restarting Premium turns writing back on. Nothing was deleted."
+            : "Reading through API tokens and connected apps like Claude is free. Changing anything that way, and searching places, is on the Premium plan. Downloading a trip as a file is on every plan, from Trip settings."}{" "}
           <Link
             href="/plans"
             className={buttonVariants({ variant: "secondary", size: "sm" })}
@@ -164,7 +163,7 @@ function PremiumSecurity({ revision }: { revision: number }) {
               Your plan could not be checked just now, so creating a token is unavailable. Reload to try again.
             </Text>
           ) : null}
-          <TokensSection key={revision} entitled={plan?.entitled ?? null} />
+          <TokensSection key={revision} premium={plan?.entitled ?? null} />
         </SecuritySection>
         <SecuritySection heading="Connected apps" headingId="account-apps-heading">
           <ConnectedAppsSection key={revision} />

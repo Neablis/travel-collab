@@ -27,14 +27,19 @@ export type AccessRefusal =
   | { reason: "resource" }
   /** The operator blocked the grant's client (ADR-089 decision 3). The grant is untouched, so unblocking restores it. */
   | { reason: "blocked" }
-  /** Real and live, but its owner's plan no longer grants `api.tokens`. */
-  | { reason: "not-entitled"; ownerId: string };
+  // No not-entitled refusal: since decision 10 a grant verifies on any plan,
+  // and Premium is a per-scope question the wrapper answers.
 
 export interface VerifiedAccess {
   grantId: string;
   ownerId: string;
   clientName: string;
   scopes: ReadonlySet<ApiScope>;
+  /**
+   * Whether the owner's plan grants `api.tokens` right now. False still
+   * verifies: free read scopes work, Premium scopes answer 402 in `route()`.
+   */
+  premium: boolean;
   /** `mcp` is the connector's token, `domain` a Personal Agent's: each works at its own endpoint only (Poppy 7). */
   audience: "mcp" | "domain";
 }
@@ -45,9 +50,10 @@ const refuse = (refusal: AccessRefusal): AccessResult => ({ ok: false, refusal }
 
 /**
  * Verifies an OAuth access token presented as a bearer, reading the token, its
- * grant and the owner's plan afresh. Returns the grant's owner, client name and
- * scopes, or the first refusal in order: unknown, revoked, expired, resource,
- * blocked, not-entitled. Never refuses for `audience`: it names it, and the caller decides.
+ * grant and the owner's plan afresh. Returns the grant's owner, client name,
+ * scopes and Premium standing, or the first refusal in order: unknown, revoked,
+ * expired, resource, blocked. Never refuses for `audience`: it names it, and
+ * the caller decides. Never refuses for plan either (decision 10).
  */
 export async function verifyAccessToken(secret: string, now: Date = new Date()): Promise<AccessResult> {
   if (!secret.startsWith(OAUTH_ACCESS_PREFIX)) return refuse({ reason: "unknown" });
@@ -85,11 +91,10 @@ export async function verifyAccessToken(secret: string, now: Date = new Date()):
   const [client] = await db.select({ cimdUrl: oauthClients.cimdUrl }).from(oauthClients).where(eq(oauthClients.id, grant.clientId));
   if (client?.cimdUrl != null && (await clientIsBlocked(client.cimdUrl))) return refuse({ reason: "blocked" });
 
-  // A lapse disables, as it does a `tc_` token: re-subscribing restores the
-  // connection with no writes and no new consent.
-  if (!(await accountCan(grant.ownerId, "api.tokens", now))) {
-    return refuse({ reason: "not-entitled", ownerId: grant.ownerId });
-  }
+  // A lapse disables Premium scopes, as it does a `tc_` token's: reading
+  // carries on free, and re-subscribing restores writing with no writes and
+  // no new consent.
+  const premium = await accountCan(grant.ownerId, "api.tokens", now);
   return {
     ok: true,
     access: {
@@ -97,6 +102,7 @@ export async function verifyAccessToken(secret: string, now: Date = new Date()):
       ownerId: grant.ownerId,
       clientName: grant.clientName,
       scopes: new Set(grantScopes(grant)),
+      premium,
       audience,
     },
   };

@@ -7,7 +7,7 @@ import {
 } from "@tc/contracts";
 import { touchLastUsed } from "@/server/api-tokens";
 import { touchGrantLastUsed } from "@/server/oauth/grants";
-import { oauthChallenge } from "@/server/oauth/metadata";
+import { oauthChallenge, oauthIssuer } from "@/server/oauth/metadata";
 import { inMcpDispatch } from "@/server/oauth/dispatchContext";
 import { poppyError } from "@/server/poppy/errors";
 import { poppyGate, unknownTokenResponse } from "@/server/poppy/sessions";
@@ -27,6 +27,7 @@ import {
 import {
   actorHasScope,
   actorMayReachTrip,
+  actorPremiumScopeBlocked,
   credentialKey,
   resolveActor,
   SIGNED_OUT_ACTOR,
@@ -616,6 +617,29 @@ function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
       def.scope === undefined ||
       actorHasScope(actor, def.scope) ||
       (def.orScope !== undefined && actorHasScope(actor, def.orScope));
+    // **Granted, but Premium** (decision 10): reading is free, so this is the
+    // one refusal a lapsed or free credential meets, and it must be readable
+    // by an agent without a person translating it: 402, the scope named, the
+    // upgrade page in `details`. No `WWW-Authenticate` challenge: over MCP a
+    // challenge would make this a credential refusal and end the connection,
+    // when the connection is fine and only this call needs a plan. A public
+    // read (no scope, gap 9) holds scope by definition, so it never lands here.
+    const premiumScope = holdsScope ? null : actorPremiumScopeBlocked(actor, [def.scope, def.orScope]);
+    if (premiumScope !== null) {
+      return fail(
+        "not-entitled",
+        `The "${premiumScope}" scope is on the Premium plan. Reading through the API is free; upgrade to Premium to use this scope.`,
+        402,
+        {
+          details: {
+            required: def.scope,
+            premiumScope,
+            premium: true,
+            upgradeUrl: `${oauthIssuer()}/plans`,
+          },
+        },
+      );
+    }
     if (actor.via !== "signed-out" && !holdsScope && def.scope !== undefined) {
       return fail(
         "insufficient-scope",
@@ -982,11 +1006,6 @@ export function oauthRefusalResponse(refusal: AccessRefusal, at: "mcp" | "v1" = 
       return at === "v1"
         ? poppyError("invalid_session", "this client_id is refused")
         : fail("unauthenticated", "This client has been blocked.", 401, { headers: oauthChallenge(true, at) });
-    case "not-entitled":
-      // Not an invalid token: the plan, not the credential, is what lapsed.
-      return fail("not-entitled", "This account's plan does not include API access.", 402, {
-        headers: oauthChallenge(false, at),
-      });
     case "unknown":
     default:
       return unknownTokenResponse(at);
@@ -1022,14 +1041,6 @@ function refusalResponse(refusal: ActorRefusal, scope: ApiScope | undefined): Re
         );
       }
       return fail("token-revoked", "This token was revoked.", 401, { headers: BEARER_CHALLENGE });
-    case "not-entitled":
-      // A lapse disables rather than revokes, so the message names the plan
-      // and not the token — re-subscribing brings every token back.
-      return fail(
-        "not-entitled",
-        "This account's plan does not include API access.",
-        402,
-      );
     case "unknown":
     default:
       return fail("unauthenticated", "This token is not valid.", 401, {

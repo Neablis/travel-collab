@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { API_SCOPES, PageNode, SCOPE_CATALOGUE } from "@tc/contracts";
+import { API_SCOPES, PageNode, SCOPE_CATALOGUE, scopeRequiresPremium } from "@tc/contracts";
 import { DECLARED, MAX_PAGE_LIMIT, type DeclaredHandler, type MethodDef } from "./route";
 import { SAMPLE_ORIGIN, codeSamplesFor } from "./codeSamples";
 import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
@@ -40,8 +40,8 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * fingerprint the failure printed into `API_FINGERPRINT`, and add a line to
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
-export const API_VERSION = "2.14.0";
-export const API_FINGERPRINT = "d3609c3ca326f8a6984950cd023b23e1a7b7041b2699635b4f2a7546ceb6e8bd";
+export const API_VERSION = "2.15.0";
+export const API_FINGERPRINT = "3b917c510f9b24d1dfc555cbbc5810530e04e781ae47a8c583a085d85aa96fdc";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every
@@ -517,8 +517,15 @@ export function buildOpenApi(
         "may also call signed out, with a `Poppy-Session` header and no token, including one nobody has",
         "allowed. Past its per-address share of lookups the answer is 429 with `Retry-After`, not a refused Session.",
         "",
+        "Reading is free on any plan. Every write scope, and `places:read`, is Premium: on an account",
+        "without Premium those answer 402 `not-entitled`, with `error.details.premiumScope` naming the",
+        "scope and `error.details.upgradeUrl` naming the plans page.",
+        "",
         "Scopes:",
-        ...API_SCOPES.map((scope) => `- \`${scope}\` — ${SCOPE_CATALOGUE[scope].description}`),
+        ...API_SCOPES.map(
+          (scope) =>
+            `- \`${scope}\`${scopeRequiresPremium(scope) ? " (Premium)" : " (free)"}: ${SCOPE_CATALOGUE[scope].description}`,
+        ),
       ].join("\n"),
     },
     servers: [{ url: SAMPLE_ORIGIN }],

@@ -79,7 +79,7 @@ const { db } = await import("@/server/db/client");
 const { apiTokens, tripDetails } = await import("@/server/db/schema");
 const { eq } = await import("drizzle-orm");
 
-const { GET: LIST_TRIPS } = await import("@/app/api/v1/trips/route");
+const { GET: LIST_TRIPS, POST: CREATE_TRIP } = await import("@/app/api/v1/trips/route");
 const { GET: DISCOVER } = await import("@/app/api/v1/discover/playbooks/route");
 const { GET: GET_TRIP } = await import("@/app/api/v1/trips/[tripId]/route");
 
@@ -269,13 +269,24 @@ describe("credential resolution", () => {
     }
   });
 
-  // **A lapse disables rather than revokes**, so the refusal names the plan and
-  // not the token — and every token comes back when the plan does.
-  it("refuses a live token whose owner stopped being entitled, with 402", async () => {
+  // **A lapse disables Premium scopes rather than revoking** (decision 10):
+  // the same token keeps reading for free, its write scope answers a 402 an
+  // agent can act on, and re-subscribing restores writing with no new token.
+  it("keeps a lapsed token reading, refuses its write with 402, and restores writing on re-subscribe", async () => {
     const owner = await entitled();
     const tripId = await seedTrip(owner);
-    const secret = await tokenFor(owner);
+    const secret = await tokenFor(owner, { scopes: ["trips:read", "trips:write"] });
+    const create = () =>
+      CREATE_TRIP(
+        new Request("http://localhost/api/v1/trips", {
+          method: "POST",
+          headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+          body: JSON.stringify({ name: "Lisbon" }),
+        }),
+        NO_PARAMS,
+      );
     expect((await GET_TRIP(get("http://localhost/x", secret), withTrip(tripId))).status).toBe(200);
+    expect((await create()).status).toBe(201);
 
     // Take the entitlement away while the token stays perfectly valid. The
     // wrapper reads the real clock, so the lapse has to be a real revocation of
@@ -283,14 +294,23 @@ describe("credential resolution", () => {
     const [grant] = await allGrantsFor(owner);
     expect(await revokeGrant(grant!.id, "dev-operator")).toBe(true);
 
-    const res = await GET_TRIP(get("http://localhost/x", secret), withTrip(tripId));
+    expect((await GET_TRIP(get("http://localhost/x", secret), withTrip(tripId))).status).toBe(200);
+    const res = await create();
     expect(res.status).toBe(402);
+    // Not a credential refusal: no challenge sends the client back into OAuth.
+    expect(res.headers.get("WWW-Authenticate")).toBeNull();
     const body = await res.json();
     expect(body.error.code).toBe("not-entitled");
-    // Names the plan, not the token — the token is fine and will work again.
-    expect(body.error.message).toContain("plan");
+    expect(body.error.message).toContain("Premium");
+    expect(body.error.message).toContain("trips:write");
+    expect(body.error.details).toEqual({
+      required: "trips:write",
+      premiumScope: "trips:write",
+      premium: true,
+      upgradeUrl: `${oauthIssuer()}/plans`,
+    });
 
-    // Re-entitle: the same secret works again, with nothing written to it.
+    // Re-entitle: the same secret writes again, with nothing written to it.
     const premium = livePlanVersion("premium");
     await issueGrant({
       userId: owner,
@@ -301,7 +321,26 @@ describe("credential resolution", () => {
       reason: "Resubscribed.",
       expiresAt: null,
     });
+    expect((await create()).status).toBe(201);
+  });
+
+  // The free path end to end: mint read-only with no plan at all, read, and
+  // a write the token never held stays the ordinary insufficient-scope 403.
+  it("serves a free account's read token and refuses a write it never held", async () => {
+    const owner = await account();
+    const tripId = await seedTrip(owner);
+    const secret = await tokenFor(owner);
     expect((await GET_TRIP(get("http://localhost/x", secret), withTrip(tripId))).status).toBe(200);
+    const res = await CREATE_TRIP(
+      new Request("http://localhost/api/v1/trips", {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ name: "Lisbon" }),
+      }),
+      NO_PARAMS,
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("insufficient-scope");
   });
 });
 

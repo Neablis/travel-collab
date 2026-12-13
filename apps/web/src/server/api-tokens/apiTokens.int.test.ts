@@ -76,23 +76,34 @@ const input = (over: Partial<Parameters<typeof mintToken>[1]> = {}) => ({
   ...over,
 });
 
-describe("the entitlement gates both minting and using", () => {
-  // **The thing a grant is supposed to do**, proven end to end without a sale.
-  it("lets a granted account mint, and refuses a free one", async () => {
+describe("the entitlement gates Premium scopes, not reading", () => {
+  // Decision 10 (2026-12-12): a free account mints a read token; a token
+  // carrying a write scope, or places:read, needs Premium at mint time.
+  it("lets a free account mint a read token, and refuses it a Premium scope", async () => {
     const free = await freeAccount();
     expect(await accountCan(free, "api.tokens")).toBe(false);
-    expect(await mintToken(free, input())).toEqual({ ok: false, reason: "not-entitled" });
+    expect((await mintToken(free, input())).ok).toBe(true);
+    expect(await mintToken(free, input({ scopes: ["trips:read", "trips:write"] }))).toEqual({
+      ok: false,
+      reason: "not-entitled",
+      scopes: ["trips:write"],
+    });
+    expect(await mintToken(free, input({ scopes: ["places:read"] }))).toEqual({
+      ok: false,
+      reason: "not-entitled",
+      scopes: ["places:read"],
+    });
 
     const entitled = await entitledAccount();
     expect(await accountCan(entitled, "api.tokens")).toBe(true);
-    const minted = await mintToken(entitled, input());
+    const minted = await mintToken(entitled, input({ scopes: ["trips:write", "places:read"] }));
     expect(minted.ok).toBe(true);
   });
 
   // **A LAPSE DISABLES; IT DOES NOT REVOKE.** The single most important
   // property in this file: a billing lapse must never destroy a customer's
   // integration.
-  it("stops accepting a token when the grant lapses, and accepts it again when it returns", async () => {
+  it("keeps a lapsed token reading, marks it not Premium, and restores Premium when the grant returns", async () => {
     // A grant with a week on it — a lapse modelled the way one actually
     // happens, by time passing rather than by anyone revoking anything. No job
     // runs; `accountCan` simply answers differently at a later `now`.
@@ -107,20 +118,19 @@ describe("the entitlement gates both minting and using", () => {
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
 
-    const minted = await mintToken(owner, input());
+    const minted = await mintToken(owner, input({ scopes: ["trips:read", "trips:write"] }));
     expect(minted.ok).toBe(true);
     const secret = minted.ok ? minted.created.secret : "";
     const tokenId = minted.ok ? minted.created.token.tokenId : "";
-    expect((await verifyToken(secret)).ok).toBe(true);
+    expect(await verifyToken(secret)).toMatchObject({ ok: true, token: { premium: true } });
 
     const before = (await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId)))[0]!;
 
-    // Eight days later the grant no longer confers, so the token no longer
-    // works — and nothing had to happen for that to be true.
+    // Eight days later the grant no longer confers. The token still verifies
+    // for its read scopes (free read-only), carrying premium: false so the
+    // wrapper can refuse its write scope with a 402 naming the upgrade.
     const lapsed = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000);
-    const refused = await verifyToken(secret, lapsed);
-    expect(refused.ok).toBe(false);
-    expect(refused.ok === false && refused.refusal.reason).toBe("not-entitled");
+    expect(await verifyToken(secret, lapsed)).toMatchObject({ ok: true, token: { premium: false } });
 
     // **`revoked_at` stayed null and the row is byte-identical.** This is the
     // assertion that makes "disables, not revokes" a fact rather than a
@@ -138,7 +148,7 @@ describe("the entitlement gates both minting and using", () => {
       reason: "Resubscribed.",
       expiresAt: null,
     });
-    expect((await verifyToken(secret, lapsed)).ok).toBe(true);
+    expect(await verifyToken(secret, lapsed)).toMatchObject({ ok: true, token: { premium: true } });
     const restored = (await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId)))[0]!;
     expect(restored).toEqual(before);
   });
@@ -191,7 +201,14 @@ describe("who does NOT get api.tokens, and why that is a decision not a bug", ()
 
     // And not the one M22 added.
     expect(await accountCan(founder, "api.tokens")).toBe(false);
-    expect(await mintToken(founder, input())).toEqual({ ok: false, reason: "not-entitled" });
+    // Reading is free, so a founder mints a read token; a write still needs
+    // the entitlement premium@v1 never carried.
+    expect((await mintToken(founder, input())).ok).toBe(true);
+    expect(await mintToken(founder, input({ scopes: ["trips:write"] }))).toEqual({
+      ok: false,
+      reason: "not-entitled",
+      scopes: ["trips:write"],
+    });
   });
 
   // The remedy, if one is wanted, needs no new machinery — which is the reason

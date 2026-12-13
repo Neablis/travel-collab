@@ -25,8 +25,16 @@ walked through, publicly, at `/developers`.
 digest, not the value — so there is no screen anywhere that can show it to you
 again. If you lose it, revoke it and mint another.
 
-**API tokens are on the Premium plan.** A `free` or `plus` account sees the
-section with an upgrade prompt rather than a hidden one.
+**Reading is free; writing is Premium** (decision 10, 2026-12-12). A `free` or
+`plus` account mints a token with the five read scopes (`trips:read`,
+`notebook:read`, `library:read`, `account:read`, `current:read`). Every write
+scope, and `places:read` (each lookup spends the shared geocoding budget), is
+Premium: minting or consenting to one without Premium is a 402 naming the
+scopes, and using one after a lapse is a 402 `not-entitled` with
+`error.details.premiumScope` and `error.details.upgradeUrl`. The classification
+is `SCOPE_REQUIRES_PREMIUM` in `packages/contracts/src/publicApi.ts`. A lapse
+disables Premium scopes without revoking the credential, so reading carries on
+and re-subscribing restores writing with no new token or consent.
 
 ### Call something
 
@@ -76,8 +84,8 @@ A caller who knows only the host can find the reference without guessing:
   document is (`openapi`), where the reference page is (`docs`), and how to
   authenticate. No token.
 - **`/developers`** — a public page with the onboarding path a person (or the
-  agent they are setting up) follows: get invited, create the account, be on
-  Premium, mint a token, discover and call. Same scope table, same no-drift rule.
+  agent they are setting up) follows: create the account, mint a token (reading
+  free, writing Premium), discover and call. Same scope table, same no-drift rule.
 - **`/developers/reference`** — the OpenAPI document rendered by Scalar
   (`@scalar/api-reference-react`), bundled rather than loaded from a CDN, with
   its fonts, telemetry, hosted AI chat, MCP and hosted-client buttons turned off
@@ -118,8 +126,13 @@ person opens in their own browser, so the challenge does not stand in its way.
 
 Caesura is an MCP server at **`https://caesura.today/api/mcp`** (ADR-083, M55).
 In Claude, add it as a custom connector with that URL. Any MCP client that does
-OAuth 2.1 with PKCE connects the same way. The connector is on the Premium plan,
-the same `api.tokens` entitlement as a token, read on every request.
+OAuth 2.1 with PKCE connects the same way. Reading through the connector is
+free; its Premium scopes need the same `api.tokens` entitlement as a token's,
+read on every request. A client that asks for no scope is offered all eleven
+(the legacy default, unchanged); the consent page ticks the reads the plan may
+grant, and a free account's Premium boxes cannot be ticked, so the grant it
+issues is read-only. After upgrading, the person allows the app again to add
+writing.
 
 **There is no token to copy.** The client discovers everything from the server:
 
@@ -273,7 +286,7 @@ One envelope, always:
 |---|---|---|
 | 400 | `invalid-request` | Your request. `details` names the field |
 | 401 | `unauthenticated`, `token-expired`, `token-revoked` | **Read the code.** Expired means mint a new one; revoked means somebody cut this token off |
-| 402 | `not-entitled` | The account's plan does not include API access |
+| 402 | `not-entitled` | This scope is Premium and the account does not hold it. `details.premiumScope` names it, `details.upgradeUrl` the plans page. Reading still works; do not reconnect |
 | 403 | `insufficient-scope`, `trip-out-of-scope`, `forbidden` | The first two are the token's limits; the last is yours |
 | 404 | `not-found` | No such thing, or not yours |
 | 409 | `conflict` | Somebody else changed this trip first. **Re-read and retry** — this is the one refusal worth sending again unchanged |
@@ -296,8 +309,9 @@ from a revoked one so your logs can tell a schedule from a decision.
 no rotate-in-place call. Both halves are single actions, so rotation is two
 clicks or two calls.
 
-**A lapsed plan disables tokens rather than revoking them.** Re-subscribe and
-every token you hold works again, untouched.
+**A lapsed plan disables a token's Premium scopes rather than revoking the
+token.** Its read scopes keep working; re-subscribe and the Premium scopes
+work again, untouched.
 
 ### Pagination
 
@@ -629,11 +643,10 @@ you reorder a board, a backlog item carrying a time window. None of those stops
 an upload. A file that does not parse imports **nothing**; there is no partial
 import.
 
-**Export is free; the API is not.** Downloading a trip from the app needs no
-plan. Calling these endpoints needs a token, and a token needs `api.tokens`,
-which is `premium@v2` — so `GET /v1/trips/{tripId}/export` answers 402 for an
-account that cannot hold one. That is *the API* being gated, exactly as it is
-for `GET /v1/trips`; the free path is the UI one.
+**Export is free, in the app and through the API.** Downloading a trip from
+the app needs no plan, and `GET /v1/trips/{tripId}/export` is a
+`trips:read` read, so a free account's token can call it too. Writing
+through the API is the Premium part.
 
 ### Playbooks: keeping days, and applying them to a trip
 

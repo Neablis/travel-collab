@@ -36,13 +36,22 @@ test("api tokens: minted by clicking, opens the API, and revoking closes it", as
   expect(created.ok(), `POST /api/trips -> ${created.status()}`).toBe(true);
   const { tripId } = (await created.json()) as { tripId: string };
 
-  // ---- a free account sees the section, locked, under the tab's one banner --
-  // **A prompt, not a hidden section.** Hiding it would answer "this product
-  // has no API"; showing it locked answers "not on this plan".
+  // ---- a free account can mint a read token, under the tab's one banner ----
+  // **Reading is free; writing is Premium** (decision 10, 2026-12-12). The
+  // banner names where the boundary is, creating is offered, and the form
+  // withholds only the Premium scopes — every write, and `places:read` for
+  // its shared geocoding spend. This used to assert the whole section was
+  // locked; that was the pre-decision-10 gate, and CI caught the spec still
+  // claiming it after the gate moved to per-scope.
   await openAccountPage(page, "security");
   await expect(page.getByTestId("tokens-section")).toBeVisible();
   await expect(page.getByTestId("security-upgrade")).toContainText("Premium");
-  await expect(page.getByTestId("token-new")).toBeHidden();
+  await expect(page.getByTestId("token-new")).toBeVisible();
+  await page.getByTestId("token-new").click();
+  await expect(page.getByTestId("token-scope-trips:read")).toBeEnabled();
+  await expect(page.getByTestId("token-scope-trips:write")).toBeDisabled();
+  await expect(page.getByTestId("token-scope-places:read")).toBeDisabled();
+  await page.getByTestId("token-cancel").click();
 
   // ---- entitle it the way an operator would ---------------------------------
   // Grants `premium` at the live version, which since M22 Phase 1 is
@@ -55,6 +64,9 @@ test("api tokens: minted by clicking, opens the API, and revoking closes it", as
 
   // ---- mint one by clicking -------------------------------------------------
   await page.getByTestId("token-new").click();
+  // The grant unlocked the Premium scopes the free form withheld.
+  await expect(page.getByTestId("token-scope-trips:write")).toBeEnabled();
+  await expect(page.getByTestId("token-scope-places:read")).toBeEnabled();
   await page.getByTestId("token-name").fill("E2E calendar sync");
   await page.getByTestId("token-create").click();
 

@@ -48,7 +48,7 @@ describe("verifyAccessToken", () => {
     const verified = await verifyAccessToken(access);
     expect(verified).toEqual({
       ok: true,
-      access: { grantId: grant.id, ownerId: owner, clientName: "Test app", scopes: new Set(["trips:read", "account:read"]), audience: "mcp" },
+      access: { grantId: grant.id, ownerId: owner, clientName: "Test app", scopes: new Set(["trips:read", "account:read"]), audience: "mcp", premium: true },
     });
   });
 
@@ -149,10 +149,15 @@ describe("verifyAccessToken", () => {
     );
   });
 
-  it("refuses a token whose owner's plan does not include API access", async () => {
+  // Decision 10: a free owner's token verifies, marked not Premium, so its
+  // read scopes work and the wrapper refuses Premium scopes per request.
+  it("verifies a free owner's token and marks it not Premium", async () => {
     const owner = await person(false);
-    const { access } = await connect(owner);
-    expect(await verifyAccessToken(access)).toEqual({ ok: false, refusal: { reason: "not-entitled", ownerId: owner } });
+    const { access } = await connect(owner, ["trips:read", "trips:write"]);
+    expect(await verifyAccessToken(access)).toMatchObject({
+      ok: true,
+      access: { ownerId: owner, premium: false, scopes: new Set(["trips:read", "trips:write"]) },
+    });
   });
 
   it("refuses a token made for another resource (amendment C)", async () => {
