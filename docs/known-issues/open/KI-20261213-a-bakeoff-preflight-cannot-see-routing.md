@@ -1,4 +1,4 @@
-### KI-2026-12-13 — the bake-off preflight cannot see whether OpenRouter will route a candidate; only a billed call can
+### KI-2026-12-13-a — the bake-off preflight cannot see whether OpenRouter will route a candidate; only a billed call can
 - **Severity:** reliability (a candidate can pass every free check and still fail every turn), low: the failed turn now costs no Anthropic money and its error is in the report.
 - **Area:** `apps/web/src/server/ai/eval/preflight.ts` `preflightCandidates`; the candidate list in `apps/web/src/server/ai/eval/models.json`.
 - **Symptom / What happens:** on 2026-12-13 `minimax/minimax-m4` was in `/api/v1/models`, visible in `/api/v1/models/user`, had one endpoint ("Minimax") with `status` 0 and tools, and a billed call still failed with "No eligible endpoint remains ... outside provisional providers". `qwen/qwen3.7-flash` (one endpoint, Alibaba) is the passing shape. None of the four free GETs the preflight uses exposes the account's provider routing rules, so the preflight lets such a candidate through.
