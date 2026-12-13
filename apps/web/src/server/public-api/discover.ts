@@ -56,10 +56,10 @@ type ApiDiscoverDay = z.infer<typeof ApiDiscoverDay>;
 
 export const discoverPlaybooksDef: CollectionDef<ApiDiscoverDay> = {
   summary: "Discover published Playbooks from everyone — filter by place, length and rating, ranked as the app ranks them",
-  scope: "library:read",
-  // `current:read` carries the library wholesale, Discover included.
-  orScope: "current:read",
-  // Published Playbooks are public on the web, so a Personal Agent may read them with no account.
+  // **A public read, asking for no scope** (gap 9, Mitchell 2026-12-12):
+  // published Playbooks are public on the web, so a Personal Agent may read
+  // them with no account, and a grant that unticks `library:read` still
+  // lists them. Private Playbooks stay out, whoever asks.
   signedOut: true,
   query: Query,
   collection: {

@@ -35,7 +35,7 @@ export const SECURITY_FAQ: readonly FaqEntry[] = [
   },
   {
     question: "Can I see what is connected to my account?",
-    answer: "Yes. On the Premium plan, Account, then Security, lists your tokens and every app you have connected, and you can end any of them.",
+    answer: "Yes. Account, then Security, lists your tokens and every app you have connected, on any plan, and you can end any of them.",
   },
 ];
 
@@ -126,8 +126,8 @@ export function SecurityScreen({ hosts }: { hosts: InferenceHosts }) {
           <SectionHeading id="sec-revoke">Taking access back</SectionHeading>
           <ul className="flex flex-col gap-3">
             <li className={itemClass}>
-              Revoke a token under Account, then Security, and it stops working. API tokens and connected apps
-              are on the Premium plan.
+              Revoke a token under Account, then Security, and it stops working. Reading through a token or a
+              connected app is free; changing anything that way is on the Premium plan.
             </li>
             <li className={itemClass}>Disconnect an app in Connected apps, and it stops working immediately.</li>
             <li className={itemClass}>
@@ -199,6 +199,24 @@ export function SecurityScreen({ hosts }: { hosts: InferenceHosts }) {
           <Link href="/" className="text-xs text-slate">
             &larr; Caesura home
           </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/privacy" className="text-xs text-slate">
+            Privacy
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/terms" className="text-xs text-slate">
+            Terms
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <a href="mailto:mitchell@demarcosoftware.com" className="text-xs text-slate">
+            mitchell@demarcosoftware.com
+          </a>
         </div>
       </footer>
     </div>

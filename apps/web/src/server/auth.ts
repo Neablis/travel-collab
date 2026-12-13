@@ -1,7 +1,41 @@
 import NextAuth, { type Session } from "next-auth";
+import Credentials from "next-auth/providers/credentials";
+import type { Provider } from "next-auth/providers";
 import { authConfig, createJwtCallback, type SessionWithMfa } from "@/lib/authConfig";
+import { isReviewerLoginConfigured } from "@/lib/reviewerLogin";
+import { REVIEWER_PROVIDER_ID } from "@/lib/reviewerProvider";
 import { mfaStateFor, readSecondFactorProof } from "./mfa/state";
+import { authorizeReviewerLogin } from "./reviewerLogin";
+import { reviewerClientIp } from "./reviewerClientIp";
 import { recordSignIn } from "./users";
+
+// The reviewer password provider (2026-12-12 decision 11) is registered
+// here, in the full server instance, and NOT in `lib/authConfig`: its
+// `authorize` reads the database (lockout, audit, second-factor state),
+// which ADR-024 keeps out of the proxy's instance. The proxy only ever reads
+// the JWT this mints, and that token is the same shape Google sign-in
+// produces. Registered only when configured, so an unconfigured deployment
+// does not list the provider at `/api/auth/providers` or accept posts to it;
+// `authorizeReviewerLogin` re-reads the configuration per call and fails
+// closed regardless. The source address is audit detail only (the lockout
+// is global to the one account), and it is the last forwarding hop, the one
+// our proxy appends, validated as an address (`reviewerClientIp`): the
+// browser-supplied entries to its left are never read, so a spoofed chain
+// cannot mislabel the audit row either.
+const reviewerProvider: Provider[] = isReviewerLoginConfigured()
+  ? [
+      Credentials({
+        id: REVIEWER_PROVIDER_ID,
+        name: "Reviewer",
+        credentials: {
+          email: { label: "Email", type: "email" },
+          password: { label: "Password", type: "password" },
+        },
+        authorize: async (credentials, request) =>
+          authorizeReviewerLogin(credentials ?? {}, { ip: reviewerClientIp(request.headers) }),
+      }),
+    ]
+  : [];
 
 // The full server-side Auth.js instance, built from the shared proxy-safe
 // config in `@/lib/authConfig` (ADR-024). Exported names are unchanged from
@@ -18,6 +52,7 @@ import { recordSignIn } from "./users";
 // because the epoch check needs a read the proxy's instance must not make.
 const nextAuth = NextAuth({
   ...authConfig,
+  providers: [...authConfig.providers, ...reviewerProvider],
   callbacks: {
     ...authConfig.callbacks,
     signIn: recordSignIn,

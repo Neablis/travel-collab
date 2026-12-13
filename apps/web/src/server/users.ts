@@ -15,6 +15,7 @@ import {
   type AdmissionGrant,
   type PendingAdmission,
 } from "./admission";
+import { closedAtOf } from "./accountClosed";
 import { db } from "./db/client";
 import { users } from "./db/schema";
 import { livePlanVersion } from "./entitlements/planVersions";
@@ -22,6 +23,8 @@ import { invalidateAuthor } from "./libraryCache";
 import { offerTrial } from "./entitlements/grants";
 import { rewardReferrer } from "./entitlements/referrals";
 import { isDevLoginEnabled } from "@/lib/devLogin";
+import { isReviewerLoginConfigured } from "@/lib/reviewerLogin";
+import { REVIEWER_PROVIDER_ID } from "@/lib/reviewerProvider";
 import { WELCOME_COOKIE, WELCOME_COOKIE_MAX_AGE_SECONDS, type WelcomeKind } from "@/lib/welcomeCue";
 import { SIGNUP_REF_COOKIE, normalizeSignupRef } from "@/lib/signupRef";
 import { isBootstrapAdmin } from "@/lib/adminBootstrap";
@@ -360,6 +363,12 @@ async function hasUserRow(id: string): Promise<boolean> {
   return found.length > 0;
 }
 
+// `closedAtOf` (accountClosed.ts) is asked before the upsert, for
+// `hasUserRow`'s reason and one more: a closed account must be refused
+// before anything refreshes its row, so a Google sign-in can neither
+// reactivate it nor quietly update it (2026-12-12 decision 3; restoring
+// is support's act).
+
 /** The `caesura_ref` cookie as `recordSignIn` sees it: a seam, like `PendingAdmission`, so the integration suite needs no request. */
 export type SignupRefJar = {
   read(): Promise<string | null>;
@@ -441,6 +450,16 @@ export async function recordSignIn(
   const identity = normalizeIdentity(payload);
   if (identity === null) return false;
 
+  // A closed account stays closed (2026-12-12 decision 3). Refused before
+  // the gate, the upsert and every side effect below, whatever provider
+  // presented it, so signing in again neither recreates nor reactivates
+  // it; restoring one is support's act, by email. The pending credential
+  // is still cleared: it must not outlive this attempt either.
+  if ((await closedAtOf(identity.id)) !== null) {
+    await pending.clear();
+    return false;
+  }
+
   const returning = await hasUserRow(identity.id);
   // DEV LOGIN IS ITS OWN ADMISSION, and claims no code. The invite gate
   // existed to control who reaches a real deployment; dev login cannot reach one. `isDevLoginEnabled()`
@@ -468,6 +487,17 @@ export async function recordSignIn(
   const gateAppliesAnyway = process.env.DEV_LOGIN_HONOURS_INVITE_GATE === "true";
   const viaDevLogin =
     isDevLoginEnabled() && payload?.account?.provider === "dev-login" && !gateAppliesAnyway;
+  // THE REVIEWER LOGIN IS ITS OWN ADMISSION TOO (2026-12-12 decision 11).
+  // The password and allowlist were checked in `server/reviewerLogin.ts`
+  // before Auth.js called this callback, so there is no invite code to claim
+  // (claiming one would credit a referrer for an operator-provisioned
+  // account), and below it takes no trial and no welcome email: Premium is
+  // granted deliberately by the operator, and the first sign-in is the
+  // operator provisioning the account, not the reviewer arriving. Both
+  // conditions, as with dev login: configured on this deployment, and
+  // through the reviewer provider itself.
+  const viaReviewerLogin =
+    isReviewerLoginConfigured() && payload?.account?.provider === REVIEWER_PROVIDER_ID;
   // Read ONCE into a local, because two things need it and the jar is cleared
   // below: the gate redeems it, and — if a single-use code is what admitted a
   // brand-new account — M20 link 8 has to know which code, to reward whoever
@@ -476,12 +506,14 @@ export async function recordSignIn(
   //
   // Not read at all on the two paths that never consult it (a returning user,
   // dev login), so neither pays for a cookie read it has no use for.
-  const presented = returning || viaDevLogin ? null : await pending.read();
+  const presented = returning || viaDevLogin || viaReviewerLogin ? null : await pending.read();
   const outcome = returning
     ? ({ admitted: true, via: "returning-user" } as const)
     : viaDevLogin
       ? ({ admitted: true, via: "dev-login" } as const)
-      : await redeemAdmission(presented, identity.id);
+      : viaReviewerLogin
+        ? ({ admitted: true, via: "reviewer-login" } as const)
+        : await redeemAdmission(presented, identity.id);
   // OPEN SIGNUP (ADR-063). A refusal no longer keeps anyone out — it only
   // means nothing was claimed, so nobody is credited. Missing, unknown and
   // already-spent codes all land here.
@@ -495,14 +527,14 @@ export async function recordSignIn(
 
   // Re-validated, not trusted: the cookie is the browser's to edit. Cleared
   // after the row exists, so a failed insert leaves it for the next attempt.
-  const signupRef = returning ? null : normalizeSignupRef(await signupRefJar.read());
+  const signupRef = returning || viaReviewerLogin ? null : normalizeSignupRef(await signupRefJar.read());
   await upsertUser({ ...identity, signupRef });
   if (!returning) await signupRefJar.clear();
   // The copy Umami holds of the first touch (ADR-094 decision 6): the value just
   // stored, so `users.signup_ref` stays the record (null when direct) and the
   // event says `direct`, as identity does, so Umami's breakdown by ref has a
   // bucket for it. After the row exists, so a failed insert sends nothing.
-  if (!returning) {
+  if (!returning && !viaReviewerLogin) {
     sendEventForAccount({ name: "signup", data: { ref: signupRef ?? "direct" } }, identity.id);
   }
   // **The one-week `plus` trial, offered exactly once ever** (M20 link 2,
@@ -520,7 +552,7 @@ export async function recordSignIn(
   // is logged loudly rather than swallowed: a trial that stops being issued is
   // a retention bug that would otherwise show up as a support ticket months
   // later.
-  if (!returning) {
+  if (!returning && !viaReviewerLogin) {
     try {
       await offerTrial(identity.id);
     } catch (error) {

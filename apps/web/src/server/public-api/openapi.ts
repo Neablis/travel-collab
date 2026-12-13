@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { API_SCOPES, PageNode, SCOPE_CATALOGUE } from "@tc/contracts";
+import { API_SCOPES, PageNode, SCOPE_CATALOGUE, scopeRequiresPremium } from "@tc/contracts";
 import { DECLARED, MAX_PAGE_LIMIT, type DeclaredHandler, type MethodDef } from "./route";
 import { SAMPLE_ORIGIN, codeSamplesFor } from "./codeSamples";
 import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
@@ -40,8 +40,8 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * fingerprint the failure printed into `API_FINGERPRINT`, and add a line to
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
-export const API_VERSION = "2.13.0";
-export const API_FINGERPRINT = "76d64d6ea3c49d6b4e44f4d6fb2f5d9dec78a6ad0dedb1187a15d9dd8cbd0dd4";
+export const API_VERSION = "2.15.0";
+export const API_FINGERPRINT = "3b917c510f9b24d1dfc555cbbc5810530e04e781ae47a8c583a085d85aa96fdc";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every
@@ -434,13 +434,17 @@ export function buildOpenApi(
       // An endpoint with a second scope says so in both places a reader looks:
       // the sentence, and the security requirements, which OpenAPI reads as OR.
       const scopeLine =
-        declared.orScope === undefined
-          ? `Requires the \`${declared.scope}\` scope`
-          : `Requires the \`${declared.scope}\` scope, or \`${declared.orScope}\``;
+        declared.scope === undefined
+          ? "A public read: no scope is required"
+          : declared.orScope === undefined
+            ? `Requires the \`${declared.scope}\` scope`
+            : `Requires the \`${declared.scope}\` scope, or \`${declared.orScope}\``;
       const scopeSecurity =
-        declared.orScope === undefined
-          ? [{ bearerAuth: [declared.scope] }]
-          : [{ bearerAuth: [declared.scope] }, { bearerAuth: [declared.orScope] }];
+        declared.scope === undefined
+          ? []
+          : declared.orScope === undefined
+            ? [{ bearerAuth: [declared.scope] }]
+            : [{ bearerAuth: [declared.scope] }, { bearerAuth: [declared.orScope] }];
       paths[url] ??= {};
       paths[url]![method.toLowerCase()] = {
         summary: def.summary,
@@ -453,7 +457,7 @@ export function buildOpenApi(
         }),
         description: [
           def.signedOut === true
-            ? `${scopeLine} when called with a token; a Personal Agent's Poppy Session alone, with no token, may also read it.`
+            ? `${scopeLine}, with a token or with a Personal Agent's Poppy Session alone and no token.`
             : `${scopeLine}.`,
           declared.role === undefined
             ? undefined
@@ -513,8 +517,15 @@ export function buildOpenApi(
         "may also call signed out, with a `Poppy-Session` header and no token, including one nobody has",
         "allowed. Past its per-address share of lookups the answer is 429 with `Retry-After`, not a refused Session.",
         "",
+        "Reading is free on any plan. Every write scope, and `places:read`, is Premium: on an account",
+        "without Premium those answer 402 `not-entitled`, with `error.details.premiumScope` naming the",
+        "scope and `error.details.upgradeUrl` naming the plans page.",
+        "",
         "Scopes:",
-        ...API_SCOPES.map((scope) => `- \`${scope}\` — ${SCOPE_CATALOGUE[scope].description}`),
+        ...API_SCOPES.map(
+          (scope) =>
+            `- \`${scope}\`${scopeRequiresPremium(scope) ? " (Premium)" : " (free)"}: ${SCOPE_CATALOGUE[scope].description}`,
+        ),
       ].join("\n"),
     },
     servers: [{ url: SAMPLE_ORIGIN }],

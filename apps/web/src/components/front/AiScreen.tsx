@@ -137,7 +137,7 @@ export function AiScreen() {
             search for places, all as you.
           </Text>
           <Text variant="secondary" className="text-base text-pretty">
-            Connecting an outside AI tool needs the Premium plan. Caesura&rsquo;s own assistant is already in the
+            Connecting an outside AI tool to read is free. Letting it change anything needs the Premium plan. Caesura&rsquo;s own assistant is already in the
             app.
           </Text>
         </section>
@@ -255,6 +255,18 @@ export function AiScreen() {
           <a href="mailto:mitchell@demarcosoftware.com" className="text-xs text-slate">
             mitchell@demarcosoftware.com
           </a>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/privacy" className="text-xs text-slate">
+            Privacy
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/terms" className="text-xs text-slate">
+            Terms
+          </Link>
         </div>
       </footer>
     </div>

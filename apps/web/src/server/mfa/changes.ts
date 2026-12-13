@@ -51,9 +51,15 @@ export async function turnOffIn(tx: Queryable, userId: string): Promise<void> {
 /**
  * Revokes every API token and every OAuth grant the account holds (the tick on the
  * recovery-codes sheet, D8). Both are the owner's own act, so both carry `owner`.
+ * `executor` lets a caller that already holds a transaction (closing the
+ * account) revoke inside it, so the flag and the revocations land together.
  */
-export async function revokeAllCredentials(userId: string, now: Date): Promise<{ tokens: number; grants: number }> {
-  return db.transaction(async (tx) => {
+export async function revokeAllCredentials(
+  userId: string,
+  now: Date,
+  executor?: Queryable,
+): Promise<{ tokens: number; grants: number }> {
+  const run = async (tx: Queryable) => {
     const tokens = await tx
       .update(apiTokens)
       .set({ revokedAt: now, revokedReason: "owner" })
@@ -65,7 +71,8 @@ export async function revokeAllCredentials(userId: string, now: Date): Promise<{
       .where(and(eq(oauthGrants.ownerId, userId), isNull(oauthGrants.revokedAt)))
       .returning({ id: oauthGrants.id });
     return { tokens: tokens.length, grants: grants.length };
-  });
+  };
+  return executor === undefined ? db.transaction(run) : run(executor);
 }
 
 /**

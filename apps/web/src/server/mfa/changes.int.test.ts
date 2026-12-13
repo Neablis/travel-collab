@@ -103,7 +103,7 @@ describe("recordSecurityChange", () => {
         },
       }),
     ).rejects.toThrow("refused");
-    expect(await mfaStateFor(id)).toEqual({ enabled: true, epoch: before });
+    expect(await mfaStateFor(id)).toEqual({ enabled: true, epoch: before, closed: false });
     expect(sent).toHaveLength(0);
   });
 });

@@ -299,9 +299,13 @@ export function PhoneFrontDoor() {
       <footer className="phone-front-door-footer flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-hairline bg-paper px-6 pt-5">
         <Text as="span" variant="muted">&copy; 2026 Caesura</Text>
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-        <Text as="span" variant="muted">Privacy</Text>
+        <Link href="/privacy" prefetch={false} className="text-xs text-slate">
+          Privacy
+        </Link>
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-        <Text as="span" variant="muted">Terms</Text>
+        <Link href="/terms" prefetch={false} className="text-xs text-slate">
+          Terms
+        </Link>
         <Text as="span" variant="muted" aria-hidden>&middot;</Text>
         <Link href="/developers" prefetch={false} className="text-xs text-slate">
           Developers

@@ -1,4 +1,4 @@
-import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE } from "@tc/contracts";
+import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE, scopeRequiresPremium } from "@tc/contracts";
 import { TOOLS } from "./tools";
 import { mcpToolScopes } from "@/server/mcp/toolScopes";
 import { API_TOKEN_QUOTA } from "@/server/public-api/route";
@@ -56,10 +56,13 @@ export function agentDigest(origin: string): string {
 export function agentsMd(origin: string): string {
   const at = (path: string) => `${origin}${path}`;
   const { hourly, placeSearchDaily } = limits();
-  const scopes = API_SCOPES.map((scope) => `- \`${scope}\` — ${SCOPE_CATALOGUE[scope].title}. ${SCOPE_CATALOGUE[scope].description}`);
+  const scopes = API_SCOPES.map(
+    (scope) =>
+      `- \`${scope}\`${scopeRequiresPremium(scope) ? " (Premium)" : " (free)"}: ${SCOPE_CATALOGUE[scope].title}. ${SCOPE_CATALOGUE[scope].description}`,
+  );
   const tools = mcpToolScopes(TOOLS).map(
     (tool) =>
-      `| \`${tool.name}\` | ${tool.description} | \`${tool.scope}\`${tool.orScope === undefined ? "" : ` or \`${tool.orScope}\``} |`,
+      `| \`${tool.name}\` | ${tool.description} | ${tool.scope === undefined ? "none (public read)" : `\`${tool.scope}\``}${tool.orScope === undefined ? "" : ` or \`${tool.orScope}\``} |`,
   );
   return [
     "# Caesura for agents",
@@ -73,7 +76,7 @@ export function agentsMd(origin: string): string {
     "",
     "Pick the way that fits how you were given access.",
     "",
-    `- **A scoped token.** A person mints it in Account → Security → API tokens → New token (Premium) and gives you the secret, which is shown once. Send it as \`Authorization: Bearer ${API_TOKEN_PREFIX}...\` on every request. It holds only the scopes it was given.`,
+    `- **A scoped token.** A person mints it in Account → Security → API tokens → New token and gives you the secret, which is shown once. Send it as \`Authorization: Bearer ${API_TOKEN_PREFIX}...\` on every request. It holds only the scopes it was given.`,
     `- **OAuth through the MCP server.** Connect an MCP client to \`${at("/api/mcp")}\`; it signs the person in with OAuth 2.1 and shows them what you may do. Discovery is at \`/.well-known/oauth-protected-resource/api/mcp\`.`,
     `- **Poppy.** If you carry a Personal Agent Session, start from \`${at("/.well-known/poppy.json")}\`.`,
     "",
@@ -87,7 +90,7 @@ export function agentsMd(origin: string): string {
     "",
     "## Scopes",
     "",
-    "Ask for the narrowest set that does the task.",
+    "Ask for the narrowest set that does the task. Reading is free on any plan; a Premium scope on a free account answers 402 `not-entitled` with the upgrade page in `error.details.upgradeUrl`. Do not retry it or ask the person to reconnect: tell them what needs Premium.",
     "",
     ...scopes,
     "",

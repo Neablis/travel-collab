@@ -46,7 +46,12 @@ export type AdmissionGrant =
   // Granted by `recordSignIn`, never by anything in this file: dev login is an
   // ENVIRONMENT fact (AUTH_DEV_LOGIN + a non-production deployment environment), not a
   // credential, so there is nothing here to check or to spend.
-  | "dev-login";
+  | "dev-login"
+  // Also granted by `recordSignIn`: the reviewer password login checked its
+  // own credential (allowlist plus scrypt) in `server/reviewerLogin.ts`
+  // before Auth.js ever called the sign-in callback, so there is no invite
+  // credential here to claim either.
+  | "reviewer-login";
 
 export type AdmissionOutcome =
   | { admitted: true; via: AdmissionGrant }

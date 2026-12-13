@@ -15,7 +15,8 @@ export interface McpToolScope {
   readonly name: string;
   /** The first sentence of the tool's own description: enough for a table row. */
   readonly description: string;
-  readonly scope: ApiScope;
+  /** Absent on a public read, which asks for no scope. */
+  readonly scope?: ApiScope;
   /** A second scope that is enough on its own, when the handler declares one. */
   readonly orScope?: ApiScope;
 }
@@ -25,6 +26,11 @@ export function mcpToolScopes(tools: readonly McpTool[]): McpToolScope[] {
   return tools.map((tool) => {
     const { scope, orScope } = tool.handler[DECLARED];
     const [first = tool.description] = tool.description.split(/(?<=\.)\s/);
-    return { name: tool.name, description: first, scope, ...(orScope === undefined ? {} : { orScope }) };
+    return {
+      name: tool.name,
+      description: first,
+      ...(scope === undefined ? {} : { scope }),
+      ...(orScope === undefined ? {} : { orScope }),
+    };
   });
 }

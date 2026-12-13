@@ -196,6 +196,8 @@ describe("DevelopersScreen", () => {
     render(<DevelopersScreen tools={TOOLS} />);
     const footer = within(screen.getByRole("contentinfo"));
     expect(footer.getByRole("link", { name: /Caesura home/ }).getAttribute("href")).toBe("/");
+    expect(footer.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
+    expect(footer.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
   });
 
   // M63: one anchored section per tool, short enough to follow without

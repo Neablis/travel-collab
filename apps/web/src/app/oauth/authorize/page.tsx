@@ -57,7 +57,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
       cimdHost={request.client.cimdHost}
       personalAgent={request.client.authMethod === "private_key_jwt" ? { logoUri: request.client.logoUri } : null}
       scopes={request.scopes}
-      entitled={await accountCan(userId, "api.tokens")}
+      premium={await accountCan(userId, "api.tokens")}
       params={posted}
     />
   );
