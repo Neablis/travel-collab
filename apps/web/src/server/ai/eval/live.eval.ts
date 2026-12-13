@@ -12,6 +12,8 @@
 // run over the same cases as the tier's current model, and graded on quality,
 // tool-call validity and cost per turn. Never run by a builder; Mitchell approves it.
 //   EVAL_BAKEOFF=1 EVAL_CONFIRM=1 EVAL_ONLY=<ids> EVAL_MAX_USD=<n> pnpm --filter web eval
+// A free preflight (`preflight.ts`, four OpenRouter GETs) runs first and drops a
+// candidate OpenRouter cannot serve; it cannot see routing, only a billed turn can.
 // `EVAL_ONLY` is required, so the number of paid turns is always named. The tier's
 // current model runs the cases first; a candidate then runs only the cases that
 // reached its tier, and the table per tier names the cheapest passing model.
