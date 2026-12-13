@@ -615,11 +615,14 @@ describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", (
 // itself on the tier under test (`bakeOffTurnOf`), baseline and candidate alike, so
 // both rows are the same slice of a turn: a cheap-tier candidate's mid-routed
 // steps run on it and count toward its checks, but not toward its calls or its
-// slice cost; they are counted as steps above the tier, which may be no larger a
-// share than the baseline's, and priced in the whole-turn figure printed beside
-// the slice. A turn the model answered only on another tier is a route that
-// differed, kept and priced whole, not a failure. The classifier and a fallback's
-// steps are not its calls or its cost either.
+// slice cost; they are counted as steps above the tier, which may be no more
+// steps than the baseline escalated on the same cases, and priced in the
+// whole-turn figure printed beside the slice. A turn the model answered only on
+// another tier is a route that differed: if it went right it is left out of the
+// score, calls and price (at most a tenth of the table's turns may be, and a row
+// with none compared fails), and if it carries any error it stays in as a failed
+// turn, since a mid call that throws looks the same (`bakeOffResult`). The
+// classifier and a fallback's steps are not its calls or its cost either.
 // The cap counts the whole turn, and a turn that throws is charged a conservative
 // reserve (`turnReserveMicroUsd`), which also has to fit before any turn starts. A
 // candidate the cap stopped part-way is left out of its table rather than ranked on

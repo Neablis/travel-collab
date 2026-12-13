@@ -176,7 +176,7 @@ describe("turnTokens", () => {
 // model and at least 98% valid tool calls, and the cheapest that passes wins.
 describe("bakeOffTable", () => {
   const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({
-    model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, errors: [] as string[], servedBy: [] as string[],
+    model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [] as string[], servedBy: [] as string[],
   });
   const baseline = run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000);
 
@@ -206,14 +206,14 @@ describe("bakeOffTable", () => {
   // No tool call is nothing to validate, not a perfect record: a model that
   // never calls a tool the baseline needed must not clear the 98% bar.
   it("fails a candidate that made no tool calls where the baseline made some", () => {
-    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, errors: [], servedBy: [] };
+    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], servedBy: [] };
     const table = bakeOffTable("mid", baseline, [none]);
     expect(table.rows[1]).toMatchObject({ validShare: 0, passes: false });
     expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
   });
 
   it("lets a candidate with no calls pass where the baseline made none either", () => {
-    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, errors: [], servedBy: [] });
+    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], servedBy: [] });
     const table = bakeOffTable("cheap", noCalls("anthropic/claude-haiku-5.5"), [noCalls("deepseek/a")]);
     expect(table.rows[1]!.passes).toBe(true);
   });
@@ -234,7 +234,8 @@ describe("bakeOffResult", () => {
   it("scores the mean share of checks passed, pools the calls, and prices a turn from the ledger figures", () => {
     const result = bakeOffResult("deepseek/a", [turn(3, 4, 5, 5, 10_000), turn(4, 4, 4, 5, 20_000)]);
     expect(result).toEqual({
-      model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, errors: [], servedBy: [],
+      model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 2,
+      cases: [{ score: 0.75, escalatedSteps: 0, compared: true }, { score: 1, escalatedSteps: 0, compared: true }], errors: [], servedBy: [],
     });
   });
 
@@ -260,7 +261,7 @@ describe("bakeOffResult", () => {
 
 describe("bakeOffReport", () => {
   it("prints one line under a model that has errors or servedBy, so a failure says why and who answered", () => {
-    const run = (model: string, errors: string[], servedBy: string[]) => ({ model, score: 0.9, validCalls: 100, totalCalls: 100, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, errors, servedBy });
+    const run = (model: string, errors: string[], servedBy: string[]) => ({ model, score: 0.9, validCalls: 100, totalCalls: 100, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors, servedBy });
     const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", [], []), [run("minimax/minimax-m4", ["No eligible endpoint remains", "No eligible endpoint remains", "HTTP 500"], ["anthropic/claude-sonnet-5.5"])]);
     const lines = bakeOffReport(table);
     expect(lines).toContain("    served by: anthropic/claude-sonnet-5.5; errors: No eligible endpoint remains | HTTP 500");
@@ -268,7 +269,7 @@ describe("bakeOffReport", () => {
   });
 
   it("prints each model's score, valid-call share and cost per turn, and names the winner", () => {
-    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, errors: [] as string[], servedBy: [] as string[] });
+    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [] as string[], servedBy: [] as string[] });
     const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000), [
       run("deepseek/a", 0.88, 99, 9_000),
       run("qwen/bad-calls", 0.9, 90, 1_000),
@@ -520,7 +521,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     expect(turns[1]).toMatchObject({ checksPassed: 4, checks: 4, routeDiffered: true, errors: [] });
     const result = bakeOffResult(QWEN, turns);
     expect(result).toMatchObject({ score: 0.75, meanMicroUsd: microUsdFor(QWEN, 2_000_000, 0, LATER), routeDiffered: 1 });
-    const baseline = bakeOffResult(SONNET, [bakeOffTurnOf(ledger([{ model: SONNET, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null), allPass, SONNET, LATER, [], "mid")]);
+    const sonnetTurn = () => bakeOffTurnOf(ledger([{ model: SONNET, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null), allPass, SONNET, LATER, [], "mid");
+    const baseline = bakeOffResult(SONNET, [sonnetTurn(), sonnetTurn()]);
     expect(bakeOffReport(bakeOffTable("mid", baseline, [result])).join("\n")).toContain("route differed on 1 turn(s), left out of score and price");
   });
 
@@ -529,8 +531,9 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
   // candidate, yet every step of it counted as escalated, with no tolerance.
   it("does not count a turn admitted above the tier as the candidate's escalation", () => {
     const cheapStep = (model: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" });
-    const base = [ledger([cheapStep(HAIKU)], null), ledger([cheapStep(HAIKU)], null)];
-    const candidate = [ledger([cheapStep(QWEN)], null), ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null)];
+    // Ten cases, so the one admitted at mid is within the share a row may drop.
+    const base = Array.from({ length: 10 }, () => ledger([cheapStep(HAIKU)], null));
+    const candidate = [...Array.from({ length: 9 }, () => ledger([cheapStep(QWEN)], null)), ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null)];
     const table = bakeOffTable(
       "cheap",
       bakeOffResult(HAIKU, base.map((turn) => bakeOffTurnOf(turn, allPass, HAIKU, LATER, [], "cheap"))),
@@ -538,6 +541,76 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     );
     expect(table.rows[1]).toMatchObject({ model: QWEN, escalatedSteps: 0, routeDiffered: 1, passes: true });
     expect(table.winner).toBe(QWEN);
+  });
+
+  // Fourth review of PR 868: a mid candidate whose mid call threw recorded only
+  // its cheap step, so the turn read as route-differed and was left out; nine
+  // such failures and one good turn won the mid table at 100%.
+  it("keeps a route-differed turn that failed in the row, as a failed turn, so a broken candidate cannot win", () => {
+    const step = (model: string, tier: string) => ({ model, tokensIn: 100_000, tokensOut: 0, tier });
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, SONNET, LATER, [], "mid"));
+    const broken = Array.from({ length: 9 }, () =>
+      bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), { passed: 0, total: 4 }, QWEN, LATER, ["APICallError 400: tool schema rejected"], "mid"),
+    );
+    const good = bakeOffTurnOf(ledger([step(QWEN, "cheap"), step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "mid");
+    const table = bakeOffTable("mid", bakeOffResult(SONNET, base), [bakeOffResult(QWEN, [...broken, good])]);
+    expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false, routeDiffered: 0, score: 0.1 });
+    expect(table.rows[1]!.failedBars).toEqual(["score 10.0% under 95.0%"]);
+    expect(table.winner).toBe(SONNET);
+  });
+
+  it("fails a candidate that routed differently on more than a tenth of the table's turns, even where nothing failed", () => {
+    const step = (model: string, tier: string) => ({ model, tokensIn: 100_000, tokensOut: 0, tier });
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, SONNET, LATER, [], "mid"));
+    const stayedCheap = (n: number) => Array.from({ length: n }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), allPass, QWEN, LATER, [], "mid"));
+    const onTier = (n: number) => Array.from({ length: n }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap"), step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "mid"));
+    const table = bakeOffTable("mid", bakeOffResult(SONNET, base), [
+      { ...bakeOffResult(QWEN, [...stayedCheap(2), ...onTier(8)]), model: "qwen/two-dropped" },
+      { ...bakeOffResult(QWEN, [...stayedCheap(1), ...onTier(9)]), model: "qwen/one-dropped" },
+    ]);
+    expect(table.rows[1]!.failedBars).toEqual(["route differed on 2 of 10 turns, over 10.0%"]);
+    expect(table.rows[2]).toMatchObject({ passes: true, routeDiffered: 1 });
+  });
+
+  // Fourth review of PR 868: the candidate's escalated steps were summed over
+  // its compared turns and the baseline's over every turn, so each dropped turn
+  // left its share of the allowance in the baseline's count.
+  it("bars a candidate's escalated steps against the baseline's on the same cases, not on every case", () => {
+    const step = (model: string, tier: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier });
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, HAIKU, LATER, [], "cheap"));
+    const admittedAtMid = Array.from({ length: 8 }, () => bakeOffTurnOf(ledger([step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "cheap"));
+    const handsUp = Array.from({ length: 2 }, () =>
+      bakeOffTurnOf(ledger([step(QWEN, "cheap"), ...Array.from({ length: 5 }, () => step(QWEN, "mid"))], null), allPass, QWEN, LATER, [], "cheap"),
+    );
+    const table = bakeOffTable("cheap", bakeOffResult(HAIKU, base), [bakeOffResult(QWEN, [...admittedAtMid, ...handsUp])]);
+    expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false });
+    expect(table.rows[1]!.failedBars).toContain("10 step(s) above cheap, more than the baseline's 2 on the same cases");
+    expect(table.winner).toBe(HAIKU);
+  });
+
+  it("sets the score bar from the baseline's score on the same cases the candidate was compared on", () => {
+    // Haiku aced nine cases and failed the tenth; qwen played the nine and routed the tenth differently.
+    const cheapStep = (model: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" });
+    const base = [
+      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([cheapStep(HAIKU)], null), { passed: 50, total: 50 }, HAIKU, LATER, [], "cheap")),
+      bakeOffTurnOf(ledger([cheapStep(HAIKU)], null), { passed: 0, total: 50 }, HAIKU, LATER, [], "cheap"),
+    ];
+    const candidate = [
+      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([cheapStep(QWEN)], null), { passed: 44, total: 50 }, QWEN, LATER, [], "cheap")),
+      bakeOffTurnOf(ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null), { passed: 50, total: 50 }, QWEN, LATER, [], "cheap"),
+    ];
+    // Over every case Haiku scored 90%, which 88% clears; over the nine qwen played Haiku scored 100%.
+    const table = bakeOffTable("cheap", bakeOffResult(HAIKU, base), [bakeOffResult(QWEN, candidate)]);
+    expect(table.rows[1]!.failedBars).toEqual(["score 88.0% under 95.0%"]);
+  });
+
+  it("names a row with no compared turn as not compared, not as a zero score with no price", () => {
+    const base = ledger([{ model: HAIKU, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }, { model: SONNET, tokensIn: 100_000, tokensOut: 0, tier: "mid" }], null);
+    const stayedCheap = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }], null);
+    const table = bakeOffTable("mid", bakeOffResult(SONNET, [bakeOffTurnOf(base, allPass, SONNET, LATER, [], "mid")]), [
+      bakeOffResult(QWEN, [bakeOffTurnOf(stayedCheap, allPass, QWEN, LATER, [], "mid")]),
+    ]);
+    expect(table.rows[1]!.failedBars).toEqual(["no turn compared on mid (route differed on 1 of 1)"]);
   });
 
   it("names the bar a failing row failed", () => {
