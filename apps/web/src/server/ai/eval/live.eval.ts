@@ -83,7 +83,7 @@ import { postMessage } from "@/server/chat/messages";
 import { listSuggestionChanges } from "@/server/suggestions/list";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
 import { endedIn, grade, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalCheck, type EvalTurn } from "./grade";
-import { bakeOffErrorsOf, bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, classifierSpendOf, capMicroUsdFrom, turnReserveMicroUsd, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type BakeOffTurn, type TurnSpend } from "./spend";
+import { bakeOffErrorsOf, bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnFailed, bakeOffTurnOf, canStartTurn, classifierSpendOf, capMicroUsdFrom, turnReserveMicroUsd, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type BakeOffTurn, type TurnSpend } from "./spend";
 import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
 import { pinClock, type EvalClock } from "./evalClock";
 import { withCandidateModels } from "./candidateConfig";
@@ -609,20 +609,22 @@ describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", (
 // turn. The intent classifier is NOT swapped: the baseline was classified by
 // Haiku and production keeps Haiku, so every row is routed the way the baseline
 // was. Its small cost is reported apart (`bakeOffClassifierMicroUsd`) and charged
-// to no candidate, and a classifier that fails open is an error of the turn
-// (`bakeOffErrorsOf`). A turn keeps the error that failed it (`errors`) and every
-// model that served a step (`servedBy`). A model is graded on the steps it served
-// itself on the tier under test (`bakeOffTurnOf`), baseline and candidate alike, so
-// both rows are the same slice of a turn: a cheap-tier candidate's mid-routed
+// to no candidate. A classifier that fails open is reported with the turn's
+// errors (`bakeOffErrorsOf`) but fails no candidate (`bakeOffTurnFailed`), though
+// its fail-open class may route the turn to another tier. A turn keeps the error
+// that failed it (`errors`) and every model that served a step (`servedBy`). A
+// model is graded on the steps it served itself on the tier under test
+// (`bakeOffTurnOf`), baseline and candidate alike, so both rows are the same slice of a turn: a cheap-tier candidate's mid-routed
 // steps run on it and count toward its checks, but not toward its calls or its
 // slice cost; they are counted as steps above the tier, which may be no more
 // steps than the baseline escalated on the same cases, and priced in the
 // whole-turn figure printed beside the slice. A turn the model answered only on
 // another tier is a route that differed: if it went right it is left out of the
 // score, calls and price (at most a tenth of the table's turns may be, and a row
-// with none compared fails), and if it carries any error it stays in as a failed
-// turn, since a mid call that throws looks the same (`bakeOffResult`). The
-// classifier and a fallback's steps are not its calls or its cost either.
+// with none compared fails), and if it failed of its own (a provider error or a
+// failed check) it stays in as a failed turn, since a mid call that throws looks
+// the same (`bakeOffResult`). The classifier and a fallback's steps are not its
+// calls or its cost either.
 // The cap counts the whole turn, and a turn that throws is charged a conservative
 // reserve (`turnReserveMicroUsd`), which also has to fit before any turn starts. A
 // candidate the cap stopped part-way is left out of its table rather than ranked on
@@ -633,7 +635,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
     async (context) => {
       // The dearest model in play, so one reserve covers whichever tier a case lands on.
       const reserve = () => turnReserveMicroUsd([serverConfig.aiModelTiers.cheap, serverConfig.aiModelTiers.mid, serverConfig.aiClassifierModel], new Date());
-      type Played = { checks: { passed: number; total: number }; ledger: TurnLedger | undefined; tiers: string[]; errors: string[] };
+      type Played = { checks: { passed: number; total: number }; ledger: TurnLedger | undefined; tiers: string[]; errors: string[]; turnFailed: boolean };
       /** A turn played, or a reason it failed; null when the cap stops the run before it. */
       const graded = async (prompt: LivePrompt): Promise<Played | { failed: string } | null> => {
         if (!canStartTurn(capMicroUsd, spentMicroUsd, reserve())) return null;
@@ -647,15 +649,13 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
           console.log(`    ${prompt.id} on ${turn.record.model}: ${checks.filter((check) => check.pass).length}/${checks.length} checks, ${calls.valid}/${calls.total} valid calls, ${microUsd === null ? "unpriced" : dollars(microUsd)}`);
           // What went wrong, verbatim: the turn's own failure (the provider's words), then each failed check.
           const { cause } = turn.record;
-          const errors = bakeOffErrorsOf({
-            cause,
-            classification: turn.record.classification,
-            failedChecks: checks.filter((check) => !check.pass),
-            promptId: prompt.id,
-          });
+          const failedChecks = checks.filter((check) => !check.pass);
+          const errors = bakeOffErrorsOf({ cause, classification: turn.record.classification, failedChecks, promptId: prompt.id });
+          // The classifier's fail-open line is reported, not charged: only the turn's own failure fails it.
+          const turnFailed = bakeOffTurnFailed({ cause, failedChecks });
           const classifierMicroUsd = classifierSpendOf(turn.ledger, new Date());
           bakeOffClassifierMicroUsd = bakeOffClassifierMicroUsd === null || classifierMicroUsd === null ? null : bakeOffClassifierMicroUsd + classifierMicroUsd;
-          return { checks: { passed: checks.filter((check) => check.pass).length, total: checks.length }, ledger: turn.ledger, tiers: turn.tiersUsed, errors };
+          return { checks: { passed: checks.filter((check) => check.pass).length, total: checks.length }, ledger: turn.ledger, tiers: turn.tiersUsed, errors, turnFailed };
         } catch (error) {
           // The turn may have paid for steps before it threw, and there is no ledger
           // to say how many: it is charged the reserve, and it fails the model.
@@ -668,8 +668,8 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
       };
       const bakeFor = (played: Played | { failed: string }, model: string, tier: string) =>
         "failed" in played
-          ? bakeOffTurnOf(undefined, { passed: 0, total: 1 }, model, new Date(), [played.failed], tier)
-          : bakeOffTurnOf(played.ledger, played.checks, model, new Date(), played.errors, tier);
+          ? bakeOffTurnOf(undefined, { passed: 0, total: 1 }, model, new Date(), [played.failed], tier, true)
+          : bakeOffTurnOf(played.ledger, played.checks, model, new Date(), played.errors, tier, played.turnFailed);
 
       const baseline = new Map<string, { prompt: LivePrompt; played: Played }[]>();
       for (const prompt of prompts) {

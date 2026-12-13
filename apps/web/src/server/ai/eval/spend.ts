@@ -119,6 +119,17 @@ export function bakeOffErrorsOf(input: {
   ];
 }
 
+/**
+ * Whether a bake-off turn went wrong of its own: the provider's failure or a
+ * failed check. Production's classifier failing open is not one: it is
+ * reported (`bakeOffErrorsOf`) but charged to no candidate, though its
+ * fail-open class may route the turn to another tier (fifth review of PR 868).
+ * A turn that threw never reaches here: `bakeOffTurnOf` fails it as unserved.
+ */
+export function bakeOffTurnFailed(input: { cause: unknown; failedChecks: readonly unknown[] }): boolean {
+  return input.cause !== null || input.failedChecks.length > 0;
+}
+
 /** The configured models that have no rate as of `at`: a run on any of them cannot be capped. */
 export function unpricedModels(models: readonly string[], at: Date): string[] {
   return [...new Set(models)].filter((model) => rateAt(model, at) === null);
@@ -235,7 +246,9 @@ export const SCORE_TOLERANCE = 0.05;
  * The largest share of a table's turns a candidate may leave out as routed
  * differently. A dropped turn says nothing of the model on the tier, so a row
  * that drops many is ranked on the few it kept (fourth review of PR 868: one
- * compared turn in ten won the mid table).
+ * compared turn in ten won the mid table). The bar is `dropped <= turns * share`,
+ * so a table of 1 to 9 cases lets a row drop none: stricter on a small table by
+ * design, since there one case is more than a tenth of the evidence.
  */
 export const MAX_ROUTE_DIFFERED_SHARE = 0.1;
 
@@ -270,7 +283,7 @@ export interface BakeOffResult {
   escalatedSteps: number;
   /**
    * Turns the model answered on another tier than the one the baseline reached
-   * (`BakeOffTurn.routeDiffered`) and that went right. They are left out of the
+   * (`BakeOffTurn.routeDiffered`) and that did not fail of their own (`BakeOffTurn.failed`). They are left out of the
    * score, the calls, both prices and the steps: such a turn says nothing of the
    * model on this tier. One that failed is kept as a failed turn instead.
    */
@@ -315,7 +328,10 @@ export interface BakeOffRow extends BakeOffResult {
  * its share of the allowance, and of the score, in the baseline's figure only
  * (fourth review). A candidate may drop at most `MAX_ROUTE_DIFFERED_SHARE` of
  * the turns, and one that compared none fails on that alone. A candidate with
- * no price cannot be ranked, so it never wins. When nothing passes the baseline
+ * no price cannot be ranked, so it never wins. A candidate that played other
+ * cases than the baseline fails as not comparable rather than throwing: the
+ * table is built after the tier's money is spent, and the live runner keeps
+ * only candidates that played every case (live.eval.ts). When nothing passes the baseline
  * stays: a bake-off does not move a tier it cannot justify moving.
  */
 export function bakeOffTable(
@@ -328,9 +344,6 @@ export function bakeOffTable(
   const baselineOn = (result: BakeOffResult): { score: number; escalatedSteps: number; paired: boolean } => {
     // Nothing dropped on either side: both rows are over every case already.
     if (result.routeDiffered === 0 && baseline.routeDiffered === 0) return { ...baseline, paired: false };
-    if (result.cases.length !== baseline.cases.length) {
-      throw new Error(`bake-off rows must play the same cases: ${result.model} has ${result.cases.length}, the baseline ${baseline.cases.length}`);
-    }
     const same = baseline.cases.filter((_, index) => result.cases[index]!.compared);
     return {
       score: same.length === 0 ? 0 : same.reduce((total, entry) => total + entry.score, 0) / same.length,
@@ -345,6 +358,8 @@ export function bakeOffTable(
     const escalatedShare = result.steps === 0 ? 0 : result.escalatedSteps / result.steps;
     const turns = result.compared + result.routeDiffered;
     const bars = (): string[] => {
+      // Rows over other cases cannot be paired: one bar, never a throw (see above).
+      if (result.cases.length !== baseline.cases.length) return [`played ${result.cases.length} case(s), the baseline ${baseline.cases.length}: not comparable`];
       // A row with nothing compared has no score, calls or price to fail: say so once.
       if (result.compared === 0) return [`no turn compared on ${tier} (route differed on ${result.routeDiffered} of ${turns})`];
       const base = baselineOn(result);
@@ -387,6 +402,8 @@ export interface BakeOffTurn {
   escalatedSteps: number;
   /** The model served the turn, but on no step of the table's tier: it took another route than the baseline did. */
   routeDiffered: boolean;
+  /** The turn went wrong of its own (`bakeOffTurnFailed`), or the model served none of it; never for the classifier failing open alone. */
+  failed: boolean;
   /** Why the turn failed, verbatim: see `BakeOffResult.errors`. */
   errors: string[];
   /** The models the ledger records as serving any step of the turn, once each, in first-served order. */
@@ -419,8 +436,9 @@ const aboveTier = (stepTier: string | null, tier: string) => stepTier !== null &
  * candidate. Either way the turn says nothing of the model on this tier, so
  * `bakeOffResult` leaves it out of score, calls, price and escalation when it
  * went right (third review of PR 868: a mid candidate had won at $0.003 a turn
- * on cheap work alone), and keeps it as a failed turn when it carries an error
- * (fourth review). Its figures here are all of the model's steps, for the record.
+ * on cheap work alone), and keeps it as a failed turn when it went wrong of its
+ * own, `failed` (fourth and fifth reviews). Its figures here are all of the
+ * model's steps: the record for a dropped turn, the row's for a failed one.
  *
  * Other models' steps (OpenRouter's fallback) and the classifier are never the
  * model's. A step recorded under the model's dated canonical slug (OpenRouter's
@@ -438,6 +456,8 @@ export function bakeOffTurnOf(
   errors: readonly string[],
   /** The tier whose slice of the turn is scored: its steps are the model's calls and cost. */
   tier: string,
+  /** Whether the turn went wrong of its own (`bakeOffTurnFailed`): `errors` may also hold the classifier's fail-open line, which fails nothing. */
+  failed: boolean,
 ): BakeOffTurn {
   const servedBy = [...new Set(ledger?.stepSpend.map((step) => step.model) ?? [])];
   const steps = ledger?.stepSpend.length ?? 0;
@@ -455,12 +475,13 @@ export function bakeOffTurnOf(
           : `; served by ${servedBy.join(", ") || "no model"}`;
     // The line leads and the caller's errors follow: a failed check on someone else's output must not hide that this model served nothing.
     return {
-      checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, agentMicroUsd: null, steps, escalatedSteps, routeDiffered: false,
+      checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, agentMicroUsd: null, steps, escalatedSteps, routeDiffered: false, failed: true,
       errors: [`${model} served no step of the turn${why}`, ...errors], servedBy,
     };
   }
   const onTier = ownSteps.filter((step) => step.tier === tier);
   const routeDiffered = onTier.length === 0;
+  // A route-differed turn has no on-tier slice, so it scores all its steps: whole-turn calls and cost, kept on purpose for a failed one (conservative; a 0 would let a failure cheapen its row).
   const scored = new Set((routeDiffered ? ownSteps : onTier).map((step) => step.index));
   const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && scored.has(call.stepIndex)));
   const agentOnly = { ...ledger.cost, classifier: null };
@@ -468,7 +489,7 @@ export function bakeOffTurnOf(
   const agentCost = turnSpend({ ...ledger, cost: agentOnly }, at);
   return {
     checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: sliceCost.microUsd,
-    agentMicroUsd: agentCost.microUsd, steps, escalatedSteps, routeDiffered, errors: [...errors], servedBy,
+    agentMicroUsd: agentCost.microUsd, steps, escalatedSteps, routeDiffered, failed, errors: [...errors], servedBy,
   };
 }
 
@@ -480,16 +501,22 @@ export function bakeOffTurnOf(
  * no turn was compared.
  *
  * A `routeDiffered` turn that went right is dropped: it is counted, and its
- * servers kept, but nothing else. One that went wrong (any error: the
- * provider's, a classifier that failed open, a failed check) stays in as a
- * failed turn, scoring 0 whatever its checks: a mid call that throws leaves
- * only the cheap step in the ledger, so the turn looks routed differently, and
- * dropping it let nine failures in ten win the mid table (fourth review of PR
- * 868). Its steps above the tier are not counted as escalated, since a turn
- * admitted there was the classifier's doing, not the model's.
+ * servers and errors kept, but nothing else. "Right" is the turn's own
+ * verdict, `failed`, not its error lines: production's classifier failing open
+ * routes a board turn to mid and adds a line, yet it is the classifier's doing
+ * and charged to no candidate (fifth review of PR 868: one fail-open in ten
+ * failed a cheap candidate that passed every check). One that went wrong of
+ * its own (the provider's error, a failed check) stays in as a failed turn,
+ * scoring 0 whatever its checks: a mid call that throws leaves only the cheap
+ * step in the ledger, so the turn looks routed differently, and dropping it let
+ * nine failures in ten win the mid table (fourth review). It keeps its
+ * whole-turn calls and cost (see `bakeOffTurnOf`), but its steps above the tier
+ * are not counted as escalated, since a turn admitted there was the
+ * classifier's doing, not the model's; the baseline's allowance on that case
+ * stays, which the 0 more than pays for.
  */
 export function bakeOffResult(model: string, allTurns: readonly BakeOffTurn[]): BakeOffResult {
-  const dropped = (turn: BakeOffTurn) => turn.routeDiffered && turn.errors.length === 0;
+  const dropped = (turn: BakeOffTurn) => turn.routeDiffered && !turn.failed;
   const caseOf = (turn: BakeOffTurn): BakeOffCase => ({
     score: turn.routeDiffered && !dropped(turn) ? 0 : turn.checks === 0 ? 1 : turn.checksPassed / turn.checks,
     escalatedSteps: turn.routeDiffered ? 0 : turn.escalatedSteps,

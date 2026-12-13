@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { microUsdFor } from "@/server/entitlements/modelRates";
 import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { bakeOffErrorsOf, bakeOffReport, classifierSpendOf, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
+import { bakeOffErrorsOf, bakeOffReport, bakeOffTurnFailed, classifierSpendOf, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
 
 const AT = new Date("2026-10-05T12:00:00Z");
 
@@ -228,7 +228,7 @@ describe("bakeOffTable", () => {
 // tier's table is printed with its winner named.
 describe("bakeOffResult", () => {
   const turn = (checksPassed: number, checks: number, validCalls: number, totalCalls: number, microUsd: number | null) => ({
-    checksPassed, checks, validCalls, totalCalls, microUsd, agentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: false, errors: [] as string[], servedBy: [] as string[],
+    checksPassed, checks, validCalls, totalCalls, microUsd, agentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: false, failed: false, errors: [] as string[], servedBy: [] as string[],
   });
 
   it("scores the mean share of checks passed, pools the calls, and prices a turn from the ledger figures", () => {
@@ -306,9 +306,9 @@ describe("bakeOffTurnOf", () => {
       { model: "anthropic/claude-haiku-5.5", tokensIn: 5_000, tokensOut: 100 },
     );
     turn.toolCalls = [call(0, "failed"), call(1, "ok"), call(1, "ok"), call(null, "ok")];
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toEqual({
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toEqual({
       checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 300_000,
-      agentMicroUsd: 300_000 + microUsdFor("anthropic/claude-sonnet-5.5", 1_000_000, 0, LATER)!, steps: 2, escalatedSteps: 0, routeDiffered: false,
+      agentMicroUsd: 300_000 + microUsdFor("anthropic/claude-sonnet-5.5", 1_000_000, 0, LATER)!, steps: 2, escalatedSteps: 0, routeDiffered: false, failed: false,
       errors: [], servedBy: [CANDIDATE, "anthropic/claude-sonnet-5.5"],
     });
   });
@@ -318,22 +318,22 @@ describe("bakeOffTurnOf", () => {
   it("counts a step served under the candidate's dated canonical slug as the candidate's own", () => {
     const turn = ledger([{ model: "minimax/minimax-m3-20260531", tokensIn: 1_000_000, tokensOut: 0 }], null);
     turn.toolCalls = [call(0, "ok")];
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toEqual({
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toEqual({
       checksPassed: 3, checks: 4, validCalls: 1, totalCalls: 1, microUsd: 300_000,
-      agentMicroUsd: 300_000, steps: 1, escalatedSteps: 0, routeDiffered: false,
+      agentMicroUsd: 300_000, steps: 1, escalatedSteps: 0, routeDiffered: false, failed: false,
       errors: [], servedBy: ["minimax/minimax-m3-20260531"],
     });
   });
 
   it("does not count another vendor's step with the same date suffix", () => {
     const turn = ledger([{ model: "z-ai/minimax-m3-20260531", tokensIn: 1_000, tokensOut: 10 }], null);
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap").totalCalls).toBe(0);
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false).totalCalls).toBe(0);
   });
 
   it("is a failed, unpriced turn when the candidate served no step, however the checks went", () => {
     const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
-    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER, [], "cheap", false)).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
   });
 
   // Review of PR 868: every tier is the candidate while it runs, so on a turn
@@ -353,7 +353,7 @@ describe("bakeOffTurnOf", () => {
         null,
       );
       turn.toolCalls = [call(0, "ok"), call(1, "failed"), call(1, "failed")];
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ validCalls: 1, totalCalls: 1, microUsd: 300_000 });
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toMatchObject({ validCalls: 1, totalCalls: 1, microUsd: 300_000 });
     });
 
     it("counts the baseline's mid steps only, not its cheap or strong steps", () => {
@@ -366,7 +366,7 @@ describe("bakeOffTurnOf", () => {
         null,
       );
       turn.toolCalls = [call(0, "ok"), call(1, "ok"), call(2, "failed")];
-      const own = bakeOffTurnOf(turn, checks, SONNET, LATER, [], "mid");
+      const own = bakeOffTurnOf(turn, checks, SONNET, LATER, [], "mid", false);
       expect(own).toMatchObject({ validCalls: 1, totalCalls: 1 });
       expect(own.microUsd).toBe(microUsdFor(SONNET, 1_000_000, 0, LATER));
     });
@@ -378,21 +378,21 @@ describe("bakeOffTurnOf", () => {
     it("records the errors it is given verbatim on a turn the candidate served nothing of, and who answered instead", () => {
       const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
       const message = "No eligible endpoint remains for minimax/minimax-m4 outside provisional providers";
-      const result = bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [message], "cheap");
+      const result = bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [message], "cheap", true);
       expect(result.errors).toEqual([`${CANDIDATE} served no step of the turn; served by anthropic/claude-sonnet-5.5`, message]);
       expect(result.servedBy).toEqual(["anthropic/claude-sonnet-5.5"]);
       expect(result.checksPassed).toBe(0);
     });
 
     it("names the empty ledger as the reason when a failed turn gave nothing else", () => {
-      const result = bakeOffTurnOf(undefined, checks, CANDIDATE, LATER, [], "cheap");
+      const result = bakeOffTurnOf(undefined, checks, CANDIDATE, LATER, [], "cheap", false);
       expect(result.servedBy).toEqual([]);
       expect(result.errors).toEqual([`${CANDIDATE} served no step of the turn (no ledger was written)`]);
     });
 
     it("names who answered when the candidate served nothing and no error was recorded", () => {
       const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap").errors).toEqual([`${CANDIDATE} served no step of the turn; served by anthropic/claude-sonnet-5.5`]);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false).errors).toEqual([`${CANDIDATE} served no step of the turn; served by anthropic/claude-sonnet-5.5`]);
     });
 
     it("does not call a candidate absent when its steps were recorded under a dated slug the rate table does not map", () => {
@@ -400,26 +400,26 @@ describe("bakeOffTurnOf", () => {
       const unrated = "nobody/unrated-model";
       const slug = `${unrated}-20260801`;
       const turn = ledger([{ model: slug, tokensIn: 1_000, tokensOut: 10 }], null);
-      const [line] = bakeOffTurnOf(turn, checks, unrated, LATER, [], "cheap").errors;
+      const [line] = bakeOffTurnOf(turn, checks, unrated, LATER, [], "cheap", false).errors;
       expect(line).toContain(`its steps were recorded as ${slug}`);
       expect(line).not.toContain("served by");
     });
 
     it("marks a turn the model served only on another tier as a route that differed, not as a failure", () => {
       const turn = ledger([{ model: CANDIDATE, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null);
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ checksPassed: 3, checks: 4, routeDiffered: true, escalatedSteps: 1, errors: [] });
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toMatchObject({ checksPassed: 3, checks: 4, routeDiffered: true, escalatedSteps: 1, errors: [] });
     });
 
     // Second review of PR 868: an unrated candidate's step under its exact id read "served no step; served by" itself.
     it("counts a step under the model's exact id as its own even when the rate table has no rate for it", () => {
       const unrated = "nobody/unrated-model";
       const turn = ledger([{ model: unrated, tokensIn: 1_000, tokensOut: 10 }], null);
-      expect(bakeOffTurnOf(turn, checks, unrated, LATER, [], "cheap")).toMatchObject({ checksPassed: 3, checks: 4, microUsd: null, errors: [] });
+      expect(bakeOffTurnOf(turn, checks, unrated, LATER, [], "cheap", false)).toMatchObject({ checksPassed: 3, checks: 4, microUsd: null, errors: [] });
     });
 
     it("leads with the served-nothing line even when failed checks are passed, so the checks do not replace it", () => {
       const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"], "cheap").errors).toEqual([
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"], "cheap", true).errors).toEqual([
         `${CANDIDATE} served no step of the turn; served by anthropic/claude-sonnet-5.5`,
         "q-busiest: names-day: said Tuesday",
       ]);
@@ -427,7 +427,7 @@ describe("bakeOffTurnOf", () => {
 
     it("keeps the errors of a turn the candidate did serve, such as a failed grade", () => {
       const turn = ledger([{ model: CANDIDATE, tokensIn: 1_000, tokensOut: 10 }], null);
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"], "cheap").errors).toEqual(["q-busiest: names-day: said Tuesday"]);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"], "cheap", true).errors).toEqual(["q-busiest: names-day: said Tuesday"]);
     });
   });
 });
@@ -457,8 +457,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     );
     const table = bakeOffTable(
       "cheap",
-      bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap")]),
-      [bakeOffResult(QWEN, [bakeOffTurnOf(escalating, allPass, QWEN, LATER, [], "cheap")])],
+      bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap", false)]),
+      [bakeOffResult(QWEN, [bakeOffTurnOf(escalating, allPass, QWEN, LATER, [], "cheap", false)])],
     );
     expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false });
     expect(table.winner).toBe(HAIKU);
@@ -469,8 +469,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
       ledger([{ model, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }, { model: model === HAIKU ? SONNET : model, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null);
     const table = bakeOffTable(
       "cheap",
-      bakeOffResult(HAIKU, [bakeOffTurnOf(halfUp(HAIKU), allPass, HAIKU, LATER, [], "cheap")]),
-      [bakeOffResult(QWEN, [bakeOffTurnOf(halfUp(QWEN), allPass, QWEN, LATER, [], "cheap")])],
+      bakeOffResult(HAIKU, [bakeOffTurnOf(halfUp(HAIKU), allPass, HAIKU, LATER, [], "cheap", false)]),
+      [bakeOffResult(QWEN, [bakeOffTurnOf(halfUp(QWEN), allPass, QWEN, LATER, [], "cheap", false)])],
     );
     expect(table.rows.map((row) => row.escalatedShare)).toEqual([0.5, 0.5]);
     expect(table.winner).toBe(QWEN);
@@ -485,8 +485,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     const diluted = ledger([...Array.from({ length: 6 }, () => step(QWEN, "cheap")), ...Array.from({ length: 3 }, () => step(QWEN, "mid"))], null);
     const table = bakeOffTable(
       "cheap",
-      bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap")]),
-      [bakeOffResult(QWEN, [bakeOffTurnOf(diluted, allPass, QWEN, LATER, [], "cheap")])],
+      bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap", false)]),
+      [bakeOffResult(QWEN, [bakeOffTurnOf(diluted, allPass, QWEN, LATER, [], "cheap", false)])],
     );
     // The share is the same and qwen's slice is the cheaper one, so only an absolute bar fails it.
     expect(table.rows.map((row) => row.escalatedShare)).toEqual([1 / 3, 1 / 3]);
@@ -506,8 +506,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     const stayedCheap = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }], null);
     const table = bakeOffTable(
       "mid",
-      bakeOffResult(SONNET, [bakeOffTurnOf(base, allPass, SONNET, LATER, [], "mid")]),
-      [bakeOffResult(QWEN, [bakeOffTurnOf(stayedCheap, allPass, QWEN, LATER, [], "mid")])],
+      bakeOffResult(SONNET, [bakeOffTurnOf(base, allPass, SONNET, LATER, [], "mid", false)]),
+      [bakeOffResult(QWEN, [bakeOffTurnOf(stayedCheap, allPass, QWEN, LATER, [], "mid", false)])],
     );
     expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false, routeDiffered: 1 });
     expect(table.winner).toBe(SONNET);
@@ -517,11 +517,11 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     // In the mid table: on the first case the candidate escalated to mid as Haiku did; on the second it answered at cheap.
     const onTier = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }, { model: QWEN, tokensIn: 2_000_000, tokensOut: 0, tier: "mid" }], null);
     const routed = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }], null);
-    const turns = [bakeOffTurnOf(onTier, { passed: 3, total: 4 }, QWEN, LATER, [], "mid"), bakeOffTurnOf(routed, allPass, QWEN, LATER, [], "mid")];
+    const turns = [bakeOffTurnOf(onTier, { passed: 3, total: 4 }, QWEN, LATER, [], "mid", false), bakeOffTurnOf(routed, allPass, QWEN, LATER, [], "mid", false)];
     expect(turns[1]).toMatchObject({ checksPassed: 4, checks: 4, routeDiffered: true, errors: [] });
     const result = bakeOffResult(QWEN, turns);
     expect(result).toMatchObject({ score: 0.75, meanMicroUsd: microUsdFor(QWEN, 2_000_000, 0, LATER), routeDiffered: 1 });
-    const sonnetTurn = () => bakeOffTurnOf(ledger([{ model: SONNET, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null), allPass, SONNET, LATER, [], "mid");
+    const sonnetTurn = () => bakeOffTurnOf(ledger([{ model: SONNET, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null), allPass, SONNET, LATER, [], "mid", false);
     const baseline = bakeOffResult(SONNET, [sonnetTurn(), sonnetTurn()]);
     expect(bakeOffReport(bakeOffTable("mid", baseline, [result])).join("\n")).toContain("route differed on 1 turn(s), left out of score and price");
   });
@@ -536,8 +536,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     const candidate = [...Array.from({ length: 9 }, () => ledger([cheapStep(QWEN)], null)), ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null)];
     const table = bakeOffTable(
       "cheap",
-      bakeOffResult(HAIKU, base.map((turn) => bakeOffTurnOf(turn, allPass, HAIKU, LATER, [], "cheap"))),
-      [bakeOffResult(QWEN, candidate.map((turn) => bakeOffTurnOf(turn, allPass, QWEN, LATER, [], "cheap")))],
+      bakeOffResult(HAIKU, base.map((turn) => bakeOffTurnOf(turn, allPass, HAIKU, LATER, [], "cheap", false))),
+      [bakeOffResult(QWEN, candidate.map((turn) => bakeOffTurnOf(turn, allPass, QWEN, LATER, [], "cheap", false)))],
     );
     expect(table.rows[1]).toMatchObject({ model: QWEN, escalatedSteps: 0, routeDiffered: 1, passes: true });
     expect(table.winner).toBe(QWEN);
@@ -548,22 +548,68 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
   // such failures and one good turn won the mid table at 100%.
   it("keeps a route-differed turn that failed in the row, as a failed turn, so a broken candidate cannot win", () => {
     const step = (model: string, tier: string) => ({ model, tokensIn: 100_000, tokensOut: 0, tier });
-    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, SONNET, LATER, [], "mid"));
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, SONNET, LATER, [], "mid", false));
     const broken = Array.from({ length: 9 }, () =>
-      bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), { passed: 0, total: 4 }, QWEN, LATER, ["APICallError 400: tool schema rejected"], "mid"),
+      bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), { passed: 0, total: 4 }, QWEN, LATER, ["APICallError 400: tool schema rejected"], "mid", true),
     );
-    const good = bakeOffTurnOf(ledger([step(QWEN, "cheap"), step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "mid");
+    const good = bakeOffTurnOf(ledger([step(QWEN, "cheap"), step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "mid", false);
     const table = bakeOffTable("mid", bakeOffResult(SONNET, base), [bakeOffResult(QWEN, [...broken, good])]);
     expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false, routeDiffered: 0, score: 0.1 });
     expect(table.rows[1]!.failedBars).toEqual(["score 10.0% under 95.0%"]);
     expect(table.winner).toBe(SONNET);
   });
 
+  // Fifth review of PR 868: production's classifier failing open on the board
+  // classes the turn plan, which routes to mid, so on the cheap table a turn that
+  // passed every check ran wholly at mid and scored 0 for its fail-open line.
+  it("drops a route-differed turn whose only error is the classifier failing open, so the classifier is charged to no candidate", () => {
+    const step = (model: string, tier: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier });
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap")], null), allPass, HAIKU, LATER, [], "cheap", false));
+    const failOpen = { cause: null, classification: { failedOpen: true, verdict: "", taskClass: "plan" }, failedChecks: [], promptId: "b-busiest" };
+    const errors = bakeOffErrorsOf(failOpen);
+    expect(errors).toHaveLength(1);
+    const candidate = [
+      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), allPass, QWEN, LATER, [], "cheap", false)),
+      bakeOffTurnOf(ledger([step(QWEN, "mid")], null), allPass, QWEN, LATER, errors, "cheap", bakeOffTurnFailed(failOpen)),
+    ];
+    const table = bakeOffTable("cheap", bakeOffResult(HAIKU, base), [bakeOffResult(QWEN, candidate)]);
+    expect(table.rows[1]).toMatchObject({ model: QWEN, score: 1, routeDiffered: 1, compared: 9, failedBars: [], passes: true });
+    // The line is still reported, only not charged.
+    expect(table.rows[1]!.errors).toEqual(errors);
+    expect(table.winner).toBe(QWEN);
+  });
+
+  it("fails a turn of its own cause or a failed check, never of the classifier failing open alone", () => {
+    const cause = { name: "APICallError", statusCode: 400, message: "tool schema rejected" };
+    expect(bakeOffTurnFailed({ cause: null, failedChecks: [] })).toBe(false);
+    expect(bakeOffTurnFailed({ cause, failedChecks: [] })).toBe(true);
+    expect(bakeOffTurnFailed({ cause: null, failedChecks: [{ name: "names-day", detail: "said Tuesday" }] })).toBe(true);
+  });
+
+  // Fifth review of PR 868: the case-count check threw, after the tier's money
+  // was spent, and only where a row dropped a turn that was then compared.
+  it("fails a candidate that played other cases than the baseline, without throwing, whether or not anything was compared or dropped", () => {
+    const step = (model: string, tier: string) => ({ model, tokensIn: 100_000, tokensOut: 0, tier });
+    const base = Array.from({ length: 3 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap")], null), allPass, HAIKU, LATER, [], "cheap", false));
+    const onTier = bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), allPass, QWEN, LATER, [], "cheap", false);
+    const dropped = bakeOffTurnOf(ledger([step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "cheap", false);
+    const rows = bakeOffTable("cheap", bakeOffResult(HAIKU, base), [
+      { ...bakeOffResult(QWEN, [onTier, onTier]), model: "qwen/none-dropped" },
+      { ...bakeOffResult(QWEN, [onTier, dropped]), model: "qwen/one-dropped" },
+      { ...bakeOffResult(QWEN, [dropped]), model: "qwen/none-compared" },
+    ]).rows;
+    expect(rows.slice(1).map((row) => [row.model, row.passes, row.failedBars])).toEqual([
+      ["qwen/none-dropped", false, ["played 2 case(s), the baseline 3: not comparable"]],
+      ["qwen/one-dropped", false, ["played 2 case(s), the baseline 3: not comparable"]],
+      ["qwen/none-compared", false, ["played 1 case(s), the baseline 3: not comparable"]],
+    ]);
+  });
+
   it("fails a candidate that routed differently on more than a tenth of the table's turns, even where nothing failed", () => {
     const step = (model: string, tier: string) => ({ model, tokensIn: 100_000, tokensOut: 0, tier });
-    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, SONNET, LATER, [], "mid"));
-    const stayedCheap = (n: number) => Array.from({ length: n }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), allPass, QWEN, LATER, [], "mid"));
-    const onTier = (n: number) => Array.from({ length: n }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap"), step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "mid"));
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, SONNET, LATER, [], "mid", false));
+    const stayedCheap = (n: number) => Array.from({ length: n }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap")], null), allPass, QWEN, LATER, [], "mid", false));
+    const onTier = (n: number) => Array.from({ length: n }, () => bakeOffTurnOf(ledger([step(QWEN, "cheap"), step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "mid", false));
     const table = bakeOffTable("mid", bakeOffResult(SONNET, base), [
       { ...bakeOffResult(QWEN, [...stayedCheap(2), ...onTier(8)]), model: "qwen/two-dropped" },
       { ...bakeOffResult(QWEN, [...stayedCheap(1), ...onTier(9)]), model: "qwen/one-dropped" },
@@ -577,10 +623,10 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
   // left its share of the allowance in the baseline's count.
   it("bars a candidate's escalated steps against the baseline's on the same cases, not on every case", () => {
     const step = (model: string, tier: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier });
-    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, HAIKU, LATER, [], "cheap"));
-    const admittedAtMid = Array.from({ length: 8 }, () => bakeOffTurnOf(ledger([step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "cheap"));
+    const base = Array.from({ length: 10 }, () => bakeOffTurnOf(ledger([step(HAIKU, "cheap"), step(SONNET, "mid")], null), allPass, HAIKU, LATER, [], "cheap", false));
+    const admittedAtMid = Array.from({ length: 8 }, () => bakeOffTurnOf(ledger([step(QWEN, "mid")], null), allPass, QWEN, LATER, [], "cheap", false));
     const handsUp = Array.from({ length: 2 }, () =>
-      bakeOffTurnOf(ledger([step(QWEN, "cheap"), ...Array.from({ length: 5 }, () => step(QWEN, "mid"))], null), allPass, QWEN, LATER, [], "cheap"),
+      bakeOffTurnOf(ledger([step(QWEN, "cheap"), ...Array.from({ length: 5 }, () => step(QWEN, "mid"))], null), allPass, QWEN, LATER, [], "cheap", false),
     );
     const table = bakeOffTable("cheap", bakeOffResult(HAIKU, base), [bakeOffResult(QWEN, [...admittedAtMid, ...handsUp])]);
     expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false });
@@ -592,12 +638,12 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     // Haiku aced nine cases and failed the tenth; qwen played the nine and routed the tenth differently.
     const cheapStep = (model: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" });
     const base = [
-      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([cheapStep(HAIKU)], null), { passed: 50, total: 50 }, HAIKU, LATER, [], "cheap")),
-      bakeOffTurnOf(ledger([cheapStep(HAIKU)], null), { passed: 0, total: 50 }, HAIKU, LATER, [], "cheap"),
+      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([cheapStep(HAIKU)], null), { passed: 50, total: 50 }, HAIKU, LATER, [], "cheap", false)),
+      bakeOffTurnOf(ledger([cheapStep(HAIKU)], null), { passed: 0, total: 50 }, HAIKU, LATER, [], "cheap", false),
     ];
     const candidate = [
-      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([cheapStep(QWEN)], null), { passed: 44, total: 50 }, QWEN, LATER, [], "cheap")),
-      bakeOffTurnOf(ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null), { passed: 50, total: 50 }, QWEN, LATER, [], "cheap"),
+      ...Array.from({ length: 9 }, () => bakeOffTurnOf(ledger([cheapStep(QWEN)], null), { passed: 44, total: 50 }, QWEN, LATER, [], "cheap", false)),
+      bakeOffTurnOf(ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null), { passed: 50, total: 50 }, QWEN, LATER, [], "cheap", false),
     ];
     // Over every case Haiku scored 90%, which 88% clears; over the nine qwen played Haiku scored 100%.
     const table = bakeOffTable("cheap", bakeOffResult(HAIKU, base), [bakeOffResult(QWEN, candidate)]);
@@ -607,8 +653,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
   it("names a row with no compared turn as not compared, not as a zero score with no price", () => {
     const base = ledger([{ model: HAIKU, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }, { model: SONNET, tokensIn: 100_000, tokensOut: 0, tier: "mid" }], null);
     const stayedCheap = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }], null);
-    const table = bakeOffTable("mid", bakeOffResult(SONNET, [bakeOffTurnOf(base, allPass, SONNET, LATER, [], "mid")]), [
-      bakeOffResult(QWEN, [bakeOffTurnOf(stayedCheap, allPass, QWEN, LATER, [], "mid")]),
+    const table = bakeOffTable("mid", bakeOffResult(SONNET, [bakeOffTurnOf(base, allPass, SONNET, LATER, [], "mid", false)]), [
+      bakeOffResult(QWEN, [bakeOffTurnOf(stayedCheap, allPass, QWEN, LATER, [], "mid", false)]),
     ]);
     expect(table.rows[1]!.failedBars).toEqual(["no turn compared on mid (route differed on 1 of 1)"]);
   });
@@ -617,8 +663,8 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     const base = ledger([{ model: HAIKU, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }], null);
     const escalating = ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }, { model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null);
     const lines = bakeOffReport(
-      bakeOffTable("cheap", bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap")]), [
-        bakeOffResult(QWEN, [bakeOffTurnOf(escalating, allPass, QWEN, LATER, [], "cheap")]),
+      bakeOffTable("cheap", bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap", false)]), [
+        bakeOffResult(QWEN, [bakeOffTurnOf(escalating, allPass, QWEN, LATER, [], "cheap", false)]),
       ]),
     );
     expect(lines.find((line) => line.includes(`FAIL ${QWEN}`))).toContain("failed on: 1 step(s) above cheap, more than the baseline's 0");
