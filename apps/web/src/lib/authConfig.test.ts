@@ -445,6 +445,16 @@ describe("the second-factor claims", () => {
     ).toBeNull();
   });
 
+  it("records the password, not Google, as the reviewer login's first factor", async () => {
+    const jwt = await callback(lookupWith({ enabled: false, epoch: 0 }));
+    const token = await jwt({
+      token: {},
+      user: { id: "reviewer-account" },
+      account: { providerAccountId: "reviewer-account", provider: "reviewer-login" },
+    });
+    expect(token).toMatchObject({ userId: "reviewer-account", amr: ["password"], mfaRequired: false });
+  });
+
   it("refuses a token minted under an older epoch", async () => {
     const jwt = await callback(lookupWith({ enabled: false, epoch: 2 }));
     expect(await jwt({ token: fresh({ epoch: 1, amr: ["google"] }) })).toBeNull();

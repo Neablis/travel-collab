@@ -4,6 +4,7 @@ import Credentials from "next-auth/providers/credentials";
 import type { Provider } from "next-auth/providers";
 import type { NextAuthConfig, Session } from "next-auth";
 import { isDevLoginEnabled } from "@/lib/devLogin";
+import { REVIEWER_PROVIDER_ID } from "@/lib/reviewerProvider";
 import { deployEnv } from "@/lib/deployment/env";
 
 // Proxy-safe Auth.js configuration (ADR-024, superseding ADR-023). This is
@@ -256,9 +257,13 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
       // Stamped at mint time, so the claim describes where the credential
       // was actually issued rather than where it is being presented.
       token.env = authEnvironment();
-      // Google, or dev login standing in for it, is the first factor and the
-      // only one a sign-in can be. A second is added by `update`, never here.
-      token.amr = ["google"];
+      // The first factor is whatever actually authenticated: Google (or dev
+      // login standing in for it), or the reviewer account's password
+      // (`server/reviewerLogin.ts`, registered only in `server/auth.ts`).
+      // Naming the password honestly keeps a password session from ever
+      // reading as a Google one. A second factor is added by `update`,
+      // never here.
+      token.amr = [account?.provider === REVIEWER_PROVIDER_ID ? "password" : "google"];
       delete token.mfaAt;
       delete token.proofExp;
       // Adding a first factor to an account with MFA off asks for a fresh Google
@@ -322,7 +327,7 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
       // An `epoch` proof presented no factor, so it neither adds one to `amr` nor
       // restarts the fresh-check clock: chaining it would keep a stolen check fresh.
       if (proved.method !== "epoch") {
-        token.amr = ["google", proved.method];
+        token.amr = [(token.amr as string[] | undefined)?.[0] ?? "google", proved.method];
         token.mfaAt = Date.now();
       }
       token.epoch = state.epoch;

@@ -225,6 +225,32 @@ export const mfaAttempts = pgTable(
   (t) => [index("mfa_attempts_user_at").on(t.userId, t.at)],
 );
 
+// **Reviewer password login attempts** (2026-12-12 decision 11): one row per
+// attempt against the single allowlisted reviewer account, success, failure
+// and lockout alike. The rows are both the rate limiter's memory (five
+// failures inside fifteen minutes lock the path, `server/reviewerLogin.ts`)
+// and the audit trail. No submitted address and never the password: the
+// account is one configured address, so the outcome, the internal reason and
+// the source address are the whole record. Growth is bounded by the limiter
+// itself, not by a sweeper: failure rows are capped at five per fifteen
+// minutes by the lockout and locked rows are capped per lock episode
+// (`MAX_LOCKED_AUDIT_ROWS`), so hammering the route cannot flood the table.
+// The composite index serves the limiter's one query, latest failures first.
+export const reviewerLoginAttempts = pgTable(
+  "reviewer_login_attempts",
+  {
+    id: uuid("id").primaryKey(),
+    at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
+    // `success` | `failure` | `locked`, checked by the writer's type.
+    outcome: text("outcome").notNull(),
+    // Internal reason (`ok`, `bad-password`, `not-allowlisted`, ...). Never
+    // shown to the caller, whose every refusal is the same generic error.
+    reason: text("reason").notNull(),
+    ip: text("ip"),
+  },
+  (t) => [index("reviewer_login_attempts_outcome_at").on(t.outcome, t.at)],
+);
+
 // **M62 (D15): operator resets**, the audit trail of the one recovery past the
 // codes. Written by part 6; the table lands with the rest of the model.
 export const mfaResets = pgTable(

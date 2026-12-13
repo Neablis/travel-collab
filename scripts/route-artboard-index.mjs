@@ -80,6 +80,7 @@ export const NOT_DRAWN = new Map([
   ["/demo", "the picker, M42 D1, has no artboard"],
   ["/oauth/authorize", "M55 part 2: the OAuth consent page, a card of the design system's primitives — no artboard"],
   ["/signin/verify", "M62 part 2: the second-factor step after sign-in, the sign-in card's chrome around a passkey or a code — no artboard"],
+  ["/signin/reviewer", "Connector submission: unlinked reviewer password sign-in, the sign-in card's chrome around a password form, no artboard"],
 ]);
 
 /** Every route in the app, as a Next.js path with its groups stripped. */

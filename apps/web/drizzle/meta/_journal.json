@@ -575,6 +575,13 @@
       "when": 1797149770736,
       "tag": "0081_account_closed",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797183627440,
+      "tag": "0082_reviewer_login_attempts",
+      "breakpoints": true
     }
   ]
 }
