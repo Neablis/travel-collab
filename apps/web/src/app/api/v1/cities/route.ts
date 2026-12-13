@@ -38,7 +38,11 @@ function decodeCursor(after: string | null): { days: number; city: string } | nu
 export const { GET } = route({
   GET: {
     summary: "Search city names in the public saved-day library by prefix, with how many published days touch each",
-    scope: "trips:read",
+    // **A public read, asking for no scope** (gap 9, Mitchell 2026-12-12):
+    // only published days count, so the answer is the same for everyone and
+    // a grant that unticks `trips:read` and `library:read` still searches
+    // the library's cities, as it still lists Discover.
+    signedOut: true,
     query: z.object({ q: z.string().trim().min(1).max(200) }),
     // **The cursor carries the WHOLE sort key, because the sort has two parts.**
     // `searchCities` orders `days desc, city asc`. A cursor of just the city

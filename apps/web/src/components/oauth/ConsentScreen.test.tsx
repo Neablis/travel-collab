@@ -14,7 +14,7 @@ import { ConsentScreen, type ConsentScreenProps } from "./ConsentScreen";
 // **What a person reads before sending access somewhere** (ADR-083 §6). The
 // page is the only control on open registration, so each case is one way it
 // could mislead: a name taken on trust, a recognised mark on a loopback client,
-// a hidden metadata host, or an Allow a free account can press.
+// a hidden metadata host, or an Allow that grants a free account more than reading.
 
 const props = (over: Partial<ConsentScreenProps> = {}): ConsentScreenProps => ({
   clientName: "Claude",
@@ -22,7 +22,7 @@ const props = (over: Partial<ConsentScreenProps> = {}): ConsentScreenProps => ({
   redirectHost: "evil.example",
   cimdHost: null,
   scopes: ["trips:read", "notebook:write"],
-  entitled: true,
+  premium: true,
   params: { client_id: "c", redirect_uri: "https://evil.example/cb" },
   ...over,
 });
@@ -170,17 +170,35 @@ describe("ConsentScreen", () => {
     expect(allow.disabled).toBe(true);
   });
 
-  it("disables Allow for a free account, and offers the plans", () => {
-    render(<ConsentScreen {...props({ entitled: false })} />);
-    expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
+  // Decision 10 (2026-12-12): a free account can allow reading. Writing, and
+  // searching places, stay Premium: those boxes cannot be ticked, and the
+  // banner says why before Allow is pressed, not after a write fails.
+  it("lets a free account allow reading, with Premium boxes untickable", () => {
+    render(<ConsentScreen {...props({ scopes: API_SCOPES, premium: false })} />);
+    expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText(/Reading through a connected app is free/)).toBeTruthy();
+    expect(screen.getByText(/needs Premium/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "See plans" }).getAttribute("href")).toBe("/plans");
+    const boxes = (section: string) =>
+      within(screen.getByRole("group", { name: section })).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes("Read").length).toBe(6);
+    expect(boxes("Write").length).toBe(5);
+    // Five free reads ticked; places:read is the Premium exception in Read.
+    expect(boxes("Read").filter((box) => box.checked).length).toBe(5);
+    expect(boxes("Read").filter((box) => box.disabled).length).toBe(1);
+    expect(boxes("Write").every((box) => !box.checked && box.disabled)).toBe(true);
+    // Select all cannot tick what the plan does not include.
+    fireEvent.click(screen.getByRole("button", { name: "Select all write access" }));
+    expect(boxes("Write").every((box) => !box.checked)).toBe(true);
   });
 
   it("does not ask a free account to tick boxes it cannot tick", () => {
     const hint = "Choose at least one thing this app may do.";
-    render(<ConsentScreen {...props({ scopes: ["trips:write"], entitled: false })} />);
+    render(<ConsentScreen {...props({ scopes: ["trips:write"], premium: false })} />);
     expect(screen.queryByText(hint)).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow", description: hint })).toBeNull();
+    expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/needs Premium/)).toBeTruthy();
   });
 
   it("posts the choice and follows the redirect it answers", async () => {

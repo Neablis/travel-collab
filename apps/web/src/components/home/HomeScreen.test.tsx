@@ -327,7 +327,9 @@ describe("Home trip actions", () => {
     render(<HomeScreen />);
     await userEvent.click(await screen.findByRole("button", { name: /^new trip$/i }));
     const dialog = await screen.findByRole("dialog", { name: /new trip/i });
-    expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]);
+    // `opened` fires from a mount effect (NewTripWizard.tsx), which can land
+    // after findBy sees the dialog: await it, as the later steps already do.
+    await waitFor(() => expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]));
     await userEvent.type(within(dialog).getByLabelText("Where are you going?"), "Iceland");
     await userEvent.click(within(dialog).getByRole("button", { name: /^create an empty one$/i }));
     await waitFor(() => expect(trackMock).toHaveBeenLastCalledWith("new-trip-step", { step: "created" }));
@@ -392,7 +394,9 @@ describe("Home trip actions", () => {
 
     render(<HomeScreen />);
     const firstRun = await screen.findByTestId("first-trip-start");
-    expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]);
+    // `opened` fires from a mount effect (NewTripWizard.tsx), which can land
+    // after findBy sees the card: await it, as the later steps already do.
+    await waitFor(() => expect(trackMock.mock.calls).toEqual([["new-trip-step", { step: "opened" }]]));
     await userEvent.click(within(firstRun).getByRole("button", { name: /^create an empty one$/i }));
     await waitFor(() => expect(trackMock).toHaveBeenLastCalledWith("new-trip-step", { step: "created" }));
     expect(trackMock.mock.calls.map(([, data]) => data.step)).toEqual(["opened", "chose-empty", "created"]);

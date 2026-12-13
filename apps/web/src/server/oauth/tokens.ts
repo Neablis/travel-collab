@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { OAUTH_ACCESS_PREFIX, OAUTH_CODE_PREFIX, OAUTH_REFRESH_PREFIX } from "@tc/contracts";
+import { closedAtOf } from "@/server/accountClosed";
 import { db, type Queryable } from "@/server/db/client";
 import { oauthCodes, oauthTokens } from "@/server/db/schema";
 import { keyedDigest, keyedDigestCandidates } from "@/server/secrets/keyedDigest";
@@ -132,6 +133,14 @@ async function grantFor(
   }
   if ((await storedClientRowId(clientId)) !== grant.clientId) {
     return { ok: false, outcome: refuse("invalid_grant", "this was not issued to that client_id") };
+  }
+  // After the client check, so a copied secret presented by another
+  // client learns nothing about the account. Consent that raced a close
+  // leaves a grant the close sweep never revoked. Resolving the owner here, on every exchange, is what stops
+  // that grant minting fresh tokens: the code cannot be redeemed and the
+  // refresh token cannot rotate, however live the grant row looks.
+  if ((await closedAtOf(grant.ownerId)) !== null) {
+    return { ok: false, outcome: refuse("invalid_grant", "the account that granted this has been closed") };
   }
   if (resource !== undefined && !isAudience(resource)) {
     return { ok: false, outcome: refuse("invalid_target", "the resource named is not one this server serves") };

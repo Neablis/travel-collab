@@ -81,7 +81,7 @@ describe("/oauth/authorize", () => {
     expect(screen.getByRole("link", { name: "Return to evil.example" }).getAttribute("href")).toBe(to);
   });
 
-  it("renders consent for a valid request, with Allow off for a free account", async () => {
+  it("renders consent for a valid request, with Allow on for a free account reading", async () => {
     userId = "dev-a";
     entitled = false;
     parsed = {
@@ -97,6 +97,6 @@ describe("/oauth/authorize", () => {
     };
     render(await open({ client_id: "r" }));
     expect(screen.getByRole("heading", { level: 2, name: "example.com" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
-// **The consent decision**, against a real database. The two gates (a session
-// on this origin, and the `api.tokens` entitlement) and amendment A: every
+// **The consent decision**, against a real database. The gates (a session
+// on this origin, and Premium for Premium scopes) and amendment A: every
 // answer that goes back to the client carries `iss`, Allow and Deny alike.
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -135,13 +135,30 @@ describe("POST /api/oauth/authorize", () => {
     });
   });
 
-  it("refuses a free account with 402 and issues nothing", async () => {
+  // Decision 10: a free account consents to reading. A Premium scope in the
+  // choice is refused whole, never silently dropped from the grant.
+  it("lets a free account allow reading, and refuses it a Premium scope with 402", async () => {
     currentUserId = await account(false);
-    const res = await decide({ params: await authorizeParams(), decision: "allow", scopes: ["trips:read"] });
-    expect(res.status).toBe(402);
-    expect(await res.json()).toEqual({ error: "api-not-entitled" });
-    // Codes hang off a grant, so no grant means no code either.
+    const refused = await decide({
+      params: await authorizeParams(),
+      decision: "allow",
+      scopes: ["trips:read", "notebook:write"],
+      clientName: "Test",
+    });
+    expect(refused.status).toBe(402);
+    expect(await refused.json()).toEqual({ error: "api-not-entitled", premiumScopes: ["notebook:write"] });
     expect(await listGrants(currentUserId)).toEqual([]);
+
+    const res = await decide({
+      params: await authorizeParams(),
+      decision: "allow",
+      scopes: ["trips:read"],
+      clientName: "Test",
+    });
+    expect(res.status).toBe(200);
+    const grants = await listGrants(currentUserId);
+    expect(grants).toHaveLength(1);
+    expect(grants[0]!.scopes).toEqual(["trips:read"]);
   });
 
   it("refuses another origin, and a request with none", async () => {

@@ -41,6 +41,12 @@ describe("sitemap.xml", () => {
     expect(urls).toContain(`${deploymentOrigin()}/security`);
   });
 
+  it("lists the privacy and terms pages", async () => {
+    const urls = (await sitemap()).map((entry) => entry.url);
+    expect(urls).toContain(`${deploymentOrigin()}/privacy`);
+    expect(urls).toContain(`${deploymentOrigin()}/terms`);
+  });
+
   // M42 D1: each demo trip is a public page with no database behind it.
   // `server/demoTrip.test.ts` holds `DEMO_TRIPS` to `content/trips/`.
   it("lists the picker and every demo trip", async () => {

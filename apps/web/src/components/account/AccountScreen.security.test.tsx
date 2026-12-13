@@ -141,7 +141,7 @@ describe("the Security tab's Two-step sign-in", () => {
   });
 });
 
-describe("the Security tab on an account without the API", () => {
+describe("the Security tab on an account without Premium", () => {
   it("says Premium once, above both sections, naming both", async () => {
     serve({ entitlements: [], billing: { state: "none" } });
     render(<AccountScreen />);
@@ -160,15 +160,16 @@ describe("the Security tab on an account without the API", () => {
     expect(within(screen.getByRole("region", { name: "Connected apps" })).queryByText(/Premium/)).toBeNull();
   });
 
-  // **Only creating is Premium.** A lapsed or downgraded account still holds
-  // its tokens and grants, and cutting one off must never cost a subscription.
+  // **Only Premium scopes are Premium.** A lapsed or downgraded account still
+  // holds its tokens and grants, may mint a read token, and cutting a
+  // credential off must never cost a subscription.
   it("still offers Revoke and Disconnect on what the account already holds", async () => {
     serve({ entitlements: [], billing: { state: "lapsed" } });
     render(<AccountScreen />);
     const tokens = await screen.findByRole("region", { name: "API tokens" });
     const revoke = await within(tokens).findByRole("button", { name: "Revoke" });
     expect(revoke.hasAttribute("disabled")).toBe(false);
-    expect(within(tokens).queryByRole("button", { name: "New token" })).toBeNull();
+    expect(within(tokens).getByRole("button", { name: "New token" })).toBeTruthy();
 
     const apps = screen.getByRole("region", { name: "Connected apps" });
     const disconnect = await within(apps).findByRole("button", { name: "Disconnect" });
@@ -177,14 +178,15 @@ describe("the Security tab on an account without the API", () => {
 
   // A lapsed Premium account had the features; "subscribe" would tell it
   // otherwise. "Are off", not "stopped working": it may never have made either.
-  it("tells a lapsed Premium account both are off, and how to restart them", async () => {
+  it("tells a lapsed Premium account writing is off, reading is not, and how to restart it", async () => {
     serve({ entitlements: [], billing: { state: "lapsed" }, catalogue: holding("premium") });
     render(<AccountScreen />);
     await screen.findByRole("link", { name: "Restart it" });
     const banner = thePremiumBanner();
-    expect(banner.textContent).toContain("are off");
+    expect(banner.textContent).toContain("writing through API tokens and connected apps is off");
+    expect(banner.textContent).toContain("Reading still works");
     expect(banner.textContent).not.toContain("stopped working");
-    expect(banner.textContent).toContain("nothing was deleted");
+    expect(banner.textContent).toContain("Nothing was deleted");
     expect(within(banner).getByRole("link", { name: "Restart it" }).getAttribute("href")).toBe("/plans");
   });
 

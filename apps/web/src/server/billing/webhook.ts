@@ -31,9 +31,17 @@ import { analyticsForStripeEvent, planChangedEvent, type StripeAccountContext } 
 import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 import { ORIGIN_METADATA_KEY, parseCheckoutReference } from "./config";
 import type { VerifiedStripeEvent } from "./signature";
-import { retrieveSubscription, type StripeSubscription } from "./stripeApi";
+import {
+  cancelSubscription,
+  invoiceIdForPaymentIntent,
+  retrieveInvoice,
+  retrieveSubscription,
+  updateSubscription,
+  type StripeSubscription,
+} from "./stripeApi";
 import {
   applySubscriptionFacts,
+  NON_TERMINAL_STATUSES,
   subscriptionByStripeId,
   subscriptionFor,
   type SubscriptionFacts,
@@ -42,7 +50,8 @@ import {
 /** What one delivery did, in the words the endpoint answers with. */
 export type WebhookOutcome =
   | { applied: true; note: "written" }
-  // `recorded`: claimed and stamped with no state change (`charge.refunded`).
+  // `recorded`: claimed and stamped with no state change (a partial
+  // `charge.refunded`, or a full one whose subscription was already over).
   | { applied: false; note: "replay" | "stale" | "ignored" | "unattributable" | "recorded" };
 
 /**
@@ -62,7 +71,8 @@ interface Written {
  * **A short list on purpose.** Stripe sends dozens of types and an endpoint
  * subscribed to all of them is an endpoint whose behaviour nobody can state.
  * These five are the ones that change what an account holds (a sixth,
- * `charge.refunded`, is handled for the analytics send alone and changes none):
+ * `charge.refunded`, changes none on a partial refund and ends the
+ * subscription on a full one):
  *
  *   * `checkout.session.completed` — the purchase. The only event carrying the
  *     `client_reference_id` that names the account, which is why it is handled
@@ -87,8 +97,8 @@ const HANDLED = new Set([
   "customer.subscription.deleted",
   "invoice.payment_failed",
   "invoice.payment_succeeded",
-  // For the analytics send only (M65 decision 6): claimed and recorded like the
-  // rest, and changes no state.
+  // For the analytics send (M65 decision 6), and since 2026-12-12 for the
+  // cancellation a full refund carries. A partial one changes no state.
   "charge.refunded",
 ]);
 
@@ -96,14 +106,17 @@ const HANDLED = new Set([
  * How long one delivery may hold its claim before another may take it.
  *
  * **Longer than the slowest possible `applyStripeEvent`, and shorter than
- * anything a person waits for.** The work is one Stripe read — bounded at
- * `STRIPE_TIMEOUT_MS`, 15s — plus local writes, so a minute is several times
- * the ceiling. Erring long is the safe direction: a lease that expires under
- * live work reintroduces the double-apply it exists to prevent, while a lease
- * that outlives a crashed delivery only delays the retry, and Stripe's own
- * retry schedule is minutes apart regardless.
+ * anything a person waits for.** The slowest path is a full refund: up to
+ * four sequential Stripe calls (invoice-payment lookup, invoice retrieve,
+ * subscription retrieve, cancel), each bounded at `STRIPE_TIMEOUT_MS`, 15s,
+ * is a 60s ceiling before the local writes, so two minutes is twice that.
+ * Erring long is the safe direction: a lease that expires under live work
+ * reintroduces the double-apply it exists to prevent — for a refund, both
+ * deliveries finishing would also send the Umami refund event twice — while
+ * a lease that outlives a crashed delivery only delays the retry, and
+ * Stripe's own retry schedule is minutes apart regardless.
  */
-const CLAIM_LEASE_MS = 60_000;
+const CLAIM_LEASE_MS = 120_000;
 
 /**
  * **Claim this event, or report that somebody already applied it.**
@@ -312,7 +325,11 @@ async function writeFrom(
   if (who === null) return { outcome: unattributable(event, subscription, "names no account"), userId: null, context: null };
   // `subscriptions.user_id` has no foreign key, so an id from another
   // database would otherwise land as an orphan row.
-  const [account] = await db.select({ id: users.id }).from(users).where(eq(users.id, who.userId)).limit(1);
+  const [account] = await db
+    .select({ id: users.id, closedAt: users.closedAt })
+    .from(users)
+    .where(eq(users.id, who.userId))
+    .limit(1);
   if (account === undefined) {
     return {
       outcome: unattributable(event, subscription, `names account ${who.userId}, which does not exist`),
@@ -356,6 +373,34 @@ async function writeFrom(
   if (!written.applied) return { outcome: { applied: false, note: "stale" }, userId: who.userId, context: held };
 
   await syncHeldPlan(who.userId);
+
+  // **A closed account's subscription stops renewing, even one the close
+  // sweep never saw.** A checkout can complete after the sweep read the
+  // account's subscriptions, and a revivable subscription can come back to
+  // life after it; either way this event is where the subscription becomes
+  // visible here, so this is where Stripe is asked. The ask is a Stripe
+  // request, never a row write: the row above records what this event said,
+  // and the `customer.subscription.updated` answering the ask reconciles
+  // it, so the webhook stays the sole writer of subscription state. A
+  // stale event does not ask (the newer state already decided), an
+  // already-cancelling or terminal one needs no ask, and a failed ask
+  // throws before the claim is stamped, so Stripe's redelivery re-applies
+  // this event and asks again rather than the renewal surviving one
+  // failed call. The idempotency key names the event, so that redelivery
+  // replays an ask that landed but whose answer was lost, while a later
+  // event still showing the subscription renewing asks afresh.
+  if (
+    account.closedAt !== null &&
+    NON_TERMINAL_STATUSES.includes(status) &&
+    !subscription.cancel_at_period_end
+  ) {
+    await updateSubscription(
+      subscription.id,
+      { cancel_at_period_end: true },
+      event.mode,
+      `close-account-webhook:${subscription.id}:${event.id}`,
+    );
+  }
   return { outcome: { applied: true, note: "written" }, userId: who.userId, context: held };
 }
 
@@ -515,13 +560,13 @@ export async function applyStripeEvent(
     return finish(written.outcome, written);
   }
 
-  // **A refund changes no state** (M65 decision 6): it is claimed and stamped,
-  // so a redelivery is a replay, and it exists only to tell Umami's revenue
-  // report. Nothing here touches `subscriptions` or `users`.
+  // **A partial refund changes no state; a full one ends the subscription**
+  // (M65 decision 6 for the analytics send, Mitchell 2026-12-12 for the
+  // cancellation). Either way it is claimed and stamped, so a redelivery is
+  // a replay.
   if (event.type === "charge.refunded") {
-    const outcome: WebhookOutcome = { applied: false, note: "recorded" };
-    const userId = event.mode === "live" ? await accountOfCustomer(object.customer) : null;
-    return finish(outcome, { outcome, userId, context: null });
+    const written = await handleRefund(event, object, now);
+    return finish(written.outcome, written);
   }
 
   // Both invoice events: find the subscription they are about and reconcile it.
@@ -539,6 +584,146 @@ export async function applyStripeEvent(
     await anchorDecline(subscription.id, new Date(event.created * 1000));
   }
   return finish(outcome, written);
+}
+
+/**
+ * **What a refund does** (Mitchell, 2026-12-12): a full refund ends Premium
+ * access when it is issued and cancels renewal automatically; the account
+ * and its data remain, and free access still works. That is the terms'
+ * promise, and this is where it is kept.
+ *
+ * **Full means the charge's whole amount came back** (`amount_refunded`
+ * reaches `amount`, including in steps: the delivery that completes it is
+ * the one that cancels). A partial refund is recorded and sent to analytics
+ * and changes nothing, which is what makes a goodwill part-refund, or a
+ * duplicate charge corrected by refunding part of it, safe to issue without
+ * ending the subscription it belongs to. The other side of that line is
+ * worth stating plainly: fully refunding any one charge of a subscription,
+ * a plan-change proration included, cancels that subscription. Keeping a
+ * subscription while returning all of one charge is not a thing this
+ * handler can tell apart from the refund the terms describe.
+ *
+ * **Which subscription is the invoice chain's answer, never the customer's.**
+ * On the pinned API version a charge names no invoice, so the chain is
+ * charge -> payment intent -> invoice payment -> invoice -> subscription.
+ * Resolving by customer would be shorter and wrong: the customer id is
+ * reused across a resubscription, so refunding the old subscription's last
+ * charge would cancel the new one.
+ *
+ * **Stripe is cancelled first and the row is written from Stripe's answer**,
+ * through the same `writeFrom` every other event uses, so entitlement ends
+ * in this delivery rather than whenever `customer.subscription.deleted`
+ * arrives. That event still comes and reconciles to the same state. A throw
+ * anywhere in the chain leaves the claim unstamped, so Stripe's retry
+ * redoes it; the cancel's idempotency key names the charge, so the retry is
+ * the same cancellation. And a subscription Stripe already shows canceled
+ * is written, not cancelled again, which covers the cancel that succeeded
+ * while its response was lost.
+ *
+ * **A full refund this cannot place cancels nothing and, live, alerts.**
+ * The money is back and Premium is still on, which only a person cancelling
+ * by hand in Stripe can close, and the 200 means Stripe will not ask again.
+ * Test mode stays quiet: the shared test account's refunds are other
+ * deployments' traffic, as with every other unattributable test event. A
+ * subscription already definitively over is neither: the refund of its last
+ * charge is the ordinary end of a cancellation, recorded without an alert.
+ */
+async function handleRefund(
+  event: VerifiedStripeEvent,
+  charge: Record<string, unknown>,
+  now: Date,
+): Promise<Written> {
+  const recorded = async (): Promise<Written> => {
+    const outcome: WebhookOutcome = { applied: false, note: "recorded" };
+    const userId = event.mode === "live" ? await accountOfCustomer(charge.customer) : null;
+    return { outcome, userId, context: null };
+  };
+
+  const amount = charge.amount;
+  const refunded = charge.amount_refunded;
+  const full =
+    typeof amount === "number" &&
+    typeof refunded === "number" &&
+    amount > 0 &&
+    refunded >= amount;
+  if (!full) return recorded();
+
+  const chargeId = typeof charge.id === "string" && charge.id !== "" ? charge.id : null;
+  const paymentIntent =
+    typeof charge.payment_intent === "string" && charge.payment_intent !== ""
+      ? charge.payment_intent
+      : null;
+  if (chargeId === null || paymentIntent === null) {
+    alertRefundNotCancelled(event, chargeId, "names no payment intent to trace to an invoice");
+    return recorded();
+  }
+
+  const invoiceId = await invoiceIdForPaymentIntent(paymentIntent, event.mode);
+  if (invoiceId === null) {
+    alertRefundNotCancelled(event, chargeId, "was paid against no invoice this can find");
+    return recorded();
+  }
+  const subscriptionId = subscriptionIdOnInvoice(await retrieveInvoice(invoiceId, event.mode));
+  if (subscriptionId === null) {
+    alertRefundNotCancelled(event, chargeId, `paid invoice ${invoiceId}, which names no subscription`);
+    return recorded();
+  }
+
+  const row = await subscriptionByStripeId(subscriptionId);
+  if (row === null) {
+    alertRefundNotCancelled(event, chargeId, `belongs to subscription ${subscriptionId}, which this database does not hold`);
+    return recorded();
+  }
+  if (row.livemode !== (event.mode === "live")) {
+    alertRefundNotCancelled(event, chargeId, `belongs to subscription ${subscriptionId}, which is held in the other mode`);
+    return recorded();
+  }
+  if (typeof charge.customer === "string" && charge.customer !== row.stripeCustomerId) {
+    alertRefundNotCancelled(event, chargeId, `names a different customer than subscription ${subscriptionId} holds`);
+    return recorded();
+  }
+  // Already over: nothing renews and nothing confers, so there is nothing
+  // for this refund to end. The resubscription beside it is a different
+  // subscription and is not this refund's to cancel.
+  if (row.status === "canceled" || row.status === "unpaid" || row.status === "incomplete_expired") {
+    return recorded();
+  }
+
+  const current = await retrieveSubscription(subscriptionId, event.mode);
+  if (current.status === "canceled") return writeFrom(current, event, now);
+  const canceled = await cancelSubscription(
+    subscriptionId,
+    event.mode,
+    `refund-cancel:${chargeId}`,
+  );
+  return writeFrom(canceled, event, now);
+}
+
+/**
+ * A live full refund that cancelled nothing is money back with Premium still
+ * on, and only a hand cancellation in Stripe closes it. Fixed message, ids
+ * in tags, for the grouping reason `alertDropped` gives.
+ */
+function alertRefundNotCancelled(
+  event: VerifiedStripeEvent,
+  chargeId: string | null,
+  why: string,
+): void {
+  if (event.mode !== "live") return;
+  console.error(
+    `Stripe live event ${event.id} (${event.type}) full refund of charge ${chargeId ?? "unknown"} cancelled nothing: it ${why}`,
+  );
+  Sentry.captureMessage("Stripe full refund did not cancel a subscription", {
+    level: "error",
+    tags: {
+      stripe_mode: event.mode,
+      stripe_event_id: event.id,
+      stripe_event_type: event.type,
+      stripe_charge_id: chargeId ?? "unknown",
+    },
+    extra: { why },
+    fingerprint: ["stripe-refund-not-cancelled", chargeId ?? event.id],
+  });
 }
 
 /** The account a Stripe customer id belongs to in live mode, if this database has it. */

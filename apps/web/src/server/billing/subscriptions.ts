@@ -21,6 +21,26 @@ import { subscriptions } from "@/server/db/schema";
 export type SubscriptionRow = typeof subscriptions.$inferSelect;
 
 /**
+ * The statuses a subscription can still leave without ending: every status
+ * except the terminal `canceled` and `incomplete_expired`.
+ *
+ * Wider than `CONFERRING_STATUSES` on purpose. `incomplete` confers nothing
+ * today and becomes `active` when its first invoice is paid; `unpaid`
+ * revives when the outstanding invoice is paid; `paused` resumes once a
+ * payment method arrives. Anything that must stop a subscription renewing
+ * (closing an account, and the webhook guard behind it) has to name these
+ * too, or the revival renews under an account nobody can sign in to cancel.
+ */
+export const NON_TERMINAL_STATUSES: readonly SubscriptionStatus[] = [
+  "incomplete",
+  "trialing",
+  "active",
+  "past_due",
+  "unpaid",
+  "paused",
+];
+
+/**
  * The subscription an account is on, or `null`.
  *
  * **Newest first, and one answer.** An account can accumulate rows — cancel in

@@ -113,7 +113,11 @@ test("Add › Trip from Home is Home's own button", async ({ page }) => {
   await page.goto("/home");
   await expect(page.getByRole("heading", { name: "Your trips" })).toBeVisible();
   await expect(page.getByRole("link", { name })).toBeVisible();
-  await command(page, "add trip");
+  // Wait for the row itself before Enter: typed at once, Enter can land while
+  // Home's commands are still registering and run something else (or nothing),
+  // which failed PR 866's e2e twice on 2026-12-13 with the palette closing and
+  // no New trip dialog (KI-20261024-p).
+  await command(page, "add trip", /^Add › Trip$/);
   await expect(page.getByRole("dialog", { name: "New trip" })).toBeVisible();
 });
 

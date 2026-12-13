@@ -6,7 +6,9 @@ import {
   API_SCOPES,
   API_TOKEN_DEFAULT_LIFETIME_DAYS,
   API_TOKEN_MAX_LIFETIME_DAYS,
+  FREE_READ_SCOPES,
   SCOPE_CATALOGUE,
+  scopeRequiresPremium,
   type ApiScope,
   type ApiToken,
   type ApiTokenCreated,
@@ -135,14 +137,16 @@ const STATE_BADGE = { live: "success", expired: "warning", revoked: "neutral" } 
 // existed only to close the account Sheet behind a navigation to `/plans`.
 // Account is a route now (§34.4), so there is no container to close.
 /**
- * Account's API tokens section: list and revoke tokens, and mint them on a plan with the API.
+ * Account's API tokens section: list and revoke tokens, and mint them.
  *
- * `entitled` is the Security tab's read of the plan, `null` until it lands or
- * when it failed. Only minting waits on it: the list and Revoke never do,
- * because a lapsed account must always be able to cut off what it still holds.
- * The upgrade prompt is the tab's too, said once over this and Connected apps.
+ * `premium` is the Security tab's read of the plan, `null` until it lands or
+ * when it failed. Minting waits on it, because which scopes may be ticked
+ * depends on it: reading is free, writing and places search are Premium
+ * (decision 10). The list and Revoke never wait, because a lapsed account
+ * must always be able to cut off what it still holds. The upgrade prompt is
+ * the tab's too, said once over this and Connected apps.
  */
-export function TokensSection({ entitled }: { entitled: boolean | null }) {
+export function TokensSection({ premium }: { premium: boolean | null }) {
   const [tokens, setTokens] = useState<ApiToken[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -247,7 +251,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         // the screen said "check the name and the number of days".
         setError(
           res.status === 402
-            ? "API tokens are on the Premium plan."
+            ? "That token asks for a Premium scope. Reading is free; writing and searching places need Premium."
             : res.status >= 500
               ? "Tokens are not available on this deployment just now. This is our side, not yours."
               : "That token could not be created. Check the name and the number of days.",
@@ -515,7 +519,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         testId="tokens-show-all"
       />
 
-      {entitled && !creating ? (
+      {premium !== null && !creating ? (
         <div>
           <Button variant="secondary" size="sm" data-testid="token-new" onClick={() => setCreating(true)}>
             New token
@@ -523,7 +527,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         </div>
       ) : null}
 
-      {entitled && creating ? (
+      {premium !== null && creating ? (
         <div className="flex flex-col gap-4 rounded-lg border border-hairline bg-surface p-4" data-testid="token-form">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="token-name">Name</Label>
@@ -557,8 +561,8 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
                   variant="ghost"
                   size="sm"
                   data-testid="token-scopes-all"
-                  disabled={scopes.length === API_SCOPES.length}
-                  onClick={() => setScopes([...API_SCOPES])}
+                  disabled={scopes.length === (premium ? API_SCOPES.length : FREE_READ_SCOPES.length)}
+                  onClick={() => setScopes([...(premium ? API_SCOPES : FREE_READ_SCOPES)])}
                 >
                   Select all
                 </Button>
@@ -581,6 +585,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
               <CheckboxField
                 key={scope}
                 checked={scopes.includes(scope)}
+                disabled={!premium && scopeRequiresPremium(scope)}
                 title={SCOPE_CATALOGUE[scope].title}
                 description={SCOPE_CATALOGUE[scope].description}
                 data-testid={`token-scope-${scope}`}

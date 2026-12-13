@@ -30,7 +30,10 @@ export function listedTools(tools: readonly McpTool[]): Tool[] {
   return tools.map((tool) => ({
     name: tool.name,
     title: tool.title,
-    description: `${tool.description}\n\nNeeds the "${tool.handler[DECLARED].scope}" scope.`,
+    description:
+      tool.handler[DECLARED].scope === undefined
+        ? `${tool.description}\n\nA public read: no scope is needed.`
+        : `${tool.description}\n\nNeeds the "${tool.handler[DECLARED].scope}" scope.`,
     // Built from the route's JSON Schema, so JSON all the way down; `schemas.ts`
     // only types its properties as `object`, which SDK v2 will not take as JSON.
     inputSchema: inputSchemaFor(tool) as Tool["inputSchema"],

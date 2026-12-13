@@ -203,4 +203,11 @@ describe("SecurityScreen", () => {
     const contactLines = (await securityTxt().text()).split("\n").filter((line) => line.startsWith("Contact: "));
     expect(contactLines).toEqual(shown.map((href) => `Contact: ${href}`));
   });
+
+  it("links privacy and terms from the footer", () => {
+    render(<SecurityScreen hosts={HOSTS} />);
+    const footer = within(screen.getByRole("contentinfo"));
+    expect(footer.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
+    expect(footer.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
+  });
 });

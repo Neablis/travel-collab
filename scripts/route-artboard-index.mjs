@@ -65,6 +65,8 @@ export const NOT_DRAWN = new Map([
   ["/developers/reference", "M22 API reference rendered by Scalar from /api/v1/openapi.json — no artboard"],
   ["/security", "M63 plain-language security page on the shared front-door chrome — the design has no artboard for it"],
   ["/ai", "M63 part 4: public page on what an AI tool can do in Caesura, drawn from the shared front-door chrome — no artboard"],
+  ["/privacy", "Connector submission: plain-language privacy page on the shared front-door chrome, the design has no artboard for it"],
+  ["/terms", "Connector submission: plain-language terms page on the shared front-door chrome, the design has no artboard for it"],
   ["/playbooks/city/[slug]", "SEO pass, part 5: a city's published days for crawlers — Discover's cards and grid under a heading, no artboard"],
   ["/playbooks/country/[slug]", "SEO pass, part 5: the city page over a country's days — no artboard"],
   ["/playbooks/country/[slug]/city/[citySlug]", "SEO lattice: the city page over one city's days inside its country — no artboard"],
@@ -80,6 +82,7 @@ export const NOT_DRAWN = new Map([
   ["/demo", "the picker, M42 D1, has no artboard"],
   ["/oauth/authorize", "M55 part 2: the OAuth consent page, a card of the design system's primitives — no artboard"],
   ["/signin/verify", "M62 part 2: the second-factor step after sign-in, the sign-in card's chrome around a passkey or a code — no artboard"],
+  ["/signin/reviewer", "Connector submission: unlinked reviewer password sign-in, the sign-in card's chrome around a password form, no artboard"],
 ]);
 
 /** Every route in the app, as a Next.js path with its groups stripped. */
