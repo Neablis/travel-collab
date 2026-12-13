@@ -29,6 +29,8 @@ const STATIC_PATHS = [
   ...DEMO_TRIPS.map(({ slug }) => demoPath(slug)),
   "/ai",
   "/security",
+  "/privacy",
+  "/terms",
   "/developers",
   "/developers/reference",
 ];

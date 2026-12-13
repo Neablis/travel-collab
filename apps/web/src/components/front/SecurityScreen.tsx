@@ -199,6 +199,24 @@ export function SecurityScreen({ hosts }: { hosts: InferenceHosts }) {
           <Link href="/" className="text-xs text-slate">
             &larr; Caesura home
           </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/privacy" className="text-xs text-slate">
+            Privacy
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/terms" className="text-xs text-slate">
+            Terms
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <a href="mailto:mitchell@demarcosoftware.com" className="text-xs text-slate">
+            mitchell@demarcosoftware.com
+          </a>
         </div>
       </footer>
     </div>

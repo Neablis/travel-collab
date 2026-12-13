@@ -337,5 +337,7 @@ describe("the phone front door's shell", () => {
     expect(footer.getByRole("link", { name: "Developers" }).getAttribute("href")).toBe("/developers");
     expect(footer.getByRole("link", { name: "AI" }).getAttribute("href")).toBe("/ai");
     expect(footer.getByRole("link", { name: "Security" }).getAttribute("href")).toBe("/security");
+    expect(footer.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
+    expect(footer.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
   });
 });

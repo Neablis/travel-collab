@@ -255,6 +255,18 @@ export function AiScreen() {
           <a href="mailto:mitchell@demarcosoftware.com" className="text-xs text-slate">
             mitchell@demarcosoftware.com
           </a>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/privacy" className="text-xs text-slate">
+            Privacy
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/terms" className="text-xs text-slate">
+            Terms
+          </Link>
         </div>
       </footer>
     </div>

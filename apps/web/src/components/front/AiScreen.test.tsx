@@ -221,4 +221,11 @@ describe("AiScreen", () => {
     // Case-sensitive: the page names `agents.md`, the file, but never the repo's AGENTS.md.
     expect(text).not.toContain("AGENTS.md");
   });
+
+  it("links privacy and terms from the footer", () => {
+    render(<AiScreen />);
+    const footer = within(screen.getByRole("contentinfo"));
+    expect(footer.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
+    expect(footer.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
+  });
 });
