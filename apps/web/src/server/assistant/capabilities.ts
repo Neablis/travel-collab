@@ -141,6 +141,8 @@ export function capabilityBlock(
   taskClass?: TaskClass,
   // The persona the step is served as. Not the entry after the turn's one switch,
   // which leaves it nothing to call: telling it to would cost a refused step.
+  // It also decides whether `show_options` is named: a plan turn enters Discover
+  // and no switch follows it, so this is the only place the line can come from.
   persona: PersonaId = ENTRY[surface],
 ): PromptBlock[] {
   const { changes, elsewhere } = capabilitiesOf(surface, limit);
@@ -160,7 +162,7 @@ export function capabilityBlock(
     `When a few answers would settle what they want, call ${ASK_USER_TOOL_NAME} instead of guessing or asking in prose.${
       // "Once you have its results": a day card is filled from what the search
       // returned when its step ends, so one called beside the search is refused.
-      showsOptions(ENTRY[surface], limit, taskClass)
+      showsOptions(persona, limit, taskClass)
         ? ` To offer places or published days a search returned this turn, call ${SHOW_OPTIONS_TOOL_NAME} once you have its results.`
         : ""
     }`,
@@ -169,15 +171,14 @@ export function capabilityBlock(
 
 /**
  * What a turn that switched to `persona` is told beside its entry instruction:
- * who it is now, that the one switch is spent, and `show_options` where its
- * set holds a search that feeds it. The entry instruction is kept whole, so
- * the thread reads as one conversation (ADR-085 D6).
+ * who it is now and that the one switch is spent. When to call `show_options`
+ * is not here: the entry instruction is built for the persona the step runs
+ * as, so `capabilityBlock` already says it, and a second line would repeat it.
+ * The entry instruction is kept whole, so the thread reads as one conversation
+ * (ADR-085 D6).
  */
-export function switchedBlock(persona: PersonaId, limit: ChangeLimit = null, taskClass?: TaskClass): PromptBlock[] {
+export function switchedBlock(persona: PersonaId): PromptBlock[] {
   return [
     `You have switched to ${PERSONAS[persona].label}, for ${PERSONAS[persona].does}. You hold its tools now, and you cannot switch again this turn.`,
-    ...(showsOptions(persona, limit, taskClass)
-      ? [`To offer places or published days a search returned this turn, call ${SHOW_OPTIONS_TOOL_NAME} once you have its results.`]
-      : []),
   ].map(rule);
 }

@@ -22,7 +22,8 @@
 // ADR-022 §4 rules out. `hiddenFromModel` below is not that: the command schema
 // and its validation are untouched, and only the model's view of it is shorter.
 import { z } from "zod";
-import { BatchableCommand, type BatchableCommand as BatchableCommandType } from "@tc/contracts";
+import { BatchableCommand, type BatchableCommand as BatchableCommandType, type TimeWindow } from "@tc/contracts";
+import { scheduleDay, type BusyWindow } from "@tc/domain";
 import { ID_FIELDS, refParamName, type IdRole } from "@/server/assistant/idFields";
 import { defineTool, type AnyAssistantTool } from "@/server/assistant/defineTool";
 import { untrusted } from "@/server/assistant/prompt";
@@ -189,6 +190,18 @@ const QueuedReceipt = z.union([
 const REFUSED =
   "Not queued: the trip refuses this change, for the reason given. Fix the call and try again, or tell the user why it can't be done.";
 
+// **What the assistant's path does differently from the public API's**, said
+// where the model reads it. A kindless AddActivity from the assistant is stored
+// as `pending` (`withDefaultKind`, KI-86), so the contract's "Omitted =
+// `planned`", true for an API caller, would have a model omit `kind` for a
+// settled stop and flag it pending. The contract text stays the API's.
+const ASSISTANT_FIELD_DOCS: Partial<Record<BatchableCommandType["type"], Record<string, string>>> = {
+  AddActivity: {
+    kind: "`planned` (settled: needs no booking, or is booked), `pending` (not settled yet; see `pendingReason`) or `transit` (a travel leg; see `mode`). There is no `travel` kind — travel is `kind: \"transit\"` plus `mode`. The kinds retired in M28 — `idea`, `hold`, `booked` — are refused on write: send `pending` for the first two and `planned` for `booked`. Omitted = `pending`, so send `planned` for every stop that is settled.",
+    mode: "How a travel leg travels. Only allowed when `kind` is `transit`, so send `kind: \"transit\"` with it.",
+  },
+};
+
 /**
  * One `BatchableCommand` member as one tool — the derivation ADR-015
  * invariant 5 requires, performed per command.
@@ -211,6 +224,10 @@ function planningToolFor(optionSchema: z.ZodObject<{ type: z.ZodLiteral<string> 
         .omit(drop)
         .extend({ [refParamName(role.entity)]: refSchemaFor(role) }) as unknown as z.ZodObject<z.ZodRawShape>;
     }
+  }
+
+  for (const [field, doc] of Object.entries(ASSISTANT_FIELD_DOCS[type] ?? {})) {
+    schema = schema.extend({ [field]: (schema.shape[field] as z.ZodType).describe(doc) }) as unknown as z.ZodObject<z.ZodRawShape>;
   }
 
   return defineTool({
@@ -259,3 +276,138 @@ function planningToolFor(optionSchema: z.ZodObject<{ type: z.ZodLiteral<string> 
 export const PLANNING_TOOLS: readonly AnyAssistantTool[] = (
   BatchableCommand.options as unknown as z.ZodObject<{ type: z.ZodLiteral<string> } & z.ZodRawShape>[]
 ).map(planningToolFor);
+
+const SCHEDULE_DAY = "schedule_day";
+
+const DAY_N = /^(?:day\s*)?(\d+)$/i;
+
+/** The 1-based day a model's ref names, or null for any other kind of ref (an id, the backlog). */
+function dayNumberOf(ref: unknown): number | null {
+  const text = typeof ref === "number" ? String(ref) : typeof ref === "string" ? ref.trim() : "";
+  const match = DAY_N.exec(text);
+  return match === null ? null : Number(match[1]);
+}
+
+// The positions in a turn's buffer whose stop the trip refused. Such a stop
+// stays collected (the retry must know what is queued), but its window is not
+// the day's: the dry run drops it from the proposal, so a retry that counted it
+// would be pushed past a slot nothing holds.
+const refusedPositions = new WeakMap<object, Set<number>>();
+
+const ScheduleDayInput = z.object({
+  // Not `dayRefSchema`: that one also takes the backlog, and a timed stop on the backlog is no plan.
+  dayRef: z.union([z.string().regex(DAY_N), z.number().int().positive()]).describe('The day to plan, as "day N" (1-based, e.g. "day 2").'),
+  stops: z
+    .array(
+      z.object({
+        placeRef: z.number().int().positive().describe("The `ref` of a candidate search_places returned this turn."),
+        kind: z.enum(["visit", "meal"]).describe("`meal` for a lunch or dinner (it is timed into the meal slot); `visit` for anything else."),
+        minutes: z.number().int().min(15).max(480).describe("How long the stop takes."),
+      }),
+    )
+    .min(1)
+    .max(12)
+    .describe("The day's places in the order they are visited. Never write a time: the server sets every start and end."),
+});
+
+const ScheduleDayOutput = z.union([
+  z.object({
+    queued: z.literal(true),
+    scheduled: z.number(),
+    dropped: z.array(z.number()),
+    // The times the server set, so a leg the model adds (a train, a flight) goes in a gap and not over a stop.
+    stops: z.array(z.object({ placeRef: z.number(), start: z.string(), end: z.string() })),
+  }),
+  z.object({ error: z.string() }),
+]);
+
+/**
+ * **The model orders a day's places and the server sets the times** (M68
+ * decision 17): about 40 output tokens a stop where an `AddActivity` with its
+ * own `timeWindow` costs about 200, and no plan the model times by hand can
+ * trip `tight-transfer`, because `scheduleDay` leaves each hop what
+ * `transferMinutes` says it needs.
+ *
+ * Hand-written, and not a second route to the trip: each stop is collected as
+ * the same `AddActivity` intent the derived tool records, so grounding, the
+ * trip's refusals and the approval card are the ones every write already has.
+ * Its input carries no command field the contract owns — a ref, a kind and a
+ * length — so there is nothing for it to drift from (`insert_playbook_day`'s
+ * argument, ADR-042 decision 3).
+ *
+ * A stop the day has no room for is returned in `dropped` by its `placeRef`
+ * and not queued, so the model tells the person rather than the day running
+ * past its end.
+ */
+export const scheduleDayTool = defineTool({
+  name: SCHEDULE_DAY,
+  description:
+    "Plan one day: give its places IN ORDER, each as a placeRef from search_places, a kind and how many minutes it takes. The server sets every time from the trip's pace, the meal slots and the travel each hop needs. It works around what the day already holds and returns each stop's times. Call it once per day; use AddActivity only for a stop with no place to search.",
+  domain: "itinerary",
+  effect: "propose",
+  spend: "none",
+  input: ScheduleDayInput,
+  output: ScheduleDayOutput,
+  needs: ["trip", "placeCache", "proposalBuffer"] as const,
+  minimumRole: "editor",
+  taskClasses: ["plan"],
+  run: ({ dayRef, stops }, deps) => {
+    const found = stops.map((stop) => deps.placeCache.get(stop.placeRef));
+    const missing = stops.filter((_, index) => found[index] === null).map((stop) => stop.placeRef);
+    if (missing.length > 0) {
+      return { error: `Not queued: place ${missing.join(", ")} was not one of this turn's search results. Search for it first, then cite its ref.` };
+    }
+    // What the day already holds: its timed stops, and the ones this turn has
+    // queued for it (a second call for the day goes after the first's).
+    const day = dayNumberOf(dayRef);
+    const busy: BusyWindow[] = [];
+    for (const id of deps.trip.days[(day ?? 0) - 1]?.activityIds ?? []) {
+      const timeWindow = deps.trip.activities[id]?.timeWindow;
+      if (timeWindow) busy.push(timeWindow);
+    }
+    const refusedAt = refusedPositions.get(deps.proposalBuffer);
+    for (const [position, intent] of deps.proposalBuffer.collected().entries()) {
+      if (refusedAt?.has(position)) continue;
+      const args = intent.args as { dayRef?: unknown; timeWindow?: TimeWindow | null; placeRef?: number };
+      if (intent.type === "AddActivity" && args.timeWindow && dayNumberOf(args.dayRef) === day) {
+        // The place it was queued at, so a stop after it is owed the travel.
+        busy.push({ ...args.timeWindow, at: args.placeRef === undefined ? null : deps.placeCache.get(args.placeRef) });
+      }
+    }
+    const windows = scheduleDay(
+      stops.map((stop, index) => ({ kind: stop.kind, minutes: stop.minutes, at: found[index]! })),
+      deps.trip.pace,
+      busy,
+    );
+    const dropped: number[] = [];
+    const kept: { placeRef: number; start: string; end: string }[] = [];
+    let refused: string | null = null;
+    for (const [index, stop] of stops.entries()) {
+      const timeWindow = windows[index];
+      if (timeWindow === null || timeWindow === undefined) {
+        dropped.push(stop.placeRef);
+        continue;
+      }
+      const args = {
+        title: found[index]!.name,
+        dayRef,
+        kind: "planned",
+        timeWindow,
+        placeRef: stop.placeRef,
+        ...(stop.kind === "meal" ? { tags: ["meal"] } : {}),
+      };
+      const refusal = deps.proposalBuffer.refusalOf({ type: "AddActivity", args });
+      if (refusal !== null) refusedPositions.set(deps.proposalBuffer, (refusedPositions.get(deps.proposalBuffer) ?? new Set()).add(deps.proposalBuffer.collected().length));
+      deps.proposalBuffer.collect({ type: "AddActivity", args });
+      // Every stop is still collected: the ones before it are already in the
+      // buffer, and the model's retry must know not to send them again.
+      if (refusal !== null) refused ??= refusal;
+      else kept.push({ placeRef: stop.placeRef, ...timeWindow });
+    }
+    if (refused !== null) {
+      const queued = kept.map((stop) => stop.placeRef).join(", ");
+      return { error: `${REFUSED} ${refused} Already queued, do not send again: ${queued === "" ? "none" : queued}.` };
+    }
+    return { queued: true as const, scheduled: kept.length, dropped, stops: kept };
+  },
+});

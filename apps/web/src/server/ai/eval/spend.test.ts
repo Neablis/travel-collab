@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { microUsdFor } from "@/server/entitlements/modelRates";
 import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { capMicroUsdFrom, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
+import { bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
 
 const AT = new Date("2026-10-05T12:00:00Z");
 
@@ -50,23 +50,23 @@ describe("turnSpend", () => {
 
   // KI-2026-10-13-c: a step on a priced model that reported no usage was
   // null, and the runner added null to nothing — the cap never saw it.
-  const OPUS = "anthropic/claude-opus-5.5";
-  // Opus has a rate from 2026-10-10 on.
+  const SONNET = "anthropic/claude-sonnet-5.5";
+  // Sonnet has a rate from 2026-10-10 on.
   const LATER = new Date("2026-10-20T12:00:00Z");
-  const opus = (tokensIn: number, tokensOut: number) => microUsdFor(OPUS, tokensIn, tokensOut, LATER)!;
+  const sonnet = (tokensIn: number, tokensOut: number) => microUsdFor(SONNET, tokensIn, tokensOut, LATER)!;
 
   it("charges a step that reported no usage the turn's unattributed input and the step output ceiling, and says so", () => {
     const turn = ledger(
       [
-        { model: OPUS, tokensIn: 5_000, tokensOut: 100 },
-        { model: OPUS, tokensIn: null, tokensOut: null },
+        { model: SONNET, tokensIn: 5_000, tokensOut: 100 },
+        { model: SONNET, tokensIn: null, tokensOut: null },
       ],
       null,
       20_000,
     );
     expect(turnSpend(turn, LATER)).toEqual({
-      microUsd: opus(5_000, 100) + opus(15_000, MAX_STEP_OUTPUT_TOKENS),
-      estimated: [`step 2 (${OPUS}) reported no usage; charged 15000 in / ${MAX_STEP_OUTPUT_TOKENS} out`],
+      microUsd: sonnet(5_000, 100) + sonnet(15_000, MAX_STEP_OUTPUT_TOKENS),
+      estimated: [`step 2 (${SONNET}) reported no usage; charged 15000 in / ${MAX_STEP_OUTPUT_TOKENS} out`],
     });
   });
 
@@ -75,29 +75,29 @@ describe("turnSpend", () => {
   it("charges at least the largest input another step reported", () => {
     const turn = ledger(
       [
-        { model: OPUS, tokensIn: 12_000, tokensOut: 100 },
-        { model: OPUS, tokensIn: null, tokensOut: 80 },
+        { model: SONNET, tokensIn: 12_000, tokensOut: 100 },
+        { model: SONNET, tokensIn: null, tokensOut: 80 },
       ],
       null,
       12_000,
     );
-    expect(turnSpend(turn, LATER).microUsd).toBe(opus(12_000, 100) + opus(12_000, 80));
+    expect(turnSpend(turn, LATER).microUsd).toBe(sonnet(12_000, 100) + sonnet(12_000, 80));
   });
 
   it("charges the input ceiling when nothing in the turn says how large a step was", () => {
     const { microUsd, estimated } = turnSpend(
-      ledger([{ model: OPUS, tokensIn: null, tokensOut: null }], { model: "zai/glm-4.7-flash", tokensIn: null, tokensOut: null }),
+      ledger([{ model: SONNET, tokensIn: null, tokensOut: null }], { model: "zai/glm-4.7-flash", tokensIn: null, tokensOut: null }),
       LATER,
     );
     expect(microUsd).toBe(
-      opus(UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS) + microUsdFor("zai/glm-4.7-flash", UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS, LATER)!,
+      sonnet(UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS) + microUsdFor("zai/glm-4.7-flash", UNREPORTED_INPUT_TOKENS, MAX_STEP_OUTPUT_TOKENS, LATER)!,
     );
     expect(estimated).toHaveLength(2);
     expect(estimated[1]).toMatch(/^the classifier \(zai\/glm-4\.7-flash\) reported no usage/);
   });
 
   it("estimates nothing for a turn that reported everything", () => {
-    expect(turnSpend(ledger([{ model: OPUS, tokensIn: 5_000, tokensOut: 100 }], null, 5_000), LATER).estimated).toEqual([]);
+    expect(turnSpend(ledger([{ model: SONNET, tokensIn: 5_000, tokensOut: 100 }], null, 5_000), LATER).estimated).toEqual([]);
   });
 
   it("is null, not zero, when any part has no rate", () => {
@@ -169,5 +169,165 @@ describe("turnTokens", () => {
     const withClassifier = ledger([{ model: "m", tokensIn: 1, tokensOut: 1 }], { model: "c", tokensIn: 300, tokensOut: null });
     expect(turnTokens({ inputTokens: null, outputTokens: 200 }, withClassifier)).toEqual({ inputTokens: null, outputTokens: 200 });
     expect(turnTokens({ inputTokens: 5, outputTokens: 5 }, undefined)).toEqual({ inputTokens: 5, outputTokens: 5 });
+  });
+});
+
+// M68 decisions 13 and 14: a candidate passes on a score within 5% of today's
+// model and at least 98% valid tool calls, and the cheapest that passes wins.
+describe("bakeOffTable", () => {
+  const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({
+    model, score, validCalls, totalCalls: 100, meanMicroUsd,
+  });
+  const baseline = run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000);
+
+  it("names the cheapest model that passes, not the best scorer", () => {
+    const table = bakeOffTable("mid", baseline, [
+      run("deepseek/a", 0.88, 99, 9_000),
+      run("qwen/b", 0.95, 100, 12_000),
+      run("moonshotai/c", 0.89, 98, 6_000),
+    ]);
+    expect(table.winner).toBe("moonshotai/c");
+    expect(table.rows.map((row) => row.passes)).toEqual([true, true, true, true]);
+  });
+
+  it("fails a candidate that scores more than 5% below the baseline, or has under 98% valid calls", () => {
+    const table = bakeOffTable("mid", baseline, [
+      run("deepseek/low-score", 0.8549, 100, 1_000),
+      run("qwen/bad-calls", 0.9, 97, 1_000),
+      run("zai/edge", 0.855, 98, 2_000),
+    ]);
+    expect(table.rows.filter((row) => row.passes).map((row) => row.model)).toEqual([
+      "anthropic/claude-sonnet-5.5",
+      "zai/edge",
+    ]);
+    expect(table.winner).toBe("zai/edge");
+  });
+
+  // No tool call is nothing to validate, not a perfect record: a model that
+  // never calls a tool the baseline needed must not clear the 98% bar.
+  it("fails a candidate that made no tool calls where the baseline made some", () => {
+    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000 };
+    const table = bakeOffTable("mid", baseline, [none]);
+    expect(table.rows[1]).toMatchObject({ validShare: 0, passes: false });
+    expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
+  });
+
+  it("lets a candidate with no calls pass where the baseline made none either", () => {
+    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000 });
+    const table = bakeOffTable("cheap", noCalls("anthropic/claude-haiku-5.5"), [noCalls("deepseek/a")]);
+    expect(table.rows[1]!.passes).toBe(true);
+  });
+
+  it("keeps today's model when no candidate passes, and never ranks an unpriced one", () => {
+    const table = bakeOffTable("mid", baseline, [run("deepseek/unpriced", 0.9, 100, null), run("qwen/weak", 0.5, 100, 1)]);
+    expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
+  });
+});
+
+// The harness's pure parts: a candidate's turns become one result, and the
+// tier's table is printed with its winner named.
+describe("bakeOffResult", () => {
+  const turn = (checksPassed: number, checks: number, validCalls: number, totalCalls: number, microUsd: number | null) => ({
+    checksPassed, checks, validCalls, totalCalls, microUsd,
+  });
+
+  it("scores the mean share of checks passed, pools the calls, and prices a turn from the ledger figures", () => {
+    const result = bakeOffResult("deepseek/a", [turn(3, 4, 5, 5, 10_000), turn(4, 4, 4, 5, 20_000)]);
+    expect(result).toEqual({ model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000 });
+  });
+
+  it("prices a candidate from a turn's own ledger, so the cost per turn is the ledger's arithmetic", () => {
+    const priced = turnSpend(ledger([{ model: "deepseek/deepseek-v4-flash-0731", tokensIn: 1_000_000, tokensOut: 0 }], null), AT).microUsd;
+    expect(priced).toBe(130_000);
+    expect(bakeOffResult("m", [turn(1, 1, 1, 1, priced)]).meanMicroUsd).toBe(130_000);
+  });
+
+  it("has no price when any turn had none, rather than a mean over the ones that did", () => {
+    expect(bakeOffResult("m", [turn(1, 1, 1, 1, 5_000), turn(1, 1, 1, 1, null)]).meanMicroUsd).toBeNull();
+  });
+});
+
+describe("bakeOffReport", () => {
+  it("prints each model's score, valid-call share and cost per turn, and names the winner", () => {
+    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd });
+    const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000), [
+      run("deepseek/a", 0.88, 99, 9_000),
+      run("qwen/bad-calls", 0.9, 90, 1_000),
+    ]);
+    expect(bakeOffReport(table)).toEqual([
+      "bake-off, mid tier:",
+      "  PASS anthropic/claude-sonnet-5.5  score 90.0%  valid calls 100.0%  $0.0400 a turn",
+      "  PASS deepseek/a  score 88.0%  valid calls 99.0%  $0.0090 a turn",
+      "  FAIL qwen/bad-calls  score 90.0%  valid calls 90.0%  $0.0010 a turn",
+      "  winner: deepseek/a",
+    ]);
+  });
+});
+
+// A turn is graded on what the candidate itself served: OpenRouter's fallback,
+// the classifier and another tier's steps in the same turn are not its calls or
+// its cost, and a turn it served nothing of is a failed turn, not a pass.
+// The candidates and the Anthropic tiers are priced from 2026-12-12 and 2026-10-10.
+const LATER = new Date("2026-12-13T12:00:00Z");
+
+describe("bakeOffTurnOf", () => {
+  const CANDIDATE = "minimax/minimax-m3";
+  const call = (stepIndex: number | null, outcome: "ok" | "repaired" | "failed") => ({
+    callId: null, name: "schedule_day", ms: 1, ok: outcome === "ok", outcome, stepIndex, inputBytes: 1, outputBytes: 1, reachedProposal: null,
+  });
+  const checks = { passed: 3, total: 4 };
+
+  it("counts only the calls and the cost of the steps the candidate served", () => {
+    const turn = ledger(
+      [
+        { model: CANDIDATE, tokensIn: 1_000_000, tokensOut: 0 },
+        { model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000_000, tokensOut: 0 },
+      ],
+      { model: "anthropic/claude-haiku-5.5", tokensIn: 5_000, tokensOut: 100 },
+    );
+    turn.toolCalls = [call(0, "failed"), call(1, "ok"), call(1, "ok"), call(null, "ok")];
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
+      checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 300_000,
+    });
+  });
+
+  // OpenRouter reports the dated canonical slug, not the id asked for; without
+  // this every candidate turn counted as failed after real spend.
+  it("counts a step served under the candidate's dated canonical slug as the candidate's own", () => {
+    const turn = ledger([{ model: "minimax/minimax-m3-20260531", tokensIn: 1_000_000, tokensOut: 0 }], null);
+    turn.toolCalls = [call(0, "ok")];
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
+      checksPassed: 3, checks: 4, validCalls: 1, totalCalls: 1, microUsd: 300_000,
+    });
+  });
+
+  it("does not count another vendor's step with the same date suffix", () => {
+    const turn = ledger([{ model: "z-ai/minimax-m3-20260531", tokensIn: 1_000, tokensOut: 10 }], null);
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER).totalCalls).toBe(0);
+  });
+
+  it("is a failed, unpriced turn when the candidate served no step, however the checks went", () => {
+    const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER)).toEqual({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+  });
+});
+
+// A turn that throws still paid for the steps it ran, so the cap charges it a
+// conservative figure and refuses a next turn that could cross it.
+describe("the cap on a turn that may throw", () => {
+  it("reserves the dearest configured model's turn: the input ceiling, fresh, and one step's output ceiling", () => {
+    const sonnet = microUsdFor("anthropic/claude-sonnet-5.5", 150_000, MAX_STEP_OUTPUT_TOKENS, LATER)!;
+    expect(turnReserveMicroUsd(["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"], LATER)).toBe(sonnet);
+  });
+
+  it("prices a model with no rate at Sonnet's, never at nothing", () => {
+    expect(turnReserveMicroUsd(["nobody/unpriced"], LATER)).toBe(turnReserveMicroUsd(["anthropic/claude-sonnet-5.5"], LATER));
+  });
+
+  it("starts a turn only while what is spent plus the reserve fits the cap", () => {
+    expect(canStartTurn(1_000, 600, 400)).toBe(true);
+    expect(canStartTurn(1_000, 601, 400)).toBe(false);
+    expect(canStartTurn(null, 0, 1)).toBe(false);
   });
 });

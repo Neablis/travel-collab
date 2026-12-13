@@ -66,6 +66,12 @@ const READ_TOOLS = ["read_trip", "read_day", "find_days", "find_free_time", "sea
 // offered there and this is not.
 const PLACE_TOOLS = ["search_places"];
 const COMMAND_TOOLS = BatchableCommand.options.map((option) => option.shape.type.value as string);
+// **The one named exception to "a turn that is not a plan gets every tool".**
+// `schedule_day` is tagged `plan` alone (M68 part 9): it replaces timing a day
+// by hand, which is what a plan turn does and an edit or question turn does not.
+// Every other tool's class filter is still pinned below; add a name here only
+// for a tool that, like this one, has a counterpart the narrower turn keeps.
+const PLAN_ONLY_TOOLS = ["schedule_day"];
 const PAGE_TOOLS = ["insert_text", "insert_widget"];
 // The widget lookup (ADR-057): `pages` at `read`, so offered wherever the page
 // tools are and nowhere else, and before them in registry order.
@@ -130,10 +136,10 @@ describe("the three tool sets a turn can be offered", () => {
   // joins the set — and `minimumRoleFor`'s editor answer — with no edit here
   // (ADR-015 invariant 5).
   it("is the trip reads plus every command on a trip or day surface, and the whole old set in Discover", () => {
-    const schedule = [...SCHEDULE_READS, ...COMMAND_TOOLS, ...GO_TO, ...UI_NO_CARDS];
+    const schedule = [...SCHEDULE_READS, ...PLAN_ONLY_TOOLS, ...COMMAND_TOOLS, ...GO_TO, ...UI_NO_CARDS];
     expect(namesFor({ ...EDITOR, surface: "trip" })).toEqual(schedule);
     expect(namesFor({ ...EDITOR, surface: "day" })).toEqual(schedule);
-    expect(namesForPersona("discover", EDITOR)).toEqual([...READ_TOOLS, ...PLACE_TOOLS, ...COMMAND_TOOLS, "insert_playbook_day", ...GO_TO, ...UI]);
+    expect(namesForPersona("discover", EDITOR)).toEqual([...READ_TOOLS, ...PLACE_TOOLS, ...PLAN_ONLY_TOOLS, ...COMMAND_TOOLS, "insert_playbook_day", ...GO_TO, ...UI]);
   });
 
   // Today's `READ_TOOL_NAMES + PAGE_TOOL_NAMES`, and ADR-033 Decision 4's
@@ -297,10 +303,11 @@ describe("a grant is a minimum over four independent caps", () => {
       const narrowed = toolsFor(grantFor(editorTrip), taskClass, "propose").map((t) => t.name);
       expect(unnarrowed, taskClass).toEqual(expect.arrayContaining(narrowed));
     }
-    // And `question` in particular takes nothing away TODAY, which is what
-    // makes the admission-side fix latent rather than live — recorded so the
+    // And `question` takes away only the named plan-only tools, recorded so the
     // next person to add a `taskClasses` entry can see what they are changing.
-    expect(toolsFor(grantFor(editorTrip), "question", "propose").map((t) => t.name)).toEqual(unnarrowed);
+    expect(toolsFor(grantFor(editorTrip), "question", "propose").map((t) => t.name)).toEqual(
+      unnarrowed.filter((name) => !PLAN_ONLY_TOOLS.includes(name)),
+    );
   });
 
   // The port's own answer. The plan's cap is admission's: a plan without
@@ -385,15 +392,17 @@ describe("a task class narrows the tool set, and only ever subtracts", () => {
     // that does that is conditioned on the trip being empty
     // (`handleAskRequest.ts`'s `TripStanding`), which is what keeps the
     // assistant from renaming a trip somebody already named.
-    for (const name of ["AddDay", "AddActivity", "SetTripDates", "SetTripStartDate", "SetTripName", "insert_playbook_day"]) {
+    for (const name of ["AddDay", "AddActivity", "SetTripDates", "SetTripStartDate", "SetTripName", "insert_playbook_day", ...PLAN_ONLY_TOOLS]) {
       expect(planning).toContain(name);
     }
     expect(planning).toEqual(expect.arrayContaining(READ_TOOLS));
     expect(planning).toHaveLength(unnarrowed.length - WITHHELD_FROM_PLAN.length);
   });
 
-  it("offers an edit turn everything, because a bounded change can be any command", () => {
-    expect(toolsFor(grantForPersona("discover", editorTrip), "edit").map((t) => t.name)).toEqual(unnarrowed);
+  it("offers an edit turn everything but the plan-only tools, because a bounded change can be any command", () => {
+    expect(toolsFor(grantForPersona("discover", editorTrip), "edit").map((t) => t.name)).toEqual(
+      unnarrowed.filter((name) => !PLAN_ONLY_TOOLS.includes(name)),
+    );
   });
 
   // The invariant that matters more than any single policy entry: a tag may

@@ -151,9 +151,11 @@ export interface AskIntentRecord {
   offTopic: boolean;
   /**
    * What decided it. `affirmation` is the rule that never called a model at
-   * all ("Yes go ahead"); `model` is the classification call.
+   * all ("Yes go ahead"); `continuation` the rule that reads the card's
+   * *Continue with days…* as a plan (M68 decision 6), with no model call
+   * either; `model` is the classification call.
    */
-  source: "affirmation" | "model";
+  source: "affirmation" | "continuation" | "model";
   /**
    * The classifier's entire prompt, exactly as it was fed in — the earlier
    * messages AND `question` again, already truncated by `askIntent.ts`. Null
@@ -556,8 +558,36 @@ export interface AskStepLike {
     // shape (ADR-062 Phase 0 finding (c)). Read for the per-step row only.
     inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number };
   };
-  /** Read for `gateway.routing.finalProvider` and `gateway.generationId` only. */
+  /** Read for `gateway.routing.finalProvider`, `gateway.generationId` and `openrouter.provider` only. */
   providerMetadata?: Readonly<Record<string, unknown>>;
+  /** Read for `modelId` only: the model that answered, which OpenRouter's fallback list can make a different one. */
+  response?: { modelId?: string };
+}
+
+function onOpenRouter(id: string): boolean {
+  // `simulated/…` is the no-key stand-in, not a provider.
+  return id.includes("/") && !id.startsWith("anthropic/") && !id.startsWith("simulated/");
+}
+
+/**
+ * The model that served a step, as the rate table knows it (M68 part 12). A
+ * step planned on an OpenRouter id can be answered by another model when the
+ * primary errors (the `models` list), and OpenRouter bills the one that
+ * answered, so the row and the quota must price that one. Anthropic direct
+ * answers with its own bare, dated name, which keys no rate, so a planned
+ * Anthropic id stands.
+ */
+export function servedModelOf(planned: string, step: AskStepLike): string {
+  const served = step.response?.modelId?.trim();
+  if (!served || !onOpenRouter(planned)) return planned;
+  return served;
+}
+
+/** The upstream host OpenRouter says served a step, from the provider metadata. Null when absent. */
+export function openrouterHostOf(metadata: AskStepLike["providerMetadata"]): string | null {
+  const record = metadata?.openrouter;
+  const host = typeof record === "object" && record !== null ? (record as Record<string, unknown>).provider : undefined;
+  return typeof host === "string" && host.length > 0 && host.length <= 64 ? host : null;
 }
 
 /**
@@ -976,7 +1006,8 @@ export function createAskRecorder(params: AskRecorderParams): AskRecorder {
     plan: AskStepPlan | undefined,
     durationMs: number,
   ): StepSpend {
-    const model = plan?.model ?? params.model;
+    const planned = plan?.model ?? params.model;
+    const model = servedModelOf(planned, step);
     const routing = gatewayRoutingOf(step.providerMetadata);
     return {
       index,
@@ -996,7 +1027,14 @@ export function createAskRecorder(params: AskRecorderParams): AskRecorder {
       // Direct Anthropic carries no Gateway routing metadata (M59 part 4), so a
       // live Anthropic step names itself; the simulated model stays null.
       // Spend is computed from these token counts, never read from the Gateway.
-      provider: routing.provider ?? (model.startsWith("anthropic/") ? "anthropic" : null),
+      // An OpenRouter step names its upstream host, else just `openrouter`.
+      provider:
+        routing.provider ??
+        (onOpenRouter(planned)
+          ? (openrouterHostOf(step.providerMetadata) ?? "openrouter")
+          : planned.startsWith("anthropic/")
+            ? "anthropic"
+            : null),
       gatewayGenerationId: routing.gatewayGenerationId,
     };
   }

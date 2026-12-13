@@ -1953,6 +1953,7 @@ export function PageScreen({
             setTurnRefusal(null);
             ask.startNewConversation();
           }}
+          heldMessage={ask.heldMessage}
           // Cleared before each turn, so a refusal is about the question just
           // asked and not the one before it.
           onAsk={(text, answer) => {

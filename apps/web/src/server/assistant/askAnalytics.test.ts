@@ -537,6 +537,46 @@ describe("which provider served each step", () => {
   });
 });
 
+// M68 part 12: OpenRouter's `models` list serves a different model when the
+// primary errors. A row that kept the planned id priced that step at the
+// primary's rate, and the quota charged it the same.
+describe("the model that served the step", () => {
+  const plan = { model: "deepseek/deepseek-v3.2", tier: "cheap", escalated: false, pivoted: false };
+  const openrouter = (provider: string) => ({ openrouter: { provider, usage: { cost: 0.01 } } });
+
+  it("records an OpenRouter fallback under the model that answered, and names the host", () => {
+    const { recorder, ledgers } = recorderWith({ stepPlan: () => plan });
+    recorder.observeStep({
+      usage: { inputTokens: 10, outputTokens: 1 },
+      response: { modelId: "anthropic/claude-haiku-5.5" },
+      providerMetadata: openrouter("Anthropic"),
+    });
+    recorder.observeStep({ usage: { inputTokens: 10, outputTokens: 1 }, response: { modelId: "deepseek/deepseek-v3.2" }, providerMetadata: openrouter("DeepInfra") });
+    FINISHES(recorder);
+    expect(ledgers[0]!.stepSpend.map(({ model, provider }) => ({ model, provider }))).toEqual([
+      { model: "anthropic/claude-haiku-5.5", provider: "Anthropic" },
+      { model: "deepseek/deepseek-v3.2", provider: "DeepInfra" },
+    ]);
+  });
+
+  it("keeps the planned id when OpenRouter named none, and calls the provider openrouter", () => {
+    const { recorder, ledgers } = recorderWith({ stepPlan: () => plan });
+    recorder.observeStep({ usage: { inputTokens: 10, outputTokens: 1 } });
+    FINISHES(recorder);
+    expect(ledgers[0]!.stepSpend.map(({ model, provider }) => ({ model, provider }))).toEqual([
+      { model: "deepseek/deepseek-v3.2", provider: "openrouter" },
+    ]);
+  });
+
+  // Anthropic's own response names the bare, dated model, which no rate row has.
+  it("does not replace a direct Anthropic step's id with the provider's bare name", () => {
+    const { recorder, ledgers } = recorderWith({ model: "anthropic/claude-haiku-5.5", simulated: false });
+    recorder.observeStep({ usage: { inputTokens: 10, outputTokens: 1 }, response: { modelId: "claude-haiku-5-5-20261001" } });
+    FINISHES(recorder);
+    expect(ledgers[0]!.stepSpend.map((step) => step.model)).toEqual(["anthropic/claude-haiku-5.5"]);
+  });
+});
+
 describe("the turn ledger", () => {
   // **Written on all three end paths, including failure** — *"because the
   // round-trips already made were already paid for"* (M20 link 9). It is free

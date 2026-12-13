@@ -16,9 +16,10 @@
 import { describe, expect, it } from "vitest";
 import type { ZodTypeAny } from "zod";
 import { witness } from "@/test-support/witness";
-import { newProposalBuffer } from "../deps";
+import { haversineKm, transferMinutes } from "@tc/domain";
+import { newPlaceCache, newProposalBuffer } from "../deps";
 import { aiToolsFor } from "../registry";
-import { PLANNING_TOOLS } from "./planning";
+import { PLANNING_TOOLS, scheduleDayTool } from "./planning";
 
 function byName(name: string) {
   const definition = PLANNING_TOOLS.find((tool) => tool.name === name);
@@ -134,11 +135,226 @@ describe("the planning tools", () => {
     expect(cost.description).toMatch(/^Price for one person\b/);
   });
 
+  // The assistant's kindless AddActivity is stored as `pending` (`withDefaultKind`),
+  // so the contract's "Omitted = `planned`", true on the public API, is wrong here:
+  // a model that wants a settled stop would omit `kind` and flag every stop pending.
+  it("tells the model an AddActivity without a kind is pending, not planned", () => {
+    const add = shapeOf("AddActivity");
+    const kind = (add["kind"] as ZodTypeAny).description ?? "";
+    const mode = (add["mode"] as ZodTypeAny).description ?? "";
+    expect(kind).toContain("Omitted = `pending`");
+    expect(kind).not.toContain("Omitted = `planned`");
+    // The contract's warning about the retired kinds stays: without it a model
+    // sends `booked` or `travel` and spends a step on the refusal.
+    expect(kind).toContain("`idea`, `hold`, `booked` — are refused on write");
+    expect(kind).toContain("There is no `travel` kind");
+    expect(mode).not.toMatch(/omitted `kind` is `planned`/);
+  });
+
   it("AddActivity accepts a validated payload with no ids", () => {
     const parsed = (byName("AddActivity").input as unknown as ZodTypeAny).safeParse({
       title: "Lunch",
       dayRef: "day 1",
     });
     expect(parsed.success).toBe(true);
+  });
+});
+
+// Decision 17: the model orders the places, the server sets the times. The
+// failure this guards: a day whose stops are timed without regard to the
+// meal slots, the transfer a hop needs, or the end of the day, so the plan
+// comes back with a Tight transfer flag on every hop.
+describe("schedule_day", () => {
+  const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+  // Kyoto stops two kilometres apart, then Osaka (~43 km), then a place back in Osaka.
+  const PLACES = [
+    { name: "Kinkaku-ji", lat: 35.0394, lng: 135.7292 },
+    { name: "Nishiki Market", lat: 35.005, lng: 135.7649 },
+    { name: "Osaka Castle", lat: 34.6873, lng: 135.5262 },
+    { name: "Dotonbori", lat: 34.6687, lng: 135.5013 },
+    { name: "Universal Studios", lat: 34.6654, lng: 135.4323 },
+  ];
+
+  // What `deps.trip` holds of a day: the ids it lists and the activities by id.
+  function tripOf(pace: "slow" | "balanced" | "packed" | null, existing: { start: string; end: string }[] = []) {
+    const activities = Object.fromEntries(existing.map((timeWindow, i) => [`fixed-${i}`, { timeWindow }]));
+    return { pace, days: [{ activityIds: Object.keys(activities) }, { activityIds: [] }], activities };
+  }
+
+  async function scheduled(pace: "slow" | "balanced" | "packed") {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    const result = await scheduleDayTool.invoke(
+      {
+        dayRef: "day 1",
+        stops: [
+          { placeRef: 1, kind: "visit", minutes: 120 },
+          { placeRef: 2, kind: "meal", minutes: 60 },
+          { placeRef: 3, kind: "visit", minutes: 90 },
+          { placeRef: 4, kind: "meal", minutes: 90 },
+          { placeRef: 5, kind: "visit", minutes: 240 },
+        ],
+      },
+      { proposalBuffer, placeCache, trip: tripOf(pace) } as never,
+    );
+    const windows = proposalBuffer.collected().map((intent) => (intent.args as { timeWindow: { start: string; end: string } }).timeWindow);
+    return { result, windows, intents: proposalBuffer.collected() };
+  }
+
+  it("sets times that hold the meal slots, leave the transfer each hop needs, and end by the day's end", async () => {
+    const { result, windows } = await scheduled("balanced");
+
+    // The fifth stop (4 h) cannot end by 22:00 after dinner, so it is left out and said so.
+    expect(windows).toHaveLength(4);
+    expect(result).toMatchObject({ queued: true, dropped: [5] });
+
+    // Lunch is a midday stop, dinner an evening one.
+    expect(minutesOf(windows[1]!.start)).toBeGreaterThanOrEqual(12 * 60);
+    expect(minutesOf(windows[1]!.start)).toBeLessThanOrEqual(14 * 60);
+    expect(minutesOf(windows[3]!.start)).toBeGreaterThanOrEqual(18 * 60 + 30);
+
+    // Each hop leaves what the tight-transfer rule needs, at the rule's own speeds.
+    for (let i = 0; i + 1 < windows.length; i++) {
+      const km = haversineKm(PLACES[i]!, PLACES[i + 1]!);
+      const gap = minutesOf(windows[i + 1]!.start) - minutesOf(windows[i]!.end);
+      expect(gap, `hop ${i + 1}`).toBeGreaterThanOrEqual(transferMinutes(km, null));
+    }
+    // Kyoto to Osaka is rail: over an hour door to door, which a flat 15-minute gap would miss.
+    expect(minutesOf(windows[2]!.start) - minutesOf(windows[1]!.end)).toBeGreaterThanOrEqual(64);
+
+    // Nothing passes the day's end.
+    expect(minutesOf(windows[3]!.end)).toBeLessThanOrEqual(22 * 60);
+  });
+
+  // Its own case, with a day that fits, so the slot bound is what fails and not
+  // the stop count the full day above asserts first.
+  it("holds a lunch to the midday slot even when the day reaches it early", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    await scheduleDayTool.invoke(
+      { dayRef: "day 1", stops: [{ placeRef: 1, kind: "visit", minutes: 60 }, { placeRef: 2, kind: "meal", minutes: 60 }] },
+      { proposalBuffer, placeCache, trip: tripOf("balanced") } as never,
+    );
+    const lunch = (proposalBuffer.collected()[1]!.args as { timeWindow: { start: string } }).timeWindow;
+    expect(minutesOf(lunch.start)).toBeGreaterThanOrEqual(12 * 60);
+  });
+
+  it("starts a slow day later than a packed one", async () => {
+    const slow = await scheduled("slow");
+    const packed = await scheduled("packed");
+    expect(minutesOf(slow.windows[0]!.start)).toBeGreaterThan(minutesOf(packed.windows[0]!.start));
+  });
+
+  it("queues each stop as an AddActivity on the day, titled by the place the server found", async () => {
+    const { intents } = await scheduled("balanced");
+    expect(intents[1]).toMatchObject({
+      type: "AddActivity",
+      args: { title: "Nishiki Market", dayRef: "day 1", kind: "planned", placeRef: 2, tags: ["meal"] },
+    });
+  });
+
+  it("refuses a place the turn never searched, queueing nothing", async () => {
+    const proposalBuffer = newProposalBuffer();
+    const result = await scheduleDayTool.invoke(
+      { dayRef: "day 1", stops: [{ placeRef: 9, kind: "visit", minutes: 60 }] },
+      { proposalBuffer, placeCache: newPlaceCache(), trip: tripOf(null) } as never,
+    );
+    expect(result).toMatchObject({ error: expect.stringContaining("9") });
+    expect(proposalBuffer.collected()).toEqual([]);
+  });
+
+  const VISIT = (placeRef: number) => ({ placeRef, kind: "visit" as const, minutes: 60 });
+
+  // The failure this guards: a day with a Shinkansen or a check-in on it got
+  // stops timed from the pace start, on top of the fixed point.
+  it("starts after a timed stop the day already holds", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    await scheduleDayTool.invoke(
+      { dayRef: "day 1", stops: [VISIT(1), VISIT(2)] },
+      { proposalBuffer, placeCache, trip: tripOf("balanced", [{ start: "09:00", end: "11:00" }]) } as never,
+    );
+    const [first] = proposalBuffer.collected().map((intent) => (intent.args as { timeWindow: { start: string } }).timeWindow);
+    expect(minutesOf(first!.start)).toBeGreaterThanOrEqual(11 * 60);
+  });
+
+  // A dropped stop or a refusal invites a retry of the day; the second call
+  // must go after the first's stops, not restart at the pace start on top of them.
+  it("times a second call for the same day after the stops the first one queued", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    const deps = { proposalBuffer, placeCache, trip: tripOf("balanced") } as never;
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(1)] }, deps);
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(2)] }, deps);
+    const [a, b] = proposalBuffer.collected().map((intent) => (intent.args as { timeWindow: { start: string; end: string } }).timeWindow);
+    expect(minutesOf(b!.start)).toBeGreaterThan(minutesOf(a!.end));
+    // Another day is not held back by it.
+    await scheduleDayTool.invoke({ dayRef: "day 2", stops: [VISIT(3)] }, deps);
+    expect(proposalBuffer.collected()[2]!.args).toMatchObject({ timeWindow: { start: "09:00" } });
+  });
+
+  // The failure this guards: the retry's stop after an earlier stop got only
+  // the pace buffer, so an hour of rail was left 15 minutes and the
+  // tight-transfer rule flagged the assistant's own plan.
+  it("leaves a second call's stop the travel from the first call's stop", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer();
+    const deps = { proposalBuffer, placeCache, trip: tripOf("balanced") } as never;
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(1)] }, deps);
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(3)] }, deps);
+    const [a, b] = proposalBuffer.collected().map((intent) => (intent.args as { timeWindow: { start: string; end: string } }).timeWindow);
+    const km = haversineKm(PLACES[0]!, PLACES[2]!);
+    expect(minutesOf(b!.start) - minutesOf(a!.end)).toBeGreaterThanOrEqual(transferMinutes(km, null));
+  });
+
+  // The failure this guards: a refused stop is still collected, so its window
+  // pushed the retry past a slot the proposal will not hold.
+  it("does not count a refused stop's window as busy on the retry", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    // Refuses only the first collected intent.
+    const proposalBuffer = newProposalBuffer(() => [{ index: 0, noOp: false, message: "overlaps the train" }]);
+    const deps = { proposalBuffer, placeCache, trip: tripOf("balanced") } as never;
+    const first = await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(1)] }, deps);
+    expect(first).toMatchObject({ error: expect.stringContaining("overlaps the train") });
+    await scheduleDayTool.invoke({ dayRef: "day 1", stops: [VISIT(2)] }, deps);
+    expect(proposalBuffer.collected()[1]!.args).toMatchObject({ timeWindow: { start: "09:00" } });
+  });
+
+  // The failure this guards: the result named only counts, so the model could
+  // not place the transit leg it is asked for in a gap, and guessed a window.
+  it("returns each kept stop's server-set times", async () => {
+    const { result, windows } = await scheduled("balanced");
+    expect(result).toMatchObject({
+      queued: true,
+      stops: windows.map((timeWindow, i) => ({ placeRef: i + 1, ...timeWindow })),
+    });
+  });
+
+  // The failure this guards: stops 1..k-1 queued, the call answered with only
+  // the refusal, and the retry the answer invites sent them a second time.
+  it("names the stops already queued when the trip refuses one, so a retry does not repeat them", async () => {
+    const placeCache = newPlaceCache();
+    placeCache.add(PLACES);
+    const proposalBuffer = newProposalBuffer((intents) => [{ index: 1, noOp: false, message: "overlaps the train" }].filter(() => intents.length > 1));
+    const result = await scheduleDayTool.invoke(
+      { dayRef: "day 1", stops: [VISIT(1), VISIT(2), VISIT(3)] },
+      { proposalBuffer, placeCache, trip: tripOf("balanced") } as never,
+    );
+    expect(result).toMatchObject({ error: expect.stringContaining("overlaps the train") });
+    expect((result as { error: string }).error).toMatch(/already queued[^.]*1[^.]*3/i);
+    expect(proposalBuffer.collected()).toHaveLength(3);
+  });
+
+  it("does not take the backlog for a day", () => {
+    expect(scheduleDayTool.input.safeParse({ dayRef: null, stops: [VISIT(1)] }).success).toBe(false);
+    expect(scheduleDayTool.input.safeParse({ dayRef: "backlog", stops: [VISIT(1)] }).success).toBe(false);
+    expect(scheduleDayTool.input.safeParse({ dayRef: "day 2", stops: [VISIT(1)] }).success).toBe(true);
   });
 });

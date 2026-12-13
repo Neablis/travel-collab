@@ -14,3 +14,10 @@ test("/security answers HTML with exactly one h1, signed out", async ({ page }) 
   await expect(page.getByRole("heading", { level: 1, name: "Security at Caesura" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Reporting a vulnerability" })).toBeVisible();
 });
+
+test("/security says where the assistant runs, signed out", async ({ page }) => {
+  await page.goto("/security");
+  const data = page.getByRole("region", { name: "Your data" });
+  await expect(data).toContainText("The assistant's answers are written by");
+  await expect(data).toContainText("go to the same hosts");
+});

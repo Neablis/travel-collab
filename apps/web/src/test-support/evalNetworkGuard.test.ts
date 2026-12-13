@@ -10,6 +10,7 @@ describe("evalMayFetch", () => {
   it("admits this machine and the chat model provider", () => {
     expect(evalMayFetch("http://localhost:3000/api")).toBe(true);
     expect(evalMayFetch("https://api.anthropic.com/v1/messages")).toBe(true);
+    expect(evalMayFetch("https://openrouter.ai/api/v1/chat/completions")).toBe(true);
   });
 
   // Embeddings are our own box now (ADR-094): OpenAI is no longer a provider,

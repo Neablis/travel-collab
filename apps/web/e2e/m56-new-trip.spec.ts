@@ -57,6 +57,12 @@ test("five pages and Review make a trip holding every answer, and a new place re
   await card.getByRole("button", { name: "Review" }).click();
   await expect(decided).toHaveText(`${second} · Apr 10, 2027 · A week · Packed · Food, Museum`);
 
+  // M68: Review asks what to know; a chip appends its words to what was typed.
+  const brief = card.getByRole("textbox", { name: "Anything I should know?" });
+  await brief.fill("kids");
+  await card.getByRole("button", { name: "short day trips" }).click();
+  await expect(brief).toHaveValue("kids, short day trips");
+
   // *Plan with AI* makes the trip and goes to its Plan (the rail is part 6's).
   await card.getByRole("button", { name: "Plan with AI" }).click();
   await expect(page).toHaveURL(/\/trips\/[0-9a-f-]{36}/);

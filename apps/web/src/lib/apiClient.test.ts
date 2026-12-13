@@ -6,6 +6,7 @@ import {
   acceptInvite,
   applyAssistantProposal,
   postTurnOutcome,
+  stopAsk,
   askAssistant,
   cloneSharedTrip,
   createSavedDay,
@@ -382,6 +383,7 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
       skipped: [],
     }),
   postTurnOutcome: () => postTurnOutcome(UUID, "hand_off_pressed"),
+  stopAsk: () => stopAsk(TRIP_ID, UUID),
 };
 
 // Pure URL builders, and the two failure-shape builders every client module
@@ -1076,6 +1078,14 @@ describe("askEventsFromFrame", () => {
     "not json at all",
   ])("ignores %s", (payload) => {
     expect(apiClientModule.askEventsFromFrame(`data: ${payload}`)).toEqual([]);
+  });
+
+  // M68 decision 2: Stop names the turn, so the id has to arrive before the end.
+  it("reads the turn's id off the start chunk", () => {
+    const turnId = "0b9f1c2e-6d3a-4e1f-8a57-3c2d9e4f5a60";
+    expect(apiClientModule.askEventsFromFrame(`data: {"type":"start","messageMetadata":{"turnId":"${turnId}"}}`)).toEqual([
+      { type: "turn", turnId },
+    ]);
   });
 
   it("reads a multi-line data frame as one payload, per the SSE spec", () => {

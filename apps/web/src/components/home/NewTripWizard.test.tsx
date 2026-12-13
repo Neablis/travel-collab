@@ -239,7 +239,7 @@ describe("NewTripWizard — the pages", () => {
 
   // No free text anywhere (M56 scope 2): the one field in the flow is Where's
   // search, and every other page answers with a pick.
-  it("has no text field on any page but Where's search", async () => {
+  it("has no text field on any page but Where's search and Review's brief", async () => {
     renderWizard();
     const fields: string[] = [];
     const record = (page: string) =>
@@ -267,7 +267,7 @@ describe("NewTripWizard — the pages", () => {
       "length, counter: 0 text, 0 search",
       "pace: 0 text, 0 search",
       "about: 0 text, 0 search",
-      "review: 0 text, 0 search",
+      "review: 1 text, 0 search",
     ]);
   });
 
@@ -390,6 +390,59 @@ describe("NewTripWizard — Review", () => {
     // Plan with AI makes the trip and goes to it (the rail is part 6's).
     await user.click(screen.getByRole("button", { name: "Plan with AI" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.any(String), { navigate: true }));
+  });
+
+  it("sends what the traveller typed and chipped under Anything I should know? with Plan with AI, and nothing with Start empty", async () => {
+    aiEntitled.value = true;
+    const { createTrip, onCreated } = renderWizard();
+    await walkToReview();
+    await user.type(screen.getByRole("textbox", { name: "Anything I should know?" }), "kids");
+    await user.click(screen.getByRole("button", { name: "short day trips" }));
+    expect((screen.getByRole("textbox", { name: "Anything I should know?" }) as HTMLTextAreaElement).value).toBe("kids, short day trips");
+    await user.click(screen.getByRole("button", { name: "Plan with AI" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)?.kickoff).toMatch(/Plan this trip with me\..*Anything I should know: kids, short day trips\.$/);
+  });
+
+  it("hides Anything I should know? for a free account", async () => {
+    aiEntitled.value = false;
+    renderWizard();
+    await walkToReview();
+    expect(screen.queryByRole("textbox", { name: "Anything I should know?" })).toBeNull();
+  });
+
+  it("caps the brief at 500 characters and keeps the kickoff on one line", async () => {
+    aiEntitled.value = true;
+    const { createTrip, onCreated } = renderWizard();
+    await walkToReview();
+    const box = screen.getByRole("textbox", { name: "Anything I should know?" });
+    await user.type(box, "kids{Enter}{Enter}slow");
+    await user.click(screen.getByRole("button", { name: "Plan with AI" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    // takeIntoTrip hands the kickoff over once, so read it once.
+    const kickoff = takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)?.kickoff;
+    expect(kickoff).not.toMatch(/\n/);
+    expect(kickoff).toMatch(/Anything I should know: kids slow\.$/);
+    expect(box.getAttribute("maxlength")).toBe("500");
+  });
+
+  it("does not repeat a chip already in the brief", async () => {
+    aiEntitled.value = true;
+    renderWizard();
+    await walkToReview();
+    await user.click(screen.getByRole("button", { name: "kids" }));
+    await user.click(screen.getByRole("button", { name: "kids" }));
+    expect((screen.getByRole("textbox", { name: "Anything I should know?" }) as HTMLTextAreaElement).value).toBe("kids");
+  });
+
+  it("ignores the brief for Just create it", async () => {
+    aiEntitled.value = true;
+    const { createTrip, onCreated } = renderWizard();
+    await walkToReview();
+    await user.type(screen.getByRole("textbox", { name: "Anything I should know?" }), "kids");
+    await user.click(screen.getByRole("button", { name: "Just create it" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(takeIntoTrip(createTrip.mock.calls[0]![0].tripId!)).toBeNull();
   });
 
   it("takes the paid branch while the entitlement is unknown", async () => {

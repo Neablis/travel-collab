@@ -40,6 +40,7 @@ import {
 import { isDemoTripId } from "@/lib/demoTrip";
 import { firstDataSpent, primeTripSeed, seedFrom, spendFirstData, type TripFirstData, type TripSeed } from "@/lib/tripFirstData";
 import { placeGhosts } from "@/lib/suggestionOverlay";
+import { ProposalPreviewProvider } from "./ProposalPreview";
 import { boardMode } from "@/lib/tripRole";
 import { headSeqOf, useTripBroadcast } from "./broadcast";
 import { draftStops, enqueueDraft } from "./draftQueue";
@@ -1062,7 +1063,9 @@ export function TripProvider({
           because TripHeader returns early while the trip is loading, which is
           exactly when "saving…" matters. */}
       <PublishSaveState sync={sync} />
-      <TripSeedContext.Provider value={liveSeed}>{children}</TripSeedContext.Provider>
+      <TripSeedContext.Provider value={liveSeed}>
+        <ProposalPreviewProvider trip={trip} drawn={activeTrip}>{children}</ProposalPreviewProvider>
+      </TripSeedContext.Provider>
     </TripCtxContext.Provider>
   );
 }

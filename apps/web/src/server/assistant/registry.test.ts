@@ -36,7 +36,7 @@ import {
   newProposalBuffer,
   newUiOutcomeBuffer,
 } from "./deps";
-import { PLANNING_TOOLS } from "./tools/planning";
+import { PLANNING_TOOLS, scheduleDayTool } from "./tools/planning";
 import { PAGE_TOOLS } from "./tools/page";
 import { WIDGET_TOOLS } from "./tools/widgets";
 import { typedAddressesIn } from "./typedAddresses";
@@ -104,6 +104,7 @@ describe("the registry", () => {
         ...ACROSS_TRIP_TOOLS.map((t) => t.name),
         ...PLAYBOOK_TOOLS.map((t) => t.name),
         ...PLACE_TOOLS.map((t) => t.name),
+        scheduleDayTool.name,
         ...PLANNING_TOOLS.map((t) => t.name),
         insertPlaybookDayTool.name,
         ...WIDGET_TOOLS.map((t) => t.name),
@@ -163,6 +164,7 @@ describe("the AI SDK adapter", () => {
   // a test failure instead.
   it("refuses to build a tool whose declared collector the turn did not supply", () => {
     expect(() => aiToolsFor(PLANNING_TOOLS, {})).toThrow(/proposalBuffer/);
+    expect(() => aiToolsFor([scheduleDayTool], { proposalBuffer: newProposalBuffer() })).toThrow(/placeCache/);
     expect(() => aiToolsFor(PAGE_TOOLS, {})).toThrow(/pageBuffer/);
     // The same rule over M9's grounding pair: `search_places` cannot be built
     // without the port it spends through OR the cache that numbers what it

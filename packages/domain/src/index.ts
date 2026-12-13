@@ -3,6 +3,7 @@ export * from "./trip/decide";
 export * from "./trip/evolve";
 export * from "./trip/project";
 export * from "./trip/conflicts";
+export * from "./trip/schedule";
 export * from "./trip/detail";
 export * from "./trip/dates";
 export * from "./trip/equality";

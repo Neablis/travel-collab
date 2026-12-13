@@ -35,6 +35,10 @@ manager, not here.
   `KV_REST_API_URL` names it by its bare resource ID; with it off the container gets a
   timestamp suffix, the name does not resolve, and the cache fails open silently
   (KI-2026-11-15-a).
+- **One web container each.** Production and preview each run a single web
+  container, and the assistant's Stop registry (`askStop.ts`, in memory) depends on it:
+  a second replica would answer a Stop for a turn it is not running with a miss, and
+  the client would fall back to hanging up, which loses the proposal card.
 - **DNS** is a Cloudflare zone since 2026-11-09 (Vercel DNS stopped taking writes when the
   account was blocked). The domain is a Vercel-resold registration, so its nameservers are
   set in Vercel's domain dashboard. The apex, `www`, `staging.`, `coolify.`, `umami.`
@@ -118,7 +122,7 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `AUTH_SECRET`, `AUTH_URL` | runtime | runtime | Auth.js. Off Vercel, Auth.js trusts no host unless `AUTH_URL` (the public origin) or `AUTH_TRUST_HOST=true` is set, and every visitor then reads as signed out. **`AUTH_URL` must equal the public origin** (`https://caesura.today` in production, the same as `PUBLIC_ORIGIN`): without it Auth.js builds its origin from the container's bind address and sends `https://0.0.0.0:3000/api/auth/callback/google` as the OAuth callback, which Google refuses (found at the cutover). With `AUTH_URL` set, `proxy.ts` must build its rewrites from the request's own URL, not Auth.js's copy of it (fixed 2026-11-09) |
 | `API_TOKEN_PEPPER`, `API_TOKEN_PEPPER_PREVIOUS`, `COVER_PROXY_SECRET`, `INVITE_SUPER_CODE`, `CRON_SECRET` | runtime | runtime | Secrets the app signs or checks with |
 | `ADMIN_USER_IDS` | runtime | runtime | |
-| `ANTHROPIC_API_KEY`, `AI_LIVE`, `AI_MODEL`, `AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`, `AI_CLASSIFIER_MODEL` | runtime | runtime | The assistant |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `AI_LIVE`, `AI_MODEL`, `AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`, `AI_CLASSIFIER_MODEL`, `AI_FALLBACK_CHEAP`, `AI_FALLBACK_MID`, `AI_FALLBACK_STRONG` | runtime | runtime | The assistant. `OPENROUTER_API_KEY` must be set before any `AI_MODEL_*` or `AI_FALLBACK_*` names a non-`anthropic/` id, or every turn fails. `/security` reads them when it renders (it is not prerendered), so its "Your data" paragraph follows what the running server holds |
 | `EMBEDDING_URL`, `EMBEDDING_MODEL` | runtime | runtime | The TEI service's internal URL (port 80, no trailing slash) and the model it serves; they must name the same model (*TEI*, ADR-094). Unset `EMBEDDING_URL` means no embedding: the sweep skips and retrieval returns nothing |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; `STRIPE_TEST_SECRET_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` | runtime | test keys only | |
 | `RESEND_API_KEY`, `RESEND_EMAIL_DOMAIN` | runtime | runtime | Sign-in email |

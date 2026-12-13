@@ -38,12 +38,15 @@ import {
   PAGE_NOT_ON_TRIP_CODE,
   TRIP_DELETED_CODE,
   evaluateAiGrant,
+  withheldByClass,
+  PLAN_ONLY_TOOLS,
   type AdmissionPorts,
   type AdmissionStageName,
   type AiGrantRecord,
 } from "./admission";
 import { NO_CEILINGS, PERMITS_EVERYTHING, type EntitlementCeilings } from "./entitlements";
 import { turnNowOf } from "./context";
+import { ASSISTANT_TOOLS } from "./registry";
 import { EDGES, type Edge } from "./personas";
 
 const TRIP_ID = "11111111-1111-4111-8111-111111111111";
@@ -64,6 +67,8 @@ const CLASSIFIED_AS_WRITE: AskIntentRecord = {
   latencyMs: 1,
   usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
 };
+
+const CLASSIFIED_AS_PLAN: AskIntentRecord = { ...CLASSIFIED_AS_WRITE, taskClass: "plan", verdict: '{"result":"plan"}' };
 
 function detailFor(role: TripRole, userId: string): TripDetail {
   return tripDetailFactory.build(
@@ -420,6 +425,72 @@ describe("the ai.grant record", () => {
     expect(admission.grant.classWithheld).toBe(false);
   });
 
+  // `schedule_day` is tagged for `plan` alone, so an edit turn's class filter
+  // removes it. That is not a change the person lost: on an edit turn
+  // AddActivity does the job, so the instruction must not tell the model
+  // "some change tools are not available" (it cost every edit step 307 chars).
+  it("reports nothing withheld on an edit turn whose only class-filtered tool is plan-only", async () => {
+    const { ports } = spyPorts({ classify: async () => CLASSIFIED_AS_WRITE });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    expect(admission.grant.taskClass).toBe("edit");
+    expect(admission.grant.tools.map((tool) => tool.name)).not.toContain("schedule_day");
+    expect(admission.grant.classWithheld).toBe(false);
+  });
+
+  // M68 part 10: a plan turn enters Discover, so its first step already holds the
+  // search tools and the turn never spends a step (and the cached prefix) on
+  // `switch_persona`. An edit turn on the same page still enters Schedule.
+  it("enters a plan turn in Discover with the plan set, and offers no switch_persona", async () => {
+    const { ports } = spyPorts({ classify: async () => CLASSIFIED_AS_PLAN });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    const names = admission.grant.tools.map((tool) => tool.name);
+    expect(admission.grant.taskClass).toBe("plan");
+    expect(admission.grant.persona).toBe("discover");
+    expect(names).toContain("search_places");
+    expect(names).toContain("schedule_day");
+    expect(names).not.toContain("switch_persona");
+    expect(admission.grant.switches).toEqual({});
+  });
+
+  it("keeps a plan nobody determined in Schedule, with the whole set", async () => {
+    const { ports } = spyPorts({ classify: async () => ({ ...CLASSIFIED_AS_PLAN, certainty: "unsure" }) });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    expect(admission.grant.persona).toBe("schedule");
+    expect(admission.grant.tools.map((tool) => tool.name)).toContain("switch_persona");
+  });
+
+  it("keeps an edit turn's entry in Schedule", async () => {
+    const { ports } = spyPorts({ classify: async () => CLASSIFIED_AS_WRITE });
+    const admission = await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
+
+    expect(admission.ok).toBe(true);
+    if (!admission.ok) return;
+    expect(admission.grant.persona).toBe("schedule");
+    expect(admission.grant.tools.map((tool) => tool.name)).toContain("switch_persona");
+  });
+
+  // The exception is one named tool, not "any tool tagged plan alone": a second
+  // one must be added to the list on purpose, or the edit turn is told it lost it.
+  it("reports a class-filtered tool withheld unless it is a named plan-only one", () => {
+    const tagged = (name: string) => ({ name, taskClasses: ["plan"] }) as never;
+    expect(withheldByClass([tagged("schedule_day")], [])).toBe(false);
+    expect(withheldByClass([tagged("some_future_plan_tool")], [])).toBe(true);
+  });
+
+  it("lists every tool tagged for plan alone as a named plan-only tool", () => {
+    const planOnly = ASSISTANT_TOOLS.filter((tool) => tool.taskClasses?.length === 1 && tool.taskClasses[0] === "plan").map((tool) => tool.name);
+    expect(planOnly.sort()).toEqual([...PLAN_ONLY_TOOLS].sort());
+  });
+
   // A viewer's turn is read-only, and the record says so in the same field an
   // editor's does — which is what makes "what is and isn't allowed" one query.
   it("records a viewer's narrower grant, and never classifies their turn", async () => {
@@ -772,18 +843,18 @@ describe("what a turn is for, and which slot answers it", () => {
     });
   });
 
-  // The classifier's verdict, all the way through to a model id. `plan` is the
-  // one class that reaches the strong slot, and it is the one whose misrouting
-  // §5 says is worth paying for.
-  it("routes a turn the classifier called plan to the strong slot", async () => {
+  // The classifier's verdict, all the way through to a model id. `plan` answers
+  // on the mid slot (M68 decision 11); no class reaches the strong slot any more
+  // (decision 15); it is left for a ceiling or an operator's slot map to name.
+  it("routes a turn the classifier called plan to the mid slot", async () => {
     const { ports, records } = spyPorts({
       classify: async () => ({ ...CLASSIFIED_AS_WRITE, taskClass: "plan", verdict: '{"result":"plan"}' }),
     });
     await evaluateAiGrant({ request: askFor(TRIP_TURN), tripId: TRIP_ID, ports });
 
     expect(records[0]!.taskClass).toBe("plan");
-    expect(records[0]!.tier).toBe("strong");
-    expect(records[0]!.model).toBe("test/model-strong");
+    expect(records[0]!.tier).toBe("mid");
+    expect(records[0]!.model).toBe("test/model-mid");
   });
 
   // The two structural answers, pinned directly, because neither is derivable

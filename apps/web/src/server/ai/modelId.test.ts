@@ -14,9 +14,17 @@ describe("resolveChatModel", () => {
     expect(resolveChatModel("anthropic/claude-haiku-4-5").model).toBe("claude-haiku-4-5");
   });
 
-  it("throws for a chat model from any other provider", () => {
-    expect(() => resolveChatModel("openai/gpt-x")).toThrow(/only anthropic/);
-    expect(() => resolveChatModel("claude-haiku-5.5")).toThrow(/only anthropic/);
+  it("resolves any other vendor/model id to OpenRouter, unchanged", () => {
+    expect(resolveChatModel("deepseek/deepseek-v3.2")).toEqual({
+      provider: "openrouter",
+      model: "deepseek/deepseek-v3.2",
+      id: "deepseek/deepseek-v3.2",
+    });
+  });
+
+  it("throws for an id with no vendor prefix", () => {
+    expect(() => resolveChatModel("claude-haiku-5.5")).toThrow(/vendor\/model/);
+    expect(() => resolveChatModel("anthropic/")).toThrow(/vendor\/model/);
   });
 
   it("trims whitespace and a literal trailing backslash-n a pasted value carried", () => {
