@@ -11,12 +11,13 @@
 // **A part that reported no usage is charged an estimate, never nothing**
 // (KI-2026-10-13-c). The ledger's own price is null for it — unmeasured is not
 // free — but the cap is the run's one guard on paid spend, and a null used to
-// add $0 to it: a 3-step Opus turn went by as "unpriced" and the run reported
+// add $0 to it: a 3-step turn on a dear model went by as "unpriced" and the run reported
 // $0.38 against about $0.47 spent. Here such a part is priced at the model's
 // rate on a generous guess, and the turn says which part it guessed.
 import type { TurnLedger } from "@/server/assistant/ledger";
-import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { microUsdFor, rateAt } from "@/server/entitlements/modelRates";
+import { ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
+import { microUsdFor, rateAt, ratedModelOf, UNRATED_MODEL_STAND_IN } from "@/server/entitlements/modelRates";
+import { toolCallValidity } from "./grade";
 
 /**
  * The input charged to a part that reported none, when the turn offers
@@ -83,6 +84,25 @@ export function turnSpend(ledger: TurnLedger, at: Date): TurnSpend {
 /** The configured models that have no rate as of `at`: a run on any of them cannot be capped. */
 export function unpricedModels(models: readonly string[], at: Date): string[] {
   return [...new Set(models)].filter((model) => rateAt(model, at) === null);
+}
+
+/**
+ * What a turn that may throw is charged, and what must still fit under the cap
+ * before one starts (M68 part 12). A turn that throws after paying for steps has
+ * no ledger to price, so it is charged the most a turn can cost: the server's
+ * input ceiling, all fresh, and one step's output ceiling, at the dearest of
+ * the models in play. A model with no rate counts as Sonnet, never as free.
+ */
+export function turnReserveMicroUsd(models: readonly string[], at: Date): number {
+  const one = (model: string) =>
+    microUsdFor(model, ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS, at) ??
+    microUsdFor(UNRATED_MODEL_STAND_IN, ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS, at)!;
+  return Math.max(0, ...models.map(one));
+}
+
+/** Whether another turn may start: what is spent plus its reserve fits the cap. An invalid cap (null) starts nothing. */
+export function canStartTurn(capMicroUsd: number | null, spentMicroUsd: number, reserveMicroUsd: number): boolean {
+  return capMicroUsd !== null && spentMicroUsd + reserveMicroUsd <= capMicroUsd;
 }
 
 /** The cap a run starts with when `EVAL_MAX_USD` is not set: ten cents. */
@@ -165,4 +185,120 @@ export function summariseRows(rows: readonly SpendRow[]): RunSummary {
       microUsd: known(rows.map((row) => row.microUsd)).length,
     },
   };
+}
+
+/** The share of a candidate's tool calls that must parse and apply (M68 decision 14). */
+export const MIN_VALID_CALL_SHARE = 0.98;
+
+/** How far below the tier's current model a candidate's score may fall and still pass. */
+export const SCORE_TOLERANCE = 0.05;
+
+/** One model's bake-off result on one tier: its quality, its tool-call validity and its price per turn. */
+export interface BakeOffResult {
+  model: string;
+  /** The eval's score for the tier's cases, 0 to 1. */
+  score: number;
+  validCalls: number;
+  totalCalls: number;
+  /** Mean micro-dollars per turn; null when any turn could not be priced. */
+  meanMicroUsd: number | null;
+}
+
+export interface BakeOffRow extends BakeOffResult {
+  validShare: number;
+  passes: boolean;
+}
+
+/**
+ * **One tier's bake-off table, and its winner** (M68 decisions 13 and 14). A
+ * candidate passes on a score within 5% of the tier's current model (`baseline`)
+ * and at least 98% valid tool calls; the cheapest passing model wins, the
+ * baseline included. A candidate with no price cannot be ranked, so it never
+ * wins. When nothing passes the baseline stays: a bake-off does not move a
+ * tier it cannot justify moving.
+ */
+export function bakeOffTable(
+  tier: string,
+  baseline: BakeOffResult,
+  candidates: readonly BakeOffResult[],
+): { tier: string; rows: BakeOffRow[]; winner: string } {
+  const row = (result: BakeOffResult, isBaseline: boolean): BakeOffRow => {
+    // No call is nothing to validate, so it passes only where the baseline made
+    // none either (a case that needs no tool): never as a perfect record.
+    const validShare = result.totalCalls === 0 ? (baseline.totalCalls === 0 ? 1 : 0) : result.validCalls / result.totalCalls;
+    const passes =
+      isBaseline ||
+      (result.score >= baseline.score * (1 - SCORE_TOLERANCE) && validShare >= MIN_VALID_CALL_SHARE && result.meanMicroUsd !== null);
+    return { ...result, validShare, passes };
+  };
+  const rows = [row(baseline, true), ...candidates.map((candidate) => row(candidate, false))];
+  // The baseline's own price may be unknown; it then ranks last among the passers.
+  const price = (r: BakeOffRow) => r.meanMicroUsd ?? Number.POSITIVE_INFINITY;
+  const winner = rows.filter((r) => r.passes).reduce((best, r) => (price(r) < price(best) ? r : best));
+  return { tier, rows, winner: winner.model };
+}
+
+/** One graded turn of a candidate: its checks, its tool calls and its price. */
+export interface BakeOffTurn {
+  checksPassed: number;
+  checks: number;
+  validCalls: number;
+  totalCalls: number;
+  /** `turnSpend`'s figure; null where a model had no rate. */
+  microUsd: number | null;
+}
+
+/**
+ * One model's turn, from what that model itself served (M68 part 12). A turn
+ * can hold other models' steps: OpenRouter's fallback, another tier after an
+ * escalation. Their calls and their cost are not this model's, so only the
+ * steps whose recorded model is `model` count, and the classifier does not. A
+ * step recorded under the model's dated canonical slug (OpenRouter's reply)
+ * is the model's own: `ratedModelOf` reads it back. A turn
+ * the model served no step of, or with no ledger, is a failed, unpriced turn
+ * however its checks went: it cannot win on someone else's output.
+ */
+export function bakeOffTurnOf(
+  ledger: TurnLedger | undefined,
+  checks: { passed: number; total: number },
+  model: string,
+  at: Date,
+): BakeOffTurn {
+  const own = new Set(ledger?.stepSpend.filter((step) => ratedModelOf(step.model) === model).map((step) => step.index));
+  if (ledger === undefined || own.size === 0) return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null };
+  const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && own.has(call.stepIndex)));
+  const ownCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => own.has(step.index)), cost: { ...ledger.cost, classifier: null } }, at);
+  return { checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: ownCost.microUsd };
+}
+
+/**
+ * A candidate's turns as one `BakeOffResult`: the score is the mean share of
+ * each turn's checks that passed (a turn with none counts as passed), the
+ * calls are pooled, and the cost per turn is the mean of the ledger's own
+ * prices, null when any turn had none.
+ */
+export function bakeOffResult(model: string, turns: readonly BakeOffTurn[]): BakeOffResult {
+  const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+  const prices = turns.map((turn) => turn.microUsd);
+  return {
+    model,
+    score: turns.length === 0 ? 0 : sum(turns.map((turn) => (turn.checks === 0 ? 1 : turn.checksPassed / turn.checks))) / turns.length,
+    validCalls: sum(turns.map((turn) => turn.validCalls)),
+    totalCalls: sum(turns.map((turn) => turn.totalCalls)),
+    meanMicroUsd: turns.length === 0 || prices.some((price) => price === null) ? null : Math.round(sum(prices as number[]) / turns.length),
+  };
+}
+
+/** One tier's table as lines for the run's log, the winner last. */
+export function bakeOffReport(table: ReturnType<typeof bakeOffTable>): string[] {
+  const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+  return [
+    `bake-off, ${table.tier} tier:`,
+    ...table.rows.map(
+      (row) =>
+        `  ${row.passes ? "PASS" : "FAIL"} ${row.model}  score ${percent(row.score)}  valid calls ${percent(row.validShare)}  ` +
+        `${row.meanMicroUsd === null ? "unpriced" : dollars(row.meanMicroUsd)} a turn`,
+    ),
+    `  winner: ${table.winner}`,
+  ];
 }

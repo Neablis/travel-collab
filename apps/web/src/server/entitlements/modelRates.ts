@@ -145,7 +145,9 @@ export const MODEL_RATES: readonly ModelRate[] = [
   },
   // **The Anthropic tiers, through the Gateway on our own key** (BYOK, decided
   // 2026-10-10): classifier and cheap on Haiku 5.5, mid on Sonnet 5.5, strong
-  // on Opus 5.5. With BYOK the request is billed by Anthropic, not by the
+  // on Opus 5.5 until M68 moved it to Sonnet 5.5 (the Opus row below stays: it
+  // is history, and every step served on it before that is still priceable).
+  // With BYOK the request is billed by Anthropic, not by the
   // Gateway, so these are ANTHROPIC'S list prices (base, not the Gateway's US
   // regional +10%), read 2026-10-10. Cache writes are 1.25x input and cached
   // reads 0.1x, as Anthropic prices them. One disagreement, resolved to the
@@ -178,6 +180,64 @@ export const MODEL_RATES: readonly ModelRate[] = [
     outputMicroUsdPerMTok: 20_000_000,
     cacheReadInputMicroUsdPerMTok: 200_000,
     cacheWriteInputMicroUsdPerMTok: 5_000_000,
+  },
+  // **The bake-off candidates, on OpenRouter** (M68 part 12), priced before
+  // anyone runs them so the eval's cap holds. Read 2026-12-13 from OpenRouter's
+  // models API (https://openrouter.ai/api/v1/models), per MTok. Cache writes
+  // are entered only where OpenRouter lists a price the app would be charged
+  // differently for (Gemini's); a cache write on the others is read as fresh
+  // input, which can only overstate. DeepSeek's id was already priced on
+  // 2026-08-16 and 2026-10-03 for the Gateway; this row re-prices it for
+  // OpenRouter from today and leaves the history alone.
+  {
+    model: "qwen/qwen3.7-flash",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 30_000,
+    outputMicroUsdPerMTok: 130_000,
+    cacheReadInputMicroUsdPerMTok: 6_000,
+  },
+  {
+    model: "deepseek/deepseek-v4-flash-0731",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 60_000,
+    outputMicroUsdPerMTok: 180_000,
+    cacheReadInputMicroUsdPerMTok: 15_000,
+  },
+  {
+    model: "z-ai/glm-5.3-flash",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 74_000,
+    outputMicroUsdPerMTok: 240_000,
+    cacheReadInputMicroUsdPerMTok: 20_000,
+  },
+  {
+    model: "minimax/minimax-m3",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 300_000,
+    outputMicroUsdPerMTok: 1_200_000,
+    cacheReadInputMicroUsdPerMTok: 60_000,
+  },
+  {
+    model: "z-ai/glm-5.2",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 620_000,
+    outputMicroUsdPerMTok: 2_420_000,
+    cacheReadInputMicroUsdPerMTok: 140_000,
+  },
+  {
+    model: "minimax/minimax-m4",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 800_000,
+    outputMicroUsdPerMTok: 3_100_000,
+    cacheReadInputMicroUsdPerMTok: 50_000,
+  },
+  {
+    model: "google/gemini-3.7-flash",
+    effectiveFrom: "2026-12-13",
+    inputMicroUsdPerMTok: 750_000,
+    outputMicroUsdPerMTok: 3_750_000,
+    cacheReadInputMicroUsdPerMTok: 75_000,
+    cacheWriteInputMicroUsdPerMTok: 41_700,
   },
 ];
 
@@ -216,7 +276,8 @@ export function rateAt(
   const key = `${model}\u0000${Math.floor(at.getTime() / DAY_MS)}`;
   let rate = committedRateMemo.get(key);
   if (rate === undefined) {
-    rate = scanRates(model, at, history);
+    // A dated canonical slug (what OpenRouter reports) is its rated id's rate.
+    rate = scanRates(model, at, history) ?? scanRates(ratedModelOf(model) ?? model, at, history);
     committedRateMemo.set(key, rate);
   }
   return rate;
@@ -282,4 +343,53 @@ export function microUsdFor(
     (fresh * rate.inputMicroUsdPerMTok + cached * cachedRate + written * writtenRate) / 1_000_000;
   const output = (tokensOut * rate.outputMicroUsdPerMTok) / 1_000_000;
   return Math.round(input + output);
+}
+
+/**
+ * What one "step" of step quota is worth, in micro-dollars: a typical mid-tier
+ * step on Sonnet 5.5 (the mid tier today), roughly 12k input tokens, two thirds
+ * of them cache reads (the history prefix is re-sent every step), 500 output:
+ *
+ *   4,000 fresh  x $2.00/MTok  =  8,000
+ *   8,000 cached x $0.20/MTok  =  1,600
+ *     500 output x $10/MTok    =  5,000
+ *                                14,600  ->  15,000
+ *
+ * The step quotas' numbers were set in steps, so they keep meaning what they
+ * meant for a mid-tier turn. With nothing cached the same step is 29,000, 1.9
+ * units; a cheaper step uses less than one. Dearer steps count for more, up to
+ * the reservation (`stepQuotaUnits` in quota.ts).
+ */
+export const STEP_QUOTA_MICRO_USD = 15_000;
+
+/**
+ * What a model with no rate is charged as: Sonnet 5.5, the dearest model the
+ * app routes to (M68 decision 15). A step served by an id nobody priced (an
+ * OpenRouter fallback under another slug) weighs its tokens at this rate, not
+ * one flat step, so the quota never makes the unknown the cheapest to meter.
+ */
+export const UNRATED_MODEL_STAND_IN = "anthropic/claude-sonnet-5.5";
+
+const DATED_SUFFIX = /-(\d{8})$/;
+
+/**
+ * The rated model a served id is, or null. OpenRouter answers with a model's
+ * dated canonical slug (`minimax/minimax-m3-20260531` for the id
+ * `minimax/minimax-m3`; `deepseek/deepseek-v4-flash-20260731` for the pinned
+ * `-0731`), which keys no rate. A served id is the rated one when it is the id
+ * itself, the id plus `-YYYYMMDD`, or the id's trailing `-MMDD` widened to a
+ * full date ending in the same month and day. Never across vendors or
+ * families: the whole id before the date must equal the rated id's.
+ */
+export function ratedModelOf(served: string): string | null {
+  const date = DATED_SUFFIX.exec(served)?.[1];
+  for (const { model } of MODEL_RATES) {
+    if (served === model) return model;
+    if (date === undefined) continue;
+    const stem = served.slice(0, -9);
+    if (stem === model) return model;
+    const pinned = /^(.*)-(\d{4})$/.exec(model);
+    if (pinned && stem === pinned[1] && date.slice(4) === pinned[2]) return model;
+  }
+  return null;
 }

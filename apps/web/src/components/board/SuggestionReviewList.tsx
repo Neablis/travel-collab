@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Text } from "@/components/ui/text";
+import { isProposalGhost } from "@/lib/proposalGhosts";
 import type { Ghost } from "@/lib/suggestionOverlay";
 
 /**
@@ -18,6 +19,12 @@ export function SuggestionReviewList({ ghosts, actions }: { ghosts: readonly Gho
           <Text as="span" className="text-sm text-ink">
             {ghost.description}
           </Text>
+          {/* Said in words: its sentence is the card's, and its decision is the card's. */}
+          {isProposalGhost(ghost) && (
+            <Text as="span" className="text-xs text-slate">
+              The assistant&apos;s proposal, waiting for your approval
+            </Text>
+          )}
           {actions(ghost)}
         </li>
       ))}

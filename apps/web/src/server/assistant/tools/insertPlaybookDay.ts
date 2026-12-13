@@ -87,7 +87,11 @@ export const insertPlaybookDayTool = defineTool({
     // stream: `/ask/apply` refuses an over-cap approval (limits.ts), and a
     // turn cannot draft a card that would be refused. Refused as a tool
     // result rather than a throw — the model can read it and stop.
-    if (deps.proposalBuffer.inserts().length >= MAX_PROPOSAL_INSERTS) {
+    const held = deps.proposalBuffer.heldInserts();
+    if (held.includes(savedDayId)) {
+      return { error: "That day is already on the earlier changes this turn builds on. Do not insert it again; tell the user it is there." };
+    }
+    if (held.length + deps.proposalBuffer.inserts().length >= MAX_PROPOSAL_INSERTS) {
       return {
         error: `You have already queued ${MAX_PROPOSAL_INSERTS} playbook days, which is the most one proposal may carry. Stop and tell the user what you have drafted.`,
       };

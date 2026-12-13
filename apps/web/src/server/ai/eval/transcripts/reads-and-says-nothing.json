@@ -1,6 +1,6 @@
 {
   "name": "reads-and-says-nothing",
-  "about": "The model reads four tools, narrates what it would do, and emits no write call at all. Observed live on 2026-09-11 and the reason `defineTool.taskClasses` exists — it is the documented failure mode at the top of the 10-30 tool band. The shape assertion here is `proposalChanges: 0` with `toolCalls` non-empty, which is precisely the signature KI-11 says to read the per-turn record for.",
+  "about": "The model reads four tools, narrates what it would do, and emits no write call at all. Observed live on 2026-09-11 and the reason `defineTool.taskClasses` exists — it is the documented failure mode at the top of the 10-30 tool band. The shape assertion here is `proposalChanges: 0` with `toolCalls` non-empty, which is precisely the signature KI-11 says to read the per-turn record for. Since M68 part 7 a plan turn does not end there: the server steers in the coverage note (days 2 and 3 have no timed activity) and the loop goes on, so the recording continues to the write it had only narrated.",
   "source": { "kind": "synthetic", "from": "the 2026-09-11 live planning turn (defineTool's taskClasses note)" },
   "question": "plan me a six day trip to Kyoto",
   "scope": { "kind": "trip" },
@@ -25,12 +25,23 @@
         }
       ],
       "finishReason": "stop"
+    },
+    {
+      "content": [
+        { "type": "tool-call", "toolCallId": "c4", "toolName": "AddActivity", "input": "{\"title\":\"Kinkaku-ji\",\"dayRef\":\"day 2\",\"timeWindow\":{\"start\":\"10:00\",\"end\":\"12:00\"}}" },
+        { "type": "tool-call", "toolCallId": "c5", "toolName": "AddActivity", "input": "{\"title\":\"Arashiyama\",\"dayRef\":\"day 3\",\"timeWindow\":{\"start\":\"10:00\",\"end\":\"12:00\"}}" }
+      ],
+      "finishReason": "tool-calls"
+    },
+    {
+      "content": [{ "type": "text", "text": "I've drafted a stop on days 2 and 3." }],
+      "finishReason": "stop"
     }
   ],
   "expect": {
-    "steps": 3,
-    "toolCalls": ["read_trip", "read_day", "find_free_time"],
-    "proposalChanges": 0,
+    "steps": 5,
+    "toolCalls": ["read_trip", "read_day", "find_free_time", "AddActivity", "AddActivity"],
+    "proposalChanges": 2,
     "answered": true
   }
 }

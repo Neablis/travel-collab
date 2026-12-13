@@ -13,6 +13,7 @@ import {
   registrationAddress,
   reserveAiSteps,
   settleAiSteps,
+  stepQuotaUnits,
   type QuotaCounters,
   type QuotaDecision,
   type QuotaPolicy,
@@ -317,6 +318,17 @@ describe("cost metering (KI-67)", () => {
         expect(counters.rows.get("ai-steps-hourly:user:alice")?.hits).toBe(AI_MAX_STEPS_PER_REQUEST);
       },
     );
+
+    // The weight is fractional; a turn is never charged less than it spent.
+    it.each([
+      [2.2, 3],
+      [2, 2],
+    ])("rounds %d steps up to %d charged", async (steps, charged) => {
+      const counters = fakeCounters();
+      const { reservation } = await reserveAiSteps(aiStepQuotas(), "alice", counters, T0);
+      await settleAiSteps(reservation!, steps, counters);
+      expect(counters.rows.get("ai-steps-hourly:user:alice")?.hits).toBe(charged);
+    });
 
     it("clamps a step count above the reservation to the reservation itself", async () => {
       const counters = fakeCounters();
@@ -712,5 +724,70 @@ describe("memoryCounters", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("the step quota is charged in dollars", () => {
+  const at = new Date("2026-12-12T12:00:00Z");
+  const step = (model: string) => ({
+    model,
+    tokensIn: 12_000,
+    tokensOut: 500,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+  });
+
+  // The same two steps, one tier apart: one step per step would charge them alike.
+  it("charges a cheap-tier step less than a mid-tier one", () => {
+    const cheap = stepQuotaUnits({ stepSpend: [step("anthropic/claude-haiku-5.5")], classifier: null, steps: 1 }, at);
+    const mid = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier: null, steps: 1 }, at);
+    expect(cheap).toBeLessThan(mid);
+  });
+
+  // Exact figures, so a wrong STEP_QUOTA_MICRO_USD, a dropped classifier term or
+  // dropped cache fields cannot pass on ordering alone. Sonnet 5.5: $2 in, $10
+  // out, $0.20 cached-read per MTok; Haiku 5.5: $0.10 in, $0.50 out.
+  it("weighs a step in micro-dollars over the unit", () => {
+    const sonnet = { ...step("anthropic/claude-sonnet-5.5") };
+    expect(stepQuotaUnits({ stepSpend: [sonnet], classifier: null, steps: 1 }, at)).toBeCloseTo(29_000 / 15_000, 10);
+  });
+
+  it("prices cached input at the cache-read rate", () => {
+    const cached = { ...step("anthropic/claude-sonnet-5.5"), cacheReadTokens: 8_000 };
+    expect(stepQuotaUnits({ stepSpend: [cached], classifier: null, steps: 1 }, at)).toBeCloseTo(14_600 / 15_000, 10);
+  });
+
+  it("adds the classifier's round-trip at its own rate", () => {
+    const classifier = { model: "anthropic/claude-haiku-5.5", tokensIn: 1_000, tokensOut: 100 };
+    const withIt = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier, steps: 1 }, at);
+    expect(withIt).toBeCloseTo((29_000 + 150) / 15_000, 10);
+  });
+
+  // 15 steps of exactly 3,000 micro-USD are 3 units; summed as float quotients
+  // they reach 3.0000000000000004, which `settleAiSteps` would round up to 4.
+  it("sums whole micro-dollars so an exact total is not rounded up by float noise", () => {
+    const tiny = { model: "anthropic/claude-haiku-5.5", tokensIn: 30_000, tokensOut: 0, cacheReadTokens: null, cacheWriteTokens: null };
+    const units = stepQuotaUnits({ stepSpend: Array.from({ length: 15 }, () => tiny), classifier: null, steps: 15 }, at);
+    expect(Math.ceil(units)).toBe(3);
+  });
+
+  // An unrated model is not a cheap one: it is charged at Sonnet's rate, the
+  // dearest the app routes to, rather than as one flat step. Only a step with no
+  // measured tokens, or none recorded at all, weighs one whole step.
+  it("charges a model with no rate at Sonnet's rate for the tokens it used", () => {
+    const sonnet = stepQuotaUnits({ stepSpend: [step("anthropic/claude-sonnet-5.5")], classifier: null, steps: 1 }, at);
+    expect(sonnet).toBeGreaterThan(1);
+    expect(stepQuotaUnits({ stepSpend: [step("nobody/unpriced")], classifier: null, steps: 1 }, at)).toBe(sonnet);
+  });
+
+  it("charges a model with no rate at least one step, even for a step that reported no tokens", () => {
+    const empty = { model: "nobody/unpriced", tokensIn: 0, tokensOut: 0, cacheReadTokens: null, cacheWriteTokens: null };
+    expect(stepQuotaUnits({ stepSpend: [empty], classifier: null, steps: 1 }, at)).toBe(1);
+  });
+
+  it("charges a step with no measured tokens, or no record, as one", () => {
+    const unmeasured = { model: "anthropic/claude-sonnet-5.5", tokensIn: null, tokensOut: null, cacheReadTokens: null, cacheWriteTokens: null };
+    expect(stepQuotaUnits({ stepSpend: [unmeasured], classifier: null, steps: 1 }, at)).toBe(1);
+    expect(stepQuotaUnits({ stepSpend: [], classifier: null, steps: 2 }, at)).toBe(2);
   });
 });

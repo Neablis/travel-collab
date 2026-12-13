@@ -178,7 +178,9 @@ export function RiverBlock({
   onTouchPress,
   lifted = false,
   suggestion,
+  proposed,
   movingTo,
+  movingToProposal = false,
   draft,
 }: {
   activity: ActivityView;
@@ -226,12 +228,20 @@ export function RiverBlock({
    */
   suggestion?: (trigger: ReactElement) => ReactNode;
   /**
+   * The assistant's waiting proposal changes this stop (M68 decision 4): the
+   * change ids its card's sentences find the stop by, and whether it removes
+   * it, which strikes the title through. It is on the confirmed plan still.
+   */
+  proposed?: { changeIds: readonly string[]; removing: boolean; alsoSuggested: boolean };
+  /**
    * A pending change moves this stop to another day, where it is drawn as a
    * dashed block: that day's name. This block stays solid, because it is still
    * on the confirmed plan, and its pill says "Moving to Day 16" rather than
    * "Suggested" (Mitchell's preview comment, 2026-10-10).
    */
   movingTo?: string;
+  /** The move in `movingTo` is the assistant's proposal's; false where a collaborator's suggestion makes it. */
+  movingToProposal?: boolean;
   /**
    * A suggester's unsent draft adds this stop, or changes it (W76). An added
    * stop is drawn as a placeholder, as a suggestion's ghost is; a changed one
@@ -339,6 +349,10 @@ export function RiverBlock({
 
   const look = riverLook(activity, window);
   const overlapping = overlapPartners.length > 0;
+  // Whose words the block speaks in. Where a collaborator's suggestion moves the
+  // stop, the day named is theirs, so the block stays "suggested" and the
+  // proposal's part is the "and" (removal is the proposal's alone, and wins).
+  const proposalLeads = proposed !== undefined && (proposed.removing || movingTo === undefined || movingToProposal);
   const range = toClockRange(window.start, window.end, clock);
   // A leg's place is both its ends (Mitchell, 2026-09-30, option "B"): "Taipei
   // → Tainan" in the slot a stop's own place takes, where the map's line was
@@ -369,7 +383,18 @@ export function RiverBlock({
     bookedBy !== null ? `booked by ${bookedBy}` : null,
     addedBy !== null ? `added by ${addedBy}` : null,
     hasConflict ? "has conflicts" : null,
-    suggestion ? (movingTo === undefined ? "has a suggested change" : `suggested to move to ${movingTo}`) : null,
+    suggestion
+      ? proposalLeads
+        ? [
+            proposed.removing ? "proposed to be removed" : movingTo === undefined ? "has a proposed change" : `proposed to move to ${movingTo}`,
+            proposed.alsoSuggested ? "and a suggested change" : null,
+          ]
+            .filter((part) => part !== null)
+            .join(" ")
+        : movingTo === undefined
+          ? "has a suggested change"
+          : `suggested to move to ${movingTo}${proposed !== undefined ? " and a proposed change" : ""}`
+      : null,
     draft ? "not sent" : null,
   ]
     .filter((part): part is string => part !== null)
@@ -379,7 +404,10 @@ export function RiverBlock({
   const provisional = draft
     ? { hook: draft === "added" ? "draft" : "draft-change", word: "Not sent" }
     : suggestion
-      ? { hook: "suggested", word: movingTo === undefined ? "Suggested" : `Moving to ${movingTo}` }
+      ? {
+          hook: proposalLeads ? "proposed" : "suggested",
+          word: proposed?.removing ? "Removing" : movingTo !== undefined ? `Moving to ${movingTo}` : proposed ? "Proposed" : "Suggested",
+        }
       : null;
   const placeholder = draft === "added";
   // Beside the title, or — in a shared lane, where it would leave the title no
@@ -454,6 +482,7 @@ export function RiverBlock({
       // shadow is `[data-river-block]::before`, which fades in (M54).
       data-lifted={lifted ? true : undefined}
       data-provisional={provisional?.hook}
+      data-proposal-ghost={proposed === undefined || proposed.changeIds.length === 0 ? undefined : proposed.changeIds.join(" ")}
       className={cn("group absolute hover:z-10 focus-within:z-10", !readOnly && "cursor-grab", lifted && "z-10")}
       onAnimationEnd={(e) => {
         if (e.target === e.currentTarget) delete e.currentTarget.dataset.settling;
@@ -517,7 +546,7 @@ export function RiverBlock({
         {/* Content paints above the button (later in the DOM, positioned) and
             lets clicks through to it; the controls opt back in. */}
         <div className="pointer-events-none relative flex min-w-0 items-center gap-1.5">
-          <span aria-hidden className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
+          <span aria-hidden className={cn("min-w-0 flex-1 truncate text-xs font-semibold text-ink", proposed?.removing && "line-through")}>
             {/* A compact block has no second line for the route to ride on,
                 and a leg under an hour is compact (the demo's Kyoto → Osaka),
                 so it joins the title and truncates with it. */}

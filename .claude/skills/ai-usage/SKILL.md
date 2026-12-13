@@ -161,7 +161,9 @@ one `task` there is a product question, not a defect. Join to `ai.ask` by
 `classification` is null for a viewer's turn (no write half to withhold) and
 for a turn where `handleAskRequest` didn't call the classifier at all.
 `classification.source` is `"affirmation"` when a bare "yes go ahead" matched
-the agreement-word rule without a model call, `"model"` otherwise.
+the agreement-word rule without a model call, `"continuation"` when the
+card's *Continue with days…* was read as a plan turn by rule (M68), `"model"`
+otherwise.
 `classification.model` names which model produced the verdict — null for
 `"affirmation"` — and matters because `AI_CLASSIFIER_MODEL` can point the
 classifier at a different, cheaper model than `AskAnalyticsRecord.model`
@@ -255,8 +257,8 @@ For each turn with `classification` non-null, tally:
 - how often `classification.failedOpen` is true (a throw, timeout, or
   unrecognized verdict — falls back to the full tool set by design, but a
   rising rate means the classifier call itself is unhealthy)
-- whether `classification.source` is `"affirmation"` (free — no model call)
-  or `"model"`
+- whether `classification.source` is `"affirmation"` or `"continuation"`
+  (both free — no model call) or `"model"`
 
 Because the record carries both `question` and `classification.context`
 (the classifier's exact input), you can also spot-check: does any turn

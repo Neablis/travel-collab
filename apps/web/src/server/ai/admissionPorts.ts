@@ -132,6 +132,12 @@ export const admissionPorts: AdmissionPorts = {
   // step budget at admission instead, so in-flight exposure is exactly the
   // reservation (`quota.ts`'s own comment has the rest).
   //
+  // **Step units are dollars since M68 part 11.** The reservation below is still
+  // a count of round-trips, the most a turn could take, because it is made
+  // before a model has been paid. What a turn SETTLES is weighed by
+  // `stepQuotaUnits` (quota.ts): each round-trip at its model's rate, so a
+  // cheap-tier step gives back more of the reservation than a mid-tier one.
+  //
   // Refused if EITHER layer refuses — unchanged from the combined call, and
   // still checked in this order: an actor already over their request ceiling
   // is refused before a step reservation is ever charged.
@@ -146,7 +152,8 @@ export const admissionPorts: AdmissionPorts = {
   // bucket names do not move. Today the default resolver names no ceiling, so
   // both calls return exactly the policies they always did.
   // `budget` is the caller's real per-request step budget (`AdmissionInput.stepBudget`,
-  // `handleAskRequest.ts`'s `MAX_ASK_STEPS`) — passed straight through to
+  // `handleAskRequest.ts`'s `MAX_ASK_STEPS` plus the classifier's round-trip; a
+  // plan turn reserves its extra steps itself, after classification) — passed straight through to
   // `reserveAiSteps`, which falls back to its own defensive default when this
   // is `undefined`. Reserving `AI_MAX_STEPS_PER_REQUEST` against a caller
   // whose real budget is a fraction of it made in-flight exposure larger than

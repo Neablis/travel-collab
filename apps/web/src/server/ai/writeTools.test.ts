@@ -710,6 +710,21 @@ describe("grounding — a cited placeRef becomes the location that commits", () 
     });
   }
 
+  // `schedule_day` collects the same intent shape, a cited place plus a window it
+  // set itself, so the shaping this file owns is the one it gets (M68 decision 17).
+  it("grounds a stop `schedule_day` timed: the cited place's coordinates and the server's window both commit", () => {
+    const proposal = proposeGrounded([
+      { type: "AddActivity", args: { title: "Top of the Falls Restaurant", dayRef: "day 1", kind: "planned", placeRef: 2, tags: ["meal"], timeWindow: { start: "12:00", end: "13:00" } } },
+    ]);
+    expect(proposal!.commands[0]).toMatchObject({
+      type: "AddActivity",
+      kind: "planned",
+      tags: ["meal"],
+      timeWindow: { start: "12:00", end: "13:00" },
+      location: { lat: 43.0812, lng: -79.0711, precision: "venue" },
+    });
+  });
+
   it("writes the cited candidate's name and coordinates, and drops the ref", () => {
     const proposal = proposeGrounded([
       { type: "AddActivity", args: { title: "The falls", dayRef: "day 1", placeRef: 1 } },

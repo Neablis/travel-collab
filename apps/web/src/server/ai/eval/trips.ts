@@ -14,9 +14,10 @@ import { clockIn, type TripPhase } from "@tc/pages";
  * The trips a live-set prompt may name, beyond the default Japan trip.
  * `today` is that trip dated so the run's pinned instant (`evalInstant`) falls
  * inside one of its days (M52), so a day-of prompt runs on a trip under way and
- * is offered what only such a trip is.
+ * is offered what only such a trip is. The two `tokyo-` trips are dated days
+ * with nothing on them (M68 part 8): a plan turn's starting point.
  */
-export const EVAL_TRIPS = ["long-100", "today"] as const;
+export const EVAL_TRIPS = ["long-100", "today", "tokyo-14-empty", "tokyo-4-empty"] as const;
 export type EvalTripName = (typeof EVAL_TRIPS)[number];
 
 /**
@@ -76,6 +77,26 @@ export function japanTodayStart(at: number): string {
     if (starts.some((start) => start <= time) && starts.some((start) => start > time)) return addDays(date, 1 - day);
   }
   throw new Error(`No Japan day has a stop begun and one to come at ${time} JST, so the day-of cases cannot run then.`);
+}
+
+/** Days of each empty Tokyo trip, by name: the brief's two weeks, and a shorter one. */
+export const TOKYO_EMPTY_DAYS = { "tokyo-14-empty": 14, "tokyo-4-empty": 4 } as const;
+
+/**
+ * An empty dated trip for a plan turn to fill (M68 part 8): `SetTripDates` and
+ * nothing else, so the days exist and not one stop does. Dated in planning, like
+ * the Japan trip, so no day-of tool is offered.
+ */
+export function tokyoEmptyCommands(tripId: string, startDate: string, dayCount: number): TripCommand[] {
+  return [
+    {
+      type: "SetTripDates",
+      tripId,
+      startDate,
+      endDate: addDays(startDate, dayCount - 1),
+      newDayIds: Array.from({ length: dayCount }, () => randomUUID()),
+    },
+  ];
 }
 
 // A hundred days through six stays, Tokyo twice: long enough to be well past

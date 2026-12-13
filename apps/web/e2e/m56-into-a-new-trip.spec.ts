@@ -46,7 +46,9 @@ test.describe("Plan with AI", () => {
     await card.getByRole("checkbox", { name: "Food" }).click();
     await card.getByRole("button", { name: "Review" }).click();
 
-    const kickoff = `Plan this trip with me. Where: ${place}. Start date: Not yet. How long: A week. Pace: Balanced. What it is about: Food.`;
+    await card.getByRole("textbox", { name: "Anything I should know?" }).fill("kids");
+    await card.getByRole("button", { name: "short day trips" }).click();
+    const kickoff = `Plan this trip with me. Where: ${place}. Start date: Not yet. How long: A week. Pace: Balanced. What it is about: Food. Anything I should know: kids, short day trips.`;
     const asked = page.waitForRequest((r) => TRIP_ASK.test(new URL(r.url()).pathname));
     await card.getByRole("button", { name: "Plan with AI" }).click();
     await expect(page).toHaveURL(/\/trips\/[0-9a-f-]{36}/);

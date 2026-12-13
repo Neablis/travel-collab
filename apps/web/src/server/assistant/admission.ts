@@ -39,7 +39,7 @@
 // is the point of the array.
 import { z } from "zod";
 import type { LanguageModel } from "ai";
-import { ASK_FAILED_MESSAGE, ActivityTagDescribed, type Page, type TripDetail, type TripRole } from "@tc/contracts";
+import { ASK_FAILED_MESSAGE, ActivityTagDescribed, ProposedInsert, type Page, type TripDetail, type TripRole } from "@tc/contracts";
 import { isDemoTripId } from "@/lib/demoTrip";
 import {
   BudgetBand,
@@ -59,7 +59,7 @@ import type { AnyAssistantTool, EffectLevel, TurnOrigin } from "./defineTool";
 import { PERMITS_EVERYTHING, type EntitlementCeilings, type ResolvedEntitlements } from "./entitlements";
 import { capTier, tierFor, type ModelTier, type TaskClass, type TierModels } from "./taskClass";
 import { reachableIntents } from "./intents";
-import { ENTRY, reachable as reachablePersonas, type PersonaId, type TurnCaps } from "./personas";
+import { ENTRY, entryFor, reachable as reachablePersonas, type PersonaId, type TurnCaps } from "./personas";
 import { SWITCH_INTENT_TOOL_NAME } from "./tools/intent";
 import { SWITCH_PERSONA_TOOL_NAME } from "./tools/switchPersona";
 import {
@@ -195,9 +195,22 @@ export const AskRequest = z.object({
   // own is read on it (ADR-080 decision 1, `turnNowOf`); a zone this runtime
   // does not know is passed over there, so it is only bounded here.
   timeZone: z.string().min(1).max(64).optional(),
+  // A card the asker has not decided, sent back as the turn's draft (M68
+  // decision 3, ADR-095). `commands` stay untyped here: each is parsed and dry-run
+  // by `applyDraft`, which drops a stale, malformed or over-cap draft with a note,
+  // where a schema failure would be a 400 that costs the person their follow-up.
+  draft: z
+    .object({
+      commands: z.array(z.unknown()),
+      inserts: z.array(ProposedInsert).optional(),
+    })
+    .optional(),
 });
 
 export type AskUiMessage = z.infer<typeof AskUiMessage>;
+
+/** The waiting card the client sent as the turn's draft: its shape checked, its commands not (`applyDraft` parses and dry-runs them). */
+export type RawDraft = NonNullable<z.infer<typeof AskRequest>["draft"]>;
 
 /** Every text part of a message, concatenated — what the cap is measured against. */
 export function textOf(message: AskUiMessage): string {
@@ -483,6 +496,8 @@ export interface AiGrant {
    */
   taskClass: TaskClass;
   messages: AskUiMessage[];
+  /** The waiting card the asker sent as this turn's draft (M68 decision 3), still unchecked: `applyDraft` is what validates it. Null when none. */
+  draft: RawDraft | null;
   /** The latest user message, verbatim — what the caps were measured against. */
   question: string;
   turn: "opening" | "follow-up";
@@ -720,6 +735,8 @@ interface AdmissionDraft {
     turn: "opening" | "follow-up";
     /** The zone the asker's client sent, or null. */
     timeZone: string | null;
+    /** The waiting card the client sent as this turn's draft, or null. Unvalidated beyond its shape: see `applyDraft`. */
+    draft: RawDraft | null;
   };
   /**
    * Present once `resolveSurface` has run: the page row (null on every
@@ -740,6 +757,26 @@ interface AdmissionDraft {
   /** What `grantTools`, the last stage, resolved — the value the pipeline returns. */
   granted?: AiGrant;
 }
+
+/**
+ * Whether the class filter took away a tool the turn still needs.
+ *
+ * A tool tagged for `plan` alone (`schedule_day`) is not one: it exists to
+ * replace timing by hand, and the narrower turn still holds the tool that
+ * does that (`AddActivity`). Counting it told every edit turn "some change
+ * tools are not available" (M68 part 9). Compared by membership, not length,
+ * so the exception stays the named list below.
+ */
+export function withheldByClass(offerable: readonly AnyAssistantTool[], held: readonly AnyAssistantTool[]): boolean {
+  return offerable.some((tool) => !held.includes(tool) && !PLAN_ONLY_TOOLS.has(tool.name));
+}
+
+/**
+ * The tools tagged for `plan` alone that a narrower turn does without. A name
+ * is added on purpose, for a tool whose counterpart the narrower turn keeps; a
+ * test fails when a tool is tagged plan-only and not listed.
+ */
+export const PLAN_ONLY_TOOLS: ReadonlySet<string> = new Set(["schedule_day"]);
 
 /**
  * A stage's answer, or a throw naming the stage that should have filled it in.
@@ -875,7 +912,7 @@ const parseRequestStage: AdmissionStage = {
   run: async (draft) => {
     const parsed = parseRequest(required(draft.raw, "capRawBody"), AskRequest);
     if (!parsed.ok) return refuse("parseRequest", parsed.error, badRequest(parsed.error));
-    const { messages, scope, timeZone = null } = parsed.value;
+    const { messages, scope, timeZone = null, draft: sentDraft = null } = parsed.value;
 
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (!lastUser) {
@@ -893,7 +930,7 @@ const parseRequestStage: AdmissionStage = {
     // (Design note in askAnalytics.ts) its tool-call shape is genuinely
     // different from an opening question's.
     const turn: "opening" | "follow-up" = messages.length > 1 ? "follow-up" : "opening";
-    draft.parsed = { messages, scope, question, turn, timeZone };
+    draft.parsed = { messages, scope, question, turn, timeZone, draft: sentDraft };
     return null;
   },
 };
@@ -1217,7 +1254,7 @@ const grantTools: AdmissionStage = {
   name: "grantTools",
   run: async (draft) => {
     const { userId, detail, canWrite } = required(draft.actor, "identifyActor");
-    const { messages, scope, question, turn, timeZone } = required(draft.parsed, "parseRequest");
+    const { messages, scope, question, turn, timeZone, draft: sentDraft } = required(draft.parsed, "parseRequest");
     const { page, kind: surface } = required(draft.surface, "resolveSurface");
     const selected = required(draft.selected, "selectModel");
     const { classification } = required(draft.classified, "classifyTask");
@@ -1345,21 +1382,31 @@ const grantTools: AdmissionStage = {
     // so every set below and the instruction agree on one instant.
     const now = detail !== null && draft.input.now ? draft.input.now(detail, timeZone) : null;
     const phase = now?.phase;
-    const offerable = toolsFor(grants, undefined, posture, origin, phase);
+    // **Where the turn enters** (M68 part 10): a plan turn on a trip page starts
+    // in Discover, so the places it must look up are in its first step and it
+    // never spends one on `switch_persona`. The set it holds is that persona's
+    // grant under this turn's caps, narrowed by the class as every set is.
+    const personaCaps = { role: caps.role, plan: caps.plan, classifier: caps.classifier };
+    // By the class the set is narrowed by, so a `plan` nobody determined (an
+    // affirmation, an unsure or failed-open verdict) enters where it always did.
+    const entry = narrowBy === undefined ? ENTRY[surface] : entryFor(surface, narrowBy, personaCaps);
+    const entryGrants = entry === ENTRY[surface] ? grants : grantForPersona(entry, personaCaps);
+    const offerable = toolsFor(entryGrants, undefined, posture, origin, phase);
     // The page's intents, each resolved to the set it would hold. The pivot
     // tool is in a set only when there is somewhere to pivot TO.
     const reachable = pageReachable ?? [taskClass];
     const canPivot = page !== null && reachable.length > 1;
     const setFor = (intent: TaskClass) =>
-      toolsFor(grants, intent, posture, origin, phase).filter((tool) => canPivot || tool.name !== SWITCH_INTENT_TOOL_NAME);
+      toolsFor(entryGrants, intent, posture, origin, phase).filter((tool) => canPivot || tool.name !== SWITCH_INTENT_TOOL_NAME);
     // `switch_persona` is in a set only where an edge leaves the persona under
     // this turn's caps, as the page's pivot is only where there is an intent.
-    const personaCaps = { role: caps.role, plan: caps.plan, classifier: caps.classifier };
-    const switchable = reachablePersonas(ENTRY[surface], personaCaps, false).filter((id) => id !== ENTRY[surface]);
+    // None on a turn that entered Discover for its plan: the way back to
+    // Schedule buys it nothing, and the step it costs resets the cached prefix.
+    const switchable = entry !== ENTRY[surface] ? [] : reachablePersonas(entry, personaCaps, false).filter((id) => id !== entry);
     const canSwitch = switchable.length > 0;
     const personaTools = (set: readonly AnyAssistantTool[]) => set.filter((tool) => canSwitch || tool.name !== SWITCH_PERSONA_TOOL_NAME);
     const tools = personaTools(narrowBy === undefined ? offerable : setFor(narrowBy));
-    const classWithheld = page === null && tools.length < personaTools(offerable).length;
+    const classWithheld = page === null && withheldByClass(personaTools(offerable), tools);
     const intents = canPivot
       ? {
           reachable,
@@ -1420,7 +1467,7 @@ const grantTools: AdmissionStage = {
           {
             tools: theirTools,
             grants: theirGrants,
-            classWithheld: page === null && theirTools.length < theirOfferable.length,
+            classWithheld: page === null && withheldByClass(theirOfferable, theirTools),
             tier,
             model,
             escalation:
@@ -1467,12 +1514,12 @@ const grantTools: AdmissionStage = {
       userId,
       detail,
       surface,
-      persona: ENTRY[surface],
+      persona: entry,
       turnCaps: personaCaps,
       scope,
       page,
       now,
-      grants,
+      grants: entryGrants,
       tools,
       posture,
       escalation,
@@ -1488,6 +1535,7 @@ const grantTools: AdmissionStage = {
       classification,
       taskClass,
       messages,
+      draft: sentDraft,
       question,
       turn,
       stepReservation: draft.stepReservation ?? null,
