@@ -1,8 +1,10 @@
 // **Stripe over its REST API, with no SDK** (ADR-047).
 //
-// Six calls, all of them form-encoded POSTs or plain GETs: create a customer,
-// create a Checkout Session, create a Billing Portal session, retrieve a
-// subscription, find a Price by lookup key, create a Price. That is the whole
+// A handful of calls, all of them form-encoded writes or plain GETs: create a
+// customer, create a Checkout Session, create a Billing Portal session,
+// retrieve a subscription, find a Price by lookup key, create a Price, and
+// the refund chain's three (find an invoice payment, retrieve an invoice,
+// cancel a subscription). That is the whole
 // surface this product needs, and the reason it is this small is the reason
 // the milestone exists in the shape it does — **the app never sees a card
 // number** (M21 link 3). Everything to do with a card happens on Stripe's own
@@ -134,7 +136,7 @@ export function formEncode(payload: Record<string, unknown>, prefix = ""): strin
 interface StripeRequest {
   /** Which Stripe account this is asked of, and so which key it carries. */
   mode: StripeMode;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   path: string;
   body?: Record<string, unknown>;
   query?: Record<string, string>;
@@ -168,7 +170,7 @@ export async function stripeRequest<T>(request: StripeRequest): Promise<T> {
   if (request.idempotencyKey !== undefined) {
     headers["Idempotency-Key"] = request.idempotencyKey;
   }
-  if (request.method === "POST") {
+  if (request.method !== "GET") {
     headers["Content-Type"] = "application/x-www-form-urlencoded";
   }
 
@@ -188,7 +190,7 @@ export async function stripeRequest<T>(request: StripeRequest): Promise<T> {
     response = await fetch(`${STRIPE_API}${request.path}${query}`, {
       method: request.method,
       headers,
-      body: request.method === "POST" ? formEncode(request.body ?? {}) : undefined,
+      body: request.method === "GET" ? undefined : formEncode(request.body ?? {}),
       // Stripe is never a cached read; a subscription's status is the one thing
       // here that must not be a minute old.
       cache: "no-store",
@@ -503,4 +505,88 @@ export async function defaultPaymentMethod(
     query: { customer: customerId, type: "card", limit: "1" },
   });
   return found.data[0] ?? null;
+}
+
+/** The link between a payment and the invoice it paid, on the pinned version. */
+export interface StripeInvoicePayment {
+  id: string;
+  invoice: string;
+}
+
+/**
+ * **Which invoice a payment intent paid, or null.**
+ *
+ * Basil removed `invoice` from the Charge and PaymentIntent objects and
+ * `charge`/`payment_intent` from the Invoice, so on the version this module
+ * pins a `charge.refunded` event names a payment intent and nothing else. The
+ * invoice payment is the object that still joins the two. The filter is the
+ * nested `payment[...]` spelling, pinned in `stripeApi.test.ts` for the same
+ * reason `lookup_keys[]` is: a scalar here is a 400, not a shorter answer.
+ * `status: "paid"` because only a credited payment paid an invoice: an open
+ * or canceled one naming the same intent paid nothing, and at `limit: 1` it
+ * could otherwise be the one row returned.
+ */
+export async function invoiceIdForPaymentIntent(
+  paymentIntentId: string,
+  mode: StripeMode,
+): Promise<string | null> {
+  const found = await stripeRequest<StripeList<StripeInvoicePayment>>({
+    mode,
+    method: "GET",
+    path: "/invoice_payments",
+    query: {
+      "payment[type]": "payment_intent",
+      "payment[payment_intent]": paymentIntentId,
+      status: "paid",
+      limit: "1",
+    },
+  });
+  const invoice = found.data[0]?.invoice;
+  return typeof invoice === "string" && invoice !== "" ? invoice : null;
+}
+
+/**
+ * An invoice, as the record the webhook reads a subscription id off.
+ *
+ * Returned unshaped on purpose: `subscriptionIdOnInvoice` in `webhook.ts`
+ * already knows both spellings of where that id lives, and a second narrow
+ * type here would be a second place for the basil move to be recorded.
+ */
+export async function retrieveInvoice(
+  id: string,
+  mode: StripeMode,
+): Promise<Record<string, unknown>> {
+  return stripeRequest<Record<string, unknown>>({
+    mode,
+    method: "GET",
+    path: `/invoices/${stripeId(id, "invoice id")}`,
+  });
+}
+
+/**
+ * **Cancel a subscription immediately**: the refund path's one write.
+ *
+ * `prorate: false` and `invoice_now: false` because the refund already gave
+ * the period's money back: a prorated credit on top would pay the account
+ * twice for the same period, and a final invoice would bill pending items
+ * the refund decision did not ask about. The caller supplies the idempotency
+ * key, as everywhere here; for a refund it names the charge, so Stripe's
+ * retry of the delivery is the same cancellation.
+ *
+ * **This writes nothing locally.** The webhook writes the row from the
+ * subscription this returns, and Stripe's own `customer.subscription.deleted`
+ * reconciles after it.
+ */
+export async function cancelSubscription(
+  subscriptionId: string,
+  mode: StripeMode,
+  idempotencyKey: string,
+): Promise<StripeSubscription> {
+  return stripeRequest<StripeSubscription>({
+    mode,
+    method: "DELETE",
+    path: `/subscriptions/${stripeId(subscriptionId, "subscription id")}`,
+    body: { prorate: false, invoice_now: false },
+    idempotencyKey,
+  });
 }
