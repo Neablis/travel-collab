@@ -449,8 +449,12 @@ function planTurnLine(): string[] {
 }
 
 afterAll(() => {
+  // Vitest runs afterAll even when beforeAll threw, so a refused run (unconfirmed, a bad cap, the preflight) wrote
+  // an empty report and printed "spent $0" under "Nothing was sent." (PR 868 review). The clock is pinned only once
+  // every gate has passed.
+  if (!confirmed || clock === undefined) return;
   // The report is named for when the run really happened.
-  clock?.restore();
+  clock.restore();
   const finishedAt = Date.now();
   const dir = join(import.meta.dirname, "../../../../eval-results");
   mkdirSync(dir, { recursive: true });

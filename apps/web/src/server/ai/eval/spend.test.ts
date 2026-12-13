@@ -277,7 +277,7 @@ describe("bakeOffReport", () => {
       "bake-off, mid tier:",
       "  PASS anthropic/claude-sonnet-5.5  score 90.0%  valid calls 100.0%  $0.0400 a turn  (whole turn unpriced, 0 of 0 steps above mid)",
       "  PASS deepseek/a  score 88.0%  valid calls 99.0%  $0.0090 a turn  (whole turn unpriced, 0 of 0 steps above mid)",
-      "  FAIL qwen/bad-calls  score 90.0%  valid calls 90.0%  $0.0010 a turn  (whole turn unpriced, 0 of 0 steps above mid)",
+      "  FAIL qwen/bad-calls  score 90.0%  valid calls 90.0%  $0.0010 a turn  (whole turn unpriced, 0 of 0 steps above mid)  failed on: valid calls 90.0% under 98.0%",
       "  winner: deepseek/a",
     ]);
   });
@@ -475,14 +475,80 @@ describe("a bake-off row is the whole turn's work, not only the tier's slice", (
     expect(table.winner).toBe(QWEN);
   });
 
-  it("keeps the checks of a turn the candidate routed differently, prices its whole turn, and labels it", () => {
-    // In the mid table: Haiku escalated this case to Sonnet at mid; the candidate answered it at cheap.
-    const routed = ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }, { model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }], null);
-    const turn = bakeOffTurnOf(routed, allPass, QWEN, LATER, [], "mid");
-    expect(turn).toMatchObject({ checksPassed: 4, checks: 4, microUsd: microUsdFor(QWEN, 2_000_000, 0, LATER), routeDiffered: true });
-    const result = bakeOffResult(QWEN, [turn]);
-    expect(result.meanMicroUsd).not.toBeNull();
-    expect(bakeOffReport(bakeOffTable("mid", bakeOffResult(SONNET, [bakeOffTurnOf(ledger([{ model: SONNET, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null), allPass, SONNET, LATER, [], "mid")]), [result])).join("\n")).toContain("route differed");
+  // Third review of PR 868: the bar compared a share, so a candidate that took
+  // more steps of its own diluted three times the baseline's escalated work.
+  it("fails a cheap candidate that escalates more steps than the baseline, even at the same share of its steps", () => {
+    const step = (model: string, tier: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier });
+    // Haiku: 2 cheap steps and 1 Sonnet mid step, 1 of 3 escalated. Qwen: 6 cheap and 3 mid, 3 of 9.
+    const base = ledger([step(HAIKU, "cheap"), step(HAIKU, "cheap"), step(SONNET, "mid")], null);
+    const diluted = ledger([...Array.from({ length: 6 }, () => step(QWEN, "cheap")), ...Array.from({ length: 3 }, () => step(QWEN, "mid"))], null);
+    const table = bakeOffTable(
+      "cheap",
+      bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap")]),
+      [bakeOffResult(QWEN, [bakeOffTurnOf(diluted, allPass, QWEN, LATER, [], "cheap")])],
+    );
+    // The share is the same and qwen's slice is the cheaper one, so only an absolute bar fails it.
+    expect(table.rows.map((row) => row.escalatedShare)).toEqual([1 / 3, 1 / 3]);
+    expect(table.rows[1]!.meanMicroUsd!).toBeLessThan(table.rows[0]!.meanMicroUsd!);
+    expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false });
+    expect(table.winner).toBe(HAIKU);
+  });
+
+  // Third review of PR 868: on the mid table a candidate that never escalated
+  // past cheap won at $0.003 a turn against Sonnet's $0.40, on work that says
+  // nothing of it as a mid model.
+  it("does not let a mid candidate win on a turn it served only at cheap", () => {
+    const base = ledger(
+      [{ model: HAIKU, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }, { model: SONNET, tokensIn: 100_000, tokensOut: 0, tier: "mid" }, { model: SONNET, tokensIn: 100_000, tokensOut: 0, tier: "mid" }],
+      null,
+    );
+    const stayedCheap = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }], null);
+    const table = bakeOffTable(
+      "mid",
+      bakeOffResult(SONNET, [bakeOffTurnOf(base, allPass, SONNET, LATER, [], "mid")]),
+      [bakeOffResult(QWEN, [bakeOffTurnOf(stayedCheap, allPass, QWEN, LATER, [], "mid")])],
+    );
+    expect(table.rows[1]).toMatchObject({ model: QWEN, passes: false, routeDiffered: 1 });
+    expect(table.winner).toBe(SONNET);
+  });
+
+  it("keeps a turn the candidate routed differently out of its score and price, and says so", () => {
+    // In the mid table: on the first case the candidate escalated to mid as Haiku did; on the second it answered at cheap.
+    const onTier = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }, { model: QWEN, tokensIn: 2_000_000, tokensOut: 0, tier: "mid" }], null);
+    const routed = ledger([{ model: QWEN, tokensIn: 100_000, tokensOut: 0, tier: "cheap" }], null);
+    const turns = [bakeOffTurnOf(onTier, { passed: 3, total: 4 }, QWEN, LATER, [], "mid"), bakeOffTurnOf(routed, allPass, QWEN, LATER, [], "mid")];
+    expect(turns[1]).toMatchObject({ checksPassed: 4, checks: 4, routeDiffered: true, errors: [] });
+    const result = bakeOffResult(QWEN, turns);
+    expect(result).toMatchObject({ score: 0.75, meanMicroUsd: microUsdFor(QWEN, 2_000_000, 0, LATER), routeDiffered: 1 });
+    const baseline = bakeOffResult(SONNET, [bakeOffTurnOf(ledger([{ model: SONNET, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null), allPass, SONNET, LATER, [], "mid")]);
+    expect(bakeOffReport(bakeOffTable("mid", baseline, [result])).join("\n")).toContain("route differed on 1 turn(s), left out of score and price");
+  });
+
+  // Third review of PR 868: a cheap-table turn the candidate ran wholly at mid
+  // was admitted at mid by production's classifier, not escalated by the
+  // candidate, yet every step of it counted as escalated, with no tolerance.
+  it("does not count a turn admitted above the tier as the candidate's escalation", () => {
+    const cheapStep = (model: string) => ({ model, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" });
+    const base = [ledger([cheapStep(HAIKU)], null), ledger([cheapStep(HAIKU)], null)];
+    const candidate = [ledger([cheapStep(QWEN)], null), ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null)];
+    const table = bakeOffTable(
+      "cheap",
+      bakeOffResult(HAIKU, base.map((turn) => bakeOffTurnOf(turn, allPass, HAIKU, LATER, [], "cheap"))),
+      [bakeOffResult(QWEN, candidate.map((turn) => bakeOffTurnOf(turn, allPass, QWEN, LATER, [], "cheap")))],
+    );
+    expect(table.rows[1]).toMatchObject({ model: QWEN, escalatedSteps: 0, routeDiffered: 1, passes: true });
+    expect(table.winner).toBe(QWEN);
+  });
+
+  it("names the bar a failing row failed", () => {
+    const base = ledger([{ model: HAIKU, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }], null);
+    const escalating = ledger([{ model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" }, { model: QWEN, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" }], null);
+    const lines = bakeOffReport(
+      bakeOffTable("cheap", bakeOffResult(HAIKU, [bakeOffTurnOf(base, allPass, HAIKU, LATER, [], "cheap")]), [
+        bakeOffResult(QWEN, [bakeOffTurnOf(escalating, allPass, QWEN, LATER, [], "cheap")]),
+      ]),
+    );
+    expect(lines.find((line) => line.includes(`FAIL ${QWEN}`))).toContain("failed on: 1 step(s) above cheap, more than the baseline's 0");
   });
 });
 
@@ -523,14 +589,15 @@ describe("bakeOffErrorsOf", () => {
 
   it("records a classifier that failed open, with its verdict, so the turn is not read as an ordinary one", () => {
     expect(bakeOffErrorsOf({ ...none, classification: { failedOpen: true, verdict: "no structured verdict", taskClass: "plan" } })).toEqual([
-      "q-busiest: the intent classifier failed open (no structured verdict), so the turn ran as its surface's fallback, a plan turn",
+      "q-busiest: the intent classifier failed open (no structured verdict), so the surface's fail-open default classed it plan: its tools were not narrowed, and it was not a plan turn (no plan instruction or budget)",
     ]);
   });
 
   // Second review of PR 868: only the board fails open to plan; a page fails open to compose, the account and playbook doors to question.
-  it("names the surface's own fallback, not always a plan turn", () => {
+  // Third review: on the board that class is not a plan turn (handleAskRequest's planTurn excludes it), only the widest tools.
+  it("names the surface's own fail-open class, and calls only the board's not a plan turn", () => {
     expect(bakeOffErrorsOf({ ...none, promptId: "a-trips", classification: { failedOpen: true, verdict: "", taskClass: "question" } })).toEqual([
-      "a-trips: the intent classifier failed open (no verdict), so the turn ran as its surface's fallback, a question turn",
+      "a-trips: the intent classifier failed open (no verdict), so the surface's fail-open default classed it question",
     ]);
   });
 

@@ -169,7 +169,10 @@ describe("preflightCandidates", () => {
     const report = await preflightCandidates({ fetch: happy().fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"] }, budgetUsd: 17.5 });
     expect(report.lines[0]).toContain("covering the run's $17.5 cap");
     const unlimited = happy({ "/api/v1/auth/key": { body: { data: { label: "eval", limit: null, limit_remaining: null } } } });
-    await expect(preflightCandidates({ fetch: unlimited.fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"] }, budgetUsd: 1_000 })).resolves.toMatchObject({ remaining: null });
+    const open = await preflightCandidates({ fetch: unlimited.fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"] }, budgetUsd: 1_000 });
+    expect(open.remaining).toBeNull();
+    // Third review of PR 868: a key with no limit can still run out, on the account's credit balance, which is not read.
+    expect(open.lines[0]).toContain("no key limit (the account's credit balance is not checked)");
   });
 
   it("says in its output that routing is only proven by a billed call", async () => {

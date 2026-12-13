@@ -71,7 +71,10 @@ export async function preflightCandidates(input: {
   candidates: Record<string, string[]>;
   /** Let the run go on when a tier that had candidates lost all of them (`EVAL_ALLOW_EMPTY_TIER=1`); that tier then gets no table. Default: refuse. */
   allowEmptyTier?: boolean;
-  /** The run's cap in dollars (`EVAL_MAX_USD`). A key with less than this left is refused: the run could stop part-way on OpenRouter's limit, with turns already paid for. */
+  /**
+   * The run's cap in dollars (`EVAL_MAX_USD`). A key with less than this left is refused: the run could stop part-way on OpenRouter's limit, with turns already paid for.
+   * Conservative: the cap also covers the baseline's and the classifier's turns, which are not billed to this key, so a key that would just have been enough can be refused.
+   */
   budgetUsd?: number;
 }): Promise<PreflightReport> {
   const headers = { Authorization: `Bearer ${input.apiKey}` };
@@ -108,11 +111,11 @@ export async function preflightCandidates(input: {
   // Printed and never compared, the remaining figure let a run start on a key that could run dry mid-table (PR 868 review).
   if (remaining !== null && budget !== undefined && remaining < budget) {
     refuse(
-      `The OpenRouter key has $${remaining} left of its limit, under this run's cap of $${budget} (EVAL_MAX_USD), so the run could stop part-way with turns already paid for. Raise the key's limit, or lower EVAL_MAX_USD to at most ${remaining}.`,
+      `The OpenRouter key has $${remaining} left of its limit, under this run's cap of $${budget} (EVAL_MAX_USD), so the run could stop part-way with turns already paid for. Raise the key's limit, or lower EVAL_MAX_USD to at most ${remaining} (the cap also counts spend not billed to this key, so this errs on the safe side).`,
     );
   }
   const headroom = remaining === null || budget === undefined ? "" : `, covering the run's $${budget} cap`;
-  const lines = [`preflight: OpenRouter key accepted; limit ${limit === null ? "none" : `$${limit}`}, ${remaining === null ? "no limit to run out of" : `$${remaining} remaining`}${headroom}`];
+  const lines = [`preflight: OpenRouter key accepted; limit ${limit === null ? "none" : `$${limit}`}, ${remaining === null ? "no key limit (the account's credit balance is not checked)" : `$${remaining} remaining`}${headroom}`];
 
   const catalogue = new Map((await listed("/models", Models)).data.map((entry) => [entry.id, entry.supported_parameters]));
   const visible = new Set((await listed("/models/user", UserModels)).data.map((entry) => entry.id));
