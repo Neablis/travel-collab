@@ -112,10 +112,48 @@ describe("preflightCandidates", () => {
     await expect(run(fetch)).rejects.toThrow(/No candidate passed.*qwen\/qwen3\.7-flash: not visible.*Nothing was sent/s);
   });
 
-  it("keeps the other tier's candidates when one tier loses all of its own", async () => {
+  // PR 868 review: the run once billed baseline turns for a tier whose every
+  // candidate was dropped, then printed the baseline as that tier's winner.
+  it("refuses the run when a tier loses every candidate, naming the tier, the reasons and the opt-in", async () => {
     const { fetch } = happy({ "/api/v1/models/user": { body: { data: [{ id: "z-ai/glm-5.2" }] } } }, ["qwen/qwen3.7-flash", "z-ai/glm-5.2"]);
-    const report = await run(fetch, { cheap: ["qwen/qwen3.7-flash"], mid: ["z-ai/glm-5.2"] });
+    await expect(run(fetch, { cheap: ["qwen/qwen3.7-flash"], mid: ["z-ai/glm-5.2"] })).rejects.toThrow(
+      /cheap tier.*qwen\/qwen3\.7-flash: not visible.*EVAL_ALLOW_EMPTY_TIER=1.*Nothing was sent/s,
+    );
+  });
+
+  it("keeps the other tier's candidates when one tier loses all of its own only when the caller opts in", async () => {
+    const { fetch } = happy({ "/api/v1/models/user": { body: { data: [{ id: "z-ai/glm-5.2" }] } } }, ["qwen/qwen3.7-flash", "z-ai/glm-5.2"]);
+    const report = await preflightCandidates({ fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"], mid: ["z-ai/glm-5.2"] }, allowEmptyTier: true });
     expect(report.survivors).toEqual({ cheap: [], mid: ["z-ai/glm-5.2"] });
+  });
+
+  it("does not count a tier that was never given a candidate as one that lost them all", async () => {
+    const { fetch } = happy();
+    const report = await run(fetch, { cheap: ["qwen/qwen3.7-flash"], mid: [] });
+    expect(report.survivors).toEqual({ cheap: ["qwen/qwen3.7-flash"], mid: [] });
+  });
+
+  // One entry in a catalogue of hundreds with "supported_parameters": null
+  // refused the whole run, for a reason that had nothing to do with the candidates.
+  it("drops only the model whose supported_parameters is null, not the run", async () => {
+    const odd = { id: "odd/model", supported_parameters: null };
+    const { fetch } = happy({ "/api/v1/models": { body: { data: [model("qwen/qwen3.7-flash"), odd] } } });
+    const report = await run(fetch);
+    expect(report.survivors).toEqual({ cheap: ["qwen/qwen3.7-flash"] });
+  });
+
+  it("drops a candidate whose own supported_parameters is null, naming what is missing", async () => {
+    const { fetch } = happy({ "/api/v1/models": { body: { data: [{ id: "qwen/qwen3.7-flash", supported_parameters: null }, model("z-ai/glm-5.3-flash")] } } }, ["qwen/qwen3.7-flash", "z-ai/glm-5.3-flash"]);
+    const report = await run(fetch, { cheap: ["qwen/qwen3.7-flash", "z-ai/glm-5.3-flash"] });
+    expect(report.dropped).toEqual([{ tier: "cheap", model: "qwen/qwen3.7-flash", reason: "/models says it does not support: tools, tool_choice" }]);
+    expect(report.survivors).toEqual({ cheap: ["z-ai/glm-5.3-flash"] });
+  });
+
+  it("drops a candidate whose endpoint has a null supported_parameters instead of refusing the run", async () => {
+    const list = [{ provider_name: "Alibaba", status: 0, supported_parameters: null as unknown as string[] }];
+    const { fetch } = happy({ "/api/v1/models/qwen/qwen3.7-flash/endpoints": { body: endpoints("qwen/qwen3.7-flash", list) } }, ["qwen/qwen3.7-flash", "z-ai/glm-5.3-flash"]);
+    const report = await run(fetch, { cheap: ["qwen/qwen3.7-flash", "z-ai/glm-5.3-flash"] });
+    expect(report.dropped).toEqual([{ tier: "cheap", model: "qwen/qwen3.7-flash", reason: "no endpoint with status 0 supports tools (1 of 1 are status 0)" }]);
   });
 
   it("says in its output that routing is only proven by a billed call", async () => {

@@ -81,6 +81,36 @@ export function turnSpend(ledger: TurnLedger, at: Date): TurnSpend {
   return { microUsd: total, estimated };
 }
 
+/**
+ * What the intent classifier's round-trip cost on one turn, apart from the
+ * agent's steps; zero when it made no call, null when its model has no rate.
+ * A bake-off keeps the classifier on production's model for every row (PR 868
+ * review), so this is reported on its own and never charged to a candidate.
+ */
+export function classifierSpendOf(ledger: TurnLedger | undefined, at: Date): number | null {
+  return ledger === undefined ? 0 : turnSpend({ ...ledger, stepSpend: [] }, at).microUsd;
+}
+
+/**
+ * Why a bake-off turn failed, verbatim and in order: the provider's own
+ * failure, a classifier that failed open (the turn then ran as a plan turn on
+ * mid with the full tool set, which no tier's table should read as ordinary),
+ * then each failed check.
+ */
+export function bakeOffErrorsOf(input: {
+  cause: { name: string; statusCode: number | null; message: string } | null;
+  classification: { failedOpen: boolean; verdict: string } | null;
+  failedChecks: readonly { name: string; detail: string }[];
+  promptId: string;
+}): string[] {
+  const { cause, classification, failedChecks, promptId } = input;
+  return [
+    ...(cause === null ? [] : [`${cause.name}${cause.statusCode === null ? "" : ` ${cause.statusCode}`}: ${cause.message}`]),
+    ...(classification?.failedOpen ? [`${promptId}: the intent classifier failed open (${classification.verdict || "no verdict"}), so the turn ran as a plan turn with the full tool set`] : []),
+    ...failedChecks.map((check) => `${promptId}: ${check.name}: ${check.detail}`),
+  ];
+}
+
 /** The configured models that have no rate as of `at`: a run on any of them cannot be capped. */
 export function unpricedModels(models: readonly string[], at: Date): string[] {
   return [...new Set(models)].filter((model) => rateAt(model, at) === null);
@@ -204,7 +234,12 @@ export interface BakeOffResult {
   meanMicroUsd: number | null;
   /** Why turns failed, verbatim and in turn order: the provider's own message, a failed check, or the thrown reason. Empty when nothing went wrong. */
   errors: string[];
-  /** Every model that served a step of these turns, as the ledger recorded it, once each; a model other than this one is a leak. */
+  /**
+   * Every model that served a step of these turns, as the ledger recorded it, once each. A model that
+   * `ratedModelOf` does not read back as this one is not a leak by itself: the baseline row lists the
+   * other tiers' models, and a candidate row lists its own dated slug (`qwen/qwen3.7-flash-20260727`).
+   * It is a leak only where a candidate row lists a model that is neither its own slug nor a tier's.
+   */
   servedBy: string[];
 }
 
@@ -257,14 +292,19 @@ export interface BakeOffTurn {
 }
 
 /**
- * One model's turn, from what that model itself served (M68 part 12). A turn
- * can hold other models' steps: OpenRouter's fallback, another tier after an
- * escalation. Their calls and their cost are not this model's, so only the
- * steps whose recorded model is `model` count, and the classifier does not. A
- * step recorded under the model's dated canonical slug (OpenRouter's reply)
- * is the model's own: `ratedModelOf` reads it back. A turn
- * the model served no step of, or with no ledger, is a failed, unpriced turn
- * however its checks went: it cannot win on someone else's output.
+ * One model's turn on one tier, from the steps that model itself served on that
+ * tier (M68 part 12; PR 868 review). Both rows of a tier's table are the same
+ * slice of the turn: the baseline's steps of tier `tier` on its own model, and
+ * the candidate's steps of tier `tier` on the candidate. Every tier is the
+ * candidate while it runs, so a candidate turn can also hold steps of another
+ * tier on the candidate (a mid-routed plan step of a cheap-tier candidate):
+ * they run on the candidate and count toward its checks and its score, but not
+ * toward its calls or its cost, which are the tier's slice. Other models'
+ * steps (OpenRouter's fallback) and the classifier are never the model's. A
+ * step recorded under the model's dated canonical slug (OpenRouter's reply) is
+ * the model's own: `ratedModelOf` reads it back. A turn with no such step, or
+ * with no ledger, is a failed, unpriced turn however its checks went: it
+ * cannot win on someone else's output. Its first error always says so.
  */
 export function bakeOffTurnOf(
   ledger: TurnLedger | undefined,
@@ -272,14 +312,26 @@ export function bakeOffTurnOf(
   model: string,
   at: Date,
   /** What the caller knows went wrong, verbatim: the turn's own cause, its failed checks, the reason it threw. */
-  errors: readonly string[] = [],
+  errors: readonly string[],
+  /** The tier whose slice of the turn is scored: its steps are the model's calls and cost. */
+  tier: string,
 ): BakeOffTurn {
   const servedBy = [...new Set(ledger?.stepSpend.map((step) => step.model) ?? [])];
-  const own = new Set(ledger?.stepSpend.filter((step) => ratedModelOf(step.model) === model).map((step) => step.index));
+  const ownSteps = ledger?.stepSpend.filter((step) => ratedModelOf(step.model) === model) ?? [];
+  const own = new Set(ownSteps.filter((step) => step.tier === tier).map((step) => step.index));
   if (ledger === undefined || own.size === 0) {
     // A bare 0/1 says a model failed and nothing of why, which cost a paid run its diagnosis (2026-12-13).
-    const why = ledger === undefined ? " (no ledger was written)" : `; served by ${servedBy.join(", ") || "no model"}`;
-    return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, errors: errors.length > 0 ? [...errors] : [`${model} served no step of the turn${why}`], servedBy };
+    const unmapped = servedBy.filter((slug) => slug.startsWith(`${model}-`) && ratedModelOf(slug) !== model);
+    const why =
+      ledger === undefined
+        ? " (no ledger was written)"
+        : ownSteps.length > 0
+          ? `; it served only ${[...new Set(ownSteps.map((step) => step.tier ?? "no tier"))].join(", ")} steps`
+          : unmapped.length > 0
+            ? `; its steps were recorded as ${unmapped.join(", ")}, which the rate table does not read back as ${model}`
+            : `; served by ${servedBy.join(", ") || "no model"}`;
+    // The line leads and the caller's errors follow: a failed check on someone else's output must not hide that this model served nothing.
+    return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, errors: [`${model} served no ${tier}-tier step of the turn${why}`, ...errors], servedBy };
   }
   const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && own.has(call.stepIndex)));
   const ownCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => own.has(step.index)), cost: { ...ledger.cost, classifier: null } }, at);

@@ -43,9 +43,15 @@ const BASE = "https://openrouter.ai/api/v1";
 const REQUIRED_PARAMETERS = ["tools", "tool_choice"] as const;
 
 const AuthKey = z.object({ data: z.object({ limit: z.number().nullish(), limit_remaining: z.number().nullish() }) });
-const Models = z.object({ data: z.array(z.object({ id: z.string(), supported_parameters: z.array(z.string()).default([]) })) });
+// A null or missing supported_parameters reads as none: that model then lacks tools and is dropped on its own,
+// where one null in a catalogue of hundreds used to refuse the whole run (PR 868 review).
+const Parameters = z
+  .array(z.string())
+  .nullish()
+  .transform((list) => list ?? []);
+const Models = z.object({ data: z.array(z.object({ id: z.string(), supported_parameters: Parameters })) });
 const UserModels = z.object({ data: z.array(z.object({ id: z.string() })) });
-const Endpoints = z.object({ data: z.object({ endpoints: z.array(z.object({ status: z.number().nullish(), supported_parameters: z.array(z.string()).default([]) })) }) });
+const Endpoints = z.object({ data: z.object({ endpoints: z.array(z.object({ status: z.number().nullish(), supported_parameters: Parameters })) }) });
 
 /** A refusal before anything was spent; the message always ends "Nothing was sent." */
 export class PreflightError extends Error {}
@@ -55,9 +61,17 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 /**
  * Asks OpenRouter's free endpoints about every candidate in `candidates` (tier
  * to model ids). Resolves with who survived; throws a `PreflightError` when
- * the key is refused, a list endpoint cannot be read, or no candidate survives.
+ * the key is refused, a list endpoint cannot be read, no candidate survives, or
+ * a tier that had candidates loses every one of them (unless `allowEmptyTier`):
+ * the run would pay for that tier's baseline turns and learn nothing of it.
  */
-export async function preflightCandidates(input: { fetch: PreflightFetch; apiKey: string; candidates: Record<string, string[]> }): Promise<PreflightReport> {
+export async function preflightCandidates(input: {
+  fetch: PreflightFetch;
+  apiKey: string;
+  candidates: Record<string, string[]>;
+  /** Let the run go on when a tier that had candidates lost all of them (`EVAL_ALLOW_EMPTY_TIER=1`); that tier then gets no table. Default: refuse. */
+  allowEmptyTier?: boolean;
+}): Promise<PreflightReport> {
   const headers = { Authorization: `Bearer ${input.apiKey}` };
   const get = async (path: string): Promise<{ status: number; ok: boolean; body: unknown }> => {
     const response = await input.fetch(`${BASE}${path}`, { headers });
@@ -140,6 +154,12 @@ export async function preflightCandidates(input: { fetch: PreflightFetch; apiKey
   if (Object.values(survivors).every((kept) => kept.length === 0)) {
     refuse(`No candidate passed the preflight: ${dropped.map((entry) => `${entry.model}: ${entry.reason}`).join("; ") || "none were named"}.`);
   }
+  const emptied = Object.entries(input.candidates).filter(([tier, models]) => models.length > 0 && survivors[tier]?.length === 0);
+  if (emptied.length > 0 && input.allowEmptyTier !== true) {
+    const why = emptied.map(([tier]) => `${tier} tier (${dropped.filter((entry) => entry.tier === tier).map((entry) => `${entry.model}: ${entry.reason}`).join("; ")})`).join("; ");
+    refuse(`Every candidate of the ${why} was dropped, so that tier's baseline turns would be paid for and its table would have no candidate to rank. Fix the candidates, or set EVAL_ALLOW_EMPTY_TIER=1 to run the other tiers without it.`);
+  }
+  for (const [tier] of emptied) lines.push(`  preflight: no ${tier} candidate survived; EVAL_ALLOW_EMPTY_TIER=1 lets the run go on without a ${tier} table`);
   lines.push(
     '  preflight cannot see routing: only a billed call proves routing (minimax/minimax-m4 passed these checks on 2026-12-13 and still failed with "No eligible endpoint remains")',
   );

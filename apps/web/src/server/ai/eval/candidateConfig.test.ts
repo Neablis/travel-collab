@@ -3,8 +3,10 @@ import { withCandidateModels, type CandidateConfig } from "./candidateConfig";
 
 // A failed candidate's turn was answered by Sonnet (2026-12-13): only the
 // candidate tier's fallback list had been emptied, so an escalation, a pivot, a
-// persona switch, a mid-routed plan turn and the classifier all reached
-// Anthropic at Anthropic's price and hid the candidate's own error.
+// persona switch and a mid-routed plan turn all reached Anthropic at
+// Anthropic's price and hid the candidate's own error. The classifier is not a
+// candidate slot: it stays on production's model (a small Haiku cost), so the
+// turn is routed as the baseline's was.
 const CANDIDATE = "qwen/qwen3.7-flash";
 
 function config(): CandidateConfig {
@@ -16,11 +18,13 @@ function config(): CandidateConfig {
 }
 
 describe("withCandidateModels", () => {
-  it("points all three tiers, all three fallback lists and the classifier at the candidate while it runs", async () => {
+  // PR 868 review: the baseline was classified by Haiku and production keeps
+  // Haiku, so a candidate replaces a tier and never the classifier.
+  it("points all three tiers and all three fallback lists at the candidate while it runs, and leaves the classifier where production has it", async () => {
     const live = config();
     const seen = await withCandidateModels(live, CANDIDATE, async () => structuredClone(live));
     expect(seen).toEqual({
-      aiClassifierModel: CANDIDATE,
+      aiClassifierModel: "anthropic/claude-haiku-5.5",
       aiModelTiers: { cheap: CANDIDATE, mid: CANDIDATE, strong: CANDIDATE },
       aiModelFallbacks: { cheap: [], mid: [], strong: [] },
     });

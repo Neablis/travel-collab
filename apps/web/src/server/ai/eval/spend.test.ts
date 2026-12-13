@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { microUsdFor } from "@/server/entitlements/modelRates";
 import { MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
+import { bakeOffErrorsOf, bakeOffReport, classifierSpendOf, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, DEFAULT_CAP_MICRO_USD, dollars, summariseRows, turnSpend, turnTokens, UNREPORTED_INPUT_TOKENS, unpricedModels } from "./spend";
 
 const AT = new Date("2026-10-05T12:00:00Z");
 
 function ledger(
-  steps: { model: string; tokensIn: number | null; tokensOut: number | null; cacheRead?: number }[],
+  steps: { model: string; tokensIn: number | null; tokensOut: number | null; cacheRead?: number; tier?: string | null }[],
   classifier: TurnLedger["cost"]["classifier"],
   turnTokensIn: number | null = null,
 ): TurnLedger {
@@ -20,7 +20,7 @@ function ledger(
     capacity: [],
     toolCalls: [],
     stepSpend: steps.map((step, index) => ({
-      index, model: step.model, tier: null, tokensIn: step.tokensIn, cacheReadTokens: step.cacheRead ?? 0,
+      index, model: step.model, tier: step.tier === undefined ? "cheap" : step.tier, tokensIn: step.tokensIn, cacheReadTokens: step.cacheRead ?? 0,
       cacheWriteTokens: 0, tokensOut: step.tokensOut, finishReason: "stop", escalated: false, pivoted: false, durationMs: 1,
       provider: null, gatewayGenerationId: null, persona: "schedule" as const,
     })),
@@ -303,7 +303,7 @@ describe("bakeOffTurnOf", () => {
       { model: "anthropic/claude-haiku-5.5", tokensIn: 5_000, tokensOut: 100 },
     );
     turn.toolCalls = [call(0, "failed"), call(1, "ok"), call(1, "ok"), call(null, "ok")];
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toEqual({
       checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 300_000,
       errors: [], servedBy: [CANDIDATE, "anthropic/claude-sonnet-5.5"],
     });
@@ -314,7 +314,7 @@ describe("bakeOffTurnOf", () => {
   it("counts a step served under the candidate's dated canonical slug as the candidate's own", () => {
     const turn = ledger([{ model: "minimax/minimax-m3-20260531", tokensIn: 1_000_000, tokensOut: 0 }], null);
     turn.toolCalls = [call(0, "ok")];
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toEqual({
       checksPassed: 3, checks: 4, validCalls: 1, totalCalls: 1, microUsd: 300_000,
       errors: [], servedBy: ["minimax/minimax-m3-20260531"],
     });
@@ -322,13 +322,49 @@ describe("bakeOffTurnOf", () => {
 
   it("does not count another vendor's step with the same date suffix", () => {
     const turn = ledger([{ model: "z-ai/minimax-m3-20260531", tokensIn: 1_000, tokensOut: 10 }], null);
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER).totalCalls).toBe(0);
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap").totalCalls).toBe(0);
   });
 
   it("is a failed, unpriced turn when the candidate served no step, however the checks went", () => {
     const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
-    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER)).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+  });
+
+  // Review of PR 868: every tier is the candidate while it runs, so on a turn
+  // that touched cheap and mid every step is "its own"; the baseline row counts
+  // only the steps on its own model. Both rows must be the same slice: the
+  // steps of the tier under test.
+  describe("scores a model on the steps of one tier, on both sides", () => {
+    const SONNET = "anthropic/claude-sonnet-5.5";
+    const HAIKU = "anthropic/claude-haiku-5.5";
+
+    it("counts a candidate's cheap-tier steps only, not the steps it also served at mid", () => {
+      const turn = ledger(
+        [
+          { model: CANDIDATE, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" },
+          { model: CANDIDATE, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" },
+        ],
+        null,
+      );
+      turn.toolCalls = [call(0, "ok"), call(1, "failed"), call(1, "failed")];
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap")).toMatchObject({ validCalls: 1, totalCalls: 1, microUsd: 300_000 });
+    });
+
+    it("counts the baseline's mid steps only, not its cheap or strong steps", () => {
+      const turn = ledger(
+        [
+          { model: HAIKU, tokensIn: 1_000_000, tokensOut: 0, tier: "cheap" },
+          { model: SONNET, tokensIn: 1_000_000, tokensOut: 0, tier: "mid" },
+          { model: SONNET, tokensIn: 1_000_000, tokensOut: 0, tier: "strong" },
+        ],
+        null,
+      );
+      turn.toolCalls = [call(0, "ok"), call(1, "ok"), call(2, "failed")];
+      const own = bakeOffTurnOf(turn, checks, SONNET, LATER, [], "mid");
+      expect(own).toMatchObject({ validCalls: 1, totalCalls: 1 });
+      expect(own.microUsd).toBe(microUsdFor(SONNET, 1_000_000, 0, LATER));
+    });
   });
 
   // 2026-12-13: a failed candidate scored 0/1 and the reason ("No eligible
@@ -337,26 +373,49 @@ describe("bakeOffTurnOf", () => {
     it("records the errors it is given verbatim on a turn the candidate served nothing of, and who answered instead", () => {
       const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
       const message = "No eligible endpoint remains for minimax/minimax-m4 outside provisional providers";
-      const result = bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [message]);
-      expect(result.errors).toEqual([message]);
+      const result = bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [message], "cheap");
+      expect(result.errors).toEqual([`${CANDIDATE} served no cheap-tier step of the turn; served by anthropic/claude-sonnet-5.5`, message]);
       expect(result.servedBy).toEqual(["anthropic/claude-sonnet-5.5"]);
       expect(result.checksPassed).toBe(0);
     });
 
     it("names the empty ledger as the reason when a failed turn gave nothing else", () => {
-      const result = bakeOffTurnOf(undefined, checks, CANDIDATE, LATER);
+      const result = bakeOffTurnOf(undefined, checks, CANDIDATE, LATER, [], "cheap");
       expect(result.servedBy).toEqual([]);
-      expect(result.errors).toEqual([`${CANDIDATE} served no step of the turn (no ledger was written)`]);
+      expect(result.errors).toEqual([`${CANDIDATE} served no cheap-tier step of the turn (no ledger was written)`]);
     });
 
     it("names who answered when the candidate served nothing and no error was recorded", () => {
       const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER).errors).toEqual([`${CANDIDATE} served no step of the turn; served by anthropic/claude-sonnet-5.5`]);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap").errors).toEqual([`${CANDIDATE} served no cheap-tier step of the turn; served by anthropic/claude-sonnet-5.5`]);
+    });
+
+    it("does not call a candidate absent when its steps were recorded under a dated slug the rate table does not map", () => {
+      // An unrated candidate (EVAL_ALLOW_UNPRICED=1): the rate table maps neither its id nor its dated slug.
+      const unrated = "nobody/unrated-model";
+      const slug = `${unrated}-20260801`;
+      const turn = ledger([{ model: slug, tokensIn: 1_000, tokensOut: 10 }], null);
+      const [line] = bakeOffTurnOf(turn, checks, unrated, LATER, [], "cheap").errors;
+      expect(line).toContain(`its steps were recorded as ${slug}`);
+      expect(line).not.toContain("served by");
+    });
+
+    it("says it served only another tier's steps when the model ran, but not on the scored tier", () => {
+      const turn = ledger([{ model: CANDIDATE, tokensIn: 1_000, tokensOut: 10, tier: "mid" }], null);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap").errors).toEqual([`${CANDIDATE} served no cheap-tier step of the turn; it served only mid steps`]);
+    });
+
+    it("leads with the served-nothing line even when failed checks are passed, so the checks do not replace it", () => {
+      const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"], "cheap").errors).toEqual([
+        `${CANDIDATE} served no cheap-tier step of the turn; served by anthropic/claude-sonnet-5.5`,
+        "q-busiest: names-day: said Tuesday",
+      ]);
     });
 
     it("keeps the errors of a turn the candidate did serve, such as a failed grade", () => {
       const turn = ledger([{ model: CANDIDATE, tokensIn: 1_000, tokensOut: 10 }], null);
-      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"]).errors).toEqual(["q-busiest: names-day: said Tuesday"]);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"], "cheap").errors).toEqual(["q-busiest: names-day: said Tuesday"]);
     });
   });
 });
@@ -377,5 +436,44 @@ describe("the cap on a turn that may throw", () => {
     expect(canStartTurn(1_000, 600, 400)).toBe(true);
     expect(canStartTurn(1_000, 601, 400)).toBe(false);
     expect(canStartTurn(null, 0, 1)).toBe(false);
+  });
+});
+
+// PR 868 review: with the classifier kept on production's model, a classifier
+// that fails open still turns a plan question into a mid-tier full-tool turn.
+// It was only in `classification.failedOpen`, never in `errors`.
+describe("bakeOffErrorsOf", () => {
+  const none = { cause: null, classification: null, failedChecks: [], promptId: "q-busiest" };
+
+  it("is empty for a turn that went right", () => {
+    expect(bakeOffErrorsOf(none)).toEqual([]);
+  });
+
+  it("names the provider's own failure, then each failed check", () => {
+    expect(
+      bakeOffErrorsOf({ ...none, cause: { name: "APICallError", statusCode: 404, message: "No eligible endpoint" }, failedChecks: [{ name: "names-day", detail: "said Tuesday" }] }),
+    ).toEqual(["APICallError 404: No eligible endpoint", "q-busiest: names-day: said Tuesday"]);
+  });
+
+  it("records a classifier that failed open, with its verdict, so the turn is not read as an ordinary one", () => {
+    expect(bakeOffErrorsOf({ ...none, classification: { failedOpen: true, verdict: "no structured verdict" } })).toEqual([
+      "q-busiest: the intent classifier failed open (no structured verdict), so the turn ran as a plan turn with the full tool set",
+    ]);
+  });
+
+  it("says nothing of a classifier that answered", () => {
+    expect(bakeOffErrorsOf({ ...none, classification: { failedOpen: false, verdict: '{"result":"question"}' } })).toEqual([]);
+  });
+});
+
+describe("classifierSpendOf", () => {
+  it("prices the classifier's call alone, not the agent's steps", () => {
+    const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000_000, tokensOut: 0 }], { model: "anthropic/claude-haiku-5.5", tokensIn: 5_000, tokensOut: 100 });
+    expect(classifierSpendOf(turn, LATER)).toBe(microUsdFor("anthropic/claude-haiku-5.5", 5_000, 100, LATER));
+  });
+
+  it("is zero for a turn with no classifier call or no ledger", () => {
+    expect(classifierSpendOf(ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1, tokensOut: 1 }], null), LATER)).toBe(0);
+    expect(classifierSpendOf(undefined, LATER)).toBe(0);
   });
 });
