@@ -16,7 +16,7 @@
 // rate on a generous guess, and the turn says which part it guessed.
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
-import { microUsdFor, rateAt, UNRATED_MODEL_STAND_IN } from "@/server/entitlements/modelRates";
+import { microUsdFor, rateAt, ratedModelOf, UNRATED_MODEL_STAND_IN } from "@/server/entitlements/modelRates";
 import { toolCallValidity } from "./grade";
 
 /**
@@ -253,8 +253,10 @@ export interface BakeOffTurn {
  * can hold other models' steps: OpenRouter's fallback, another tier after an
  * escalation. Their calls and their cost are not this model's, so only the
  * steps whose recorded model is `model` count, and the classifier does not. A
- * turn the model served no step of, or with no ledger, is a failed, unpriced
- * turn however its checks went: it cannot win on someone else's output.
+ * step recorded under the model's dated canonical slug (OpenRouter's reply)
+ * is the model's own: `ratedModelOf` reads it back. A turn
+ * the model served no step of, or with no ledger, is a failed, unpriced turn
+ * however its checks went: it cannot win on someone else's output.
  */
 export function bakeOffTurnOf(
   ledger: TurnLedger | undefined,
@@ -262,7 +264,7 @@ export function bakeOffTurnOf(
   model: string,
   at: Date,
 ): BakeOffTurn {
-  const own = new Set(ledger?.stepSpend.filter((step) => step.model === model).map((step) => step.index));
+  const own = new Set(ledger?.stepSpend.filter((step) => ratedModelOf(step.model) === model).map((step) => step.index));
   if (ledger === undefined || own.size === 0) return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null };
   const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && own.has(call.stepIndex)));
   const ownCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => own.has(step.index)), cost: { ...ledger.cost, classifier: null } }, at);

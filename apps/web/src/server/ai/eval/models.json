@@ -19,19 +19,27 @@
       "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
     }
   },
-  "candidatesAbout": "Bake-off entrants (M68 decisions 13 to 16), all served by OpenRouter and tried against the tier's current model above. A candidate passes on a score within 5% of that model and at least 98% valid tool calls; the cheapest that passes wins (`bakeOffTable`, spend.ts). Ids and rates are from the builder's recall of OpenRouter's catalogue, unverified (the build session could not reach it): check each against https://openrouter.ai/models and the rate entries in modelRates.ts before the run is approved.",
+  "candidatesAbout": "Bake-off entrants (M68 decisions 13 to 16), all served by OpenRouter and tried against the tier's current model above. Chosen by Mitchell, 2026-12-13, from OpenRouter's price list (https://openrouter.ai/api/v1/models, fetched that day): price first, quality second, any vendor. A candidate passes on a score within 5% of that model and at least 98% valid tool calls; the cheapest that passes wins (`bakeOffTable`, spend.ts). Ids are pinned (no ~ aliases); `canonicalSlugs` records the dated slug OpenRouter reports back for each, which `ratedModelOf` (modelRates.ts) reads as the same model. Rates are in modelRates.ts, from the same list.",
   "candidates": {
     "cheap": [
-      "deepseek/deepseek-v3.2",
-      "qwen/qwen3-235b-a22b-2507",
-      "moonshotai/kimi-k2",
-      "z-ai/glm-4.6"
+      "qwen/qwen3.7-flash",
+      "deepseek/deepseek-v4-flash-0731",
+      "z-ai/glm-5.3-flash"
     ],
     "mid": [
-      "deepseek/deepseek-v3.2",
-      "qwen/qwen3-235b-a22b-2507",
-      "moonshotai/kimi-k2",
-      "z-ai/glm-4.6"
+      "minimax/minimax-m3",
+      "z-ai/glm-5.2",
+      "minimax/minimax-m4",
+      "google/gemini-3.7-flash"
     ]
+  },
+  "canonicalSlugs": {
+    "qwen/qwen3.7-flash": "qwen/qwen3.7-flash-20260727",
+    "deepseek/deepseek-v4-flash-0731": "deepseek/deepseek-v4-flash-20260731",
+    "z-ai/glm-5.3-flash": "z-ai/glm-5.3-flash-20260826",
+    "minimax/minimax-m3": "minimax/minimax-m3-20260531",
+    "z-ai/glm-5.2": "z-ai/glm-5.2-20260616",
+    "minimax/minimax-m4": "minimax/minimax-m4-20261203",
+    "google/gemini-3.7-flash": "google/gemini-3.7-flash-20260813"
   }
 }

@@ -271,7 +271,7 @@ describe("bakeOffReport", () => {
 const LATER = new Date("2026-12-13T12:00:00Z");
 
 describe("bakeOffTurnOf", () => {
-  const CANDIDATE = "deepseek/deepseek-v3.2";
+  const CANDIDATE = "minimax/minimax-m3";
   const call = (stepIndex: number | null, outcome: "ok" | "repaired" | "failed") => ({
     callId: null, name: "schedule_day", ms: 1, ok: outcome === "ok", outcome, stepIndex, inputBytes: 1, outputBytes: 1, reachedProposal: null,
   });
@@ -287,8 +287,23 @@ describe("bakeOffTurnOf", () => {
     );
     turn.toolCalls = [call(0, "failed"), call(1, "ok"), call(1, "ok"), call(null, "ok")];
     expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
-      checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 280_000,
+      checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 300_000,
     });
+  });
+
+  // OpenRouter reports the dated canonical slug, not the id asked for; without
+  // this every candidate turn counted as failed after real spend.
+  it("counts a step served under the candidate's dated canonical slug as the candidate's own", () => {
+    const turn = ledger([{ model: "minimax/minimax-m3-20260531", tokensIn: 1_000_000, tokensOut: 0 }], null);
+    turn.toolCalls = [call(0, "ok")];
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
+      checksPassed: 3, checks: 4, validCalls: 1, totalCalls: 1, microUsd: 300_000,
+    });
+  });
+
+  it("does not count another vendor's step with the same date suffix", () => {
+    const turn = ledger([{ model: "z-ai/minimax-m3-20260531", tokensIn: 1_000, tokensOut: 10 }], null);
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER).totalCalls).toBe(0);
   });
 
   it("is a failed, unpriced turn when the candidate served no step, however the checks went", () => {
