@@ -78,6 +78,8 @@ import { endedIn, grade, type EvalPersonaStep, navigatedTo, retractedText, revie
 import { bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnOf, canStartTurn, capMicroUsdFrom, turnReserveMicroUsd, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type BakeOffTurn, type TurnSpend } from "./spend";
 import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
 import { pinClock, type EvalClock } from "./evalClock";
+import { withCandidateModels } from "./candidateConfig";
+import { preflightCandidates, type PreflightReport } from "./preflight";
 
 const ACTOR_ID = "eval-actor";
 
@@ -133,7 +135,9 @@ const modelsFile = JSON.parse(readFileSync(join(import.meta.dirname, "models.jso
   tiers: Record<string, { model: string | null }>;
   candidates: Record<string, string[]>;
 };
-const candidatesOf = (tier: (typeof bakeOffTiers)[number]): string[] => modelsFile.candidates[tier] ?? [];
+// The candidates the preflight let through; unset until it has run, and then it is the only list a tier's candidates are read from.
+let preflightReport: PreflightReport | undefined;
+const candidatesOf = (tier: (typeof bakeOffTiers)[number]): string[] => preflightReport?.survivors[tier] ?? modelsFile.candidates[tier] ?? [];
 const configuredModels = [
   process.env.AI_MODEL_CHEAP,
   process.env.AI_MODEL_MID,
@@ -405,6 +409,15 @@ beforeAll(async () => {
   if (unpriced.length > 0 && process.env.EVAL_ALLOW_UNPRICED !== "1") {
     throw new Error(`No rate in modelRates.ts for ${unpriced.join(", ")}, so this run's spend cannot be capped. Add the rate, or set EVAL_ALLOW_UNPRICED=1.`);
   }
+  if (bakeOff) {
+    // Free GETs only, before any turn: a candidate OpenRouter cannot serve is dropped here, not paid for (preflight.ts).
+    preflightReport = await preflightCandidates({
+      fetch: (url, init) => fetch(url, init),
+      apiKey: serverConfig.openrouterApiKey,
+      candidates: Object.fromEntries(bakeOffTiers.map((tier) => [tier, modelsFile.candidates[tier] ?? []])),
+    });
+    console.log(preflightReport.lines.join("\n"));
+  }
   clock = pinClock();
   clock.startTurnAt(pinnedAt);
   await enrol(ACTOR_ID);
@@ -442,7 +455,8 @@ afterAll(() => {
   // same prompts compare on this block, and per prompt on `rows`.
   const summary = summariseRows(rows);
   const personas = rows.some((row) => row.personaPath !== null);
-  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, bakeOffTables, spentMicroUsd, estimatedTurns, unpricedTurns, failedTurns, failedBaselineTurns, rows, ...clockReport }, null, 2)}\n`);
+  const preflight = preflightReport === undefined ? undefined : { limit: preflightReport.limit, remaining: preflightReport.remaining, survivors: preflightReport.survivors, dropped: preflightReport.dropped };
+  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, preflight, bakeOffTables, spentMicroUsd, estimatedTurns, unpricedTurns, failedTurns, failedBaselineTurns, rows, ...clockReport }, null, 2)}\n`);
   const failed = rows.flatMap((row) => row.checks.filter((check) => !check.pass).map((check) => `${row.id}#${row.run}: ${check.name}`));
   console.log(
     [
@@ -453,6 +467,7 @@ afterAll(() => {
       `retracted: ${rows.reduce((n, row) => n + row.retracted.parts, 0)} text parts, ${rows.reduce((n, row) => n + row.retracted.chars, 0)} chars, across ${rows.filter((row) => row.retracted.parts > 0).length} turns (KI-2026-10-12-h; not a failure)`,
       `per turn (tokens and cost both include the classifier call; n = turns behind each mean): ${summary.meanInputTokens ?? "?"} in (n=${summary.counts.inputTokens}), ${summary.meanOutputTokens ?? "?"} out (n=${summary.counts.outputTokens}), ${summary.meanSteps ?? "?"} steps (n=${summary.counts.steps}), ${summary.meanMicroUsd === null ? "?" : dollars(summary.meanMicroUsd)} (n=${summary.counts.microUsd}); persona path ${personas ? `read, ${rows.reduce((n, row) => n + (row.switches ?? 0), 0)} switch(es)` : "not read (no personas in this build), persona checks skipped"}`,
       ...planTurnLine(),
+      ...(preflightReport?.dropped ?? []).map((entry) => `  preflight dropped ${entry.model} (${entry.tier}): ${entry.reason}`),
       ...bakeOffTables.flatMap(bakeOffReport),
       `spent: ${dollars(spentMicroUsd)} of a ${capMicroUsd === null ? "invalid" : dollars(capMicroUsd)} cap${estimatedTurns > 0 ? `, ${estimatedTurns} turn(s) of it estimated` : ""}${unpricedTurns > 0 ? ` (+ ${unpricedTurns} unpriced turn(s))` : ""}${failedTurns > 0 ? `; ${failedTurns} turn(s) threw, each charged a reserve` : ""}`,
       ...failedBaselineTurns.map((turn) => `  baseline turn failed, in no table: ${turn}`),
@@ -560,9 +575,12 @@ describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", (
 
 // **The bake-off** (M68 decisions 13 to 18). Per tier: the tier's current model runs
 // the cases, then each candidate runs the cases that reached that tier, by
-// swapping the tier's model in `serverConfig` (read on every request). A candidate
-// runs with NO fallback list, so an erroring candidate fails its turn instead of
-// being answered by a baseline model at its own price. A model is graded on the
+// swapping every model slot in `serverConfig` (read on every request) for the
+// candidate (`withCandidateModels`): all three tiers, all three fallback lists
+// (empty) and the classifier, so an erroring candidate fails its turn instead of
+// being answered by Sonnet or Haiku through an escalation, a pivot, a persona
+// switch, a mid-routed plan turn or the classifier. A turn keeps the error that
+// failed it (`errors`) and every model that served a step (`servedBy`). A model is graded on the
 // steps it served itself (`bakeOffTurnOf`): another tier's steps, the classifier
 // and a fallback's are not its calls or its cost. The cap counts the whole turn,
 // and a turn that throws is charged a conservative reserve (`turnReserveMicroUsd`),
@@ -574,7 +592,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
     async (context) => {
       // The dearest model in play, so one reserve covers whichever tier a case lands on.
       const reserve = () => turnReserveMicroUsd([serverConfig.aiModelTiers.cheap, serverConfig.aiModelTiers.mid, serverConfig.aiClassifierModel], new Date());
-      type Played = { checks: { passed: number; total: number }; ledger: TurnLedger | undefined; tiers: string[] };
+      type Played = { checks: { passed: number; total: number }; ledger: TurnLedger | undefined; tiers: string[]; errors: string[] };
       /** A turn played, or a reason it failed; null when the cap stops the run before it. */
       const graded = async (prompt: LivePrompt): Promise<Played | { failed: string } | null> => {
         if (!canStartTurn(capMicroUsd, spentMicroUsd, reserve())) return null;
@@ -586,7 +604,13 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
           else spentMicroUsd += microUsd;
           const calls = toolCallValidity(turn.toolCallOutcomes);
           console.log(`    ${prompt.id} on ${turn.record.model}: ${checks.filter((check) => check.pass).length}/${checks.length} checks, ${calls.valid}/${calls.total} valid calls, ${microUsd === null ? "unpriced" : dollars(microUsd)}`);
-          return { checks: { passed: checks.filter((check) => check.pass).length, total: checks.length }, ledger: turn.ledger, tiers: turn.tiersUsed };
+          // What went wrong, verbatim: the turn's own failure (the provider's words), then each failed check.
+          const { cause } = turn.record;
+          const errors = [
+            ...(cause === null ? [] : [`${cause.name}${cause.statusCode === null ? "" : ` ${cause.statusCode}`}: ${cause.message}`]),
+            ...checks.filter((check) => !check.pass).map((check) => `${prompt.id}: ${check.name}: ${check.detail}`),
+          ];
+          return { checks: { passed: checks.filter((check) => check.pass).length, total: checks.length }, ledger: turn.ledger, tiers: turn.tiersUsed, errors };
         } catch (error) {
           // The turn may have paid for steps before it threw, and there is no ledger
           // to say how many: it is charged the reserve, and it fails the model.
@@ -598,7 +622,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
         }
       };
       const bakeFor = (played: Played | { failed: string }, model: string) =>
-        "failed" in played ? bakeOffTurnOf(undefined, { passed: 0, total: 1 }, model, new Date()) : bakeOffTurnOf(played.ledger, played.checks, model, new Date());
+        "failed" in played ? bakeOffTurnOf(undefined, { passed: 0, total: 1 }, model, new Date(), [played.failed]) : bakeOffTurnOf(played.ledger, played.checks, model, new Date(), played.errors);
 
       const baseline = new Map<string, { prompt: LivePrompt; played: Played }[]>();
       for (const prompt of prompts) {
@@ -622,20 +646,14 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
           continue;
         }
         const results = [];
-        const fallbacks = serverConfig.aiModelFallbacks[tier];
         for (const candidate of candidatesOf(tier)) {
-          serverConfig.aiModelTiers[tier] = candidate;
-          serverConfig.aiModelFallbacks[tier] = [];
           const turns: BakeOffTurn[] = [];
-          try {
+          await withCandidateModels(serverConfig, candidate, async () => {
             for (const { prompt } of reached) {
               const result = await graded(prompt);
               if (result !== null) turns.push(bakeFor(result, candidate));
             }
-          } finally {
-            serverConfig.aiModelTiers[tier] = current;
-            serverConfig.aiModelFallbacks[tier] = fallbacks;
-          }
+          });
           if (turns.length === reached.length) results.push(bakeOffResult(candidate, turns));
           else console.log(`    ${candidate} was stopped by the cap after ${turns.length} of ${reached.length} turns; left out of the ${tier} table`);
         }

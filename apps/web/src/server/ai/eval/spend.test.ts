@@ -176,7 +176,7 @@ describe("turnTokens", () => {
 // model and at least 98% valid tool calls, and the cheapest that passes wins.
 describe("bakeOffTable", () => {
   const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({
-    model, score, validCalls, totalCalls: 100, meanMicroUsd,
+    model, score, validCalls, totalCalls: 100, meanMicroUsd, errors: [] as string[], servedBy: [] as string[],
   });
   const baseline = run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000);
 
@@ -206,14 +206,14 @@ describe("bakeOffTable", () => {
   // No tool call is nothing to validate, not a perfect record: a model that
   // never calls a tool the baseline needed must not clear the 98% bar.
   it("fails a candidate that made no tool calls where the baseline made some", () => {
-    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000 };
+    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, errors: [], servedBy: [] };
     const table = bakeOffTable("mid", baseline, [none]);
     expect(table.rows[1]).toMatchObject({ validShare: 0, passes: false });
     expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
   });
 
   it("lets a candidate with no calls pass where the baseline made none either", () => {
-    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000 });
+    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, errors: [], servedBy: [] });
     const table = bakeOffTable("cheap", noCalls("anthropic/claude-haiku-5.5"), [noCalls("deepseek/a")]);
     expect(table.rows[1]!.passes).toBe(true);
   });
@@ -228,12 +228,12 @@ describe("bakeOffTable", () => {
 // tier's table is printed with its winner named.
 describe("bakeOffResult", () => {
   const turn = (checksPassed: number, checks: number, validCalls: number, totalCalls: number, microUsd: number | null) => ({
-    checksPassed, checks, validCalls, totalCalls, microUsd,
+    checksPassed, checks, validCalls, totalCalls, microUsd, errors: [] as string[], servedBy: [] as string[],
   });
 
   it("scores the mean share of checks passed, pools the calls, and prices a turn from the ledger figures", () => {
     const result = bakeOffResult("deepseek/a", [turn(3, 4, 5, 5, 10_000), turn(4, 4, 4, 5, 20_000)]);
-    expect(result).toEqual({ model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000 });
+    expect(result).toEqual({ model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000, errors: [], servedBy: [] });
   });
 
   it("prices a candidate from a turn's own ledger, so the cost per turn is the ledger's arithmetic", () => {
@@ -242,14 +242,31 @@ describe("bakeOffResult", () => {
     expect(bakeOffResult("m", [turn(1, 1, 1, 1, priced)]).meanMicroUsd).toBe(130_000);
   });
 
+  it("carries every turn's errors in order and the models that served them, once each", () => {
+    const failed = { ...turn(0, 1, 0, 0, null), errors: ["No eligible endpoint remains"], servedBy: [] as string[] };
+    const leaked = { ...turn(0, 1, 0, 0, null), errors: ["q-busiest: HTTP 500"], servedBy: ["anthropic/claude-sonnet-5.5"] };
+    const again = { ...turn(1, 1, 1, 1, 5_000), errors: [] as string[], servedBy: ["qwen/qwen3.7-flash-20260727", "anthropic/claude-sonnet-5.5"] };
+    const result = bakeOffResult("qwen/qwen3.7-flash", [failed, leaked, again]);
+    expect(result.errors).toEqual(["No eligible endpoint remains", "q-busiest: HTTP 500"]);
+    expect(result.servedBy).toEqual(["anthropic/claude-sonnet-5.5", "qwen/qwen3.7-flash-20260727"]);
+  });
+
   it("has no price when any turn had none, rather than a mean over the ones that did", () => {
     expect(bakeOffResult("m", [turn(1, 1, 1, 1, 5_000), turn(1, 1, 1, 1, null)]).meanMicroUsd).toBeNull();
   });
 });
 
 describe("bakeOffReport", () => {
+  it("prints one line under a model that has errors or servedBy, so a failure says why and who answered", () => {
+    const run = (model: string, errors: string[], servedBy: string[]) => ({ model, score: 0.9, validCalls: 100, totalCalls: 100, meanMicroUsd: 1_000, errors, servedBy });
+    const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", [], []), [run("minimax/minimax-m4", ["No eligible endpoint remains", "No eligible endpoint remains", "HTTP 500"], ["anthropic/claude-sonnet-5.5"])]);
+    const lines = bakeOffReport(table);
+    expect(lines).toContain("    served by: anthropic/claude-sonnet-5.5; errors: No eligible endpoint remains | HTTP 500");
+    expect(lines.filter((line) => line.includes("served by:"))).toHaveLength(1);
+  });
+
   it("prints each model's score, valid-call share and cost per turn, and names the winner", () => {
-    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd });
+    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd, errors: [] as string[], servedBy: [] as string[] });
     const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000), [
       run("deepseek/a", 0.88, 99, 9_000),
       run("qwen/bad-calls", 0.9, 90, 1_000),
@@ -288,6 +305,7 @@ describe("bakeOffTurnOf", () => {
     turn.toolCalls = [call(0, "failed"), call(1, "ok"), call(1, "ok"), call(null, "ok")];
     expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
       checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 300_000,
+      errors: [], servedBy: [CANDIDATE, "anthropic/claude-sonnet-5.5"],
     });
   });
 
@@ -298,6 +316,7 @@ describe("bakeOffTurnOf", () => {
     turn.toolCalls = [call(0, "ok")];
     expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({
       checksPassed: 3, checks: 4, validCalls: 1, totalCalls: 1, microUsd: 300_000,
+      errors: [], servedBy: ["minimax/minimax-m3-20260531"],
     });
   });
 
@@ -308,8 +327,37 @@ describe("bakeOffTurnOf", () => {
 
   it("is a failed, unpriced turn when the candidate served no step, however the checks went", () => {
     const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
-    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toEqual({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
-    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER)).toEqual({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER)).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+    expect(bakeOffTurnOf(undefined, checks, CANDIDATE, LATER)).toMatchObject({ checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null });
+  });
+
+  // 2026-12-13: a failed candidate scored 0/1 and the reason ("No eligible
+  // endpoint remains") was thrown away, so the table said failed and not why.
+  describe("carries why a candidate failed and who really served the turn", () => {
+    it("records the errors it is given verbatim on a turn the candidate served nothing of, and who answered instead", () => {
+      const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
+      const message = "No eligible endpoint remains for minimax/minimax-m4 outside provisional providers";
+      const result = bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [message]);
+      expect(result.errors).toEqual([message]);
+      expect(result.servedBy).toEqual(["anthropic/claude-sonnet-5.5"]);
+      expect(result.checksPassed).toBe(0);
+    });
+
+    it("names the empty ledger as the reason when a failed turn gave nothing else", () => {
+      const result = bakeOffTurnOf(undefined, checks, CANDIDATE, LATER);
+      expect(result.servedBy).toEqual([]);
+      expect(result.errors).toEqual([`${CANDIDATE} served no step of the turn (no ledger was written)`]);
+    });
+
+    it("names who answered when the candidate served nothing and no error was recorded", () => {
+      const turn = ledger([{ model: "anthropic/claude-sonnet-5.5", tokensIn: 1_000, tokensOut: 10 }], null);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER).errors).toEqual([`${CANDIDATE} served no step of the turn; served by anthropic/claude-sonnet-5.5`]);
+    });
+
+    it("keeps the errors of a turn the candidate did serve, such as a failed grade", () => {
+      const turn = ledger([{ model: CANDIDATE, tokensIn: 1_000, tokensOut: 10 }], null);
+      expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, ["q-busiest: names-day: said Tuesday"]).errors).toEqual(["q-busiest: names-day: said Tuesday"]);
+    });
   });
 });
 

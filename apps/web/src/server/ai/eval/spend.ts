@@ -202,6 +202,10 @@ export interface BakeOffResult {
   totalCalls: number;
   /** Mean micro-dollars per turn; null when any turn could not be priced. */
   meanMicroUsd: number | null;
+  /** Why turns failed, verbatim and in turn order: the provider's own message, a failed check, or the thrown reason. Empty when nothing went wrong. */
+  errors: string[];
+  /** Every model that served a step of these turns, as the ledger recorded it, once each; a model other than this one is a leak. */
+  servedBy: string[];
 }
 
 export interface BakeOffRow extends BakeOffResult {
@@ -246,6 +250,10 @@ export interface BakeOffTurn {
   totalCalls: number;
   /** `turnSpend`'s figure; null where a model had no rate. */
   microUsd: number | null;
+  /** Why the turn failed, verbatim: see `BakeOffResult.errors`. */
+  errors: string[];
+  /** The models the ledger records as serving any step of the turn, once each, in first-served order. */
+  servedBy: string[];
 }
 
 /**
@@ -263,12 +271,19 @@ export function bakeOffTurnOf(
   checks: { passed: number; total: number },
   model: string,
   at: Date,
+  /** What the caller knows went wrong, verbatim: the turn's own cause, its failed checks, the reason it threw. */
+  errors: readonly string[] = [],
 ): BakeOffTurn {
+  const servedBy = [...new Set(ledger?.stepSpend.map((step) => step.model) ?? [])];
   const own = new Set(ledger?.stepSpend.filter((step) => ratedModelOf(step.model) === model).map((step) => step.index));
-  if (ledger === undefined || own.size === 0) return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null };
+  if (ledger === undefined || own.size === 0) {
+    // A bare 0/1 says a model failed and nothing of why, which cost a paid run its diagnosis (2026-12-13).
+    const why = ledger === undefined ? " (no ledger was written)" : `; served by ${servedBy.join(", ") || "no model"}`;
+    return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, errors: errors.length > 0 ? [...errors] : [`${model} served no step of the turn${why}`], servedBy };
+  }
   const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && own.has(call.stepIndex)));
   const ownCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => own.has(step.index)), cost: { ...ledger.cost, classifier: null } }, at);
-  return { checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: ownCost.microUsd };
+  return { checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: ownCost.microUsd, errors: [...errors], servedBy };
 }
 
 /**
@@ -286,19 +301,24 @@ export function bakeOffResult(model: string, turns: readonly BakeOffTurn[]): Bak
     validCalls: sum(turns.map((turn) => turn.validCalls)),
     totalCalls: sum(turns.map((turn) => turn.totalCalls)),
     meanMicroUsd: turns.length === 0 || prices.some((price) => price === null) ? null : Math.round(sum(prices as number[]) / turns.length),
+    errors: turns.flatMap((turn) => turn.errors),
+    servedBy: [...new Set(turns.flatMap((turn) => turn.servedBy))],
   };
 }
 
-/** One tier's table as lines for the run's log, the winner last. */
+/** One tier's table as lines for the run's log, the winner last; a model with errors or servers gets one more line under it. */
 export function bakeOffReport(table: ReturnType<typeof bakeOffTable>): string[] {
   const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
   return [
     `bake-off, ${table.tier} tier:`,
-    ...table.rows.map(
-      (row) =>
-        `  ${row.passes ? "PASS" : "FAIL"} ${row.model}  score ${percent(row.score)}  valid calls ${percent(row.validShare)}  ` +
+    ...table.rows.flatMap((row) => [
+      `  ${row.passes ? "PASS" : "FAIL"} ${row.model}  score ${percent(row.score)}  valid calls ${percent(row.validShare)}  ` +
         `${row.meanMicroUsd === null ? "unpriced" : dollars(row.meanMicroUsd)} a turn`,
-    ),
+      // One line a model, only where there is something to say; the report JSON keeps every error verbatim.
+      ...(row.servedBy.length > 0 || row.errors.length > 0
+        ? [`    served by: ${row.servedBy.join(", ") || "no model"}${row.errors.length > 0 ? `; errors: ${[...new Set(row.errors)].join(" | ")}` : ""}`]
+        : []),
+    ]),
     `  winner: ${table.winner}`,
   ];
 }
