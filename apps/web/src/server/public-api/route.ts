@@ -1001,6 +1001,11 @@ export function oauthRefusalResponse(refusal: AccessRefusal, at: "mcp" | "v1" = 
       return fail("token-expired", "This access token has expired. Refresh it.", 401, { headers: oauthChallenge(true, at) });
     case "revoked":
       return fail("token-revoked", "This access token was revoked.", 401, { headers: oauthChallenge(true, at) });
+    case "account-closed":
+      // The grant may never have been revoked (consent raced the close);
+      // the wire answer is the revoked one, because that is what the
+      // client must do: stop, and not refresh its way back in.
+      return fail("token-revoked", "This account is closed.", 401, { headers: oauthChallenge(true, at) });
     case "blocked":
       // On v1 the words Poppy 7 gives a refused client_id, which an agent reads by this shape.
       return at === "v1"
@@ -1041,6 +1046,11 @@ function refusalResponse(refusal: ActorRefusal, scope: ApiScope | undefined): Re
         );
       }
       return fail("token-revoked", "This token was revoked.", 401, { headers: BEARER_CHALLENGE });
+    case "account-closed":
+      // As the OAuth refusal above: revoked on the wire, whatever the row says.
+      return fail("token-revoked", "This account is closed.", 401, {
+        headers: BEARER_CHALLENGE,
+      });
     case "unknown":
     default:
       return fail("unauthenticated", "This token is not valid.", 401, {

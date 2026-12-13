@@ -256,6 +256,12 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
     why: "A grant that could revoke grants could cut off the apps beside it",
     reaches: [{ module: "@/server/oauth/grants", symbols: ["revokeGrant"] }],
   },
+  // Closing the account ends every credential it holds, the caller's included.
+  "account/close": {
+    status: "never",
+    why: "A token that could close its owner's account could lock them out of it",
+    reaches: [{ module: "@/server/closeAccount" }],
+  },
   "billing/change": {
     status: "never",
     why: "Moves money — session-only forever",

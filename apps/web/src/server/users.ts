@@ -15,6 +15,7 @@ import {
   type AdmissionGrant,
   type PendingAdmission,
 } from "./admission";
+import { closedAtOf } from "./accountClosed";
 import { db } from "./db/client";
 import { users } from "./db/schema";
 import { livePlanVersion } from "./entitlements/planVersions";
@@ -360,6 +361,12 @@ async function hasUserRow(id: string): Promise<boolean> {
   return found.length > 0;
 }
 
+// `closedAtOf` (accountClosed.ts) is asked before the upsert, for
+// `hasUserRow`'s reason and one more: a closed account must be refused
+// before anything refreshes its row, so a Google sign-in can neither
+// reactivate it nor quietly update it (2026-12-12 decision 3; restoring
+// is support's act).
+
 /** The `caesura_ref` cookie as `recordSignIn` sees it: a seam, like `PendingAdmission`, so the integration suite needs no request. */
 export type SignupRefJar = {
   read(): Promise<string | null>;
@@ -440,6 +447,16 @@ export async function recordSignIn(
   // is the shape that must never be admitted rather than quietly given an id.
   const identity = normalizeIdentity(payload);
   if (identity === null) return false;
+
+  // A closed account stays closed (2026-12-12 decision 3). Refused before
+  // the gate, the upsert and every side effect below, whatever provider
+  // presented it, so signing in again neither recreates nor reactivates
+  // it; restoring one is support's act, by email. The pending credential
+  // is still cleared: it must not outlive this attempt either.
+  if ((await closedAtOf(identity.id)) !== null) {
+    await pending.clear();
+    return false;
+  }
 
   const returning = await hasUserRow(identity.id);
   // DEV LOGIN IS ITS OWN ADMISSION, and claims no code. The invite gate

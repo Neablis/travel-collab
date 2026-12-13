@@ -36,10 +36,12 @@ import {
   invoiceIdForPaymentIntent,
   retrieveInvoice,
   retrieveSubscription,
+  updateSubscription,
   type StripeSubscription,
 } from "./stripeApi";
 import {
   applySubscriptionFacts,
+  NON_TERMINAL_STATUSES,
   subscriptionByStripeId,
   subscriptionFor,
   type SubscriptionFacts,
@@ -323,7 +325,11 @@ async function writeFrom(
   if (who === null) return { outcome: unattributable(event, subscription, "names no account"), userId: null, context: null };
   // `subscriptions.user_id` has no foreign key, so an id from another
   // database would otherwise land as an orphan row.
-  const [account] = await db.select({ id: users.id }).from(users).where(eq(users.id, who.userId)).limit(1);
+  const [account] = await db
+    .select({ id: users.id, closedAt: users.closedAt })
+    .from(users)
+    .where(eq(users.id, who.userId))
+    .limit(1);
   if (account === undefined) {
     return {
       outcome: unattributable(event, subscription, `names account ${who.userId}, which does not exist`),
@@ -367,6 +373,34 @@ async function writeFrom(
   if (!written.applied) return { outcome: { applied: false, note: "stale" }, userId: who.userId, context: held };
 
   await syncHeldPlan(who.userId);
+
+  // **A closed account's subscription stops renewing, even one the close
+  // sweep never saw.** A checkout can complete after the sweep read the
+  // account's subscriptions, and a revivable subscription can come back to
+  // life after it; either way this event is where the subscription becomes
+  // visible here, so this is where Stripe is asked. The ask is a Stripe
+  // request, never a row write: the row above records what this event said,
+  // and the `customer.subscription.updated` answering the ask reconciles
+  // it, so the webhook stays the sole writer of subscription state. A
+  // stale event does not ask (the newer state already decided), an
+  // already-cancelling or terminal one needs no ask, and a failed ask
+  // throws before the claim is stamped, so Stripe's redelivery re-applies
+  // this event and asks again rather than the renewal surviving one
+  // failed call. The idempotency key names the event, so that redelivery
+  // replays an ask that landed but whose answer was lost, while a later
+  // event still showing the subscription renewing asks afresh.
+  if (
+    account.closedAt !== null &&
+    NON_TERMINAL_STATUSES.includes(status) &&
+    !subscription.cancel_at_period_end
+  ) {
+    await updateSubscription(
+      subscription.id,
+      { cancel_at_period_end: true },
+      event.mode,
+      `close-account-webhook:${subscription.id}:${event.id}`,
+    );
+  }
   return { outcome: { applied: true, note: "written" }, userId: who.userId, context: held };
 }
 

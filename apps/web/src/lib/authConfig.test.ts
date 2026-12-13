@@ -415,8 +415,8 @@ describe("the second-factor claims", () => {
   const signingIn = { user: { id: "dev-alice" }, account: { providerAccountId: "dev-alice" } };
   const fresh = (token: Record<string, unknown>) => ({ env: authEnvironment(), userId: "dev-alice", ...token });
 
-  const lookupWith = (state: { enabled: boolean; epoch: number }, proves: "otp" | null = null) => ({
-    stateFor: async () => state,
+  const lookupWith = (state: { enabled: boolean; epoch: number; closed?: boolean }, proves: "otp" | null = null) => ({
+    stateFor: async () => ({ enabled: state.enabled, epoch: state.epoch, closed: state.closed ?? false }),
     secondFactorFrom: () => (proves ? { method: proves, expiresAt: 1_000 } : null),
   });
   const callback = async (lookup?: ReturnType<typeof lookupWith>) => {
@@ -427,6 +427,22 @@ describe("the second-factor claims", () => {
   it("records Google as the first factor and the account's epoch and MFA flag at sign-in", async () => {
     const jwt = await callback(lookupWith({ enabled: true, epoch: 3 }));
     expect(await jwt({ token: {}, ...signingIn })).toMatchObject({ amr: ["google"], epoch: 3, mfaRequired: true });
+  });
+
+  // A sign-in that raced a close: `recordSignIn` read the account open, the
+  // close committed, and only then did this callback read the account. It
+  // must not stamp the new epoch onto a fresh session, and a token that
+  // already carries the current epoch (or a fresh second-factor proof) must
+  // not survive the close either.
+  it("mints no session for a closed account, and refuses one it already holds", async () => {
+    const jwt = await callback(lookupWith({ enabled: false, epoch: 5, closed: true }));
+    expect(await jwt({ token: {}, ...signingIn })).toBeNull();
+    expect(await jwt({ token: fresh({ epoch: 5, amr: ["google"] }) })).toBeNull();
+
+    const proved = await callback(lookupWith({ enabled: true, epoch: 5, closed: true }, "otp"));
+    expect(
+      await proved({ token: fresh({ epoch: 4, amr: ["google"], sid: "s1" }), trigger: "update", session: {} }),
+    ).toBeNull();
   });
 
   it("refuses a token minted under an older epoch", async () => {

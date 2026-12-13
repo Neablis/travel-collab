@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { OAUTH_ACCESS_PREFIX, type ApiScope } from "@tc/contracts";
+import { closedAtOf } from "@/server/accountClosed";
 import { db } from "@/server/db/client";
 import { oauthClients, oauthTokens } from "@/server/db/schema";
 import { accountCan } from "@/server/entitlements/resolver";
@@ -29,6 +30,8 @@ export type AccessRefusal =
   | { reason: "blocked" }
   // No not-entitled refusal: since decision 10 a grant verifies on any plan,
   // and Premium is a per-scope question the wrapper answers.
+  /** Real and live, but its owner closed the account (a consent that raced the close sweep). */
+  | { reason: "account-closed"; ownerId: string };
 
 export interface VerifiedAccess {
   grantId: string;
@@ -52,8 +55,8 @@ const refuse = (refusal: AccessRefusal): AccessResult => ({ ok: false, refusal }
  * Verifies an OAuth access token presented as a bearer, reading the token, its
  * grant and the owner's plan afresh. Returns the grant's owner, client name,
  * scopes and Premium standing, or the first refusal in order: unknown, revoked,
- * expired, resource, blocked. Never refuses for `audience`: it names it, and
- * the caller decides. Never refuses for plan either (decision 10).
+ * expired, account-closed, resource, blocked. Never refuses for `audience`: it
+ * names it, and the caller decides. Never refuses for plan either (decision 10).
  */
 export async function verifyAccessToken(secret: string, now: Date = new Date()): Promise<AccessResult> {
   if (!secret.startsWith(OAUTH_ACCESS_PREFIX)) return refuse({ reason: "unknown" });
@@ -74,6 +77,14 @@ export async function verifyAccessToken(secret: string, now: Date = new Date()):
   if (revokedAt !== null) return refuse({ reason: "revoked", revokedAt });
   if (token.expiresAt <= now) return refuse({ reason: "expired", expiresAt: token.expiresAt });
   if (grant.expiresAt <= now) return refuse({ reason: "expired", expiresAt: grant.expiresAt });
+
+  // **The owner, resolved now**, as `verifyToken` resolves it: consent that
+  // raced a close leaves a grant the sweep never revoked, and its access
+  // tokens must stop anyway. Nothing is written; only a support restore
+  // could revive a grant the sweep missed.
+  if ((await closedAtOf(grant.ownerId)) !== null) {
+    return refuse({ reason: "account-closed", ownerId: grant.ownerId });
+  }
 
   // Checked against the token's own record, not inferred from where the call
   // arrived: a grant made for another deployment's resource is not ours to

@@ -18,6 +18,7 @@ import { PlanSection } from "./PlanSection";
 import { TokensSection } from "./TokensSection";
 import { ConnectedAppsSection } from "./ConnectedAppsSection";
 import { TwoStepSection } from "./TwoStepSection";
+import { CloseAccountSection } from "./CloseAccountSection";
 import { Text } from "@/components/ui/text";
 import type { AccountPlanChoice, AccountPlanState } from "@/lib/accountPlan";
 import { HOME_PATH } from "@/lib/homePath";
@@ -262,10 +263,13 @@ export function AccountScreen() {
               resolves tells a signed-in reader something false about their own
               account. */}
           {tab === "profile" && (
-            <ProfileSection
-              email={user === undefined ? undefined : (user?.email ?? "")}
-              signIn={user ? { userId: user.id ?? "", name: user.name ?? null } : undefined}
-            />
+            <div className="flex flex-col gap-10">
+              <ProfileSection
+                email={user === undefined ? undefined : (user?.email ?? "")}
+                signIn={user ? { userId: user.id ?? "", name: user.name ?? null } : undefined}
+              />
+              <CloseAccountSection userId={user?.id ?? undefined} />
+            </div>
           )}
           {tab === "plan" && <PlanSection />}
           {tab === "security" && (

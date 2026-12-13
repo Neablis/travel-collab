@@ -367,7 +367,7 @@ describe("turning two-step sign-in on, when something fails halfway", () => {
     await expect(addPasskey(softAuthenticator())).rejects.toThrow("the database went away");
 
     expect(await db.select().from(userFactors).where(eq(userFactors.userId, id))).toHaveLength(0);
-    expect(await mfaStateFor(id)).toEqual({ enabled: false, epoch: before });
+    expect(await mfaStateFor(id)).toEqual({ enabled: false, epoch: before, closed: false });
 
     // The same authenticator can be registered once the fault is gone.
     current.codesFail = false;
@@ -773,7 +773,7 @@ describe("removing a factor", () => {
     expect(res.status).toBe(409);
     expect(await json(res)).toEqual({ error: "last-factor" });
     expect((await json(await FACTORS())).factors).toHaveLength(1);
-    expect(await mfaStateFor(id)).toEqual({ enabled: true, epoch: before });
+    expect(await mfaStateFor(id)).toEqual({ enabled: true, epoch: before, closed: false });
   });
 
   it("signs out a session minted before it, and this one carries on by its proof", async () => {
@@ -815,7 +815,7 @@ describe("turning two-step sign-in off", () => {
     expect(res.status).toBe(200);
     expect(await db.select().from(userFactors).where(eq(userFactors.userId, id))).toHaveLength(0);
     expect(await db.select().from(userRecoveryCodes).where(eq(userRecoveryCodes.userId, id))).toHaveLength(0);
-    expect(await mfaStateFor(id)).toEqual({ enabled: false, epoch: before + 1 });
+    expect(await mfaStateFor(id)).toEqual({ enabled: false, epoch: before + 1, closed: false });
     expect(await jwt({ token: other })).toBeNull();
     expect(await jwt({ token: mine, trigger: "update", session: (await json(res)).proof })).toMatchObject({
       epoch: before + 1,

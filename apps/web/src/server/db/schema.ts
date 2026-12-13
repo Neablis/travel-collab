@@ -146,6 +146,16 @@ export const users = pgTable("users", {
   // number is refused. An integer in the row, never a claim in the token alone:
   // a token cannot revoke itself.
   securityEpoch: integer("security_epoch").notNull().default(0),
+  // **When the account was closed** (2026-12-12 decision 3), null while it is
+  // open. Closing is a flag, not a deletion: the row and everything it owns
+  // are retained, access ends (sign-in refused in `recordSignIn`, sessions
+  // cut off by the epoch bump that accompanies it, tokens and grants
+  // revoked), and restoring is support's act, never a sign-in's. Absent from
+  // `upsertUser`'s `set` list like the settings above, so a Google sign-in
+  // cannot clear it even if it reached the upsert. Erasure, where the law
+  // requires it, is a separate support process by email; nothing sweeps or
+  // purges on this column.
+  closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
 });

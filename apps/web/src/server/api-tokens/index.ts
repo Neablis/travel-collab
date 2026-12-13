@@ -13,6 +13,7 @@ import {
   type ApiTokenCreated,
   type ApiTokenRevokedReason,
 } from "@tc/contracts";
+import { closedAtOf } from "@/server/accountClosed";
 import { db } from "@/server/db/client";
 import { apiTokens } from "@/server/db/schema";
 import { accountCan } from "@/server/entitlements/resolver";
@@ -56,6 +57,8 @@ export type TokenRefusal =
   | { reason: "expired"; expiresAt: Date }
   // No not-entitled refusal: since decision 10 a credential verifies on any
   // plan, and Premium is a per-scope question the wrapper answers.
+  /** Real and live, but its owner closed the account (a mint that raced the close sweep). */
+  | { reason: "account-closed"; ownerId: string };
 
 /** A verified credential, and everything the wrapper needs to decide with. */
 export interface VerifiedToken {
@@ -246,6 +249,14 @@ export async function verifyToken(secret: string, now: Date = new Date()): Promi
   }
   if (row.expiresAt <= now) {
     return { ok: false, refusal: { reason: "expired", expiresAt: row.expiresAt } };
+  }
+
+  // **The owner, resolved now.** Closing revokes every token it can see,
+  // but a mint that raced the sweep inserts after it and leaves a live row
+  // behind. Asking here, on read, refuses that row anyway, and writes
+  // nothing: only a support restore could revive a token the sweep missed.
+  if ((await closedAtOf(row.ownerId)) !== null) {
+    return { ok: false, refusal: { reason: "account-closed", ownerId: row.ownerId } };
   }
 
   // **The owner's entitlements, resolved now, from the database.** Never cached

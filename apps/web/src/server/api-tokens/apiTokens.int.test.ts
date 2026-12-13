@@ -13,7 +13,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { apiTokens } from "@/server/db/schema";
+import { apiTokens, users } from "@/server/db/schema";
 import { upsertUser } from "@/server/users";
 import { allGrantsFor, issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
@@ -163,6 +163,31 @@ describe("the entitlement gates Premium scopes, not reading", () => {
     expect(Object.keys(row)).not.toContain("planId");
     expect(Object.keys(row)).not.toContain("planVersion");
     expect(Object.keys(row)).not.toContain("entitlements");
+  });
+});
+
+describe("a closed account's tokens", () => {
+  // The close sweep revokes every token it can see, but a mint that raced it
+  // (checked entitlement while the account was open, inserted after the
+  // sweep) leaves a live row the sweep never saw. Resolving the owner on
+  // read is what refuses it anyway.
+  it("refuses a token minted after its owner closed, without revoking the row", async () => {
+    const owner = await entitledAccount();
+    await db.update(users).set({ closedAt: new Date() }).where(eq(users.id, owner));
+
+    const minted = await mintToken(owner, input());
+    expect(minted.ok).toBe(true);
+    const secret = minted.ok ? minted.created.secret : "";
+    const tokenId = minted.ok ? minted.created.token.tokenId : "";
+
+    expect(await verifyToken(secret)).toEqual({
+      ok: false,
+      refusal: { reason: "account-closed", ownerId: owner },
+    });
+    // Refused on read, not swept: the row is untouched, so a support restore
+    // (clearing `closed_at`) is the only thing that could revive it.
+    const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId));
+    expect(row?.revokedAt).toBeNull();
   });
 });
 

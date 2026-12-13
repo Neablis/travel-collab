@@ -26,6 +26,7 @@ import type { StripeMode } from "./config";
 import type { StripeSubscription } from "./stripeApi";
 
 const retrieveSubscription = vi.fn<(id: string, mode: StripeMode) => Promise<StripeSubscription>>();
+const updateSubscription = vi.fn(async (..._args: unknown[]) => ({}));
 const cancelSubscription =
   vi.fn<(id: string, mode: StripeMode, idempotencyKey: string) => Promise<StripeSubscription>>();
 const invoiceIdForPaymentIntent =
@@ -39,6 +40,7 @@ vi.mock("./stripeApi", async (importOriginal) => ({
   invoiceIdForPaymentIntent: (paymentIntentId: string, mode: StripeMode) =>
     invoiceIdForPaymentIntent(paymentIntentId, mode),
   retrieveInvoice: (id: string, mode: StripeMode) => retrieveInvoice(id, mode),
+  updateSubscription: (...args: unknown[]) => updateSubscription(...args),
 }));
 const captureMessage = vi.fn();
 vi.mock("@sentry/nextjs", () => ({
@@ -98,6 +100,8 @@ beforeEach(() => {
   cancelSubscription.mockReset();
   invoiceIdForPaymentIntent.mockReset();
   retrieveInvoice.mockReset();
+  updateSubscription.mockReset();
+  updateSubscription.mockResolvedValue({});
   captureMessage.mockReset();
 });
 
@@ -1377,5 +1381,96 @@ describe("the analytics a delivery sends", () => {
       expect(attempts).toEqual(["http://umami.test/api/send"]);
       expect((await subscriptionFor(userId))!.stripeSubscriptionId).toBe(subId);
     });
+  });
+});
+
+// A checkout that completed after the close sweep read the account's
+// subscriptions leaves a renewing subscription under a closed account. The
+// webhook is where that subscription first becomes visible here, so it is
+// where Stripe is asked to stop it renewing. The ask is a Stripe request,
+// never a row write: the row records what the event said, and the
+// `customer.subscription.updated` answering the ask reconciles it, which
+// keeps the webhook the sole writer of subscription state.
+describe("a subscription arriving for a closed account", () => {
+  async function closedAccount(): Promise<string> {
+    const userId = await makeAccount();
+    await db.update(users).set({ closedAt: T0 }).where(eq(users.id, userId));
+    return userId;
+  }
+
+  it("asks Stripe to stop it renewing, and writes only what the event said", async () => {
+    const userId = await closedAccount();
+    const subId = `sub_${randomUUID()}`;
+    retrieveSubscription.mockResolvedValue(subscription({ id: subId, userId }));
+
+    const outcome = await applyStripeEvent(
+      event("checkout.session.completed", {
+        id: "cs_closed",
+        subscription: subId,
+        client_reference_id: `${userId}|plus@v1`,
+      }, T0),
+      T0,
+    );
+
+    expect(outcome).toEqual({ applied: true, note: "written" });
+    expect(updateSubscription).toHaveBeenCalledTimes(1);
+    expect(updateSubscription.mock.calls[0]?.[0]).toBe(subId);
+    expect(updateSubscription.mock.calls[0]?.[1]).toEqual({ cancel_at_period_end: true });
+    expect(updateSubscription.mock.calls[0]?.[2]).toBe("live");
+    // Sole writer: the row still says what this event said. The answer to
+    // the ask arrives as its own event and is written then.
+    const row = await subscriptionFor(userId);
+    expect(row).toMatchObject({ status: "active", cancelAtPeriodEnd: false });
+  });
+
+  it("asks for a revivable subscription too, and not for a terminal or already-cancelling one", async () => {
+    const userId = await closedAccount();
+    for (const status of ["incomplete", "unpaid", "paused"] as const) {
+      const subId = `sub_${randomUUID()}`;
+      await applyStripeEvent(
+        event("customer.subscription.created", subscription({ id: subId, userId, status }), T0),
+        T0,
+      );
+    }
+    expect(updateSubscription).toHaveBeenCalledTimes(3);
+
+    updateSubscription.mockClear();
+    for (const over of [
+      { status: "canceled" as const },
+      { status: "incomplete_expired" as const },
+      { status: "active" as const, cancel_at_period_end: true },
+    ]) {
+      const subId = `sub_${randomUUID()}`;
+      await applyStripeEvent(
+        event("customer.subscription.created", subscription({ id: subId, userId, ...over }), T0),
+        T0,
+      );
+    }
+    expect(updateSubscription).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for an open account's subscription", async () => {
+    const userId = await makeAccount();
+    const subId = `sub_${randomUUID()}`;
+    await applyStripeEvent(
+      event("customer.subscription.created", subscription({ id: subId, userId }), T0),
+      T0,
+    );
+    expect(updateSubscription).not.toHaveBeenCalled();
+  });
+
+  // A failed ask must not be stamped as applied: throwing leaves the claim
+  // unstamped, so Stripe's redelivery re-applies the event and asks again
+  // instead of the renewal surviving because one call failed.
+  it("throws when Stripe refuses the ask, so the delivery is retried", async () => {
+    const userId = await closedAccount();
+    const subId = `sub_${randomUUID()}`;
+    updateSubscription.mockRejectedValue(new Error("stripe down"));
+    const evt = event("customer.subscription.created", subscription({ id: subId, userId }), T0);
+
+    await expect(applyStripeEvent(evt, T0)).rejects.toThrow("stripe down");
+
+    const [claim] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
+    expect(claim?.appliedAt).toBeNull();
   });
 });

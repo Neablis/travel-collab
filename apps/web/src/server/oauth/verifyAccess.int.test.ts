@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "@/server/db/client";
-import { oauthClientBlocks, oauthClients, oauthGrants, oauthTokens } from "@/server/db/schema";
+import { oauthClientBlocks, oauthClients, oauthGrants, oauthTokens, users } from "@/server/db/schema";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
@@ -157,6 +157,22 @@ describe("verifyAccessToken", () => {
     expect(await verifyAccessToken(access)).toMatchObject({
       ok: true,
       access: { ownerId: owner, premium: false, scopes: new Set(["trips:read", "trips:write"]) },
+    });
+  });
+
+  // A grant consented in the race with a close leaves a live access token
+  // the close sweep never revoked. The owner is resolved on read, so the
+  // token is refused anyway; flagging the account after connecting leaves
+  // exactly the rows that race leaves.
+  it("refuses a token whose owner has closed, though its grant was never revoked", async () => {
+    const owner = await person(true);
+    const { grant, access } = await connect(owner);
+    await db.update(users).set({ closedAt: new Date() }).where(eq(users.id, owner));
+
+    expect(grantIsLive((await grantOf(grant.id))!, new Date())).toBe(true);
+    expect(await verifyAccessToken(access)).toEqual({
+      ok: false,
+      refusal: { reason: "account-closed", ownerId: owner },
     });
   });
 
