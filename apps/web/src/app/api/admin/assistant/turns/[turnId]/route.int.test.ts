@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { TurnTrace } from "@/lib/askDebug";
 import { db } from "@/server/db/client";
-import { aiCapabilityGaps, aiTurnOutcomes, users } from "@/server/db/schema";
+import { aiCapabilityGaps, aiTurnOutcomes, aiUsage, users } from "@/server/db/schema";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { recordTurnLedger } from "@/server/entitlements/usage";
 import { upsertUser } from "@/server/users";
@@ -57,6 +57,9 @@ const ledger: TurnLedger = {
   ],
 };
 await recordTurnLedger(ledger);
+// The turn is priced at the rate in force when it ran (its row's createdAt, else
+// wall-clock now), so pin it: a later rate row would otherwise move the expectation.
+await db.update(aiUsage).set({ createdAt: new Date("2026-12-13T12:00:00Z") }).where(eq(aiUsage.id, TURN));
 await db.insert(aiTurnOutcomes).values({ id: randomUUID(), turnId: TURN, kind: "proposal_applied", at: new Date(), actor: MEMBER });
 await db.insert(aiCapabilityGaps).values({ id: randomUUID(), turnId: TURN, persona: "discover", target: "nowhere", task: "book a flight", createdAt: new Date() });
 
@@ -74,11 +77,12 @@ describe("GET /api/admin/assistant/turns/[turnId]", () => {
     expect(res.status).toBe(200);
     const { trace } = (await res.json()) as { trace: TurnTrace };
     expect(trace.entryPersona).toBe("schedule");
-    // Priced per step at each step's own model (modelRates.ts): step 0 is 1M in
-    // at 130000 plus 1M out at 260000 = 390000; step 1 is 500k fresh in at 60000,
-    // 500k cached at 10000 and 1M out at 400000 = 435000. Pricing both at
-    // `turn_model`, or dropping the cached rate, gives a different figure.
-    expect(trace.costMicroUsd).toBe(825_000);
+    // Priced per step at each step's own model (modelRates.ts), at the rates in
+    // force on the pinned date: step 0 is 1M in at 60000 plus 1M out at 180000 =
+    // 240000; step 1 is 500k fresh in at 60000, 500k cached at 10000 and 1M out
+    // at 400000 = 435000. Pricing both at `turn_model`, or dropping the cached
+    // rate, gives a different figure.
+    expect(trace.costMicroUsd).toBe(675_000);
     expect(trace.steps.map((s) => [s.persona, s.crossed?.kind ?? null, s.calls.map((c) => c.tool)])).toEqual([
       ["schedule", null, ["switch_persona"]],
       ["discover", "switch", ["search_places"]],
