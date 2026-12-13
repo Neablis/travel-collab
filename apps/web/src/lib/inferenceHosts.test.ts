@@ -32,6 +32,8 @@ describe("the vendor map behind the /security page", () => {
     ["qwen", "Alibaba (Qwen)", true],
     ["moonshotai", "Moonshot (Kimi)", true],
     ["z-ai", "Zhipu (GLM)", true],
+    ["minimax", "MiniMax", true],
+    ["google", "Google", false],
   ])("%s is named %s, and in China is %s", (prefix, name, inChina) => {
     const hosts = inferenceHosts([`${prefix}/some-model`], []);
     expect(hosts.vendors).toEqual([name]);

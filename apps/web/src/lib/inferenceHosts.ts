@@ -13,6 +13,8 @@ export const KNOWN_VENDORS: Readonly<Record<string, { name: string; inChina: boo
   qwen: { name: "Alibaba (Qwen)", inChina: true },
   moonshotai: { name: "Moonshot (Kimi)", inChina: true },
   "z-ai": { name: "Zhipu (GLM)", inChina: true },
+  minimax: { name: "MiniMax", inChina: true },
+  google: { name: "Google", inChina: false },
 };
 
 export interface InferenceHosts {
