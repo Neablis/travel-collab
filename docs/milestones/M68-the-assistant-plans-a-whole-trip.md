@@ -178,6 +178,11 @@ decisions, numbered after the last. ADR-096 records 11 to 16 and 18.
     runs (part 13).
 13. **Opus leaves the assistant entirely.** Plan turns go to the mid tier, or to whichever model
     wins the bake-off.
+    **Rule, Mitchell, 2026-12-13:** *"We should never remove models, we should deprecate them so
+    they are no longer used, but we keep the historic costs and usages with them."* So Opus is
+    deprecated, not removed: no tier selects it, and its `modelRates` row stays so historic costs
+    and usage remain priceable. The code has no explicit deprecated status yet
+    (`KI-20261213-no-explicit-deprecated-status-for-models.md`).
 14. **Bake-off candidates. SUPERSEDED 2026-12-13** by the lineup below (the original list was
     DeepSeek V3.x, Qwen3 (largest instruct), Kimi K2 and GLM-4.6, against today's Sonnet and
     Haiku as the baseline).
@@ -244,6 +249,9 @@ Recorded so the walk and the retro do not rediscover them:
 - **"No Opus left" is not literally true:** `modelRates.ts` keeps the Opus 5.5 row on purpose
   (append-only history for ledger rows written since 2026-10-10) and `config.test.ts` names the
   id, so the box stays open until Mitchell reads the wording as satisfied or amends it.
+  **Update 2026-12-13:** Mitchell's rule is that models are deprecated, never removed, so the row
+  staying is correct and the gate box is reworded to "no tier can select a deprecated model". It
+  stays unticked until he reads it as met; `config.test.ts` still names the id.
 - **Check on the walk:** part 6's `ProposalCard` title button lost `leading-[inherit]`; confirm the
   title's line height has not changed.
 
@@ -318,8 +326,9 @@ the 15 a builder's brief may name.
 - [ ] **Scheduling tool:** a plan turn emits each day's places through the plan tool (about 40
   output tokens per stop), and the server sets the times from pace, meal slots and transfer
   speeds; no eval plan ends with a tight transfer.
-- [ ] **No Opus left:** no reference to an Opus model remains in `apps/web/src` (`taskClass`,
-  `modelRates`, `eval/models.json`, `spend.test`), and `plan` maps to the mid tier.
+- [ ] **No tier can select a deprecated model:** no tier, task class or fallback can select Opus
+  (`taskClass`, `eval/models.json`, `spend.test` no longer name it), and `plan` maps to the mid
+  tier. The Opus 5.5 `modelRates` row stays, by the 2026-12-13 rule (deprecate, never remove).
 - [ ] **Bake-off approved and written in:** Mitchell approved the paid bake-off run and its
   result, and only then were the winning models written into the tier config; each passes the
   bar (within 5% of today's score, at least 98% valid tool calls), with cost per turn recorded

@@ -76,3 +76,12 @@ about the price per token.
 - **No contract change.** The ask body, the proposal and the commands are unchanged, so the
   contracts changelog gets no entry.
 - Production needs `OPENROUTER_API_KEY` before the tier map ships; the milestone gate records it.
+
+## Amendment, 2026-12-13: models are deprecated, never removed
+
+Mitchell's rule, 2026-12-13: *"We should never remove models, we should deprecate them so they
+are no longer used, but we keep the historic costs and usages with them."* It amends point 3
+above, which says the Opus `modelRates` entry goes. **The Opus 5.5 rate row is kept.** Opus is
+deprecated: no tier, class or fallback selects it, and every step already ledgered on it stays
+priceable. The `TIER_FOR` mapping, `eval/models.json` and `spend.test` stop naming Opus as
+before; only the rate row stays. The text above is left as written.
