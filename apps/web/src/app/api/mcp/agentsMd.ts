@@ -59,7 +59,7 @@ export function agentsMd(origin: string): string {
   const scopes = API_SCOPES.map((scope) => `- \`${scope}\` — ${SCOPE_CATALOGUE[scope].title}. ${SCOPE_CATALOGUE[scope].description}`);
   const tools = mcpToolScopes(TOOLS).map(
     (tool) =>
-      `| \`${tool.name}\` | ${tool.description} | \`${tool.scope}\`${tool.orScope === undefined ? "" : ` or \`${tool.orScope}\``} |`,
+      `| \`${tool.name}\` | ${tool.description} | ${tool.scope === undefined ? "none (public read)" : `\`${tool.scope}\``}${tool.orScope === undefined ? "" : ` or \`${tool.orScope}\``} |`,
   );
   return [
     "# Caesura for agents",

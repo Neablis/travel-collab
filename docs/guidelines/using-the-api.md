@@ -177,9 +177,12 @@ decide that. Three things are Poppy's own:
   envelope because an agent reads them by that shape, and are 400 not 401 so an
   OAuth library keeps a token that was fine. A blocked `client_id` is
   `invalid_session`.
-- **Signed out.** A request with the header and no token may read the public
-  Playbooks (`GET /api/v1/discover/playbooks`) and nothing else; any other v1
-  route challenges as it always did.
+- **Signed out.** A request with the header and no token may read the two
+  public library reads (`GET /api/v1/discover/playbooks` and
+  `GET /api/v1/cities`) and nothing else; any other v1 route challenges as
+  it always did. Neither asks for a scope from a token either: both answer
+  with published data only, so a grant that unticks `trips:read` and
+  `library:read` still reads them (gap 9, Mitchell 2026-12-12).
 - **Tasks and feedback.** `GET /api/poppy/tasks` (listed as `tasks.endpoint`)
   returns `excluded_tasks`, each a short phrase with an `alternative` where there is one, and
   `feedback.endpoint`. It takes no token and is the same for every Session, so
@@ -217,7 +220,7 @@ A token holds a set of scopes and nothing is implied by anything else —
 | `trips:read` | See your trips, their days and stops, costs, history, and existing share links |
 | `trips:write` | Create, change and delete trips, days and stops; undo, redo and revert |
 | `notebook:read` / `notebook:write` | Read / write the Notebook pages on a trip |
-| `library:read` / `library:write` | Read / write your saved-days library **and your Playbooks** — a Playbook is a view over saved days (ADR-050), so the same two scopes cover `/v1/library`, `/v1/playbooks/**` and `/v1/discover/playbooks` — including publishing to Discover |
+| `library:read` / `library:write` | Read / write your saved-days library **and your Playbooks** — a Playbook is a view over saved days (ADR-050), so the same two scopes cover `/v1/library` and `/v1/playbooks/**` — including publishing to Discover. The public reads, `/v1/discover/playbooks` and `/v1/cities`, ask for no scope |
 | `sharing:write` | Invites (create, revoke) and share links (create, revoke). No v1 endpoint removes a member |
 | `account:read` | Who you are and what plan you hold |
 | `places:read` | Search real places by name outside any trip (`GET /v1/geocode`). **The one read that spends money**: every search counts against your daily geocoding allowance and a budget shared by every account, and one token may make at most 100 a day |
@@ -665,7 +668,8 @@ day, the record you read back is the saved-day record:
 | `POST /v1/trips/{tripId}/playbook-applications` | `trips:write` | `editor` on the destination | `{ playbookId, version?, placement?, expectedTripSeq? }`. Answers 201. Takes `Idempotency-Key` |
 | `GET /v1/playbooks/{playbookId}/export` | `library:read` | — | The Playbook as a file — see below. Readable on `GET`'s terms |
 | `POST /v1/playbooks/import` | `library:write` | — | A file with one playbook becomes a new Playbook of yours. Answers `{ playbook, warnings, sourceVersion }`, 201. Takes `Idempotency-Key` |
-| `GET /v1/discover/playbooks` | `library:read` | — | Everyone's published Playbooks, as Discover's cards — see below |
+| `GET /v1/discover/playbooks` | none (public read) | — | Everyone's published Playbooks, as Discover's cards — see below |
+| `GET /v1/cities` | none (public read) | — | City names in the published library by prefix (`?q=`), with how many published days touch each |
 
 **Creating takes exactly one of two bodies.** Both refuse unknown fields, so a
 body carrying both `source` and `days` matches neither and is a 400. (The

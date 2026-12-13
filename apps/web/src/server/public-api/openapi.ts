@@ -40,8 +40,8 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * fingerprint the failure printed into `API_FINGERPRINT`, and add a line to
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
-export const API_VERSION = "2.13.0";
-export const API_FINGERPRINT = "76d64d6ea3c49d6b4e44f4d6fb2f5d9dec78a6ad0dedb1187a15d9dd8cbd0dd4";
+export const API_VERSION = "2.14.0";
+export const API_FINGERPRINT = "d3609c3ca326f8a6984950cd023b23e1a7b7041b2699635b4f2a7546ceb6e8bd";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every
@@ -434,13 +434,17 @@ export function buildOpenApi(
       // An endpoint with a second scope says so in both places a reader looks:
       // the sentence, and the security requirements, which OpenAPI reads as OR.
       const scopeLine =
-        declared.orScope === undefined
-          ? `Requires the \`${declared.scope}\` scope`
-          : `Requires the \`${declared.scope}\` scope, or \`${declared.orScope}\``;
+        declared.scope === undefined
+          ? "A public read: no scope is required"
+          : declared.orScope === undefined
+            ? `Requires the \`${declared.scope}\` scope`
+            : `Requires the \`${declared.scope}\` scope, or \`${declared.orScope}\``;
       const scopeSecurity =
-        declared.orScope === undefined
-          ? [{ bearerAuth: [declared.scope] }]
-          : [{ bearerAuth: [declared.scope] }, { bearerAuth: [declared.orScope] }];
+        declared.scope === undefined
+          ? []
+          : declared.orScope === undefined
+            ? [{ bearerAuth: [declared.scope] }]
+            : [{ bearerAuth: [declared.scope] }, { bearerAuth: [declared.orScope] }];
       paths[url] ??= {};
       paths[url]![method.toLowerCase()] = {
         summary: def.summary,
@@ -453,7 +457,7 @@ export function buildOpenApi(
         }),
         description: [
           def.signedOut === true
-            ? `${scopeLine} when called with a token; a Personal Agent's Poppy Session alone, with no token, may also read it.`
+            ? `${scopeLine}, with a token or with a Personal Agent's Poppy Session alone and no token.`
             : `${scopeLine}.`,
           declared.role === undefined
             ? undefined

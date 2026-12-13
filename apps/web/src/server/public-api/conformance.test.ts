@@ -119,8 +119,17 @@ describe("every v1 route declares itself through route()", () => {
         const handler = mod[method] as DeclaredHandler | undefined;
         const declared = handler?.[DECLARED];
         if (declared === undefined) continue;
-        if (!ApiScope.safeParse(declared.scope).success) {
+        // A public read declares no scope at all (gap 9); any other absence,
+        // and any scope beside `signedOut`, is an offender. `declare` refuses
+        // both at import, so this holds the declarations that reach it.
+        if (declared.scope === undefined) {
+          if (declared.def.signedOut !== true) {
+            offenders.push(`${RELATIVE(file)} ${method} declares no scope and is not a signedOut public read`);
+          }
+        } else if (!ApiScope.safeParse(declared.scope).success) {
           offenders.push(`${RELATIVE(file)} ${method} declares scope "${String(declared.scope)}"`);
+        } else if (declared.def.signedOut === true) {
+          offenders.push(`${RELATIVE(file)} ${method} declares scope "${declared.scope}" beside signedOut`);
         }
         // The second scope an endpoint accepts is the narrow `current:*`
         // twin of its primary scope — `current:read` for a `:read` scope,
@@ -128,7 +137,7 @@ describe("every v1 route declares itself through route()", () => {
         // narrow the endpoint to its primary scope, and a twin of the wrong
         // kind would let a write-only token read, or a read-only token write
         // (ADR-045 rule 4: scopes imply nothing).
-        if (declared.orScope !== undefined && declared.orScope !== currentTwinOf(declared.scope)) {
+        if (declared.orScope !== undefined && (declared.scope === undefined || declared.orScope !== currentTwinOf(declared.scope))) {
           offenders.push(
             `${RELATIVE(file)} ${method} pairs orScope "${String(declared.orScope)}" with scope "${String(declared.scope)}"`,
           );

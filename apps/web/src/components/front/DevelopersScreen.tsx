@@ -163,7 +163,8 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 export interface McpToolRow {
   readonly name: string;
   readonly description: string;
-  readonly scope: ApiScope;
+  /** Absent on a public read, which asks for no scope. */
+  readonly scope?: ApiScope;
   readonly orScope?: ApiScope;
 }
 
@@ -395,7 +396,11 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                       </TD>
                       <TD role="cell" className={cn(tdClass, "text-sm text-pretty")}>{tool.description}</TD>
                       <TD role="cell" className={cn(tdClass, "text-sm md:w-1/4")}>
-                        <Code className="whitespace-nowrap">{tool.scope}</Code>
+                        {tool.scope === undefined ? (
+                          <span>none (public read)</span>
+                        ) : (
+                          <Code className="whitespace-nowrap">{tool.scope}</Code>
+                        )}
                         {tool.orScope === undefined ? null : (
                           <>
                             {" or "}
