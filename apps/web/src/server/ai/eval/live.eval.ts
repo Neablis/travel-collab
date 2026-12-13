@@ -413,23 +413,25 @@ beforeAll(async () => {
   if (bakeOff && serverConfig.openrouterApiKey === "") {
     throw new Error("EVAL_BAKEOFF=1 needs OPENROUTER_EVAL_KEY: the candidates are served by OpenRouter. Nothing was sent.");
   }
-  if (!confirmed) {
-    throw new Error(`${plan}\nNothing was sent. Set EVAL_CONFIRM=1 to spend it (and EVAL_MAX_USD to change the cap).`);
-  }
-  if (unpriced.length > 0 && process.env.EVAL_ALLOW_UNPRICED !== "1") {
-    throw new Error(`No rate in modelRates.ts for ${unpriced.join(", ")}, so this run's spend cannot be capped. Add the rate, or set EVAL_ALLOW_UNPRICED=1.`);
-  }
   if (bakeOff) {
-    // Free GETs only, before any turn: a candidate OpenRouter cannot serve is dropped here, not paid for (preflight.ts).
+    // Free GETs only, before the confirm gate, so it can be read before anything is paid for: a candidate
+    // OpenRouter cannot serve is dropped here, and a key with less left than the cap refuses the run (preflight.ts).
     preflightReport = await preflightCandidates({
       fetch: (url, init) => fetch(url, init),
       apiKey: serverConfig.openrouterApiKey,
       candidates: Object.fromEntries(bakeOffTiers.map((tier) => [tier, modelsFile.candidates[tier] ?? []])),
       allowEmptyTier: process.env.EVAL_ALLOW_EMPTY_TIER === "1",
+      budgetUsd: capMicroUsd / 1_000_000,
     });
     console.log(preflightReport.lines.join("\n"));
     // The plan line above was built before the preflight, so it counts candidates that were just dropped.
     console.log(`eval plan, after the preflight: ${bakeOffTiers.map((tier) => `${tier}: ${candidatesOf(tier).length}`).join(", ")} candidate(s) will run`);
+  }
+  if (!confirmed) {
+    throw new Error(`${plan}\nNothing was sent. Set EVAL_CONFIRM=1 to spend it (and EVAL_MAX_USD to change the cap).`);
+  }
+  if (unpriced.length > 0 && process.env.EVAL_ALLOW_UNPRICED !== "1") {
+    throw new Error(`No rate in modelRates.ts for ${unpriced.join(", ")}, so this run's spend cannot be capped. Add the rate, or set EVAL_ALLOW_UNPRICED=1.`);
   }
   clock = pinClock();
   clock.startTurnAt(pinnedAt);
@@ -536,6 +538,13 @@ async function playCase(prompt: LivePrompt): Promise<{ turn: Awaited<ReturnType<
   return { turn, expected };
 }
 
+// Vitest skips a file's `beforeAll` when every test in it is skipped, so without
+// this one free test an unconfirmed run printed nothing and passed: no plan, no
+// preflight, no "Nothing was sent." (PR 868 review). It sends nothing itself.
+describe.runIf(!confirmed)("the plan, before anything is paid for", () => {
+  it("is printed, with the bake-off's free preflight, and the run refused in beforeAll", () => {});
+});
+
 describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", () => {
   for (const prompt of prompts) {
     for (let run = 1; run <= repeat; run += 1) {
@@ -602,7 +611,11 @@ describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", (
 // itself on the tier under test (`bakeOffTurnOf`), baseline and candidate alike, so
 // both rows are the same slice of a turn: a cheap-tier candidate's mid-routed
 // steps run on it and count toward its checks, but not toward its calls or its
-// cost. The classifier and a fallback's steps are not its calls or its cost either.
+// slice cost; they are counted as steps above the tier, which may be no larger a
+// share than the baseline's, and priced in the whole-turn figure printed beside
+// the slice. A turn the model answered only on another tier is a route that
+// differed, kept and priced whole, not a failure. The classifier and a fallback's
+// steps are not its calls or its cost either.
 // The cap counts the whole turn, and a turn that throws is charged a conservative
 // reserve (`turnReserveMicroUsd`), which also has to fit before any turn starts. A
 // candidate the cap stopped part-way is left out of its table rather than ranked on
@@ -674,7 +687,8 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
         }
         if (candidatesOf(tier).length === 0) {
           // No table: `bakeOffTable` always names a winner, and with nothing to beat it would name the baseline.
-          console.log(`    no ${tier} candidate survived the preflight (EVAL_ALLOW_EMPTY_TIER=1); no ${tier} table or winner`);
+          const listed = (modelsFile.candidates[tier] ?? []).length > 0;
+          console.log(`    ${listed ? `no ${tier} candidate survived the preflight (EVAL_ALLOW_EMPTY_TIER=1)` : `models.json lists no ${tier} candidate`}; no ${tier} table or winner`);
           continue;
         }
         const results = [];

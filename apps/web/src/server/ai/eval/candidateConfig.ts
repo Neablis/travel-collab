@@ -29,6 +29,7 @@ export async function withCandidateModels<T>(config: CandidateConfig, candidate:
   const fallbacks = { ...config.aiModelFallbacks };
   for (const tier of TIERS) {
     config.aiModelTiers[tier] = candidate;
+    // The classifier's fallbacks are the cheap list (`aiClassifierModel`, gateway.ts), so it loses them too: a classifier failure fails open, and `bakeOffErrorsOf` names it.
     config.aiModelFallbacks[tier] = [];
   }
   try {

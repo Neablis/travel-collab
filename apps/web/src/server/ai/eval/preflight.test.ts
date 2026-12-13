@@ -156,6 +156,22 @@ describe("preflightCandidates", () => {
     expect(report.dropped).toEqual([{ tier: "cheap", model: "qwen/qwen3.7-flash", reason: "no endpoint with status 0 supports tools (1 of 1 are status 0)" }]);
   });
 
+  // PR 868 review: limit_remaining was printed and never compared to EVAL_MAX_USD.
+  it("refuses a key with less left than the run's cap, before any model question, naming both figures", async () => {
+    const { fetch, calls } = happy();
+    await expect(preflightCandidates({ fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"] }, budgetUsd: 20 })).rejects.toThrow(
+      "The OpenRouter key has $17.5 left of its limit, under this run's cap of $20 (EVAL_MAX_USD)",
+    );
+    expect(calls.map((call) => new URL(call.url).pathname)).toEqual(["/api/v1/auth/key"]);
+  });
+
+  it("runs on a key with at least the cap left, and on a key with no limit whatever the cap", async () => {
+    const report = await preflightCandidates({ fetch: happy().fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"] }, budgetUsd: 17.5 });
+    expect(report.lines[0]).toContain("covering the run's $17.5 cap");
+    const unlimited = happy({ "/api/v1/auth/key": { body: { data: { label: "eval", limit: null, limit_remaining: null } } } });
+    await expect(preflightCandidates({ fetch: unlimited.fetch, apiKey: KEY, candidates: { cheap: ["qwen/qwen3.7-flash"] }, budgetUsd: 1_000 })).resolves.toMatchObject({ remaining: null });
+  });
+
   it("says in its output that routing is only proven by a billed call", async () => {
     const { fetch } = happy();
     expect((await run(fetch)).lines.join("\n")).toContain("only a billed call proves routing");

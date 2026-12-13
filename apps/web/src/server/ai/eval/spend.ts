@@ -93,20 +93,23 @@ export function classifierSpendOf(ledger: TurnLedger | undefined, at: Date): num
 
 /**
  * Why a bake-off turn failed, verbatim and in order: the provider's own
- * failure, a classifier that failed open (the turn then ran as a plan turn on
- * mid with the full tool set, which no tier's table should read as ordinary),
- * then each failed check.
+ * failure, a classifier that failed open (the turn then ran as its surface's
+ * fallback, `taskClass`: a plan turn on the board, compose on a page, question
+ * at the account and playbook doors; no tier's table should read it as
+ * ordinary), then each failed check.
  */
 export function bakeOffErrorsOf(input: {
   cause: { name: string; statusCode: number | null; message: string } | null;
-  classification: { failedOpen: boolean; verdict: string } | null;
+  classification: { failedOpen: boolean; verdict: string; taskClass: string } | null;
   failedChecks: readonly { name: string; detail: string }[];
   promptId: string;
 }): string[] {
   const { cause, classification, failedChecks, promptId } = input;
   return [
     ...(cause === null ? [] : [`${cause.name}${cause.statusCode === null ? "" : ` ${cause.statusCode}`}: ${cause.message}`]),
-    ...(classification?.failedOpen ? [`${promptId}: the intent classifier failed open (${classification.verdict || "no verdict"}), so the turn ran as a plan turn with the full tool set`] : []),
+    ...(classification?.failedOpen
+      ? [`${promptId}: the intent classifier failed open (${classification.verdict || "no verdict"}), so the turn ran as its surface's fallback, a ${classification.taskClass} turn`]
+      : []),
     ...failedChecks.map((check) => `${promptId}: ${check.name}: ${check.detail}`),
   ];
 }
@@ -230,8 +233,20 @@ export interface BakeOffResult {
   score: number;
   validCalls: number;
   totalCalls: number;
-  /** Mean micro-dollars per turn; null when any turn could not be priced. */
+  /** Mean micro-dollars per turn of the scored slice (see `bakeOffTurnOf`); null when any turn could not be priced. */
   meanMicroUsd: number | null;
+  /**
+   * Mean micro-dollars per turn of every agent step, whatever its tier (the
+   * classifier apart): reported beside the slice, never ranked on, since a
+   * candidate's steps above the tier run on the candidate here and on the
+   * tier above in production. Null when any turn could not be priced.
+   */
+  meanAgentMicroUsd: number | null;
+  /** Agent steps over the turns, and how many of them ran on a tier above the table's (an escalation). */
+  steps: number;
+  escalatedSteps: number;
+  /** Turns the model answered on another tier than the one the baseline reached (`BakeOffTurn.routeDiffered`). */
+  routeDiffered: number;
   /** Why turns failed, verbatim and in turn order: the provider's own message, a failed check, or the thrown reason. Empty when nothing went wrong. */
   errors: string[];
   /**
@@ -245,30 +260,41 @@ export interface BakeOffResult {
 
 export interface BakeOffRow extends BakeOffResult {
   validShare: number;
+  /** The share of the turns' agent steps that ran on a tier above the table's. */
+  escalatedShare: number;
   passes: boolean;
 }
 
 /**
  * **One tier's bake-off table, and its winner** (M68 decisions 13 and 14). A
- * candidate passes on a score within 5% of the tier's current model (`baseline`)
- * and at least 98% valid tool calls; the cheapest passing model wins, the
- * baseline included. A candidate with no price cannot be ranked, so it never
- * wins. When nothing passes the baseline stays: a bake-off does not move a
- * tier it cannot justify moving.
+ * candidate passes on a score within 5% of the tier's current model (`baseline`),
+ * at least 98% valid tool calls, and no larger share of its steps escalated
+ * above the tier than the baseline's; the cheapest passing model wins, the
+ * baseline included. The score is the whole turn's but the price is the tier's
+ * slice, so without the escalation bar a candidate that hands its work up a
+ * tier looks cheap here and is dear in production, where that work runs on the
+ * tier above (PR 868 review). A candidate with no price cannot be ranked, so it
+ * never wins. When nothing passes the baseline stays: a bake-off does not move
+ * a tier it cannot justify moving.
  */
 export function bakeOffTable(
   tier: string,
   baseline: BakeOffResult,
   candidates: readonly BakeOffResult[],
 ): { tier: string; rows: BakeOffRow[]; winner: string } {
+  const escalatedShareOf = (result: BakeOffResult) => (result.steps === 0 ? 0 : result.escalatedSteps / result.steps);
   const row = (result: BakeOffResult, isBaseline: boolean): BakeOffRow => {
     // No call is nothing to validate, so it passes only where the baseline made
     // none either (a case that needs no tool): never as a perfect record.
     const validShare = result.totalCalls === 0 ? (baseline.totalCalls === 0 ? 1 : 0) : result.validCalls / result.totalCalls;
+    const escalatedShare = escalatedShareOf(result);
     const passes =
       isBaseline ||
-      (result.score >= baseline.score * (1 - SCORE_TOLERANCE) && validShare >= MIN_VALID_CALL_SHARE && result.meanMicroUsd !== null);
-    return { ...result, validShare, passes };
+      (result.score >= baseline.score * (1 - SCORE_TOLERANCE) &&
+        validShare >= MIN_VALID_CALL_SHARE &&
+        escalatedShare <= escalatedShareOf(baseline) + Number.EPSILON &&
+        result.meanMicroUsd !== null);
+    return { ...result, validShare, escalatedShare, passes };
   };
   const rows = [row(baseline, true), ...candidates.map((candidate) => row(candidate, false))];
   // The baseline's own price may be unknown; it then ranks last among the passers.
@@ -283,13 +309,25 @@ export interface BakeOffTurn {
   checks: number;
   validCalls: number;
   totalCalls: number;
-  /** `turnSpend`'s figure; null where a model had no rate. */
+  /** `turnSpend`'s figure for the scored slice; null where a model had no rate. */
   microUsd: number | null;
+  /** `turnSpend`'s figure for every agent step of the turn, the classifier apart; null where a model had no rate or the model served nothing. */
+  agentMicroUsd: number | null;
+  /** The turn's agent steps, and how many ran on a tier above the table's. */
+  steps: number;
+  escalatedSteps: number;
+  /** The model served the turn, but on no step of the table's tier: it took another route than the baseline did. */
+  routeDiffered: boolean;
   /** Why the turn failed, verbatim: see `BakeOffResult.errors`. */
   errors: string[];
   /** The models the ledger records as serving any step of the turn, once each, in first-served order. */
   servedBy: string[];
 }
+
+const TIER_ORDER: readonly string[] = ["cheap", "mid", "strong"];
+
+/** Whether a step ran on a tier above `tier`; a step with no tier, or an unknown one, is not. */
+const aboveTier = (stepTier: string | null, tier: string) => stepTier !== null && TIER_ORDER.indexOf(stepTier) > TIER_ORDER.indexOf(tier) && TIER_ORDER.includes(tier);
 
 /**
  * One model's turn on one tier, from the steps that model itself served on that
@@ -299,12 +337,23 @@ export interface BakeOffTurn {
  * candidate while it runs, so a candidate turn can also hold steps of another
  * tier on the candidate (a mid-routed plan step of a cheap-tier candidate):
  * they run on the candidate and count toward its checks and its score, but not
- * toward its calls or its cost, which are the tier's slice. Other models'
- * steps (OpenRouter's fallback) and the classifier are never the model's. A
- * step recorded under the model's dated canonical slug (OpenRouter's reply) is
- * the model's own: `ratedModelOf` reads it back. A turn with no such step, or
- * with no ledger, is a failed, unpriced turn however its checks went: it
- * cannot win on someone else's output. Its first error always says so.
+ * toward its calls or its slice cost. They are counted instead as
+ * `escalatedSteps` where above the tier, which `bakeOffTable` bars from
+ * exceeding the baseline's share, and priced in `agentMicroUsd`, the whole
+ * turn's agent cost, reported beside the slice.
+ *
+ * A model that served the turn but on another tier only (it answered at cheap
+ * where the baseline escalated to mid) took a different route, not a wrong
+ * one: the turn keeps its checks, its calls and price are all of the model's
+ * steps, and it is marked `routeDiffered` rather than failed, so one such turn
+ * does not leave the row unpriced.
+ *
+ * Other models' steps (OpenRouter's fallback) and the classifier are never the
+ * model's. A step recorded under the model's dated canonical slug (OpenRouter's
+ * reply) is the model's own: `ratedModelOf` reads it back. A turn with no step
+ * of the model at all, or with no ledger, is a failed, unpriced turn however
+ * its checks went: it cannot win on someone else's output. Its first error
+ * always says so.
  */
 export function bakeOffTurnOf(
   ledger: TurnLedger | undefined,
@@ -317,42 +366,58 @@ export function bakeOffTurnOf(
   tier: string,
 ): BakeOffTurn {
   const servedBy = [...new Set(ledger?.stepSpend.map((step) => step.model) ?? [])];
-  const ownSteps = ledger?.stepSpend.filter((step) => ratedModelOf(step.model) === model) ?? [];
-  const own = new Set(ownSteps.filter((step) => step.tier === tier).map((step) => step.index));
-  if (ledger === undefined || own.size === 0) {
+  const steps = ledger?.stepSpend.length ?? 0;
+  const escalatedSteps = ledger?.stepSpend.filter((step) => aboveTier(step.tier, tier)).length ?? 0;
+  // The exact id is the model's own even with no rate (EVAL_ALLOW_UNPRICED), which once read "served no step; served by" itself.
+  const ownSteps = ledger?.stepSpend.filter((step) => step.model === model || ratedModelOf(step.model) === model) ?? [];
+  if (ledger === undefined || ownSteps.length === 0) {
     // A bare 0/1 says a model failed and nothing of why, which cost a paid run its diagnosis (2026-12-13).
     const unmapped = servedBy.filter((slug) => slug.startsWith(`${model}-`) && ratedModelOf(slug) !== model);
     const why =
       ledger === undefined
         ? " (no ledger was written)"
-        : ownSteps.length > 0
-          ? `; it served only ${[...new Set(ownSteps.map((step) => step.tier ?? "no tier"))].join(", ")} steps`
-          : unmapped.length > 0
-            ? `; its steps were recorded as ${unmapped.join(", ")}, which the rate table does not read back as ${model}`
-            : `; served by ${servedBy.join(", ") || "no model"}`;
+        : unmapped.length > 0
+          ? `; its steps were recorded as ${unmapped.join(", ")}, which the rate table does not read back as ${model}`
+          : `; served by ${servedBy.join(", ") || "no model"}`;
     // The line leads and the caller's errors follow: a failed check on someone else's output must not hide that this model served nothing.
-    return { checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, errors: [`${model} served no ${tier}-tier step of the turn${why}`, ...errors], servedBy };
+    return {
+      checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, agentMicroUsd: null, steps, escalatedSteps, routeDiffered: false,
+      errors: [`${model} served no step of the turn${why}`, ...errors], servedBy,
+    };
   }
-  const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && own.has(call.stepIndex)));
-  const ownCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => own.has(step.index)), cost: { ...ledger.cost, classifier: null } }, at);
-  return { checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: ownCost.microUsd, errors: [...errors], servedBy };
+  const onTier = ownSteps.filter((step) => step.tier === tier);
+  const routeDiffered = onTier.length === 0;
+  const scored = new Set((routeDiffered ? ownSteps : onTier).map((step) => step.index));
+  const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && scored.has(call.stepIndex)));
+  const agentOnly = { ...ledger.cost, classifier: null };
+  const sliceCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => scored.has(step.index)), cost: agentOnly }, at);
+  const agentCost = turnSpend({ ...ledger, cost: agentOnly }, at);
+  return {
+    checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: sliceCost.microUsd,
+    agentMicroUsd: agentCost.microUsd, steps, escalatedSteps, routeDiffered, errors: [...errors], servedBy,
+  };
 }
 
 /**
  * A candidate's turns as one `BakeOffResult`: the score is the mean share of
  * each turn's checks that passed (a turn with none counts as passed), the
- * calls are pooled, and the cost per turn is the mean of the ledger's own
- * prices, null when any turn had none.
+ * calls and steps are pooled, and each cost per turn is the mean of the
+ * ledger's own prices, null when any turn had none.
  */
 export function bakeOffResult(model: string, turns: readonly BakeOffTurn[]): BakeOffResult {
   const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
-  const prices = turns.map((turn) => turn.microUsd);
+  const meanOf = (prices: readonly (number | null)[]) =>
+    turns.length === 0 || prices.some((price) => price === null) ? null : Math.round(sum(prices as number[]) / turns.length);
   return {
     model,
     score: turns.length === 0 ? 0 : sum(turns.map((turn) => (turn.checks === 0 ? 1 : turn.checksPassed / turn.checks))) / turns.length,
     validCalls: sum(turns.map((turn) => turn.validCalls)),
     totalCalls: sum(turns.map((turn) => turn.totalCalls)),
-    meanMicroUsd: turns.length === 0 || prices.some((price) => price === null) ? null : Math.round(sum(prices as number[]) / turns.length),
+    meanMicroUsd: meanOf(turns.map((turn) => turn.microUsd)),
+    meanAgentMicroUsd: meanOf(turns.map((turn) => turn.agentMicroUsd)),
+    steps: sum(turns.map((turn) => turn.steps)),
+    escalatedSteps: sum(turns.map((turn) => turn.escalatedSteps)),
+    routeDiffered: turns.filter((turn) => turn.routeDiffered).length,
     errors: turns.flatMap((turn) => turn.errors),
     servedBy: [...new Set(turns.flatMap((turn) => turn.servedBy))],
   };
@@ -365,7 +430,9 @@ export function bakeOffReport(table: ReturnType<typeof bakeOffTable>): string[] 
     `bake-off, ${table.tier} tier:`,
     ...table.rows.flatMap((row) => [
       `  ${row.passes ? "PASS" : "FAIL"} ${row.model}  score ${percent(row.score)}  valid calls ${percent(row.validShare)}  ` +
-        `${row.meanMicroUsd === null ? "unpriced" : dollars(row.meanMicroUsd)} a turn`,
+        `${row.meanMicroUsd === null ? "unpriced" : dollars(row.meanMicroUsd)} a turn  ` +
+        `(whole turn ${row.meanAgentMicroUsd === null ? "unpriced" : dollars(row.meanAgentMicroUsd)}, ${row.escalatedSteps} of ${row.steps} steps above ${table.tier}` +
+        `${row.routeDiffered > 0 ? `, route differed on ${row.routeDiffered} turn(s)` : ""})`,
       // One line a model, only where there is something to say; the report JSON keeps every error verbatim.
       ...(row.servedBy.length > 0 || row.errors.length > 0
         ? [`    served by: ${row.servedBy.join(", ") || "no model"}${row.errors.length > 0 ? `; errors: ${[...new Set(row.errors)].join(" | ")}` : ""}`]

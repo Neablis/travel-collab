@@ -10,8 +10,8 @@
 //                                         a healthy endpoint (status 0) that supports tools
 //
 // A candidate that fails a question is dropped, with the reason, and costs no
-// turn. A key that is refused, or a run with no candidate left, throws before a
-// cent is spent. What a free check CANNOT see: routing. minimax/minimax-m4 is
+// turn. A key that is refused, a key with less left than the run's cap, or a run
+// with no candidate left, throws before a cent is spent. What a free check CANNOT see: routing. minimax/minimax-m4 is
 // listed, visible to the account and has an endpoint, and a billed call still
 // failed with "No eligible endpoint remains ... outside provisional providers".
 // Only a billed call proves routing, and the report says so.
@@ -61,7 +61,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 /**
  * Asks OpenRouter's free endpoints about every candidate in `candidates` (tier
  * to model ids). Resolves with who survived; throws a `PreflightError` when
- * the key is refused, a list endpoint cannot be read, no candidate survives, or
+ * the key is refused or has less left than `budgetUsd`, a list endpoint cannot be read, no candidate survives, or
  * a tier that had candidates loses every one of them (unless `allowEmptyTier`):
  * the run would pay for that tier's baseline turns and learn nothing of it.
  */
@@ -71,6 +71,8 @@ export async function preflightCandidates(input: {
   candidates: Record<string, string[]>;
   /** Let the run go on when a tier that had candidates lost all of them (`EVAL_ALLOW_EMPTY_TIER=1`); that tier then gets no table. Default: refuse. */
   allowEmptyTier?: boolean;
+  /** The run's cap in dollars (`EVAL_MAX_USD`). A key with less than this left is refused: the run could stop part-way on OpenRouter's limit, with turns already paid for. */
+  budgetUsd?: number;
 }): Promise<PreflightReport> {
   const headers = { Authorization: `Bearer ${input.apiKey}` };
   const get = async (path: string): Promise<{ status: number; ok: boolean; body: unknown }> => {
@@ -102,7 +104,15 @@ export async function preflightCandidates(input: {
   if (!key.success) return refuse("GET /auth/key answered in a shape the preflight does not know.");
   const limit = key.data.data.limit ?? null;
   const remaining = key.data.data.limit_remaining ?? null;
-  const lines = [`preflight: OpenRouter key accepted; limit ${limit === null ? "none" : `$${limit}`}, ${remaining === null ? "no limit to run out of" : `$${remaining} remaining`}`];
+  const budget = input.budgetUsd;
+  // Printed and never compared, the remaining figure let a run start on a key that could run dry mid-table (PR 868 review).
+  if (remaining !== null && budget !== undefined && remaining < budget) {
+    refuse(
+      `The OpenRouter key has $${remaining} left of its limit, under this run's cap of $${budget} (EVAL_MAX_USD), so the run could stop part-way with turns already paid for. Raise the key's limit, or lower EVAL_MAX_USD to at most ${remaining}.`,
+    );
+  }
+  const headroom = remaining === null || budget === undefined ? "" : `, covering the run's $${budget} cap`;
+  const lines = [`preflight: OpenRouter key accepted; limit ${limit === null ? "none" : `$${limit}`}, ${remaining === null ? "no limit to run out of" : `$${remaining} remaining`}${headroom}`];
 
   const catalogue = new Map((await listed("/models", Models)).data.map((entry) => [entry.id, entry.supported_parameters]));
   const visible = new Set((await listed("/models/user", UserModels)).data.map((entry) => entry.id));
