@@ -21,7 +21,7 @@ general setup.
 
 ## Where the work is right now
 
-**M68 is the current milestone** (*The assistant plans a whole trip, and you see it before you take it*), scoped 2026-12-12 and moved ahead of M65 by Mitchell; all ten decisions answered as recommended; gate 0 of 11, part 0 on `claude/gracious-franklin-828qtd`; ADR-095; plan `docs/plans/2026-12-12-M68-the-assistant-plans-a-whole-trip.md`, eight parts as one stack (`claude/m68-part1-…` to `claude/m68-part8-…`). Every paid eval run is asked of Mitchell first. See `docs/milestones/M68-the-assistant-plans-a-whole-trip.md`.
+**M68 is the current milestone** (*The assistant plans a whole trip, and you see it before you take it*), scoped 2026-12-12 and moved ahead of M65 by Mitchell; all ten decisions answered as recommended; gate 2 of 16 (CI green and inference hosts stated; the rest wait on Mitchell's walk, the paid bake-off, the plan eval and the deploy), part 0 on `claude/gracious-franklin-828qtd` (PR 847, draft, merges last); ADR-095, ADR-096; plan `docs/plans/2026-12-12-M68-the-assistant-plans-a-whole-trip.md`, 13 parts as one stack (`claude/m68-part1-…` to `claude/m68-part13-…`), all merged through PR 861 (merge commit 6fd3f28). Every paid eval run is asked of Mitchell first. See `docs/milestones/M68-the-assistant-plans-a-whole-trip.md`.
 
 **M65 is PAUSED 2026-12-12** for M68 (*Umami knows who a visitor became, and what they paid*), gate 0 of 10, not scoped; part 0 PR 807 (`claude/m65-plan`) stays open as a draft. It is next after M68. See `docs/milestones/M65-umami-knows-who-a-visitor-became.md`.
 

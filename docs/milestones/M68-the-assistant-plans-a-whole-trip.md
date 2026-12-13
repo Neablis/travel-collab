@@ -169,7 +169,8 @@ is output, roughly 200 tokens per `AddActivity`, and the turn re-sends about 180
 tokens, over `ASK_INPUT_TOKEN_CEILING` (150k, `handleAskRequest.ts` :299). These are new
 decisions, numbered after the last. ADR-096 records 11 to 16 and 18.
 
-11. **Provider.** An **OpenRouter gateway** sits behind the existing per-tier model config
+11. **Provider.** (Decision 14 below, the candidate list, was superseded 2026-12-13; this
+    decision stands.) An **OpenRouter gateway** sits behind the existing per-tier model config
     (`AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`). An eval bake-off sets each tier to the
     cheapest model that passes.
 12. **Data.** The cheapest model for the value is the goal, not privacy. Any host is allowed,
@@ -177,8 +178,18 @@ decisions, numbered after the last. ADR-096 records 11 to 16 and 18.
     runs (part 13).
 13. **Opus leaves the assistant entirely.** Plan turns go to the mid tier, or to whichever model
     wins the bake-off.
-14. **Bake-off candidates:** DeepSeek V3.x, Qwen3 (largest instruct), Kimi K2 and GLM-4.6,
-    against today's Sonnet and Haiku as the baseline.
+14. **Bake-off candidates. SUPERSEDED 2026-12-13** by the lineup below (the original list was
+    DeepSeek V3.x, Qwen3 (largest instruct), Kimi K2 and GLM-4.6, against today's Sonnet and
+    Haiku as the baseline).
+
+    **New lineup, relayed by Mitchell in the session on 2026-12-13, not verified by this session**
+    (openrouter.ai was unreachable from the container). His goals: first price, second quality,
+    any vendor reachable through OpenRouter. Cheap tier, against Haiku 5.5:
+    `qwen/qwen3.7-flash`, `deepseek/deepseek-v4-flash-0731`, `z-ai/glm-5.3-flash`. Mid tier,
+    against Sonnet 5.5: `minimax/minimax-m3`, `z-ai/glm-5.2`, `minimax/minimax-m4`,
+    `google/gemini-3.7-flash`. Kimi K2 no longer exists on OpenRouter. The ids and rates in
+    `modelRates.ts` were typed from this relay and are unchecked
+    (`KI-20261213-openrouter-assumptions-never-verified-live.md`).
 15. **Pass bar.** The eval score is within 5% of today's model for that tier, and at least 98%
     of tool calls are valid. The cheapest model that passes takes the tier.
 16. **Fallback.** OpenRouter's fallback list for a tier ends with today's Anthropic model for
@@ -225,12 +236,20 @@ Recorded so the walk and the retro do not rediscover them:
 - **Token measurement** (PR 854 body, scripted 14-day plan, 8 stops a day): passes of 3 days cost
   about 91k to 106k input tokens over 7 steps, against 90k over 6 for passes of 4. The 150k input
   cap was not raised (a cost decision for Mitchell); about 44k is left at 8 stops a day.
+- **Four known issues filed 2026-12-13** (pointers, not restated here):
+  `KI-20261213-openrouter-host-not-pinned-price-from-served-host.md`,
+  `KI-20261213-openrouter-assumptions-never-verified-live.md`,
+  `KI-20261213-sonnet-cache-read-rate-is-double-openrouters.md`,
+  `KI-20261213-bake-off-dry-run-prints-nothing-without-eval-confirm.md`.
+- **"No Opus left" is not literally true:** `modelRates.ts` keeps the Opus 5.5 row on purpose
+  (append-only history for ledger rows written since 2026-10-10) and `config.test.ts` names the
+  id, so the box stays open until Mitchell reads the wording as satisfied or amends it.
 - **Check on the walk:** part 6's `ProposalCard` title button lost `leading-[inherit]`; confirm the
   title's line height has not changed.
 
 ## Parts
 
-One stack of thirteen (eight at scoping, five added the same day for cost), ordered so the prompt work lands on the tools it relies on. Part 0 (this
+One stack of thirteen (PRs 848 to 855 and 857 to 861; eight at scoping, five added the same day for cost; all merged through PR 861 as merge commit 6fd3f28 on 2026-12-13), ordered so the prompt work lands on the tools it relies on. Part 0 (this
 file, ADR-095 and the plan) is on `claude/gracious-franklin-828qtd`, outside the stack, and
 merges last. Details are in the plan. The seven parts proposed at minting became eight at
 planning: decisions 3 and 4 were one part, and its entry points and test files came to 19, over
@@ -307,6 +326,6 @@ the 15 a builder's brief may name.
   beside the pre-change run. The plan turn's input stays under 150k.
 - [ ] **Production key:** Mitchell has added `OPENROUTER_API_KEY` in Coolify before production
   uses OpenRouter.
-- [ ] **Inference hosts stated:** the public statement says truthfully where inference runs,
-  including any Chinese first-party host that wins a tier.
-- [ ] **CI green** on the top part's PR, and the full suite passes.
+- [x] **Inference hosts stated:** the public statement says truthfully where inference runs,
+  including any Chinese first-party host that wins a tier. Evidence: `apps/web/src/app/(front)/security/page.tsx` builds the statement from `inferenceHosts(...)` (`apps/web/src/lib/inferenceHosts.ts`), so a winning vendor appears without an edit; the part 13 security-page spec passed 3/3 through `test:e2e:ci-like`, and e2e passed in run 49136299020.
+- [x] **CI green** on the top part's PR, and the full suite passes. Evidence: PR 861 head 83439946, run 49136299020 (`ci-ok`, unit, integration, e2e 1/2 and 2/2, lint, typecheck, scripts all success; CodeQL success); PR 861 merged as 6fd3f28.
