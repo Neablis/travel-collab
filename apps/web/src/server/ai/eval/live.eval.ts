@@ -20,6 +20,16 @@
 // anyway; that tier then gets no table and no winner (it is logged and left out
 // of the report). The baseline still plays every case once, since which tier a
 // case reaches is only known after it ran.
+// `EVAL_TIERS=cheap` (a comma list of cheap, mid; unset runs both) runs one tier's
+// bake-off alone: only its candidates are preflighted, planned, run, billed and
+// reported, and the plan line names the tiers. A name it does not know refuses the
+// run before the preflight ("Nothing was sent."). It cannot spare the baseline:
+// the classifier picks a case's tier as the turn runs, so a case named in EVAL_ONLY
+// that lands only on mid is still paid for once and is listed as in no table. Name
+// cheap-routed cases in EVAL_ONLY to keep that small. A cheap-routed turn that
+// escalated keeps its mid steps: they are the same turn, and the cheap table
+// counts them as steps above the tier.
+//   EVAL_BAKEOFF=1 EVAL_TIERS=cheap EVAL_CONFIRM=1 EVAL_ONLY=<ids> EVAL_MAX_USD=<n> pnpm --filter web eval
 // `EVAL_ONLY` is required, so the number of paid turns is always named. The tier's
 // current model runs the cases first; a candidate then runs only the cases that
 // reached its tier, and the table per tier names the cheapest passing model.
@@ -88,6 +98,7 @@ import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japa
 import { pinClock, type EvalClock } from "./evalClock";
 import { withCandidateModels } from "./candidateConfig";
 import { preflightCandidates, type PreflightReport } from "./preflight";
+import { bakeOffTiersFrom, type BakeOffTier } from "./bakeOffTiers";
 
 const ACTOR_ID = "eval-actor";
 
@@ -138,14 +149,17 @@ const confirmed = process.env.EVAL_CONFIRM === "1";
 const capMicroUsd = capMicroUsdFrom(process.env.EVAL_MAX_USD);
 // The bake-off (M68): `EVAL_BAKEOFF=1`. The tiers' current models and their candidates, from `models.json`.
 const bakeOff = process.env.EVAL_BAKEOFF === "1";
-const bakeOffTiers = ["cheap", "mid"] as const;
+// `EVAL_TIERS` narrows it to some tiers (`bakeOffTiers.ts`); a bad list is refused in beforeAll, and reads as no tier until then.
+const tierSelection = bakeOffTiersFrom(process.env.EVAL_TIERS);
+const tiersNamed = (process.env.EVAL_TIERS ?? "").trim() !== "";
+const bakeOffTiers: readonly BakeOffTier[] = tierSelection.ok ? tierSelection.tiers : [];
 const modelsFile = JSON.parse(readFileSync(join(import.meta.dirname, "models.json"), "utf8")) as {
   tiers: Record<string, { model: string | null }>;
   candidates: Record<string, string[]>;
 };
 // The candidates the preflight let through; unset until it has run, and then it is the only list a tier's candidates are read from.
 let preflightReport: PreflightReport | undefined;
-const candidatesOf = (tier: (typeof bakeOffTiers)[number]): string[] => preflightReport?.survivors[tier] ?? modelsFile.candidates[tier] ?? [];
+const candidatesOf = (tier: BakeOffTier): string[] => preflightReport?.survivors[tier] ?? modelsFile.candidates[tier] ?? [];
 const configuredModels = [
   process.env.AI_MODEL_CHEAP,
   process.env.AI_MODEL_MID,
@@ -155,7 +169,7 @@ const configuredModels = [
 ].filter((model): model is string => typeof model === "string" && model.length > 0);
 const unpriced = unpricedModels(configuredModels, new Date());
 const plan =
-  `eval plan: ${prompts.length} prompt(s) x ${repeat} = ${prompts.length * repeat} paid turn(s)${bakeOff ? ` on each tier's current model, then each candidate again on the turns that reached its tier (${bakeOffTiers.map((tier) => `${tier}: ${candidatesOf(tier).length}`).join(", ")})` : ""}, ` +
+  `eval plan: ${prompts.length} prompt(s) x ${repeat} = ${prompts.length * repeat} paid turn(s)${bakeOff ? ` on each tier's current model, then each candidate of ${tierSelection.ok ? `tier(s) ${bakeOffTiers.join(", ")}${tiersNamed ? " (EVAL_TIERS)" : ""}` : `no tier (EVAL_TIERS=${process.env.EVAL_TIERS} is invalid)`} again on the turns that reached its tier (${bakeOffTiers.map((tier) => `${tier}: ${candidatesOf(tier).length}`).join(", ")})` : ""}, ` +
   `cap ${capMicroUsd === null ? `invalid (EVAL_MAX_USD=${process.env.EVAL_MAX_USD})` : dollars(capMicroUsd)}, models ${[...new Set(configuredModels)].join(", ")}`;
 // An estimated turn (a part reported no usage) is in `spentMicroUsd` at its
 // estimate, so the cap counts it (KI-2026-10-13-c); `estimatedTurns` says how
@@ -400,8 +414,13 @@ beforeAll(async () => {
   if (capMicroUsd === null) {
     throw new Error(`EVAL_MAX_USD must be a non-negative number of dollars, got "${process.env.EVAL_MAX_USD}". Nothing was sent.`);
   }
+  if (!tierSelection.ok) throw new Error(tierSelection.error);
+  if (tiersNamed && !bakeOff) {
+    throw new Error("EVAL_TIERS chooses the bake-off's tiers, and this is not a bake-off (EVAL_BAKEOFF=1): the live set runs on production's models, whatever tier a case reaches. Nothing was sent.");
+  }
   if (bakeOff) {
     // The default cap ($0.10) is under one turn's reserve, so without this the run starts no turn and skips silently.
+    // Mid stays in it under EVAL_TIERS=cheap: a baseline turn can still be routed to mid, and it is paid for.
     const reserve = turnReserveMicroUsd([serverConfig.aiModelTiers.cheap, serverConfig.aiModelTiers.mid, serverConfig.aiClassifierModel], new Date());
     if (capMicroUsd < reserve) {
       throw new Error(`EVAL_MAX_USD ${dollars(capMicroUsd)} is below one turn's reserve of ${dollars(reserve)} (a candidate's own rate may raise it), so no turn would start. Set EVAL_MAX_USD to at least ${dollars(reserve)}, in practice several times that. Nothing was sent.`);
@@ -475,7 +494,7 @@ afterAll(() => {
   const summary = summariseRows(rows);
   const personas = rows.some((row) => row.personaPath !== null);
   const preflight = preflightReport === undefined ? undefined : { limit: preflightReport.limit, remaining: preflightReport.remaining, survivors: preflightReport.survivors, dropped: preflightReport.dropped };
-  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, preflight, bakeOffTables, spentMicroUsd, bakeOffClassifierMicroUsd, estimatedTurns, unpricedTurns, failedTurns, failedBaselineTurns, rows, ...clockReport }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, preflight, bakeOffTiers: bakeOff ? bakeOffTiers : undefined, bakeOffTables, spentMicroUsd, bakeOffClassifierMicroUsd, estimatedTurns, unpricedTurns, failedTurns, failedBaselineTurns, rows, ...clockReport }, null, 2)}\n`);
   const failed = rows.flatMap((row) => row.checks.filter((check) => !check.pass).map((check) => `${row.id}#${row.run}: ${check.name}`));
   console.log(
     [
@@ -633,7 +652,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
   it(
     "runs each tier's candidates over the same cases",
     async (context) => {
-      // The dearest model in play, so one reserve covers whichever tier a case lands on.
+      // The dearest model in play, so one reserve covers whichever tier a case lands on (mid too under EVAL_TIERS=cheap: the baseline still reaches it).
       const reserve = () => turnReserveMicroUsd([serverConfig.aiModelTiers.cheap, serverConfig.aiModelTiers.mid, serverConfig.aiClassifierModel], new Date());
       type Played = { checks: { passed: number; total: number }; ledger: TurnLedger | undefined; tiers: string[]; errors: string[]; turnFailed: boolean };
       /** A turn played, or a reason it failed; null when the cap stops the run before it. */
@@ -683,6 +702,10 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
             continue;
           }
           for (const tier of result.tiers) baseline.set(tier, [...(baseline.get(tier) ?? []), { prompt, played: result }]);
+          // Paid for and ranked nowhere: under EVAL_TIERS, a case the classifier sent only to a tier left out.
+          if (!result.tiers.some((tier) => (bakeOffTiers as readonly string[]).includes(tier))) {
+            console.log(`    ${prompt.id} run ${run} reached ${result.tiers.join(", ") || "no tier"}, not ${bakeOffTiers.join(", ")}: its baseline turn is in no table`);
+          }
         }
       }
       for (const tier of bakeOffTiers) {
