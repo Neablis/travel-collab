@@ -20,7 +20,7 @@
 // anyway; that tier then gets no table and no winner (it is logged and left out
 // of the report). The baseline still plays every case once, since which tier a
 // case reaches is only known after it ran.
-// `EVAL_TIERS=cheap` (a comma list of cheap, mid; unset runs both) runs one tier's
+// `EVAL_TIERS=cheap` (a comma list of cheap, mid; unset runs both, blank is refused) runs one tier's
 // bake-off alone: only its candidates are preflighted, planned, run, billed and
 // reported, and the plan line names the tiers. A name it does not know refuses the
 // run before the preflight ("Nothing was sent."). It cannot spare the baseline:
@@ -151,7 +151,7 @@ const capMicroUsd = capMicroUsdFrom(process.env.EVAL_MAX_USD);
 const bakeOff = process.env.EVAL_BAKEOFF === "1";
 // `EVAL_TIERS` narrows it to some tiers (`bakeOffTiers.ts`); a bad list is refused in beforeAll, and reads as no tier until then.
 const tierSelection = bakeOffTiersFrom(process.env.EVAL_TIERS);
-const tiersNamed = (process.env.EVAL_TIERS ?? "").trim() !== "";
+const tiersNamed = process.env.EVAL_TIERS !== undefined;
 const bakeOffTiers: readonly BakeOffTier[] = tierSelection.ok ? tierSelection.tiers : [];
 const modelsFile = JSON.parse(readFileSync(join(import.meta.dirname, "models.json"), "utf8")) as {
   tiers: Record<string, { model: string | null }>;
@@ -702,7 +702,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
             continue;
           }
           for (const tier of result.tiers) baseline.set(tier, [...(baseline.get(tier) ?? []), { prompt, played: result }]);
-          // Paid for and ranked nowhere: under EVAL_TIERS, a case the classifier sent only to a tier left out.
+          // Paid for and ranked nowhere: a case that reached only a tier the bake-off does not rank (strong, no tier, or one EVAL_TIERS left out).
           if (!result.tiers.some((tier) => (bakeOffTiers as readonly string[]).includes(tier))) {
             console.log(`    ${prompt.id} run ${run} reached ${result.tiers.join(", ") || "no tier"}, not ${bakeOffTiers.join(", ")}: its baseline turn is in no table`);
           }

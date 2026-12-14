@@ -7,13 +7,14 @@ export const BAKE_OFF_TIERS = ["cheap", "mid"] as const;
 export type BakeOffTier = (typeof BAKE_OFF_TIERS)[number];
 
 /**
- * Reads `EVAL_TIERS`, a comma list such as `cheap`: unset or empty runs every
- * tier. The tiers come back in the run's order, each once. A name that is not a
- * bake-off tier, or a list that names none, is an error the run refuses on
- * before anything is sent, never a silent "every tier".
+ * Reads `EVAL_TIERS`, a comma list such as `cheap`: only unset runs every tier.
+ * The tiers come back in the run's order, each once. A name that is not a
+ * bake-off tier, or a value that names none (blank included, as in
+ * `EVAL_TIERS=$TIER` with TIER unset), is an error the run refuses on before
+ * anything is sent, never a silent "every tier".
  */
 export function bakeOffTiersFrom(raw: string | undefined): { ok: true; tiers: BakeOffTier[] } | { ok: false; error: string } {
-  if (raw === undefined || raw.trim() === "") return { ok: true, tiers: [...BAKE_OFF_TIERS] };
+  if (raw === undefined) return { ok: true, tiers: [...BAKE_OFF_TIERS] };
   const named = raw.split(",").map((name) => name.trim()).filter(Boolean);
   const known = new Set<string>(BAKE_OFF_TIERS);
   const unknown = named.filter((name) => !known.has(name));
