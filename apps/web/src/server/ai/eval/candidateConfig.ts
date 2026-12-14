@@ -5,11 +5,12 @@
 // candidate runs, every slot that serves a TURN is the candidate and nothing
 // falls back, so a candidate that cannot serve a turn fails it. The intent
 // classifier is not one of them (PR 868 review): the baseline was classified by
-// Haiku and production keeps Haiku, so it stays put, at a small known Haiku
-// cost, and every row is routed the way the baseline was. A candidate that
-// classified its own turns would fail open to a mid-tier plan turn with the
-// full tool set whenever its classifier call failed, and measure a pipeline
-// that would never ship.
+// Haiku and production keeps Haiku, so it stays put. A candidate's turn does not
+// call it at all: it replays the baseline's classification of the same case and
+// run (`pinnedRouting.ts`), so every row starts on the route the baseline's did.
+// A candidate that classified its own turns would fail open to a mid-tier plan
+// turn with the full tool set whenever its classifier call failed, and measure
+// a pipeline that would never ship.
 /** The slice of `serverConfig` that decides which model serves a turn; `serverConfig` fits it as it is. */
 export interface CandidateConfig {
   aiClassifierModel: string;

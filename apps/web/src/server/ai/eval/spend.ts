@@ -17,7 +17,7 @@
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { ASK_INPUT_TOKEN_CEILING, MAX_STEP_OUTPUT_TOKENS } from "@/server/ai/handleAskRequest";
 import { microUsdFor, rateAt, ratedModelOf, UNRATED_MODEL_STAND_IN } from "@/server/entitlements/modelRates";
-import { toolCallValidity } from "./grade";
+import { invalidCallsOf, toolCallValidity } from "./grade";
 
 /**
  * The input charged to a part that reported none, when the turn offers
@@ -294,6 +294,8 @@ export interface BakeOffResult {
   cases: readonly BakeOffCase[];
   /** Why turns failed, verbatim and in turn order: the provider's own message, a failed check, or the thrown reason. Empty when nothing went wrong. */
   errors: string[];
+  /** Each call `validCalls` does not count, over the compared turns, in turn order (`invalidCallsOf`). Empty when every call was valid. */
+  invalidCalls: string[];
   /**
    * Every model that served a step of these turns, as the ledger recorded it, once each. A model that
    * `ratedModelOf` does not read back as this one is not a leak by itself: the baseline row lists the
@@ -406,6 +408,8 @@ export interface BakeOffTurn {
   failed: boolean;
   /** Why the turn failed, verbatim: see `BakeOffResult.errors`. */
   errors: string[];
+  /** The scored calls `validCalls` does not count, one line each (`invalidCallsOf`), led by the turn's label where one was given. */
+  invalidCalls: string[];
   /** The models the ledger records as serving any step of the turn, once each, in first-served order. */
   servedBy: string[];
 }
@@ -458,6 +462,8 @@ export function bakeOffTurnOf(
   tier: string,
   /** Whether the turn went wrong of its own (`bakeOffTurnFailed`): `errors` may also hold the classifier's fail-open line, which fails nothing. */
   failed: boolean,
+  /** Which case and run this is (`q-first-stop#1`), to lead each of its `invalidCalls` lines. */
+  label?: string,
 ): BakeOffTurn {
   const servedBy = [...new Set(ledger?.stepSpend.map((step) => step.model) ?? [])];
   const steps = ledger?.stepSpend.length ?? 0;
@@ -476,20 +482,22 @@ export function bakeOffTurnOf(
     // The line leads and the caller's errors follow: a failed check on someone else's output must not hide that this model served nothing.
     return {
       checksPassed: 0, checks: 1, validCalls: 0, totalCalls: 0, microUsd: null, agentMicroUsd: null, steps, escalatedSteps, routeDiffered: false, failed: true,
-      errors: [`${model} served no step of the turn${why}`, ...errors], servedBy,
+      errors: [`${model} served no step of the turn${why}`, ...errors], invalidCalls: [], servedBy,
     };
   }
   const onTier = ownSteps.filter((step) => step.tier === tier);
   const routeDiffered = onTier.length === 0;
   // A route-differed turn has no on-tier slice, so it scores all its steps: whole-turn calls and cost, kept on purpose for a failed one (conservative; a 0 would let a failure cheapen its row).
   const scored = new Set((routeDiffered ? ownSteps : onTier).map((step) => step.index));
-  const calls = toolCallValidity(ledger.toolCalls.filter((call) => call.stepIndex !== null && scored.has(call.stepIndex)));
+  const scoredCalls = ledger.toolCalls.filter((call) => call.stepIndex !== null && scored.has(call.stepIndex));
+  const calls = toolCallValidity(scoredCalls);
+  const invalidCalls = invalidCallsOf(scoredCalls).map((line) => (label === undefined ? line : `${label}: ${line}`));
   const agentOnly = { ...ledger.cost, classifier: null };
   const sliceCost = turnSpend({ ...ledger, stepSpend: ledger.stepSpend.filter((step) => scored.has(step.index)), cost: agentOnly }, at);
   const agentCost = turnSpend({ ...ledger, cost: agentOnly }, at);
   return {
     checksPassed: checks.passed, checks: checks.total, validCalls: calls.valid, totalCalls: calls.total, microUsd: sliceCost.microUsd,
-    agentMicroUsd: agentCost.microUsd, steps, escalatedSteps, routeDiffered, failed, errors: [...errors], servedBy,
+    agentMicroUsd: agentCost.microUsd, steps, escalatedSteps, routeDiffered, failed, errors: [...errors], invalidCalls, servedBy,
   };
 }
 
@@ -541,6 +549,7 @@ export function bakeOffResult(model: string, allTurns: readonly BakeOffTurn[]): 
     compared: turns.length,
     cases,
     errors: allTurns.flatMap((turn) => turn.errors),
+    invalidCalls: turns.flatMap((turn) => turn.invalidCalls),
     servedBy: [...new Set(allTurns.flatMap((turn) => turn.servedBy))],
   };
 }
@@ -560,6 +569,8 @@ export function bakeOffReport(table: ReturnType<typeof bakeOffTable>): string[] 
       ...(row.servedBy.length > 0 || row.errors.length > 0
         ? [`    served by: ${row.servedBy.join(", ") || "no model"}${row.errors.length > 0 ? `; errors: ${[...new Set(row.errors)].join(" | ")}` : ""}`]
         : []),
+      // What each invalid call was, so a valid-call share under 100% says which calls and why.
+      ...(row.invalidCalls.length > 0 ? [`    invalid calls: ${row.invalidCalls.join(" | ")}`] : []),
     ]),
     `  winner: ${table.winner}`,
   ];

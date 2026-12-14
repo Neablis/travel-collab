@@ -738,3 +738,32 @@ export function toolCallValidity(calls: readonly { outcome: ToolCallOutcome }[])
   const finished = calls.filter((call) => call.outcome !== "unfinished");
   return { valid: finished.filter((call) => call.outcome === "ok").length, total: finished.length };
 }
+
+/**
+ * Each call `toolCallValidity` counts as invalid, as one line naming the tool,
+ * the step it came from (1-based) and the ledger's reason, in ledger order.
+ * The ledger keeps the outcome, not the validator's message, so the reason is
+ * the outcome read out: a `failed` call that has a duration ran and threw; one
+ * without never ran (input invalid past repair, or a tool name that does not
+ * exist).
+ */
+export function invalidCallsOf(calls: readonly { name: string; outcome: ToolCallOutcome; ms: number | null; stepIndex: number | null }[]): string[] {
+  return calls.flatMap((call) => {
+    const where = `${call.name}${call.stepIndex === null ? "" : ` at step ${call.stepIndex + 1}`}`;
+    switch (call.outcome) {
+      case "ok":
+      case "unfinished":
+        return [];
+      case "repaired":
+        return [`${where}: repaired (its input failed validation; the repair hook fixed it and it ran)`];
+      case "refused-by-grant":
+        return [`${where}: refused by the grant (a tool this turn was not offered; it never ran)`];
+      case "failed":
+        return [
+          call.ms === null
+            ? `${where}: invalid (its input failed validation past repair, or it named no tool; it never ran)`
+            : `${where}: failed (it ran and threw after ${call.ms} ms)`,
+        ];
+    }
+  });
+}

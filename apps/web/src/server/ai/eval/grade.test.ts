@@ -36,7 +36,7 @@ import {
   TOKYO_EMPTY_DAYS,
   tokyoEmptyCommands,
 } from "./trips";
-import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
+import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, invalidCallsOf, toolCallValidity, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
 
 // The fields `grade` reads, on an otherwise ordinary completed turn.
 function turn(over: Partial<AskAnalyticsRecord> = {}, text = "Day 3 is the most open.", proposalCommands = 0): EvalTurn {
@@ -1018,5 +1018,36 @@ describe("toolCallValidity", () => {
   it("leaves a call still running when the turn ended out of both counts", () => {
     expect(toolCallValidity(calls("ok", "unfinished"))).toEqual({ valid: 1, total: 1 });
     expect(toolCallValidity([])).toEqual({ valid: 0, total: 0 });
+  });
+});
+
+// A bake-off once reported "one invalid call on q-first-stop" and nothing of
+// which call or why (2026-12-13): each one is now named with its reason.
+describe("invalidCallsOf", () => {
+  const call = (name: string, outcome: ToolCallOutcome, ms: number | null, stepIndex: number | null) => ({ name, outcome, ms, stepIndex });
+
+  it("names every call toolCallValidity counts as invalid, with what the ledger says went wrong", () => {
+    expect(
+      invalidCallsOf([
+        call("read_trip", "ok", 12, 0),
+        call("schedule_day", "repaired", 30, 1),
+        call("find_free_time", "failed", 8, 1),
+        call("add_stop", "failed", null, 2),
+        call("remove_activity", "refused-by-grant", null, null),
+        call("read_day", "unfinished", null, 2),
+      ]),
+    ).toEqual([
+      "schedule_day at step 2: repaired (its input failed validation; the repair hook fixed it and it ran)",
+      "find_free_time at step 2: failed (it ran and threw after 8 ms)",
+      "add_stop at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)",
+      "remove_activity: refused by the grant (a tool this turn was not offered; it never ran)",
+    ]);
+  });
+
+  it("has a line for each call the validity share counts against, and none on a clean turn", () => {
+    const calls = [call("a", "ok", 1, 0), call("b", "failed", null, 0), call("c", "repaired", 1, 0), call("d", "unfinished", null, 0)];
+    const { valid, total } = toolCallValidity(calls);
+    expect(invalidCallsOf(calls)).toHaveLength(total - valid);
+    expect(invalidCallsOf([call("a", "ok", 1, 0)])).toEqual([]);
   });
 });

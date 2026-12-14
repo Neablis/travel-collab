@@ -92,13 +92,14 @@ import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
 import { postMessage } from "@/server/chat/messages";
 import { listSuggestionChanges } from "@/server/suggestions/list";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
-import { endedIn, grade, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalCheck, type EvalTurn } from "./grade";
+import { endedIn, grade, invalidCallsOf, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalCheck, type EvalTurn } from "./grade";
 import { bakeOffErrorsOf, bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnFailed, bakeOffTurnOf, canStartTurn, classifierSpendOf, capMicroUsdFrom, turnReserveMicroUsd, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type BakeOffTurn, type TurnSpend } from "./spend";
 import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
 import { pinClock, type EvalClock } from "./evalClock";
 import { withCandidateModels } from "./candidateConfig";
 import { preflightCandidates, type PreflightReport } from "./preflight";
 import { bakeOffTiersFrom, type BakeOffTier } from "./bakeOffTiers";
+import { evalRouting, routingKey } from "./pinnedRouting";
 
 const ACTOR_ID = "eval-actor";
 
@@ -112,6 +113,16 @@ vi.mock("@/server/ai/assistantPorts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/ai/assistantPorts")>();
   const { stubPlaceSearch } = await import("./placeStub");
   return { ...actual, placeSearchPort: { search: async (input: Parameters<typeof stubPlaceSearch>[0]) => stubPlaceSearch(input) } };
+});
+
+// The intent classifier, through the one set of pins the bake-off sets (`pinnedRouting.ts`): a
+// candidate's turn replays the baseline's classification of the same case and run. Unset (the
+// live set, and every baseline turn) it calls production's classifier exactly as admission would.
+vi.mock("@/server/ai/admissionPorts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/ai/admissionPorts")>();
+  const { evalRouting: pins } = await import("./pinnedRouting");
+  const classify: typeof actual.admissionPorts.classify = (...args) => pins.classify(() => actual.admissionPorts.classify(...args));
+  return { ...actual, admissionPorts: { ...actual.admissionPorts, classify } };
 });
 
 const { handleBeyondTripAskRequest, handleAskRequest } = await import("@/server/ai/handleAskRequest");
@@ -179,7 +190,7 @@ let unpricedTurns = 0;
 let estimatedTurns = 0;
 // Bake-off turns that threw (each charged a reserve against the cap), and the baseline's, which no table holds.
 let failedTurns = 0;
-/** What the intent classifier cost over the bake-off's turns, on production's model for every row; charged to no candidate (`classifierSpendOf`). */
+/** What the intent classifier cost over the bake-off's baseline turns, on production's model; a candidate's turn replays the baseline's classification and calls it not at all (`pinnedRouting.ts`). Charged to no candidate (`classifierSpendOf`). */
 let bakeOffClassifierMicroUsd: number | null = 0;
 const failedBaselineTurns: string[] = [];
 
@@ -494,7 +505,7 @@ afterAll(() => {
   const summary = summariseRows(rows);
   const personas = rows.some((row) => row.personaPath !== null);
   const preflight = preflightReport === undefined ? undefined : { limit: preflightReport.limit, remaining: preflightReport.remaining, survivors: preflightReport.survivors, dropped: preflightReport.dropped };
-  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, preflight, bakeOffTiers: bakeOff ? bakeOffTiers : undefined, bakeOffTables, spentMicroUsd, bakeOffClassifierMicroUsd, estimatedTurns, unpricedTurns, failedTurns, failedBaselineTurns, rows, ...clockReport }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ models, repeat, personas, summary, preflight, bakeOffTiers: bakeOff ? bakeOffTiers : undefined, bakeOffTables, routingReplayed: bakeOff ? evalRouting.replayed : undefined, spentMicroUsd, bakeOffClassifierMicroUsd, estimatedTurns, unpricedTurns, failedTurns, failedBaselineTurns, rows, ...clockReport }, null, 2)}\n`);
   const failed = rows.flatMap((row) => row.checks.filter((check) => !check.pass).map((check) => `${row.id}#${row.run}: ${check.name}`));
   console.log(
     [
@@ -507,7 +518,12 @@ afterAll(() => {
       ...planTurnLine(),
       ...(preflightReport?.dropped ?? []).map((entry) => `  preflight dropped ${entry.model} (${entry.tier}): ${entry.reason}`),
       ...bakeOffTables.flatMap(bakeOffReport),
-      ...(bakeOffTables.length > 0 ? [`  classifier, kept on production's model for every row and charged to no candidate: ${bakeOffClassifierMicroUsd === null ? "unpriced" : dollars(bakeOffClassifierMicroUsd)}`] : []),
+      ...(bakeOffTables.length > 0
+        ? [
+            `  classifier, called on production's model for the baseline's turns only and charged to no candidate: ${bakeOffClassifierMicroUsd === null ? "unpriced" : dollars(bakeOffClassifierMicroUsd)}`,
+            `  routing pinned: ${evalRouting.replayed} candidate turn(s) replayed the baseline's classification of the same case and run, with no classifier call`,
+          ]
+        : []),
       `spent: ${dollars(spentMicroUsd)} of a ${capMicroUsd === null ? "invalid" : dollars(capMicroUsd)} cap${estimatedTurns > 0 ? `, ${estimatedTurns} turn(s) of it estimated` : ""}${unpricedTurns > 0 ? ` (+ ${unpricedTurns} unpriced turn(s))` : ""}${failedTurns > 0 ? `; ${failedTurns} turn(s) threw, each charged a reserve` : ""}`,
       ...failedBaselineTurns.map((turn) => `  baseline turn failed, in no table: ${turn}`),
       ...rows.map(
@@ -625,12 +641,27 @@ describe.skipIf(!confirmed || bakeOff)("the live set, on production's models", (
 // candidate (`withCandidateModels`): all three tiers and all three fallback lists
 // (empty), so an erroring candidate fails its turn instead of being answered by
 // Sonnet through an escalation, a pivot, a persona switch or a mid-routed plan
-// turn. The intent classifier is NOT swapped: the baseline was classified by
-// Haiku and production keeps Haiku, so every row is routed the way the baseline
-// was. Its small cost is reported apart (`bakeOffClassifierMicroUsd`) and charged
-// to no candidate. A classifier that fails open is reported with the turn's
-// errors (`bakeOffErrorsOf`) but fails no candidate (`bakeOffTurnFailed`), though
-// its fail-open class may route the turn to another tier. A turn keeps the error
+// turn. **Routing is pinned** (`pinnedRouting.ts`, through a `vi.mock` of
+// `admissionPorts.classify`; production's port is untouched). The baseline's
+// turn on each case and run calls production's classifier (Haiku) live, and
+// what it answered is kept under that case and run. A candidate's turn on the
+// same case and run is handed exactly that classification (class, certainty,
+// source, fail-open flag) and the classifier is not called at all, so with
+// EVAL_REPEAT>1 each run replays its own run's classification. Before this the
+// classifier ran live again on every candidate turn, and one case classed
+// differently (so landing on another tier) decided a pass and flipped the
+// winner between runs. What still decides the tier after admission is the
+// candidate's own doing: an escalation, a pivot, a persona switch. So a
+// route-differed turn (below) is now the candidate's choice, rarely if ever the
+// classifier's, and each row still prints how many it had. The classifier's
+// cost is the baseline's turns' alone, reported apart
+// (`bakeOffClassifierMicroUsd`) and charged to no candidate; the report says how
+// many turns were replayed. A classifier that failed open on the baseline's turn
+// is replayed failed open too: it is reported with each turn's errors
+// (`bakeOffErrorsOf`) but fails no candidate (`bakeOffTurnFailed`). Each turn's
+// invalid tool calls are printed under it, by name and the ledger's reason
+// (`invalidCallsOf`), and the table lists the scored slice's under each row
+// (`BakeOffResult.invalidCalls`, also in the JSON report). A turn keeps the error
 // that failed it (`errors`) and every model that served a step (`servedBy`). A
 // model is graded on the steps it served itself on the tier under test
 // (`bakeOffTurnOf`), baseline and candidate alike, so both rows are the same slice of a turn: a cheap-tier candidate's mid-routed
@@ -656,7 +687,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
       const reserve = () => turnReserveMicroUsd([serverConfig.aiModelTiers.cheap, serverConfig.aiModelTiers.mid, serverConfig.aiClassifierModel], new Date());
       type Played = { checks: { passed: number; total: number }; ledger: TurnLedger | undefined; tiers: string[]; errors: string[]; turnFailed: boolean };
       /** A turn played, or a reason it failed; null when the cap stops the run before it. */
-      const graded = async (prompt: LivePrompt): Promise<Played | { failed: string } | null> => {
+      const graded = async (prompt: LivePrompt, run: number): Promise<Played | { failed: string } | null> => {
         if (!canStartTurn(capMicroUsd, spentMicroUsd, reserve())) return null;
         try {
           const { turn, expected } = await playCase(prompt);
@@ -665,7 +696,9 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
           if (microUsd === null) unpricedTurns += 1;
           else spentMicroUsd += microUsd;
           const calls = toolCallValidity(turn.toolCallOutcomes);
-          console.log(`    ${prompt.id} on ${turn.record.model}: ${checks.filter((check) => check.pass).length}/${checks.length} checks, ${calls.valid}/${calls.total} valid calls, ${microUsd === null ? "unpriced" : dollars(microUsd)}`);
+          console.log(`    ${prompt.id}#${run} on ${turn.record.model}: ${checks.filter((check) => check.pass).length}/${checks.length} checks, ${calls.valid}/${calls.total} valid calls, ${microUsd === null ? "unpriced" : dollars(microUsd)}`);
+          // Which calls were invalid and why, the whole turn's; the table's line is the scored slice's (`bakeOffTurnOf`).
+          for (const line of invalidCallsOf(turn.toolCallOutcomes)) console.log(`      invalid call: ${line}`);
           // What went wrong, verbatim: the turn's own failure (the provider's words), then each failed check.
           const { cause } = turn.record;
           const failedChecks = checks.filter((check) => !check.pass);
@@ -681,19 +714,26 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
           spentMicroUsd += reserve();
           failedTurns += 1;
           const reason = error instanceof Error ? error.message : String(error);
-          console.log(`    ${prompt.id}: the turn failed (charged ${dollars(reserve())} against the cap): ${reason}`);
+          console.log(`    ${prompt.id}#${run}: the turn failed (charged ${dollars(reserve())} against the cap): ${reason}`);
           return { failed: reason };
         }
       };
-      const bakeFor = (played: Played | { failed: string }, model: string, tier: string) =>
+      const bakeFor = (played: Played | { failed: string }, model: string, tier: string, label: string) =>
         "failed" in played
-          ? bakeOffTurnOf(undefined, { passed: 0, total: 1 }, model, new Date(), [played.failed], tier, true)
-          : bakeOffTurnOf(played.ledger, played.checks, model, new Date(), played.errors, tier, played.turnFailed);
+          ? bakeOffTurnOf(undefined, { passed: 0, total: 1 }, model, new Date(), [played.failed], tier, true, label)
+          : bakeOffTurnOf(played.ledger, played.checks, model, new Date(), played.errors, tier, played.turnFailed, label);
 
-      const baseline = new Map<string, { prompt: LivePrompt; played: Played }[]>();
+      const baseline = new Map<string, { prompt: LivePrompt; run: number; played: Played }[]>();
       for (const prompt of prompts) {
         for (let run = 1; run <= repeat; run += 1) {
-          const result = await graded(prompt);
+          // The baseline's turn is classified live, and the classification kept for the candidates' turns on this case and run.
+          evalRouting.record(routingKey(prompt.id, run));
+          let result: Awaited<ReturnType<typeof graded>>;
+          try {
+            result = await graded(prompt, run);
+          } finally {
+            evalRouting.live();
+          }
           if (result === null) continue;
           // A failed baseline turn reaches no tier, so it would vanish from every
           // table: it is listed in the report instead.
@@ -701,7 +741,7 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
             failedBaselineTurns.push(`${prompt.id} run ${run}: ${result.failed}`);
             continue;
           }
-          for (const tier of result.tiers) baseline.set(tier, [...(baseline.get(tier) ?? []), { prompt, played: result }]);
+          for (const tier of result.tiers) baseline.set(tier, [...(baseline.get(tier) ?? []), { prompt, run, played: result }]);
           // Paid for and ranked nowhere: a case that reached only a tier the bake-off does not rank (strong, no tier, or one EVAL_TIERS left out).
           if (!result.tiers.some((tier) => (bakeOffTiers as readonly string[]).includes(tier))) {
             console.log(`    ${prompt.id} run ${run} reached ${result.tiers.join(", ") || "no tier"}, not ${bakeOffTiers.join(", ")}: its baseline turn is in no table`);
@@ -725,15 +765,22 @@ describe.skipIf(!confirmed || !bakeOff)("the bake-off, per tier", () => {
         for (const candidate of candidatesOf(tier)) {
           const turns: BakeOffTurn[] = [];
           await withCandidateModels(serverConfig, candidate, async () => {
-            for (const { prompt } of reached) {
-              const result = await graded(prompt);
-              if (result !== null) turns.push(bakeFor(result, candidate, tier));
+            for (const { prompt, run } of reached) {
+              // Routed as the baseline's turn on this case and run was: no live classifier call (`pinnedRouting.ts`).
+              evalRouting.replay(routingKey(prompt.id, run));
+              let result: Awaited<ReturnType<typeof graded>>;
+              try {
+                result = await graded(prompt, run);
+              } finally {
+                evalRouting.live();
+              }
+              if (result !== null) turns.push(bakeFor(result, candidate, tier, routingKey(prompt.id, run)));
             }
           });
           if (turns.length === reached.length) results.push(bakeOffResult(candidate, turns));
           else console.log(`    ${candidate} was stopped by the cap after ${turns.length} of ${reached.length} turns; left out of the ${tier} table`);
         }
-        bakeOffTables.push(bakeOffTable(tier, bakeOffResult(current, reached.map((entry) => bakeFor(entry.played, current, tier))), results));
+        bakeOffTables.push(bakeOffTable(tier, bakeOffResult(current, reached.map((entry) => bakeFor(entry.played, current, tier, routingKey(entry.prompt.id, entry.run)))), results));
       }
       if (failedBaselineTurns.length > 0) console.log(`    failed baseline turns, in no table: ${failedBaselineTurns.join("; ")}`);
       if (bakeOffTables.length === 0) context.skip();
