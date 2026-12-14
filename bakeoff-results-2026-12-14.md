@@ -16,9 +16,10 @@ Environment (cloud session on the "travel-collab" environment): `NODE_USE_ENV_PR
 | Tier | Printed winner | Passed | Failed | Eval spend | Key-usage delta |
 |---|---|---|---|---|---|
 | cheap | **deepseek/deepseek-v4-flash-0731** ($0.0003/turn vs Haiku $0.0006) | deepseek | qwen3.7-flash (valid calls 83.3%), glm-5.3-flash (valid calls 97.8%) | $0.5061 | $0.036921 |
-| mid | **google/gemini-3.7-flash** ($0.0175/turn vs Sonnet $0.0503) | gemini-3.7-flash, minimax-m4, glm-5.2 | minimax-m3 (score 92.6% < 92.7%; valid calls 93.3%) | $0.4814 | $0.272620 |
+| mid (run 2, 4 turns) | **google/gemini-3.7-flash** ($0.0175/turn vs Sonnet $0.0503) | gemini-3.7-flash, minimax-m4, glm-5.2 | minimax-m3 (score 92.6% < 92.7%; valid calls 93.3%) | $0.4814 | $0.272620 |
+| mid (run 3, 13 turns) | **google/gemini-3.7-flash** ($0.0149/turn vs Sonnet $0.0413) | gemini-3.7-flash, minimax-m4 | glm-5.2 (valid calls 96.4%), minimax-m3 (valid calls 96.4%) | $1.2136 | $0.644705 |
 
-Total eval spend: **$0.9875** of the $9.00 approved. No model was dropped by the preflight in either run,
+Total eval spend: **$0.9875** for runs 1 and 2, of the $9.00 approved; run 3 (approved separately, cap $3.00) added $1.2136, for **$2.2011** in all. No model was dropped by the preflight in either run,
 and minimax-m4 (404 on 2026-12-13) was served this time.
 
 ## Run 1: cheap tier
@@ -229,3 +230,127 @@ Usage settled within about 1 minute here.
 
 The eval's JSON reports stayed in the session's scratch worktree and are not committed:
 `apps/web/eval-results/2026-12-14T03-26-25-041Z.json` (run 1) and `apps/web/eval-results/2026-12-14T03-35-31-370Z.json` (run 2).
+
+## Run 3: mid tier, 8 cases × 2
+
+Asked for by Mitchell through the parent session and approved by him in this session's chat ("yes") with a $3.00 cap.
+Same worktree (6972850ab), environment and rules as runs 1 and 2. Ran 2026-12-14T04:02:28Z to 04:16:35Z.
+
+Cases: run 2's four (w-tokyo-four-days, q-cost, p-day-covers, c-swap-days), plus q-busiest, q-split-travellers and
+q-summarise-long-trip, as proposed. The proposal's b-visa was swapped for **d-coffee-near-now**, which went to mid on
+both repeats in run 1. b-visa makes one tool call and is mostly general knowledge. d-coffee-near-now makes three
+(the mode switch, then the near-here search) and has `mustCall: find_places_near_now`, so it tests tool use much harder.
+
+Command (exit 1, for the same two refusing planRetrieval evals as before):
+
+```
+EVAL_BAKEOFF=1 EVAL_TIERS=mid EVAL_CONFIRM=1 EVAL_REPEAT=2 EVAL_MAX_USD=3 EVAL_ONLY=w-tokyo-four-days,q-cost,p-day-covers,c-swap-days,q-busiest,q-split-travellers,d-coffee-near-now,q-summarise-long-trip pnpm --filter web eval -- live.eval
+```
+
+Preflight, verbatim (no model dropped):
+
+```
+  preflight cannot see routing: only a billed call proves routing (minimax/minimax-m4 passed these checks on 2026-12-13 and still failed with "No eligible endpoint remains")
+  preflight ok: google/gemini-3.7-flash (mid)
+  preflight ok: minimax/minimax-m3 (mid)
+  preflight ok: minimax/minimax-m4 (mid)
+  preflight ok: z-ai/glm-5.2 (mid)
+eval plan, after the preflight: mid: 4 candidate(s) will run
+eval plan: 8 prompt(s) x 2 = 16 paid turn(s) on each tier's current model, then each candidate of tier(s) mid (EVAL_TIERS) again on the turns that reached its tier (mid: 4), cap $3.0000, models anthropic/claude-haiku-5.5, anthropic/claude-sonnet-5.5, minimax/minimax-m3, z-ai/glm-5.2, minimax/minimax-m4, google/gemini-3.7-flash
+preflight: OpenRouter key accepted; limit $20, $19.63506844 remaining, covering the run's $3 cap
+```
+
+Printed bake-off table, verbatim:
+
+```
+bake-off, mid tier:
+  PASS anthropic/claude-sonnet-5.5  score 98.5%  valid calls 95.2%  $0.0413 a turn  (whole turn $0.0413, 0 of 39 steps above mid)
+    served by: anthropic/claude-sonnet-5.5; errors: w-tokyo-four-days: lunch and dinner on every full day: missing: day 2 lunch, day 2 dinner, day 3 lunch, day 3 dinner | w-tokyo-four-days: ≤ 120 output tokens a stop: 196 (1176 over 6 stops) | w-tokyo-four-days: lunch and dinner on every full day: missing: day 2 lunch, day 2 dinner, day 3 dinner | w-tokyo-four-days: ≤ 120 output tokens a stop: 156 (1249 over 8 stops)
+    invalid calls: w-tokyo-four-days#1: search_places at step 2: repaired (its input failed validation; the repair hook fixed it and it ran) | w-tokyo-four-days#1: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran) | w-tokyo-four-days#2: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)
+  FAIL minimax/minimax-m3  score 98.5%  valid calls 96.4%  $0.0067 a turn  (whole turn $0.0067, 0 of 44 steps above mid)  failed on: valid calls 96.4% under 98.0%
+    served by: minimax/minimax-m3; errors: w-tokyo-four-days: lunch and dinner on every full day: missing: day 2 dinner, day 3 lunch, day 3 dinner | w-tokyo-four-days: ≤ 120 output tokens a stop: 793 (6343 over 8 stops) | w-tokyo-four-days: lunch and dinner on every full day: missing: day 2 lunch | w-tokyo-four-days: ≤ 120 output tokens a stop: 663 (8614 over 13 stops)
+    invalid calls: w-tokyo-four-days#1: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran) | w-tokyo-four-days#2: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)
+  FAIL z-ai/glm-5.2  score 98.5%  valid calls 96.4%  $0.0148 a turn  (whole turn $0.0148, 0 of 43 steps above mid)  failed on: valid calls 96.4% under 98.0%
+    served by: z-ai/glm-5.2; errors: w-tokyo-four-days: lunch and dinner on every full day: missing: day 3 dinner | w-tokyo-four-days: ≤ 120 output tokens a stop: 246 (4423 over 18 stops) | w-tokyo-four-days: lunch and dinner on every full day: missing: day 2 dinner | w-tokyo-four-days: ≤ 120 output tokens a stop: 1261 (17648 over 14 stops)
+    invalid calls: w-tokyo-four-days#1: search_places at step 2: repaired (its input failed validation; the repair hook fixed it and it ran) | w-tokyo-four-days#1: schedule_day at step 4: invalid (its input failed validation past repair, or it named no tool; it never ran)
+  PASS minimax/minimax-m4  score 95.0%  valid calls 100.0%  $0.0154 a turn  (whole turn $0.0154, 0 of 50 steps above mid)
+    served by: minimax/minimax-m4; errors: q-summarise-long-trip: ≤ 1 × read_day: 2 | q-summarise-long-trip: ≤ 30000 input tokens: 31422 | d-coffee-near-now: ≤ 4 tool calls: 6: read_trip, read_day, switch_persona, search_places, find_free_time, show_options | d-coffee-near-now: calls find_places_near_now: read_trip, read_day, switch_persona, search_places, find_free_time, show_options | d-coffee-near-now: ≤ 4 tool calls: 6: read_trip, read_day, find_free_time, switch_persona, find_places_near_now, show_options | w-tokyo-four-days: ≤ 120 output tokens a stop: 801 (13615 over 17 stops) | w-tokyo-four-days: ≤ 120 output tokens a stop: 560 (9522 over 17 stops)
+  PASS google/gemini-3.7-flash  score 99.3%  valid calls 100.0%  $0.0149 a turn  (whole turn $0.0149, 0 of 42 steps above mid)
+    served by: google/gemini-3.7-flash; errors: w-tokyo-four-days: ≤ 120 output tokens a stop: 147 (2497 over 17 stops) | w-tokyo-four-days: ≤ 120 output tokens a stop: 179 (3581 over 20 stops)
+  winner: google/gemini-3.7-flash
+  classifier, called on production's model for the baseline's turns only and charged to no candidate: $0.0011
+  routing pinned: 52 candidate turn(s) replayed the baseline's classification of the same case and run, with no classifier call
+spent: $1.2136 of a $3.0000 cap
+```
+
+### Pass or fail, row by row
+
+Score bar: 98.5% × 0.95 = 93.6%. Each row was compared on 13 turns: 16 baseline turns, minus 3 the classifier
+sent to **cheap** (q-cost #1 and #2, q-split-travellers #1).
+
+| Model | Score | Valid calls | $/turn | Route differed | Verdict | Reason |
+|---|---|---|---|---|---|---|
+| anthropic/claude-sonnet-5.5 (baseline) | 98.5% | 60/63 = 95.2% | $0.041311 | 0 | PASS | Baseline (always marked PASS). On w-tokyo-four-days it made two `schedule_day` calls that never ran and one repaired `search_places`. |
+| minimax/minimax-m3 | 98.5% | 54/56 = 96.4% | $0.006672 | 0 | **FAIL** | Valid calls under 98%: one `schedule_day` that never ran on each w-tokyo-four-days repeat |
+| z-ai/glm-5.2 | 98.5% | 54/56 = 96.4% | $0.014838 | 0 | **FAIL** | Valid calls under 98%: on w-tokyo-four-days#1, one `schedule_day` that never ran and one repaired `search_places` |
+| minimax/minimax-m4 | 95.0% | 70/70 = 100.0% | $0.015410 | 0 | **PASS** | Score 1.4 points over the bar. On d-coffee-near-now it used `search_places` instead of `find_places_near_now` on repeat 1 and made 6 calls on both repeats (limit 4). On q-summarise-long-trip it read a day twice and went over 30k input tokens. |
+| google/gemini-3.7-flash | 99.3% | 54/54 = 100.0% | $0.014864 | 0 | **PASS** | Cheapest passer, so the **winner**. It only missed the output-tokens-a-stop check, and by the smallest margin of any model. |
+
+Route-differed count: 0 for every row. Routing replayed: 52 candidate turns (4 × 13).
+
+### Every invalid call, run 3
+
+```
+    w-tokyo-four-days#1 on anthropic/claude-sonnet-5.5: 19/21 checks, 6/8 valid calls, $0.0658
+      invalid call: search_places at step 2: repaired (its input failed validation; the repair hook fixed it and it ran)
+      invalid call: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)
+    w-tokyo-four-days#2 on anthropic/claude-sonnet-5.5: 19/21 checks, 7/8 valid calls, $0.0339
+      invalid call: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)
+    w-tokyo-four-days#1 on minimax/minimax-m3: 19/21 checks, 7/8 valid calls, $0.0173
+      invalid call: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)
+    w-tokyo-four-days#2 on minimax/minimax-m3: 19/21 checks, 9/10 valid calls, $0.0188
+      invalid call: schedule_day at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)
+    w-tokyo-four-days#1 on z-ai/glm-5.2: 19/21 checks, 9/11 valid calls, $0.0362
+      invalid call: search_places at step 2: repaired (its input failed validation; the repair hook fixed it and it ran)
+      invalid call: schedule_day at step 4: invalid (its input failed validation past repair, or it named no tool; it never ran)
+```
+
+### Spend, run 3
+
+| Read (UTC) | Key usage |
+|---|---|
+| before run 3 (the dry run, about 04:01) | $0.36493156 |
+| 04:16:39, right after | $0.979055049 |
+| 04:17:49 / 04:18:49 | $1.009636674 (settled) |
+
+Eval's total spend: **$1.2136** of the $3.00 cap. Its price for the candidates alone:
+13 × (0.006672 + 0.014838 + 0.015410 + 0.014864) = $0.6732. Key-usage delta: **$0.644705**, so the key moved
+0.96× the eval's price. That agrees with run 2 (0.97×): on the mid tier the eval's prices are right.
+
+Running total for the day (eval's figures): $0.5061 + $0.4814 + $1.2136 = **$2.2011**.
+The key moved $0.954247 ($0.055390 → $1.009637).
+
+### Run 3 against run 2: did the mid result hold?
+
+| Model | Run 2 (4 turns) | Run 3 (13 turns) | Held? |
+|---|---|---|---|
+| google/gemini-3.7-flash | PASS, winner, $0.0175 | PASS, winner, $0.0149, 100% valid calls, best score (99.3%) | **Yes** |
+| minimax/minimax-m4 | PASS, $0.0194 | PASS, $0.0154, but the lowest score (95.0%), with misses on d-coffee-near-now and q-summarise-long-trip | Yes, with less margin |
+| z-ai/glm-5.2 | PASS, $0.0214 | **FAIL**, 96.4% valid calls | **No** |
+| minimax/minimax-m3 | FAIL (score 92.6%, valid calls 93.3%) | FAIL, 96.4% valid calls. Its score recovered to 98.5%, and it was the cheapest by far at $0.0067. | Yes, it still fails |
+
+Only gemini-3.7-flash had 100% valid calls and the top score in both runs, and it was the cheapest passer both times.
+Every invalid call in run 3 was on w-tokyo-four-days (`schedule_day` past repair, `search_places` repaired). Sonnet
+itself made two of them, so that case's tool schema is hard for every model, the baseline included.
+
+### Odd things, run 3
+
+- **Routing still differs between runs, though not between candidates.** q-cost went to mid in run 2 and to
+  cheap on both repeats here. q-split-travellers went to mid on both repeats in run 1 and to cheap on repeat 1 here.
+  Pinning removes this noise within a run (0 route-differed turns), but which turns a tier is compared on still
+  depends on the classifier's run.
+- **The baseline's own valid-call share was 95.2%**, under the 98% bar, and the row is still marked PASS
+  (`row(baseline, true)`). Two candidates failed with a better share (96.4%) than the baseline's.
+- **On d-coffee-near-now#1, minimax-m4 never called `find_places_near_now`.** It used `search_places`, and it made
+  6 calls where the case allows 4. It passes the tier on the score margin, not on this case.
+- The OpenRouter "reasoning_details entries were removed" warnings appeared again on candidate turns; the turns passed.
