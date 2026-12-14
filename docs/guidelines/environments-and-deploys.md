@@ -367,10 +367,12 @@ Since M59 Part 4 the assistant calls Anthropic directly, on our own
 `EMBEDDING_MODEL` (ADR-094): no AI Gateway sits between. The models are four environment variables, set in each
 Coolify application's environment (`caesura-web` and `caesura-preview`): `AI_MODEL_CHEAP`, `AI_MODEL_MID`,
 `AI_MODEL_STRONG` and `AI_CLASSIFIER_MODEL` (`apps/web/src/server/config.ts`).
-Each holds an id of the form `anthropic/<model>`; `resolveChatModel`
-(`apps/web/src/server/ai/modelId.ts`) turns the dotted version
-(`claude-sonnet-5.5`) into the hyphenated name Anthropic takes, and refuses any
-other provider. Changing one is a restart, not a code change — but **every id
+Each holds an id of the form `vendor/<model>`; `resolveChatModel`
+(`apps/web/src/server/ai/modelId.ts`) sends `anthropic/…` to Anthropic direct,
+turning the dotted version (`claude-sonnet-5.5`) into the hyphenated name
+Anthropic takes, and any other vendor to OpenRouter (M68), which needs
+`OPENROUTER_API_KEY`. An OpenRouter tier falls back to that tier's Anthropic model
+(`ANTHROPIC_TIER_MODEL`, `apps/web/src/lib/aiModelConfig.ts`). Changing one is a restart, not a code change — but **every id
 must have a rate in `apps/web/src/server/entitlements/modelRates.ts` first**, or
 every turn on it is an unpriced row in the cost console.
 
@@ -382,6 +384,16 @@ every turn on it is an unpriced row in the cost console.
 | `AI_MODEL_CHEAP` | `anthropic/claude-haiku-5.5` |
 | `AI_MODEL_MID` | `anthropic/claude-sonnet-5.5` |
 | `AI_MODEL_STRONG` | `anthropic/claude-opus-5.5` |
+
+**Decided 2026-12-14: the OpenRouter cheap and mid tiers** (M68 bake-off, ADR-096;
+results on branch `claude/model-pick-results`). This replaces the cheap and mid rows above.
+
+| Variable | Model id |
+|---|---|
+| `AI_CLASSIFIER_MODEL` | `anthropic/claude-haiku-5.5` (unchanged) |
+| `AI_MODEL_CHEAP` | `deepseek/deepseek-v4-flash-0731` (falls back to Haiku 5.5) |
+| `AI_MODEL_MID` | `google/gemini-3.7-flash` (falls back to Sonnet 5.5) |
+| `AI_MODEL_STRONG` | `anthropic/claude-sonnet-5.5`. No task class routes to `strong` since M68 decision 11 (`plan` runs on `mid`), and anything above Sonnet is degraded to Sonnet in config (decision 15) |
 
 The switch, in order:
 
