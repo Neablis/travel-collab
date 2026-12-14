@@ -1,4 +1,4 @@
-### KI-2026-11-15-b — production ran PR 752's code for about 20 hours without migration 0078, and OAuth Allow answered 500
+### KI-2026-11-15-b — production ran PR 752's code for about 20 hours without migration 0078, and OAuth Allow answered 500 — RESOLVED
 
 - **Severity:** correctness. Anyone connecting an app or agent to production in that window got a
   500.
@@ -29,3 +29,13 @@
 - **Cross-reference:** KI-2026-09-05-k (resolved; built the `migration-pending` detector), PR 752,
   KI-2026-11-14-a (the validator run that found it).
 - **First noted:** 2026-11-15, the test agent's Allow on production returned 500.
+- **Resolved:** 2026-11-15, by PR 760 (ADR-091: production migrates before it deploys), with
+  Coolify's Auto Deploy switched off on `caesura-web` through the Coolify API just before it
+  merged. **Proof:** PR 760 and PR 755 merged a minute apart. The run on PR 760's merge
+  (`9e8cc11`, run 43748998573) applied migrations (production at 79/79), saw `main` had moved to
+  `f4082f0`, and left the deploy to that run. The run on `f4082f0` (run 43749029686) migrated,
+  checked `db:state`, deployed through the API and waited for Coolify's deployment
+  `hh09qfrobkmi1bunxaaj9wow` to report `finished` (about 3 minutes); `/api/health` then reported
+  `f4082f09b210f0ae3f0f88e7a75b3464a0b83bf5`. Coolify's deployment list for `caesura-web` shows that
+  deployment as API-started and no webhook deployment after `48c8607` (the last push before Auto
+  Deploy went off).
