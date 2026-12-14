@@ -176,7 +176,7 @@ describe("turnTokens", () => {
 // model and at least 98% valid tool calls, and the cheapest that passes wins.
 describe("bakeOffTable", () => {
   const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({
-    model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [] as string[], servedBy: [] as string[],
+    model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [] as string[], invalidCalls: [] as string[], servedBy: [] as string[],
   });
   const baseline = run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000);
 
@@ -206,14 +206,14 @@ describe("bakeOffTable", () => {
   // No tool call is nothing to validate, not a perfect record: a model that
   // never calls a tool the baseline needed must not clear the 98% bar.
   it("fails a candidate that made no tool calls where the baseline made some", () => {
-    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], servedBy: [] };
+    const none = { model: "deepseek/silent", score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], invalidCalls: [], servedBy: [] };
     const table = bakeOffTable("mid", baseline, [none]);
     expect(table.rows[1]).toMatchObject({ validShare: 0, passes: false });
     expect(table.winner).toBe("anthropic/claude-sonnet-5.5");
   });
 
   it("lets a candidate with no calls pass where the baseline made none either", () => {
-    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], servedBy: [] });
+    const noCalls = (model: string) => ({ model, score: 0.9, validCalls: 0, totalCalls: 0, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], invalidCalls: [], servedBy: [] });
     const table = bakeOffTable("cheap", noCalls("anthropic/claude-haiku-5.5"), [noCalls("deepseek/a")]);
     expect(table.rows[1]!.passes).toBe(true);
   });
@@ -228,14 +228,14 @@ describe("bakeOffTable", () => {
 // tier's table is printed with its winner named.
 describe("bakeOffResult", () => {
   const turn = (checksPassed: number, checks: number, validCalls: number, totalCalls: number, microUsd: number | null) => ({
-    checksPassed, checks, validCalls, totalCalls, microUsd, agentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: false, failed: false, errors: [] as string[], servedBy: [] as string[],
+    checksPassed, checks, validCalls, totalCalls, microUsd, agentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: false, failed: false, errors: [] as string[], invalidCalls: [] as string[], servedBy: [] as string[],
   });
 
   it("scores the mean share of checks passed, pools the calls, and prices a turn from the ledger figures", () => {
     const result = bakeOffResult("deepseek/a", [turn(3, 4, 5, 5, 10_000), turn(4, 4, 4, 5, 20_000)]);
     expect(result).toEqual({
       model: "deepseek/a", score: 0.875, validCalls: 9, totalCalls: 10, meanMicroUsd: 15_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 2,
-      cases: [{ score: 0.75, escalatedSteps: 0, compared: true }, { score: 1, escalatedSteps: 0, compared: true }], errors: [], servedBy: [],
+      cases: [{ score: 0.75, escalatedSteps: 0, compared: true }, { score: 1, escalatedSteps: 0, compared: true }], errors: [], invalidCalls: [], servedBy: [],
     });
   });
 
@@ -257,19 +257,37 @@ describe("bakeOffResult", () => {
   it("has no price when any turn had none, rather than a mean over the ones that did", () => {
     expect(bakeOffResult("m", [turn(1, 1, 1, 1, 5_000), turn(1, 1, 1, 1, null)]).meanMicroUsd).toBeNull();
   });
+  // The valid-call share is over the compared turns, so the invalid calls listed under it are too.
+  it("lists the compared turns' invalid calls in turn order, and not a dropped turn's", () => {
+    const first = { ...turn(1, 1, 1, 2, 1_000), invalidCalls: ["q-first-stop#1: add_stop at step 2: invalid (x)"] };
+    const dropped = { ...turn(1, 1, 0, 1, 1_000), routeDiffered: true, invalidCalls: ["q-length#1: read_day: refused by the grant (x)"] };
+    const second = { ...turn(1, 1, 1, 2, 1_000), invalidCalls: ["q-first-stop#2: schedule_day at step 1: repaired (x)"] };
+    expect(bakeOffResult("m", [first, dropped, second]).invalidCalls).toEqual([
+      "q-first-stop#1: add_stop at step 2: invalid (x)",
+      "q-first-stop#2: schedule_day at step 1: repaired (x)",
+    ]);
+  });
 });
 
 describe("bakeOffReport", () => {
   it("prints one line under a model that has errors or servedBy, so a failure says why and who answered", () => {
-    const run = (model: string, errors: string[], servedBy: string[]) => ({ model, score: 0.9, validCalls: 100, totalCalls: 100, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors, servedBy });
+    const run = (model: string, errors: string[], servedBy: string[]) => ({ model, score: 0.9, validCalls: 100, totalCalls: 100, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors, invalidCalls: [], servedBy });
     const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", [], []), [run("minimax/minimax-m4", ["No eligible endpoint remains", "No eligible endpoint remains", "HTTP 500"], ["anthropic/claude-sonnet-5.5"])]);
     const lines = bakeOffReport(table);
     expect(lines).toContain("    served by: anthropic/claude-sonnet-5.5; errors: No eligible endpoint remains | HTTP 500");
     expect(lines.filter((line) => line.includes("served by:"))).toHaveLength(1);
   });
 
+  it("prints a model's invalid calls on a line of their own, so a share under 100% says which calls and why", () => {
+    const run = (model: string, invalidCalls: string[]) => ({ model, score: 0.9, validCalls: 5, totalCalls: 5, meanMicroUsd: 1_000, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [], invalidCalls, servedBy: [] });
+    const table = bakeOffTable("cheap", run("anthropic/claude-haiku-5.5", []), [run("qwen/q", ["q-first-stop#1: add_stop at step 2: invalid (x)", "q-length#1: read_day: refused by the grant (y)"])]);
+    const lines = bakeOffReport(table);
+    expect(lines).toContain("    invalid calls: q-first-stop#1: add_stop at step 2: invalid (x) | q-length#1: read_day: refused by the grant (y)");
+    expect(lines.filter((line) => line.includes("invalid calls:"))).toHaveLength(1);
+  });
+
   it("prints each model's score, valid-call share and cost per turn, and names the winner", () => {
-    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [] as string[], servedBy: [] as string[] });
+    const run = (model: string, score: number, validCalls: number, meanMicroUsd: number | null) => ({ model, score, validCalls, totalCalls: 100, meanMicroUsd, meanAgentMicroUsd: null, steps: 0, escalatedSteps: 0, routeDiffered: 0, compared: 1, cases: [], errors: [] as string[], invalidCalls: [] as string[], servedBy: [] as string[] });
     const table = bakeOffTable("mid", run("anthropic/claude-sonnet-5.5", 0.9, 100, 40_000), [
       run("deepseek/a", 0.88, 99, 9_000),
       run("qwen/bad-calls", 0.9, 90, 1_000),
@@ -309,7 +327,7 @@ describe("bakeOffTurnOf", () => {
     expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toEqual({
       checksPassed: 3, checks: 4, validCalls: 0, totalCalls: 1, microUsd: 300_000,
       agentMicroUsd: 300_000 + microUsdFor("anthropic/claude-sonnet-5.5", 1_000_000, 0, LATER)!, steps: 2, escalatedSteps: 0, routeDiffered: false, failed: false,
-      errors: [], servedBy: [CANDIDATE, "anthropic/claude-sonnet-5.5"],
+      errors: [], invalidCalls: ["schedule_day at step 1: failed (it ran and threw after 1 ms)"], servedBy: [CANDIDATE, "anthropic/claude-sonnet-5.5"],
     });
   });
 
@@ -321,8 +339,22 @@ describe("bakeOffTurnOf", () => {
     expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false)).toEqual({
       checksPassed: 3, checks: 4, validCalls: 1, totalCalls: 1, microUsd: 300_000,
       agentMicroUsd: 300_000, steps: 1, escalatedSteps: 0, routeDiffered: false, failed: false,
-      errors: [], servedBy: ["minimax/minimax-m3-20260531"],
+      errors: [], invalidCalls: [], servedBy: ["minimax/minimax-m3-20260531"],
     });
+  });
+
+  it("names each invalid call of the scored slice, led by the case and run, and none from another tier's steps", () => {
+    const turn = ledger(
+      [
+        { model: CANDIDATE, tokensIn: 1_000, tokensOut: 10 },
+        { model: CANDIDATE, tokensIn: 1_000, tokensOut: 10, tier: "mid" },
+      ],
+      null,
+    );
+    turn.toolCalls = [{ ...call(0, "failed"), name: "add_stop", ms: null }, call(0, "ok"), { ...call(1, "failed"), name: "plan_days", ms: null }];
+    expect(bakeOffTurnOf(turn, checks, CANDIDATE, LATER, [], "cheap", false, "q-first-stop#2").invalidCalls).toEqual([
+      "q-first-stop#2: add_stop at step 1: invalid (its input failed validation past repair, or it named no tool; it never ran)",
+    ]);
   });
 
   it("does not count another vendor's step with the same date suffix", () => {
