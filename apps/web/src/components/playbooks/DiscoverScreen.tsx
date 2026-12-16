@@ -953,8 +953,9 @@ export function DiscoverScreen({
             // Named, so a screen reader landing here hears where it is.
             tabIndex={-1}
             aria-label="Results"
-            // Dense, so a later one-cell card fills the hole a tall or feature card leaves.
-            className="grid grid-cols-1 gap-3.5 sm:grid-flow-row-dense sm:grid-cols-2 lg:grid-cols-3"
+            // In order, not dense: `discoverSizes` picks sizes that leave no hole,
+            // so no later card is pulled above an earlier one (PR 880 review).
+            className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
             data-testid="discover-results"
           >
             {days.map((day, index) => (
