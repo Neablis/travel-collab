@@ -549,7 +549,7 @@ describe("Home page head", () => {
   // reader. Under the trips, nothing the reader is looking at moves.
   it("puts the install card under the trips, where its arrival moves nothing", async () => {
     renderHome([tripSummaryFixture(), tripSummaryFixture({ tripId: "7e9a2c9e-3f7a-4b6e-9d3f-2b1a5c8d7e6f", name: "Peru" })]);
-    const otherTrips = await screen.findByRole("heading", { name: "Other trips" });
+    const otherTrips = await screen.findByTestId("home-trip-sections");
     const slot = screen.getByTestId("install-nudge-slot");
     expect(otherTrips.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -597,7 +597,7 @@ describe("Home page head", () => {
 
   it("labels the grid of the trips that are not the hero", async () => {
     renderHome([tripSummaryFixture(), PERU]);
-    expect(await screen.findByRole("heading", { name: "Other trips" })).toBeTruthy();
+    expect(await screen.findByTestId("home-trip-sections")).toBeTruthy();
   });
 
   // SPEC §35.2: it was "All trips", and it drew the hero's trip a second time
@@ -605,13 +605,41 @@ describe("Home page head", () => {
   // head, so the grid is everything after it.
   it("does not repeat the hero in Other trips, and counts only what the grid shows", async () => {
     renderHome([tripSummaryFixture(), PERU]);
-    await screen.findByRole("heading", { name: "Other trips" });
+    await screen.findByTestId("home-trip-sections");
 
     const cards = screen.getAllByTestId("trip-card");
     expect(cards).toHaveLength(1);
     expect(within(cards[0]!).getByRole("heading", { name: "Peru" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Japan", level: 2 })).toBeTruthy();
     expect(screen.getByText("1 trip")).toBeTruthy();
+  });
+
+  // 2026-12-16 (Mitchell): coming up, not scheduled, and past trips each in
+  // their own section, past last, so the three are never mixed in one grid.
+  it("splits the trips under the hero into coming up, not scheduled, and past, in that order", async () => {
+    const SOON = tripSummaryFixture({ startDate: "2099-03-01", endDate: "2099-03-04" });
+    const LATER = tripSummaryFixture({ tripId: "1c0e5b2f-3d4a-4e6f-9a71-8293a4b5c6d7", name: "Iceland", startDate: "2099-06-01", endDate: "2099-06-04" });
+    const OVER = tripSummaryFixture({ tripId: "2d1f6c3a-4e5b-4f70-8b82-93a4b5c6d7e8", name: "Lisbon", startDate: "2001-01-01", endDate: "2001-01-03" });
+    renderHome([OVER, PERU, LATER, SOON]);
+    const sections = within(await screen.findByTestId("home-trip-sections"));
+    expect(sections.getAllByRole("region").map((r) => r.getAttribute("data-testid"))).toEqual([
+      "home-trips-coming",
+      "home-trips-unscheduled",
+      "home-trips-past",
+    ]);
+    expect(sections.getAllByRole("region").map((r) => within(r).getAllByRole("heading")[0]!.textContent)).toEqual([
+      "Coming up",
+      "Not scheduled yet",
+      "Past trips",
+    ]);
+    const namesIn = (title: string) =>
+      within(sections.getByRole("region", { name: title }))
+        .getAllByTestId("trip-card")
+        .map((c) => within(c).getByRole("heading").textContent);
+    // Japan (soonest) is the hero, so it is in none of them.
+    expect(namesIn("Coming up")).toEqual(["Iceland"]);
+    expect(namesIn("Not scheduled yet")).toEqual(["Peru"]);
+    expect(namesIn("Past trips")).toEqual(["Lisbon"]);
   });
 
   // **KI-034: the hero is the next trip by DATE, not the list's head.** The
@@ -648,7 +676,7 @@ describe("Home page head", () => {
   it("draws no Other trips heading when the hero is the only trip", async () => {
     renderHome([tripSummaryFixture()]);
     await screen.findByRole("heading", { name: "Japan", level: 2 });
-    expect(screen.queryByRole("heading", { name: "Other trips" })).toBeNull();
+    expect(screen.queryByTestId("home-trip-sections")).toBeNull();
     expect(screen.queryByTestId("trip-card")).toBeNull();
   });
 
@@ -727,7 +755,7 @@ describe("Home page head", () => {
 
   it("does not invite a next trip while there are other trips to show", async () => {
     renderHome([tripSummaryFixture(), PERU]);
-    await screen.findByRole("heading", { name: "Other trips" });
+    await screen.findByTestId("home-trip-sections");
     expect(screen.queryByRole("region", { name: /start planning your next trip/i })).toBeNull();
   });
 
@@ -778,7 +806,7 @@ describe("Home page head", () => {
   it("does not render the Other trips heading when there are no trips to show", async () => {
     renderHome([]);
     await screen.findByText(/A name is enough to start/i);
-    expect(screen.queryByRole("heading", { name: "Other trips" })).toBeNull();
+    expect(screen.queryByTestId("home-trip-sections")).toBeNull();
   });
 
   // **SPEC §35.2: the head is "New trip" and nothing else.** *Import a file*
@@ -787,7 +815,7 @@ describe("Home page head", () => {
   // With trips and the sheet closed, neither is anywhere but that one link.
   it("heads the page with New trip only", async () => {
     renderHome([tripSummaryFixture(), PERU]);
-    await screen.findByRole("heading", { name: "Other trips" });
+    await screen.findByTestId("home-trip-sections");
     expect(screen.getByRole("button", { name: "New trip" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /start from a playbook/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /import a file/i })).toBeNull();
@@ -803,7 +831,7 @@ describe("Home page head", () => {
   // `md` by CSS, which jsdom does not apply, so it is present here.
   it("puts one import link under the grid once there are trips", async () => {
     renderHome([tripSummaryFixture(), PERU]);
-    await screen.findByRole("heading", { name: "Other trips" });
+    await screen.findByTestId("home-trip-sections");
     expect(screen.getAllByRole("button", { name: /import/i })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Import a trip file" })).toBeTruthy();
     expect(screen.getAllByTestId("trip-file-input")).toHaveLength(1);
@@ -825,7 +853,7 @@ describe("Home page head", () => {
   // Same click, because a browser only opens a file picker from a gesture.
   it("closes the sheet and opens the page's own picker from the sheet's import link", async () => {
     renderHome([tripSummaryFixture(), PERU]);
-    await screen.findByRole("heading", { name: "Other trips" });
+    await screen.findByTestId("home-trip-sections");
     const pickerClicked = vi.fn();
     screen.getByTestId("trip-file-input").addEventListener("click", pickerClicked);
 
@@ -1853,7 +1881,7 @@ describe("Home with its list from the server", () => {
   it("draws the hero and the grid in the server's HTML, not their skeletons", () => {
     const html = within(serverHtml({ initialTrips: [OVER, NEXT], initialToday: SERVER_TODAY }));
     expect(html.getByTestId("next-trip-hero")).toBeTruthy();
-    expect(html.getByRole("heading", { name: "Other trips" })).toBeTruthy();
+    expect(html.getByTestId("home-trip-sections")).toBeTruthy();
     expect(html.queryByRole("status", { name: "Loading your next trip" })).toBeNull();
     expect(html.queryByRole("status", { name: "Loading your trips" })).toBeNull();
   });

@@ -73,3 +73,24 @@ function band({ startDate, endDate }: TripSummary, today: string | null): number
   if (startDate >= today) return UPCOMING;
   return PAST;
 }
+
+/**
+ * **Which of Home's sections a trip below the hero sits in** (2026-12-16,
+ * Mitchell: *"Move past trips to bottom, unschedule to its own section … so
+ * you dont have to see future trips, unscheduled trips, and already completed
+ * trips in same place"*).
+ *
+ * `orderHomeTrips`'s bands, folded to three: under way and upcoming are
+ * `coming`, undated is `unscheduled`, and over is `past`. Within a section the
+ * band order holds, so feeding it an `orderHomeTrips` list keeps each one sorted.
+ */
+export type HomeTripSection = "coming" | "unscheduled" | "past";
+
+export function homeTripSection(trip: TripSummary, today: string | null): HomeTripSection {
+  const b = band(trip, today);
+  if (b === UNDATED) return "unscheduled";
+  return b === PAST ? "past" : "coming";
+}
+
+/** How many cards a Home section shows a page: two rows of three on a desk. */
+export const HOME_TRIPS_PAGE_SIZE = 6;
