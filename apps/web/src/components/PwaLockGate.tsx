@@ -192,13 +192,17 @@ export function PwaLockGate({
       if (result === "unavailable") setLockSetting("off");
       else recordActivity();
       lastRecorded.current = Date.now();
+      // The unlock's own moment, kept here as well: storage that refuses the
+      // write above would leave the old idle time, and the check below would
+      // then refuse a passkey that worked (PR 880 review).
+      const unlockedAt = lastRecorded.current;
       // "Unlocked" is said, and the strokes part, before the app shows: the
       // lock opening is the answer, so it is not skipped past.
       const open = () => {
         setPhase("locked");
         // Looked at again when the pause ends: an app suspended during it and
         // woken past its time stays locked (PR 880 review).
-        if (isPastIdle(lockSetting(), lastActiveAt(), Date.now())) return;
+        if (isPastIdle(lockSetting(), Math.max(lastActiveAt() ?? 0, unlockedAt), Date.now())) return;
         setLocked(false);
       };
       if (prefersReducedMotion()) open();

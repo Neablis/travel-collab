@@ -104,6 +104,25 @@ describe("PwaLockGate", () => {
     expect(screen.getByTestId("lock-status").textContent).toBe("Locked");
   });
 
+  // PR 880 review: storage that reads but refuses writes keeps the old idle
+  // time, and the check when the pause ends must not refuse a passkey that worked.
+  it("opens after a good passkey even when the idle time cannot be written", async () => {
+    installed(true);
+    idleFor(20 * MIN);
+    unlock.mockResolvedValue("unlocked");
+    app();
+    const unlockButton = await screen.findByRole("button", { name: "Unlock with passkey" });
+    const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      await userEvent.click(unlockButton);
+      await waitFor(() => expect(lockScreen()).toBeNull(), { timeout: 2000 });
+    } finally {
+      refuse.mockRestore();
+    }
+  });
+
   it("opens at once, with no pause for the motion, under reduced motion", async () => {
     installed(true, { reducedMotion: true });
     idleFor(20 * MIN);

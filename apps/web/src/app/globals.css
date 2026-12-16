@@ -3287,14 +3287,15 @@ html[data-look="ledger"] .shadow-raised {
     .lock-mark-strokes {
       transition: gap 420ms var(--ease-calm);
     }
-    .lock-screen {
-      transition:
-        opacity 360ms var(--ease-calm) 480ms,
-        transform 360ms var(--ease-calm) 480ms;
-    }
+    /* Only while opening: a lock that goes back to `locked` (woken past its
+       time during the pause) is opaque at once, not faded back in over the
+       app (PR 880 review). */
     .lock-screen[data-phase="opening"] {
       opacity: 0;
       transform: scale(1.04);
+      transition:
+        opacity 360ms var(--ease-calm) 480ms,
+        transform 360ms var(--ease-calm) 480ms;
     }
     .lock-screen[data-shake] .lock-mark {
       animation: tc-lock-shake 360ms var(--ease-calm);
