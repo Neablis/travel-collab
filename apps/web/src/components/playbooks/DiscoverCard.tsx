@@ -91,17 +91,68 @@ export function cityChips(
  */
 const PREVIEW_FLOOR = ["", "min-h-5", "min-h-11", "min-h-17"] as const;
 
-/** How much of the grid a card takes: two columns, or one. */
-export type CardSize = "wide" | "standard";
+/**
+ * How much of the grid a card takes (2026-12-16, Mitchell: *"more variability
+ * in the cards sizes … give the page more texture"*):
+ *
+ * - `standard`: one cell.
+ * - `tall`: one column, two rows from `sm` up — a covered day, whose photo
+ *   takes the extra height.
+ * - `feature`: the whole row from `sm` up (two columns there, three from
+ *   `lg`), photo beside the words from `lg` — a covered day that is popular.
+ *
+ * `wide` (two columns) is the size the M50 rhythm drew, kept for a caller that
+ * wants it.
+ */
+export type CardSize = "feature" | "wide" | "tall" | "standard";
+
+/** At least this much interest (`popularity`) before a day can be a feature. */
+export const FEATURE_FLOOR = 3;
+/** At most one feature in this many cards, so a page of popular days still reads as a grid. */
+export const FEATURE_EVERY = 6;
 
 /**
- * **The size of the card at `index` on a Discover page** (M50 part 6): wide
- * for the first and every fifth after it. Five is the one rhythm that leaves
- * no hole in either grid: on three columns a wide card and one beside it, then
- * a row of three; on two, a wide row, then two pairs.
+ * How much a day has been taken up: each add counts once, each review twice
+ * (writing one is more than borrowing), and a day rated 4.5 or better gets two
+ * more. Only ever compared with the same page's other days and the floor.
  */
-export function editorialSize(index: number): CardSize {
-  return index % 5 === 0 ? "wide" : "standard";
+export function popularity(day: Pick<DiscoverDay, "adds" | "reviewCount" | "rating">): number {
+  return day.adds + day.reviewCount * 2 + (day.reviewCount > 0 && (day.rating ?? 0) >= 4.5 ? 2 : 0);
+}
+
+/**
+ * **The size of every card on a Discover page, worked out from the days
+ * themselves.**
+ *
+ * - No photo: always `standard`. A card of words has nothing to fill a bigger cell with.
+ * - A photo and popular: `feature`. Popular is at least `FEATURE_FLOOR` and in
+ *   the page's top fifth, at most one in every `FEATURE_EVERY` cards and never
+ *   two in a row.
+ * - Any other photo: every other one is `tall`, the rest `standard`, so covered
+ *   days alternate between one cell and two.
+ *
+ * The holes a tall or feature card leaves are filled by the grid's dense flow
+ * (`DiscoverScreen`), so no rhythm has to be kept by hand.
+ */
+export function discoverSizes(
+  days: readonly Pick<DiscoverDay, "cover" | "adds" | "reviewCount" | "rating">[],
+): CardSize[] {
+  const scores = days.map(popularity);
+  const ranked = [...scores].sort((a, b) => b - a);
+  // The page's top fifth: the score of the card at the 20% mark, at least one card.
+  const cut = ranked[Math.max(0, Math.ceil(days.length / 5) - 1)] ?? Infinity;
+  let lastFeature = -Infinity;
+  let covered = 0;
+  return days.map((day, i) => {
+    if (day.cover === null) return "standard";
+    const score = scores[i]!;
+    if (score >= FEATURE_FLOOR && score >= cut && i - lastFeature >= FEATURE_EVERY) {
+      lastFeature = i;
+      return "feature";
+    }
+    covered += 1;
+    return covered % 2 === 1 ? "tall" : "standard";
+  });
 }
 
 /**
@@ -143,7 +194,9 @@ export function DiscoverCard({
   compact?: boolean;
   className?: string;
 }) {
-  const wide = size === "wide";
+  const feature = size === "feature";
+  const wide = size === "wide" || feature;
+  const tall = size === "tall";
   const clock = useTimeFormat();
   const descriptionId = useId();
   const line = matchLine(day);
@@ -280,7 +333,12 @@ export function DiscoverCard({
   const title = (
     <Heading
       level={headingLevel}
-      className={cn("text-md font-medium leading-snug", wide && "sm:text-lg", sea !== null && "line-clamp-3")}
+      className={cn(
+        "text-md font-medium leading-snug",
+        wide && "sm:text-lg",
+        feature && "lg:text-xl",
+        sea !== null && "line-clamp-3",
+      )}
     >
       {/* §13.1's phone floor on the card's ROW ACTION — this title link is
           the only way into the day, so it is the target (M26 link 14's
@@ -480,6 +538,8 @@ export function DiscoverCard({
       className={cn(
         "flex flex-col rounded-lg",
         wide && "sm:col-span-2",
+        feature && cn("lg:col-span-3", cover !== null && "lg:flex-row"),
+        tall && "sm:row-span-2",
         cover === null ? "gap-3 p-4" : "overflow-hidden p-0",
         sea !== null && "landing-sea-card relative",
         className,
@@ -516,18 +576,29 @@ export function DiscoverCard({
             photo={cover}
             veil="strip"
             sizes={
-              wide
+              feature
+                ? "(min-width: 1024px) 560px, 100vw"
+                : wide
                 ? "(min-width: 1024px) 740px, 100vw"
                 : "(min-width: 1024px) 360px, (min-width: 640px) 50vw, 100vw"
             }
-            className={cn("flex min-h-37.5 shrink-0 flex-col justify-end", wide && "sm:min-h-56")}
+            className={cn(
+              "flex min-h-37.5 shrink-0 flex-col justify-end",
+              wide && "sm:min-h-56",
+              // A tall card's spare height goes to its photo first.
+              tall && "sm:min-h-64 sm:grow",
+              // Beside the words from `lg`: half the row, as tall as the words.
+              feature && "lg:min-h-72 lg:w-1/2",
+            )}
           >
             {/* `py-3`: a chip's phone hit area reaches 12px past it either
                 way (`-my-3` on `min-h-11`), and the photo clips what passes
                 its edge. `relative` paints it over the photo and veil. */}
             <div className="relative px-4 py-3">{chipRow}</div>
           </CoverImage>
-          <div className="flex flex-1 flex-col gap-3 px-4 pt-2 pb-4">{body}</div>
+          <div className={cn("flex flex-1 flex-col gap-3 px-4 pt-2 pb-4", feature && "lg:w-1/2 lg:px-6 lg:py-5")}>
+            {body}
+          </div>
         </>
       )}
     </Card>
