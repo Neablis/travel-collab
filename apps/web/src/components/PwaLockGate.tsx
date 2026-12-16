@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Fingerprint, Lock, LockOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
@@ -18,6 +19,7 @@ import {
   unlockWithPasskey,
 } from "@/lib/pwaLock";
 import { signOutHere } from "@/lib/signOutHere";
+import { cn } from "@/lib/cn";
 
 // The installed app's idle lock (M62 D3b, `lib/pwaLock.ts`). The app stays
 // mounted under the lock, only `inert`, so whatever was open is still there,
@@ -29,6 +31,24 @@ import { signOutHere } from "@/lib/signOutHere";
 // written down: the shortest setting is 15 minutes, so neither needs to be finer.
 const CHECK_EVERY_MS = 15_000;
 const RECORD_EVERY_MS = 10_000;
+
+// How long "Unlocked" holds before the app shows: the strokes part (420ms),
+// then the screen lifts (360ms after a 480ms wait, in `globals.css`). None
+// under reduced motion, where nothing moves and the app shows at once.
+const OPENING_MS = 840;
+
+/** Where the lock is: shut, asking the passkey, or accepted and lifting off. */
+type LockPhase = "locked" | "verifying" | "opening";
+
+const STATUS: Record<LockPhase, { icon: typeof Lock; label: string }> = {
+  locked: { icon: Lock, label: "Locked" },
+  verifying: { icon: Fingerprint, label: "Waiting for your passkey…" },
+  opening: { icon: LockOpen, label: "Unlocked" },
+};
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 async function accountHasPasskey(): Promise<boolean | null> {
   try {
@@ -55,7 +75,9 @@ export function PwaLockGate({
 }) {
   const [watching, setWatching] = useState(false);
   const [locked, setLocked] = useState(false);
-  const [unlocking, setUnlocking] = useState(false);
+  const [phase, setPhase] = useState<LockPhase>("locked");
+  // Set on a refused passkey, so the mark shakes its head once; cleared when it has.
+  const [shake, setShake] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // Bumped when the setting changes, here or in another window, so turning the
   // lock on in Account takes hold without a relaunch.
@@ -162,24 +184,40 @@ export function PwaLockGate({
   }, [locked]);
 
   async function unlock() {
-    setUnlocking(true);
+    setPhase("verifying");
     setProblem(null);
     const result = await unlockWithPasskey();
-    setUnlocking(false);
     if (result === "unlocked" || result === "unavailable") {
       // `unavailable` is the server saying the account has no passkey now: the lock is not for it.
       if (result === "unavailable") setLockSetting("off");
       else recordActivity();
       lastRecorded.current = Date.now();
-      setLocked(false);
-    } else if (result === "signed-out") {
+      // "Unlocked" is said, and the strokes part, before the app shows: the
+      // lock opening is the answer, so it is not skipped past.
+      const open = () => {
+        setLocked(false);
+        setPhase("locked");
+      };
+      if (prefersReducedMotion()) open();
+      else {
+        setPhase("opening");
+        window.setTimeout(open, OPENING_MS);
+      }
+      return;
+    }
+    setPhase("locked");
+    if (result === "signed-out") {
       window.location.assign("/api/session-expired");
     } else if (result === "refused") {
+      setShake(true);
       setProblem("That passkey could not unlock the app. Try again.");
     } else if (result === "offline") {
       setProblem("You're offline. Your passkey can open the app once you're connected.");
     }
   }
+
+  const status = STATUS[phase];
+  const StatusIcon = status.icon;
 
   return (
     <>
@@ -190,27 +228,90 @@ export function PwaLockGate({
               ref={lockScreen}
               role="dialog"
               aria-modal="true"
-              aria-labelledby="pwa-lock-title"
-              className="overlay-layer pointer-events-auto fixed inset-0 flex flex-col items-center justify-center gap-4 bg-surface p-6 text-center"
+              // A fixed name, while the heading below says where the lock is.
+              aria-label="Caesura is locked"
+              data-phase={phase}
+              data-shake={shake || undefined}
+              className="lock-screen overlay-layer pointer-events-auto fixed inset-0 flex flex-col items-center justify-center bg-surface p-6 text-center"
             >
-              <Heading level={2} id="pwa-lock-title">
-                Caesura is locked
-              </Heading>
-              <Text variant="secondary" className="max-w-sm">
-                Your passkey opens it again. This lock keeps the app private on this device; it does not sign you out,
-                and it is not a substitute for locking your phone.
-              </Text>
-              {problem === null ? null : (
-                <Text variant="secondary" role="alert" className="text-danger-ink">
-                  {problem}
-                </Text>
-              )}
-              <Button ref={unlockButton} variant="primary" pending={unlocking} onClick={() => void unlock()}>
-                Unlock with passkey
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => signOutHere(userId)}>
-                Sign out
-              </Button>
+              <div className="flex w-full max-w-sm flex-col items-center gap-5">
+                {/* The logo is the lock (2026-12-16, Mitchell: "a bit more
+                    stylistic play on our logo"): its strokes are pressed shut
+                    while locked and part when the passkey opens it
+                    (`.lock-mark-strokes` in `globals.css`). Drawn here, not with
+                    `BrandMark`, because the gap is what moves. */}
+                <span
+                  aria-hidden
+                  data-testid="lock-mark"
+                  className="lock-mark grid size-24 place-items-center rounded-lg bg-brand text-surface shadow-raised"
+                  onAnimationEnd={() => setShake(false)}
+                >
+                  <span className="lock-mark-strokes">
+                    <span />
+                    <span />
+                  </span>
+                </span>
+
+                <p
+                  role="status"
+                  data-testid="lock-status"
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase",
+                    phase === "opening" ? "bg-brand-tint text-brand-pressed" : "border border-hairline text-slate",
+                  )}
+                >
+                  <StatusIcon aria-hidden className="size-3.5" />
+                  {status.label}
+                </p>
+
+                <div className="flex flex-col gap-2">
+                  <Heading level={2} id="pwa-lock-title">
+                    {phase === "opening" ? "Opening Caesura" : "Caesura is locked"}
+                  </Heading>
+                  <Text variant="secondary">
+                    {phase === "opening"
+                      ? "Right where you left off."
+                      : "It locked itself while you were away. Your passkey opens it again, right where you left off."}
+                  </Text>
+                </div>
+
+                {problem === null ? null : (
+                  <Text variant="secondary" role="alert" className="text-danger-ink">
+                    {problem}
+                  </Text>
+                )}
+
+                <div className="flex w-full flex-col items-center gap-2">
+                  <Button
+                    ref={unlockButton}
+                    variant="primary"
+                    className="w-full"
+                    pending={phase === "verifying"}
+                    disabled={phase === "opening"}
+                    onClick={() => void unlock()}
+                  >
+                    <Fingerprint aria-hidden className="size-4" />
+                    Unlock with passkey
+                  </Button>
+                  {/* Only at a desk (`fine:`): a passkey kept on a phone opens a
+                      computer through the browser's own prompt, which offers a
+                      code to scan (WebAuthn's cross-device sign-in). Nothing of
+                      ours to install; this says where to look for it. */}
+                  <Text variant="muted" className="hidden text-xs fine:block" data-testid="lock-phone-hint">
+                    Passkey on your phone? In the prompt, choose to use a phone or tablet, then scan the code with your
+                    phone&apos;s camera.
+                  </Text>
+                </div>
+
+                <div className="flex flex-col items-center gap-1 border-t border-hairline pt-4">
+                  <Text variant="muted" className="text-xs">
+                    This keeps the app private on this device. It does not sign you out.
+                  </Text>
+                  <Button variant="ghost" size="sm" disabled={phase === "opening"} onClick={() => signOutHere(userId)}>
+                    Sign out
+                  </Button>
+                </div>
+              </div>
             </div>,
             document.body,
           )

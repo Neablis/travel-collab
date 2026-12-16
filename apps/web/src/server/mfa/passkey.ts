@@ -5,6 +5,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
   type AuthenticationResponseJSON,
+  type AuthenticatorTransport,
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
@@ -171,6 +172,26 @@ export async function verifyRegistration(
 }
 
 /**
+ * The transports a passkey is asked over: what it said at registration, plus
+ * `hybrid` for one that lives on a device (`internal`).
+ *
+ * `hybrid` is WebAuthn's cross-device sign-in: the browser's own prompt shows a
+ * code, a phone scans it, and the passkey on the phone answers over Bluetooth.
+ * A browser takes these lists as hints of where to look, so a passkey made on a
+ * phone that reported only `internal` was looked for on the computer alone,
+ * and the prompt did not offer the phone (2026-12-16, Mitchell: *"Passkey is
+ * just on phone, but when i open on desktop, it lets me unlock with my
+ * phone?"*). A hint, not a permission: the assertion is verified the same way
+ * whatever carried it. No list stays no list, which already lets the browser
+ * offer everything.
+ */
+export function requestTransports(transports: readonly string[] | null | undefined): AuthenticatorTransport[] | undefined {
+  if (transports === null || transports === undefined || transports.length === 0) return undefined;
+  const asked = transports as AuthenticatorTransport[];
+  return asked.includes("internal") && !asked.includes("hybrid") ? [...asked, "hybrid"] : [...asked];
+}
+
+/**
  * The options a browser passes to `navigator.credentials.get`, limited to the account's own
  * passkeys, and a ticket that binds the challenge to this user and session for
  * `verifyAuthentication`.
@@ -183,7 +204,7 @@ export async function authenticationOptions(
 ): Promise<{ options: PublicKeyCredentialRequestOptionsJSON; ticket: string }> {
   const options = await generateAuthenticationOptions({
     rpID: rpId(),
-    allowCredentials: passkeys.map((p) => ({ id: p.credentialId, transports: p.transports ?? undefined })),
+    allowCredentials: passkeys.map((p) => ({ id: p.credentialId, transports: requestTransports(p.transports) })),
     userVerification: "required",
   });
   return { options, ticket: ticketFor(userId, sid, "authenticate", options.challenge, now) };

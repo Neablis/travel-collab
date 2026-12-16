@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
@@ -22,8 +22,12 @@ const MIN = 60_000;
 const passkey = { id: "f1", name: "Phone", kind: "passkey" as const, createdAt: "2026-11-01T00:00:00Z", lastUsedAt: null };
 let status: MfaStatusResponse = { enabled: true, factors: [passkey], recoveryCodesLeft: 10 };
 
-function installed(standalone: boolean) {
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: standalone && query === "(display-mode: standalone)" }));
+function installed(standalone: boolean, { reducedMotion = false } = {}) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches:
+      (standalone && query === "(display-mode: standalone)") ||
+      (reducedMotion && query === "(prefers-reduced-motion: reduce)"),
+  }));
 }
 function idleFor(ms: number, setting = "15m") {
   window.localStorage.setItem("caesura_lock_after", setting);
@@ -64,10 +68,24 @@ describe("PwaLockGate", () => {
     app();
     expect(await screen.findByRole("dialog", { name: "Caesura is locked" })).toBeTruthy();
 
+    expect(screen.getByTestId("lock-status").textContent).toBe("Locked");
+
     await userEvent.click(screen.getByRole("button", { name: "Unlock with passkey" }));
-    expect(lockScreen()).toBeNull();
+    // It says so, and the strokes part, before the app shows (2026-12-16).
+    expect(screen.getByTestId("lock-status").textContent).toBe("Unlocked");
+    expect(lockScreen()?.getAttribute("data-phase")).toBe("opening");
+    await waitFor(() => expect(lockScreen()).toBeNull(), { timeout: 2000 });
     expect(screen.getByRole("button", { name: "Plan a trip" })).toBeTruthy();
     expect(Number(window.localStorage.getItem("caesura_last_active"))).toBeGreaterThan(Date.now() - MIN);
+  });
+
+  it("opens at once, with no pause for the motion, under reduced motion", async () => {
+    installed(true, { reducedMotion: true });
+    idleFor(20 * MIN);
+    unlock.mockResolvedValue("unlocked");
+    app();
+    await userEvent.click(await screen.findByRole("button", { name: "Unlock with passkey" }));
+    expect(lockScreen()).toBeNull();
   });
 
   it("stays locked, and says so, when the passkey is refused", async () => {
@@ -78,6 +96,8 @@ describe("PwaLockGate", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Unlock with passkey" }));
     expect((await screen.findByRole("alert")).textContent).toBe("That passkey could not unlock the app. Try again.");
     expect(lockScreen()).toBeTruthy();
+    expect(screen.getByTestId("lock-status").textContent).toBe("Locked");
+    expect(lockScreen()?.hasAttribute("data-shake")).toBe(true);
   });
 
   it("says it is offline, not that the passkey failed, when the unlock cannot reach the server", async () => {
@@ -119,7 +139,7 @@ describe("PwaLockGate", () => {
     await act(async () => {
       unlockButton.click();
     });
-    expect(lockScreen()).toBeNull();
+    await waitFor(() => expect(lockScreen()).toBeNull(), { timeout: 2000 });
     expect(planATrip.matches(":focus")).toBe(true);
   });
 
