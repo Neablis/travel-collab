@@ -79,6 +79,31 @@ describe("PwaLockGate", () => {
     expect(Number(window.localStorage.getItem("caesura_last_active"))).toBeGreaterThan(Date.now() - MIN);
   });
 
+  // PR 880 review: suspended during the "Unlocked" pause and woken past its
+  // time, the app must not open when the pause ends.
+  it("stays locked when the pause before opening ends past the idle time", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setInterval", "clearInterval"] });
+    installed(true);
+    idleFor(20 * MIN);
+    unlock.mockResolvedValue("unlocked");
+    app();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const unlockButton = screen.getByRole("button", { name: "Unlock with passkey" });
+    await act(async () => {
+      unlockButton.click();
+    });
+    expect(screen.getByTestId("lock-status").textContent).toBe("Unlocked");
+    // The phone sleeps through the pause and wakes 20 minutes on.
+    vi.setSystemTime(Date.now() + 20 * MIN);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(lockScreen()).toBeTruthy();
+    expect(screen.getByTestId("lock-status").textContent).toBe("Locked");
+  });
+
   it("opens at once, with no pause for the motion, under reduced motion", async () => {
     installed(true, { reducedMotion: true });
     idleFor(20 * MIN);

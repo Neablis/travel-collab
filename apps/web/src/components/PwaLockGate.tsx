@@ -195,8 +195,11 @@ export function PwaLockGate({
       // "Unlocked" is said, and the strokes part, before the app shows: the
       // lock opening is the answer, so it is not skipped past.
       const open = () => {
-        setLocked(false);
         setPhase("locked");
+        // Looked at again when the pause ends: an app suspended during it and
+        // woken past its time stays locked (PR 880 review).
+        if (isPastIdle(lockSetting(), lastActiveAt(), Date.now())) return;
+        setLocked(false);
       };
       if (prefersReducedMotion()) open();
       else {
@@ -232,9 +235,11 @@ export function PwaLockGate({
               aria-label="Caesura is locked"
               data-phase={phase}
               data-shake={shake || undefined}
-              className="lock-screen overlay-layer pointer-events-auto fixed inset-0 flex flex-col items-center justify-center bg-surface p-6 text-center"
+              // Scrolls when its panel is taller than the screen (a short window, large text);
+              // `my-auto` centres the panel only when it fits (PR 880 review).
+              className="lock-screen overlay-layer pointer-events-auto fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface p-6 text-center"
             >
-              <div className="flex w-full max-w-sm flex-col items-center gap-5">
+              <div className="my-auto flex w-full max-w-sm shrink-0 flex-col items-center gap-5">
                 {/* The logo is the lock (2026-12-16, Mitchell: "a bit more
                     stylistic play on our logo"): its strokes are pressed shut
                     while locked and part when the passkey opens it

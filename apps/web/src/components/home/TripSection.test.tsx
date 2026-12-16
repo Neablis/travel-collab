@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TripSection } from "./TripSection";
 
 // 2026-12-16: each Home section pages on its own, a small window at a time.
@@ -43,5 +43,27 @@ describe("TripSection", () => {
     expect(shown()).toEqual(["t4"]);
     rerender(<TripSection title="Past trips" trips={trips(3)} renderCard={card} pageSize={3} testId="past" />);
     expect(shown()).toEqual(["t1", "t2", "t3"]);
+  });
+
+  // PR 880 review: Home's sort can put a deleted trip past the page it sat on,
+  // where no exit animation runs to clear it. It is not counted, and a leaving
+  // card the page does not draw is handed back at once.
+  it("does not count a leaving trip, and hands back one it does not draw", () => {
+    const onLeftUnseen = vi.fn();
+    const all = trips(4);
+    render(
+      <TripSection
+        title="Not scheduled yet"
+        trips={all}
+        renderCard={card}
+        pageSize={3}
+        testId="unscheduled"
+        isLeaving={(t) => t.tripId === "t4" || t.tripId === "t1"}
+        onLeftUnseen={onLeftUnseen}
+      />,
+    );
+    expect(screen.getByText("2 trips")).toBeTruthy();
+    // t1 is on this page and leaves by its own exit; t4 is not, so nothing would end it.
+    expect(onLeftUnseen.mock.calls.map(([t]) => t.tripId)).toEqual(["t4"]);
   });
 });

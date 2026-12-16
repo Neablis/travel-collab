@@ -889,6 +889,8 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
                         trips={section.trips}
                         separated={index > 0}
                         testId={`home-trips-${section.id}`}
+                        isLeaving={(t) => leavingOnly.some((l) => l.tripId === t.tripId)}
+                        onLeftUnseen={(t) => forgetLeaving(t.tripId)}
                         renderCard={(t) => (
                           <TripCard
                             key={t.tripId}

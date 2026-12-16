@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
@@ -22,6 +22,8 @@ export function TripSection<T extends { tripId: string }>({
   separated = false,
   pageSize = HOME_TRIPS_PAGE_SIZE,
   testId,
+  isLeaving = () => false,
+  onLeftUnseen,
 }: {
   title: string;
   trips: readonly T[];
@@ -29,6 +31,13 @@ export function TripSection<T extends { tripId: string }>({
   separated?: boolean;
   pageSize?: number;
   testId: string;
+  /** A deleted card still playing its exit: drawn where it was, but no longer counted. */
+  isLeaving?: (trip: T) => boolean;
+  /**
+   * A leaving card this page does not draw, so no exit will end it: Home's
+   * sort can put a deleted trip past the page it was on (PR 880 review).
+   */
+  onLeftUnseen?: (trip: T) => void;
 }) {
   const headingId = useId();
   const [page, setPage] = useState(0);
@@ -37,7 +46,15 @@ export function TripSection<T extends { tripId: string }>({
   const current = Math.min(page, pages - 1);
   const first = current * pageSize;
   const shown = trips.slice(first, first + pageSize);
-  const count = `${trips.length} trip${trips.length === 1 ? "" : "s"}`;
+  const kept = trips.filter((t) => !isLeaving(t)).length;
+  const count = `${kept} trip${kept === 1 ? "" : "s"}`;
+  const unseen = trips.filter((t) => isLeaving(t) && !shown.includes(t));
+  // Keyed on the ids, not the arrays, which are new every render.
+  const unseenKey = unseen.map((t) => t.tripId).join(",");
+  useEffect(() => {
+    if (onLeftUnseen) for (const trip of unseen) onLeftUnseen(trip);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `unseenKey` is `unseen`'s identity
+  }, [unseenKey]);
 
   return (
     <section
