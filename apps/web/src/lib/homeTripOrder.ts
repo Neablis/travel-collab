@@ -74,6 +74,9 @@ function band({ startDate, endDate }: TripSummary, today: string | null): number
   return PAST;
 }
 
+/** The three sections Home lays its trips under the hero in (`homeTripSection`). */
+export type HomeTripSection = "coming" | "unscheduled" | "past";
+
 /**
  * **Which of Home's sections a trip below the hero sits in** (2026-12-16,
  * Mitchell: *"Move past trips to bottom, unschedule to its own section … so
@@ -84,8 +87,6 @@ function band({ startDate, endDate }: TripSummary, today: string | null): number
  * `coming`, undated is `unscheduled`, and over is `past`. Within a section the
  * band order holds, so feeding it an `orderHomeTrips` list keeps each one sorted.
  */
-export type HomeTripSection = "coming" | "unscheduled" | "past";
-
 export function homeTripSection(trip: TripSummary, today: string | null): HomeTripSection {
   const b = band(trip, today);
   if (b === UNDATED) return "unscheduled";
