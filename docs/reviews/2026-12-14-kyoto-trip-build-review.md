@@ -153,6 +153,9 @@ names, outcomes and sizes, but not arguments.
 
 ### What each turn called (query D, every call `ok`)
 
+Steps are in order. The order of calls inside one step is not recorded: the ledger stamps every call of a
+turn with one time. Nothing below depends on it.
+
 - `f158879a` (days 1–3): `read_trip`; `search_places` ×4 over steps 1–4; then `SetTripName` and
   `schedule_day` ×3 in step 5; one more `search_places` in step 6, after scheduling, never used.
 - `e9370f64` (days 4–12): `read_trip` and **no `read_day`**; then three passes of one `search_places`

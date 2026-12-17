@@ -48,7 +48,10 @@ SELECT t.created_at AS turn_at, s.turn_id, s.step_index, s.model, s.tier, s.prov
 FROM ai_usage_steps s JOIN turns t ON t.id = s.turn_id
 ORDER BY t.created_at, s.step_index;
 
--- D. Every tool call of those turns, in order (names and outcomes; the ledger keeps no arguments).
+-- D. Every tool call of those turns, step by step (names and outcomes; the ledger keeps no arguments).
+--    Steps are in order; calls WITHIN a step are not: `recordTurnLedger` stamps every call of a turn
+--    with one `created_at` (usage.ts), so the list inside a step is sorted by call id for a stable
+--    display, not by when each call ran.
 WITH owner_ AS (
   SELECT actor_id FROM events
   WHERE stream_id = 'fa9d9324-7868-4271-9320-a8d27ff58bf0' AND type = 'TripCreated'
@@ -59,7 +62,7 @@ WITH owner_ AS (
 )
 SELECT t.created_at AS turn_at, c.turn_id, c.step_index,
        string_agg(c.tool || ':' || c.outcome || ' (' || coalesce(c.output_bytes, 0) || 'B)',
-                  ', ' ORDER BY c.created_at)              AS calls
+                  ', ' ORDER BY c.call_id)                 AS calls_unordered
 FROM ai_usage_tool_calls c JOIN turns t ON t.id = c.turn_id
 GROUP BY t.created_at, c.turn_id, c.step_index
 ORDER BY t.created_at, c.step_index;
