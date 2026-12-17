@@ -140,8 +140,9 @@ export function TripMetaPill({
   // Clicking Done blurs the input first (the popover focuses it on open), so
   // one edit reaches `commitStart` twice before the new start renders back.
   const sent = useRef<string | null>(null);
-  // Focus moving from the input to Clear is the user abandoning the edit, not
-  // finishing it, so that blur must not commit (see the input's onBlur).
+  // Tabbing from the input to Clear is the user abandoning the edit, not
+  // finishing it, so that blur must not commit (see the input's onBlur). A
+  // click on Clear never blurs the input at all (its onMouseDown).
   const clearButton = useRef<HTMLButtonElement>(null);
   // Re-seeded whenever the trip's start moves, from here or from anyone else —
   // `TripDateControl`'s reasoning for its own copy: fresher server data beats
@@ -236,6 +237,10 @@ export function TripMetaPill({
               variant="ghost"
               size="sm"
               className="mr-auto"
+              // Pressing Clear must not take focus: Safari and macOS Firefox
+              // blur the input to nothing on a button click, which the
+              // input's onBlur cannot tell from finishing the edit.
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 // `setOpen`, not `changeOpen`: closing through `changeOpen`
                 // would run `commitStart` on the edit being thrown away.

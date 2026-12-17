@@ -203,10 +203,10 @@ describe("TripMetaPill", () => {
     });
     expect(screen.queryByLabelText("Start date")).toBeNull();
   });
-  // Clicking Clear blurs the input first, and blur commits. An edit typed and
-  // then abandoned for Clear must not land as a move before the clear, or one
-  // undo brings back a date nobody chose.
-  it("drops an unsaved edit when Clear is clicked, sending only the clear", async () => {
+  // Blur commits, and tabbing to Clear blurs the input. An edit typed and then
+  // abandoned for Clear must not land as a move before the clear, or one undo
+  // brings back a date nobody chose. (A click is the next test's case.)
+  it("drops an unsaved edit when the keyboard moves to Clear, sending only the clear", async () => {
     const onCommand = vi.fn();
     render(<TripMetaPill detail={fixture()} readOnly={false} onCommand={onCommand} />);
 
@@ -214,9 +214,23 @@ describe("TripMetaPill", () => {
     const input = screen.getByLabelText("Start date");
     fireEvent.change(input, { target: { value: "2027-09-15" } });
     input.focus();
-    await userEvent.click(screen.getByRole("button", { name: "Clear date" }));
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Clear date" }));
+    await userEvent.keyboard("{Enter}");
 
     expect(onCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startDate: null }));
+  });
+  // Safari, and Firefox on macOS, do not focus a button on click: the input
+  // blurs to nothing, so the focus-target check above cannot see Clear coming.
+  // Pressing Clear must therefore not take focus at all, which leaves the
+  // input with nothing to blur and nothing to commit, in every browser.
+  it("does not take focus from the input when Clear is pressed", async () => {
+    render(<TripMetaPill detail={fixture()} readOnly={false} onCommand={() => {}} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Change the start date/ }));
+    // `fireEvent` returns false when the handler called preventDefault, which
+    // is what stops the browser moving focus on mousedown.
+    expect(fireEvent.mouseDown(screen.getByRole("button", { name: "Clear date" }))).toBe(false);
   });
 });
 
