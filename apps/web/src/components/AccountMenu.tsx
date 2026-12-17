@@ -175,8 +175,15 @@ export function AccountMenu({
             from the same source means it cannot drift again; `md:block`
             overrides the variant's `inline-flex` to keep the console off the
             phone (SPEC §17.2), and `hidden` wins below that breakpoint. */}
+        {/* **A plain `<a>`, not a `<Link>`** (2026-12-16, Mitchell: the
+            Analytics tab's boards "always fail on first load … I need to
+            refresh"). A document keeps the CSP it was served with, and every
+            route but `/admin` is served `frame-src 'none'` (`next.config.ts`).
+            A client-side hop into the console kept the page's policy, so
+            Chrome blocked Umami's frames until a reload fetched `/admin`'s
+            own. A full load gets the console its policy on the first visit. */}
         {isAdmin && (
-          <Link
+          <a
             href="/admin"
             className={cn(
               buttonVariants({ variant: "ghost" }),
@@ -185,7 +192,7 @@ export function AccountMenu({
             onClick={() => setOpen(false)}
           >
             Operator console
-          </Link>
+          </a>
         )}
         {/* **Install app** (M39; Mitchell chose option B, 2026-10-09). Only
             where installing would work — a stashed `beforeinstallprompt`, or
