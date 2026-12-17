@@ -203,6 +203,21 @@ describe("TripMetaPill", () => {
     });
     expect(screen.queryByLabelText("Start date")).toBeNull();
   });
+  // Clicking Clear blurs the input first, and blur commits. An edit typed and
+  // then abandoned for Clear must not land as a move before the clear, or one
+  // undo brings back a date nobody chose.
+  it("drops an unsaved edit when Clear is clicked, sending only the clear", async () => {
+    const onCommand = vi.fn();
+    render(<TripMetaPill detail={fixture()} readOnly={false} onCommand={onCommand} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Change the start date/ }));
+    const input = screen.getByLabelText("Start date");
+    fireEvent.change(input, { target: { value: "2027-09-15" } });
+    input.focus();
+    await userEvent.click(screen.getByRole("button", { name: "Clear date" }));
+
+    expect(onCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startDate: null }));
+  });
 });
 
 // `tripDateRange` gained a second reader on PR #148 — SPEC §23's phone date

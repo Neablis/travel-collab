@@ -140,6 +140,9 @@ export function TripMetaPill({
   // Clicking Done blurs the input first (the popover focuses it on open), so
   // one edit reaches `commitStart` twice before the new start renders back.
   const sent = useRef<string | null>(null);
+  // Focus moving from the input to Clear is the user abandoning the edit, not
+  // finishing it, so that blur must not commit (see the input's onBlur).
+  const clearButton = useRef<HTMLButtonElement>(null);
   // Re-seeded whenever the trip's start moves, from here or from anyone else —
   // `TripDateControl`'s reasoning for its own copy: fresher server data beats
   // an unsaved local value.
@@ -209,7 +212,10 @@ export function TripMetaPill({
             type="date"
             value={pendingStart}
             onChange={(e) => setPendingStart(e.target.value)}
-            onBlur={commitStart}
+            onBlur={(e) => {
+              if (e.relatedTarget !== null && e.relatedTarget === clearButton.current) return;
+              commitStart();
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") commitStart();
             }}
@@ -225,12 +231,14 @@ export function TripMetaPill({
         <div className="flex items-center justify-end gap-2">
           {detail.startDate !== null && (
             <Button
+              ref={clearButton}
               type="button"
               variant="ghost"
               size="sm"
               className="mr-auto"
               onClick={() => {
-                // Emptied first, so closing below finds nothing to commit.
+                // `setOpen`, not `changeOpen`: closing through `changeOpen`
+                // would run `commitStart` on the edit being thrown away.
                 setPendingStart("");
                 onCommand({ type: "SetTripStartDate", tripId: detail.tripId, startDate: null });
                 setOpen(false);
