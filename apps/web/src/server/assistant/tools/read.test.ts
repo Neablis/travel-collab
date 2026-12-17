@@ -458,4 +458,20 @@ describe("read_trip names what is on each day", () => {
     expect(overview.placesOnTrip.filter((place) => place.name === "Kinkaku-ji")).toHaveLength(1);
     expect(overview.placesOmitted).toBe(0);
   });
+
+  // Copilot on PR 884: the trip above never reaches the cap. Sixty-one places,
+  // the first of them planned again after the cap is reached: the sixty kept
+  // are the first planned, the one past them is counted, and a kept place
+  // still lists every day it is on.
+  it("keeps the first sixty places past the cap, counts the rest, and keeps a kept place's later days", () => {
+    const long = tripThrough(repeat(62, ["Kyoto"]));
+    long.days.forEach((day, index) => {
+      const id = day.activityIds[0]!;
+      long.activities[id] = { ...long.activities[id]!, title: index === 61 ? "Sight 1" : `Sight ${index + 1}` };
+    });
+    const overview = readTripForModel(long) as TripOverviewReadout;
+    expect(overview.placesOnTrip.map((place) => place.name)).toEqual(Array.from({ length: 60 }, (_, i) => `Sight ${i + 1}`));
+    expect(overview.placesOmitted).toBe(1);
+    expect(overview.placesOnTrip[0]).toEqual({ name: "Sight 1", days: "1, 62" });
+  });
 });
