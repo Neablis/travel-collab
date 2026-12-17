@@ -215,7 +215,8 @@ describe("TripMetaPill", () => {
     fireEvent.change(input, { target: { value: "2027-09-15" } });
     input.focus();
     await userEvent.tab();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Clear date" }));
+    // `:focus` asked of the queried button: `document.activeElement` is banned here.
+    expect(screen.getByRole("button", { name: "Clear date" }).matches(":focus")).toBe(true);
     await userEvent.keyboard("{Enter}");
 
     expect(onCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startDate: null }));
