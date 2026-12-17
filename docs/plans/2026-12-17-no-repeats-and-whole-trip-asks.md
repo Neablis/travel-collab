@@ -13,7 +13,8 @@ as already decided.
 ## Decisions (Mitchell, 2026-12-16 and 2026-12-17)
 
 1. **No place twice on a trip.**
-   - A hotel (a stop tagged `lodging`) and a travel leg (kind `transit`) always may repeat.
+   - A hotel (a stop tagged `lodging`) and a travel leg (kind `transit`) always may repeat. A station
+     visited as a sight is not exempt ("Only travel legs", 2026-12-17).
    - **A restaurant counts as a repeat on a plan turn.** The check steers and never blocks, so a restaurant
      the person names themselves stays their call.
 2. **#1 takes options A and B.**
@@ -77,6 +78,18 @@ Not run paid.
   prompt cache survives it.
 - **Proven by:** `w-kyoto-continue` and both Tokyo cases (`noRepeatedPlace`), and a unit test of
   `repeatedPlaces` against a draft whose buffer repeats a seeded place.
+- **Carried from the review of part 1 (PR 884):**
+  - **Match like the eval, not like part 1's overview** (Mitchell accepted, 2026-12-17). The overview groups
+    by title in any case, so "Kinkaku-ji" and "Kinkaku-ji Temple" stay two entries. That is fine for a list
+    the model reads. The check that steers must use the eval's rule: place names when both stops have one,
+    titles otherwise, ignoring case, accents and punctuation. There is no provider place id to match on, and
+    coordinates are ruled out (*What "the same place" means*).
+  - **A station visited as a sight is a place like any other.** Mitchell, 2026-12-17: "Only travel legs".
+    The exemption is a `transit` leg and a `lodging` stop. "Kyoto Station Building" planned as a sight is
+    a repeat the second time, which is what part 1 and the eval already do.
+  - **Places past the overview's cap.** Past 60 places the overview counts the rest, and `find_days` cannot
+    look one up by name. It is rare (over 20 days and over 60 places), and this part's server check sees the
+    whole trip regardless.
 
 ### Part 3 — the classifier decides a request's reach (#2 B)
 
