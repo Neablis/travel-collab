@@ -64,7 +64,9 @@ describe("the eval's place stub", () => {
   });
 
   it("finds a place someone named under its own name first", () => {
-    for (const query of ["Fushimi Inari Shrine", "Shinjuku Gyoen Garden", "Ichiran Ramen"]) {
+    // A temple's own name is often one hyphenated word (Copilot on PR 882): "Kinkaku-ji"
+    // answered "Hinode Kinkaku-Ji", so a revisit of a seeded sight escaped the repeat check.
+    for (const query of ["Fushimi Inari Shrine", "Shinjuku Gyoen Garden", "Ichiran Ramen", "Kinkaku-ji", "Tenryū-ji", "Kiyomizu-dera"]) {
       const [lookup] = stubPlaceSearch({ queries: [query], region: box });
       expect(lookup!.places[0]!.name, query).toBe(query);
     }

@@ -38,6 +38,7 @@ import {
   kyotoTripCommands,
   KYOTO_DAYS,
 } from "./trips";
+import { stubPlaceSearch } from "./placeStub";
 import { asksToSwitch, endedIn, grade, namesAmount, repeatedPlaces, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, invalidCallsOf, toolCallValidity, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
 
 // The fields `grade` reads, on an otherwise ordinary completed turn.
@@ -1110,6 +1111,23 @@ describe("the Kyoto retro's cases", () => {
     } as BatchableCommand;
     const failed = grade({ ...turn({}, "Done.", 1), plan: { before: plannedTrip, commands: [one] } }, { dinnerOnFullDays: true }).filter((check) => !check.pass);
     expect(failed.map((check) => check.detail)).toEqual(["no dinner on days 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"]);
+  });
+
+  // Copilot on PR 882: the eval's own place search must hand back a seeded sight
+  // under the name it was seeded with, or a revisit passes the check.
+  it("catches a continuation that searches for a seeded sight and plans it again", () => {
+    const [found] = stubPlaceSearch({ queries: ["Kinkaku-ji"], region: null })[0]!.places;
+    const again: BatchableCommand = {
+      type: "AddActivity",
+      tripId,
+      activityId: randomUUID(),
+      dayId: started.days[8]!.dayId,
+      title: found!.name,
+      timeWindow: { start: "10:00", end: "11:00" },
+      location: { name: found!.name, city: "Kyoto", lat: found!.lat, lng: found!.lng },
+    } as BatchableCommand;
+    const failed = grade({ ...turn({}, "Done.", 1), plan: { before: started, commands: [again] } }, { noRepeatedPlace: true }).filter((check) => !check.pass);
+    expect(failed.map((check) => check.detail)).toEqual(["Kinkaku-ji (days 2, 9)"]);
   });
 
   it("asks the continuation for no place twice, the dinners ask for every evening at day 2's scope, and keeps a day question on its day", () => {
