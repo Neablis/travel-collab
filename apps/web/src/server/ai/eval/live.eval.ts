@@ -94,7 +94,7 @@ import { listSuggestionChanges } from "@/server/suggestions/list";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
 import { endedIn, grade, invalidCallsOf, type EvalPersonaStep, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalCheck, type EvalTurn } from "./grade";
 import { bakeOffErrorsOf, bakeOffReport, bakeOffResult, bakeOffTable, bakeOffTurnFailed, bakeOffTurnOf, canStartTurn, classifierSpendOf, capMicroUsdFrom, turnReserveMicroUsd, dollars, summariseRows, turnSpend, turnTokens, unpricedModels, type BakeOffTurn, type TurnSpend } from "./spend";
-import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
+import { ACCOUNT_TRIPS, TOKYO_EMPTY_DAYS, accountTripCommands, kyotoTripCommands, evalInstant, japanTodayStart, longTripCommands, phaseFor, planningStart, tokyoEmptyCommands, type EvalTripName } from "./trips";
 import { pinClock, type EvalClock } from "./evalClock";
 import { withCandidateModels } from "./candidateConfig";
 import { preflightCandidates, type PreflightReport } from "./preflight";
@@ -140,6 +140,8 @@ interface LivePrompt {
   surface?: "account" | "playbook" | "chat";
   /** On a `chat` prompt, what was said before it, oldest first. */
   chat?: string[];
+  /** Asked from a day's page, `day` 1-based (the Kyoto retro); absent, from the trip's Ask tab. */
+  scope?: { kind: "day"; day: number };
 }
 
 const liveSet = JSON.parse(readFileSync(join(import.meta.dirname, "live-set.json"), "utf8")) as {
@@ -207,13 +209,17 @@ let clock: EvalClock | undefined;
 async function seedTripFor(prompt: LivePrompt): Promise<{ tripId: string; detail: TripDetail }> {
   const tripId = randomUUID();
   const tokyoDays = prompt.trip !== undefined && prompt.trip in TOKYO_EMPTY_DAYS ? TOKYO_EMPTY_DAYS[prompt.trip as keyof typeof TOKYO_EMPTY_DAYS] : undefined;
-  const name = prompt.trip === "long-100" ? "100 days in Japan (eval)" : tokyoDays !== undefined ? "Tokyo with kids (eval)" : "Japan (eval)";
+  const kyoto = prompt.trip === "kyoto-14-started" || prompt.trip === "kyoto-14-planned" ? prompt.trip : undefined;
+  const name =
+    prompt.trip === "long-100" ? "100 days in Japan (eval)" : tokyoDays !== undefined ? "Tokyo with kids (eval)" : kyoto !== undefined ? "Slow family Kyoto (eval)" : "Japan (eval)";
   const created = await executeTripCommand({ type: "CreateTrip", tripId, name }, ACTOR_ID);
   if (!created.ok) throw new Error(`seed: ${created.error.message}`);
   // `Date` is pinned to the turn's start here, so both dates follow the run.
   const commands =
     tokyoDays !== undefined
       ? tokyoEmptyCommands(tripId, planningStart(Date.now()), tokyoDays)
+      : kyoto !== undefined
+      ? kyotoTripCommands(tripId, kyoto, planningStart(Date.now()))
       : prompt.trip === "long-100"
       ? longTripCommands(tripId, planningStart(Date.now()))
       : japanTripCommands(tripId, { startDate: prompt.trip === "today" ? japanTodayStart(Date.now()) : planningStart(Date.now()) });
@@ -349,7 +355,7 @@ async function runTurn(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: prompt.text }] }],
-      scope: tripId === null ? beyondTrip : { kind: "trip" },
+      scope: tripId === null ? beyondTrip : prompt.scope !== undefined ? { kind: "day", dayIndex: prompt.scope.day - 1 } : { kind: "trip" },
     }),
   });
   const sink = (record: AskAnalyticsRecord, ledger?: TurnLedger) => {
@@ -569,9 +575,11 @@ async function playCase(prompt: LivePrompt): Promise<{ turn: Awaited<ReturnType<
     expected = expectationFor(prompt.id, detail);
   } else {
     const { tripId, detail } = await seedTripFor(prompt);
-    // Only a plan case reads its proposal back: every other trip prompt
-    // would parse a stored suggestion it never graded, and print a plan line.
-    turn = await runTurn(prompt, tripId, undefined, "ask", prompt.id.startsWith("w-") ? detail : undefined);
+    // Only a case graded on the trip it leaves reads its proposal back: a plan
+    // (`w-`), or an edit graded that way (`e-`, the Kyoto retro). Every other
+    // trip prompt would parse a stored suggestion it never graded, and print a
+    // plan line.
+    turn = await runTurn(prompt, tripId, undefined, "ask", /^[we]-/.test(prompt.id) ? detail : undefined);
     expected = expectationFor(prompt.id, detail);
   }
   return { turn, expected };

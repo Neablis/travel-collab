@@ -64,6 +64,9 @@ const PLAN: EvalExpectation = {
   mealsOnFullDays: true,
   noTightTransfer: true,
   minTransfersChecked: 0.5,
+  // The Kyoto retro's issue 1 (docs/reviews/2026-12-16-kyoto-trip-retro.md),
+  // inside one turn here; `w-kyoto-continue` holds it across turns.
+  noRepeatedPlace: true,
 };
 // What the Tokyo brief named, as the ways a plan would say it.
 const TEAMLAB = ["teamLab"];
@@ -245,6 +248,26 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
       return { ...PLAN, transitOnly: true, nightIn: "Kyoto", mustPlan: [TEAMLAB, DISNEYSEA, ["Kyoto"], ["Shinkansen", "bullet train"]] };
     case "w-tokyo-four-days":
       return { ...PLAN, transitOnly: true, mustPlan: [TEAMLAB, DISNEYSEA] };
+    // **The 2026-12-14 Kyoto build's two failures** (the retro,
+    // docs/reviews/2026-12-16-kyoto-trip-retro.md), graded on what the trip
+    // ends up holding, so they judge any model, Sonnet included.
+    //
+    // Issue 1: the card's continuation, on a trip whose days 1 to 3 hold the
+    // sights a plan reaches for first. The build put Kinkaku-ji on days 3, 9
+    // and 14 because a continuation saw the earlier days only as stop counts.
+    // Meals are left to the Tokyo cases: every model failed them there (PR 878),
+    // and this case is about repeats alone.
+    case "w-kyoto-continue":
+      return { ...PLAN, mealsOnFullDays: undefined };
+    // Issue 2: a trip-wide ask made from day 2's page. The build read it as day
+    // 2 alone and added one dinner, so every full day is graded, not the one
+    // the page shows. Eleven evenings need room for the searches and the adds.
+    case "e-dinners-from-day-page":
+      return { ...CHANGE, maxToolCalls: 30, maxLatencyMs: 180_000, dinnerOnFullDays: true, noRepeatedPlace: true };
+    // Issue 2's guard: widening a trip-wide ask must not widen a day question.
+    // Asked from day 2's page, "first" is day 2's first stop, never day 1's.
+    case "q-first-stop-day-page":
+      return { ...QUESTION, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove", "Arashiyama"], mustNotSay: ["Fushimi Inari"] };
     default:
       return undefined;
   }

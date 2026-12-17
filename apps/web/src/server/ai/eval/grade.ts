@@ -256,6 +256,20 @@ export interface EvalExpectation {
    */
   mealsOnFullDays?: boolean;
   /**
+   * Dinner on every full day, as `mealsOnFullDays` reads one, with lunch not
+   * asked for: "fit some more dinners into the evenings where they are
+   * missing" (the 2026-12-14 Kyoto build's retro, issue 2).
+   */
+  dinnerOnFullDays?: boolean;
+  /**
+   * No place twice on the trip as the commands leave it (the Kyoto retro,
+   * issue 1): two stops are one place when their place names match, or their
+   * titles when either has none, ignoring case, accents and punctuation. A
+   * hotel (`lodging`) and a travel leg (`transit`) repeat by nature and are
+   * not counted. A restaurant is: Mitchell, 2026-12-16, "count them".
+   */
+  noRepeatedPlace?: boolean;
+  /**
    * The plan leaves no undismissed `tight-transfer` conflict (M68 decision 8),
    * judged on every located pair of consecutive timed stops. A `pending` stop
    * is judged as a planned one: booking status says nothing about geography,
@@ -396,6 +410,31 @@ function isMeal(stop: { tags: readonly string[] }): boolean {
   return stop.tags.includes("meal") && stop.tags.every((tag) => tag === "meal" || tag === "ticketed" || tag === "drinks");
 }
 
+/** A place name to compare by: lowercase letters and digits only, accents dropped ("Tenryū-ji" and "tenryu ji" are one). */
+function placeKey(name: string): string {
+  return name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * Every place on more than one stop of the trip, with the days it is on (0
+ * for a stop off the days), in the order first seen. The eval's own rule,
+ * written apart from any server check so it is not graded by the code it tests.
+ */
+export function repeatedPlaces(detail: TripDetail): { name: string; days: number[] }[] {
+  const dayOf = new Map(detail.days.flatMap((day, index) => day.activityIds.map((id) => [id, index + 1] as const)));
+  const seen = new Map<string, { name: string; days: number[] }>();
+  for (const [id, stop] of Object.entries(detail.activities)) {
+    if (stop.kind === "transit" || stop.tags.includes("lodging")) continue;
+    const name = stop.location?.name ?? stop.title;
+    const key = placeKey(name);
+    if (key === "") continue;
+    const entry = seen.get(key) ?? { name, days: [] };
+    entry.days.push(dayOf.get(id) ?? 0);
+    seen.set(key, entry);
+  }
+  return [...seen.values()].filter((entry) => entry.days.length > 1).map((entry) => ({ ...entry, days: [...entry.days].sort((a, b) => a - b) }));
+}
+
 const located = (stop: { location?: { lat?: number; lng?: number } | null }): boolean => stop.location?.lat !== undefined && stop.location?.lng !== undefined;
 
 /** `name` as a word of `text`, case-insensitively and not inside a hyphenated one ("Kyoto-style ramen" is not Kyoto). */
@@ -413,6 +452,8 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
     ["a timed activity every day", expect.timedEveryDay === true],
     ["every stop timed and on a day", expect.timedEveryDay === true],
     ["lunch and dinner on every full day", expect.mealsOnFullDays === true],
+    ["dinner on every full day", expect.dinnerOnFullDays === true],
+    ["no place twice", expect.noRepeatedPlace === true],
     ["no tight transfer", expect.noTightTransfer === true],
     [perStopName(expect.maxOutputTokensPerStop), expect.maxOutputTokensPerStop !== undefined],
     [transfersName(expect.minTransfersChecked), expect.minTransfersChecked !== undefined],
@@ -457,19 +498,41 @@ function planChecks(turn: EvalTurn, expect: EvalExpectation): EvalCheck[] {
       detail: unplaced.length === 0 ? "none left in the drawer or untimed" : `${unplaced.length} untimed or in the drawer: ${unplaced.slice(0, 5).map(([, stop]) => stop.title).join(", ")}`,
     });
   }
-  if (expect.mealsOnFullDays) {
-    const lacking: string[] = [];
-    detail.days.forEach((day, index) => {
-      if (index === 0 || index === detail.days.length - 1) return;
+  // The full days (not the first or the last) that lack a meal starting in `hours`.
+  const lackingMeal = (hours: readonly [string, string]): number[] =>
+    detail.days.flatMap((day, index) => {
+      if (index === 0 || index === detail.days.length - 1) return [];
       const startsOfMeals = stopsOf(day).flatMap((stop) => (stop.kind !== "transit" && isMeal(stop) && stop.timeWindow ? [stop.timeWindow.start] : []));
-      const within = ([from, to]: readonly [string, string]) => startsOfMeals.some((start) => start >= from && start <= to);
-      if (!within(LUNCH_STARTS)) lacking.push(`day ${index + 1} lunch`);
-      if (!within(DINNER_STARTS)) lacking.push(`day ${index + 1} dinner`);
+      return startsOfMeals.some((start) => start >= hours[0] && start <= hours[1]) ? [] : [index + 1];
     });
+  const fullDays = `${Math.max(detail.days.length - 2, 0)} full day(s)`;
+  if (expect.mealsOnFullDays) {
+    const noLunch = lackingMeal(LUNCH_STARTS);
+    const noDinner = lackingMeal(DINNER_STARTS);
+    const lacking = detail.days.flatMap((_, index) => [
+      ...(noLunch.includes(index + 1) ? [`day ${index + 1} lunch`] : []),
+      ...(noDinner.includes(index + 1) ? [`day ${index + 1} dinner`] : []),
+    ]);
     checks.push({
       name: "lunch and dinner on every full day",
       pass: lacking.length === 0,
-      detail: lacking.length === 0 ? `${Math.max(detail.days.length - 2, 0)} full day(s)` : `missing: ${lacking.join(", ")}`,
+      detail: lacking.length === 0 ? fullDays : `missing: ${lacking.join(", ")}`,
+    });
+  }
+  if (expect.dinnerOnFullDays) {
+    const noDinner = lackingMeal(DINNER_STARTS);
+    checks.push({
+      name: "dinner on every full day",
+      pass: noDinner.length === 0,
+      detail: noDinner.length === 0 ? fullDays : `no dinner on day${noDinner.length === 1 ? "" : "s"} ${noDinner.join(", ")}`,
+    });
+  }
+  if (expect.noRepeatedPlace) {
+    const repeats = repeatedPlaces(detail);
+    checks.push({
+      name: "no place twice",
+      pass: repeats.length === 0,
+      detail: repeats.length === 0 ? "every place once" : repeats.map(({ name, days }) => `${name} (days ${days.join(", ")})`).join("; "),
     });
   }
   if (expect.noTightTransfer || expect.minTransfersChecked !== undefined) {
