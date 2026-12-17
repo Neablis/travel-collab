@@ -116,6 +116,13 @@ function isCalendarDate(value: string): boolean {
 // An undated trip still gets the button. "No dates set" is exactly the state
 // the popover fixes, so it opens on an empty input rather than withholding the
 // one control in the header that can set a date.
+//
+// And a dated trip can go back. A new trip may be undated, so the header's one
+// date control has to be able to take a start date off as well as put one on —
+// without it, the only way back was Trip settings' Dates row, which nobody
+// looking at this pill would think to open. "Clear date" sends `null` and
+// closes; an emptied input does not, because Chromium's date input also reads
+// "" while a segment is half-deleted, and that must not wipe the dates on blur.
 export function TripMetaPill({
   detail,
   readOnly,
@@ -215,7 +222,23 @@ export function TripMetaPill({
             It said "Every day moves with it. Order, times and notes stay as
             they are." — true, and shown by the end date beside the field
             moving as you pick. */}
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2">
+          {detail.startDate !== null && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mr-auto"
+              onClick={() => {
+                // Emptied first, so closing below finds nothing to commit.
+                setPendingStart("");
+                onCommand({ type: "SetTripStartDate", tripId: detail.tripId, startDate: null });
+                setOpen(false);
+              }}
+            >
+              Clear date
+            </Button>
+          )}
           <Button type="button" variant="secondary" size="sm" onClick={() => changeOpen(false)}>
             Done
           </Button>

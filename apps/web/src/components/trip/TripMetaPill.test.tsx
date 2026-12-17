@@ -180,6 +180,28 @@ describe("TripMetaPill", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Trip dates: No dates set. Change the start date" }));
     expect((screen.getByLabelText("Start date") as HTMLInputElement).value).toBe("");
+    // Nothing to clear yet, so no way to clear it.
+    expect(screen.queryByRole("button", { name: "Clear date" })).toBeNull();
+  });
+
+  // A trip can start undated, so a dated one has to be able to go back. The
+  // pill used to be a one-way door: it set a start date and had no way to
+  // take it off again, and blanking the input was ignored by design (a
+  // half-cleared native date input reads "" too).
+  it("takes a dated trip back to no start date", async () => {
+    const onCommand = vi.fn();
+    const detail = fixture();
+    render(<TripMetaPill detail={detail} readOnly={false} onCommand={onCommand} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Change the start date/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear date" }));
+
+    expect(onCommand).toHaveBeenCalledExactlyOnceWith({
+      type: "SetTripStartDate",
+      tripId: detail.tripId,
+      startDate: null,
+    });
+    expect(screen.queryByLabelText("Start date")).toBeNull();
   });
 });
 
