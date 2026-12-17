@@ -180,6 +180,58 @@ describe("TripMetaPill", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Trip dates: No dates set. Change the start date" }));
     expect((screen.getByLabelText("Start date") as HTMLInputElement).value).toBe("");
+    // Nothing to clear yet, so no way to clear it.
+    expect(screen.queryByRole("button", { name: "Clear date" })).toBeNull();
+  });
+
+  // A trip can start undated, so a dated one has to be able to go back. The
+  // pill used to be a one-way door: it set a start date and had no way to
+  // take it off again, and blanking the input was ignored by design (a
+  // half-cleared native date input reads "" too).
+  it("takes a dated trip back to no start date", async () => {
+    const onCommand = vi.fn();
+    const detail = fixture();
+    render(<TripMetaPill detail={detail} readOnly={false} onCommand={onCommand} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Change the start date/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear date" }));
+
+    expect(onCommand).toHaveBeenCalledExactlyOnceWith({
+      type: "SetTripStartDate",
+      tripId: detail.tripId,
+      startDate: null,
+    });
+    expect(screen.queryByLabelText("Start date")).toBeNull();
+  });
+  // Blur commits, and tabbing to Clear blurs the input. An edit typed and then
+  // abandoned for Clear must not land as a move before the clear, or one undo
+  // brings back a date nobody chose. (A click is the next test's case.)
+  it("drops an unsaved edit when the keyboard moves to Clear, sending only the clear", async () => {
+    const onCommand = vi.fn();
+    render(<TripMetaPill detail={fixture()} readOnly={false} onCommand={onCommand} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Change the start date/ }));
+    const input = screen.getByLabelText("Start date");
+    fireEvent.change(input, { target: { value: "2027-09-15" } });
+    input.focus();
+    await userEvent.tab();
+    // `:focus` asked of the queried button: `document.activeElement` is banned here.
+    expect(screen.getByRole("button", { name: "Clear date" }).matches(":focus")).toBe(true);
+    await userEvent.keyboard("{Enter}");
+
+    expect(onCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startDate: null }));
+  });
+  // Safari, and Firefox on macOS, do not focus a button on click: the input
+  // blurs to nothing, so the focus-target check above cannot see Clear coming.
+  // Pressing Clear must therefore not take focus at all, which leaves the
+  // input with nothing to blur and nothing to commit, in every browser.
+  it("does not take focus from the input when Clear is pressed", async () => {
+    render(<TripMetaPill detail={fixture()} readOnly={false} onCommand={() => {}} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Change the start date/ }));
+    // `fireEvent` returns false when the handler called preventDefault, which
+    // is what stops the browser moving focus on mousedown.
+    expect(fireEvent.mouseDown(screen.getByRole("button", { name: "Clear date" }))).toBe(false);
   });
 });
 
