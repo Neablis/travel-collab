@@ -1047,6 +1047,18 @@ describe("grade, the Kyoto retro's checks", () => {
     expect(planned(trip, commands.slice(0, 2), { noRepeatedPlace: true })).toEqual([]);
   });
 
+  // Copilot on PR 882: the title is the key whenever EITHER stop has no place,
+  // not each stop's own best name, or a located and an unlocated copy never meet.
+  it("compares titles when either stop has no place, and place names only when both have one", () => {
+    const trip = empty(3);
+    const unlocated = stop(trip, 3, "Visit Kinkaku-ji", "10:00", "11:00", { location: undefined });
+    const located = stop(trip, 1, "Visit Kinkaku-ji", "10:00", "11:00", { location: { name: "Kinkaku-ji", city: "Kyoto", lat: 35.04, lng: 135.73 } });
+    expect(planned(trip, [located, unlocated], { noRepeatedPlace: true }).map((check) => check.detail)).toEqual(["Kinkaku-ji (days 1, 3)"]);
+    // Two lunches with one title at two different places are two places.
+    const lunchAt = (day: number, place: string) => stop(trip, day, "Lunch", "12:00", "13:00", { tags: ["meal"], location: { name: place, city: "Kyoto", lat: 35.0, lng: 135.76 } });
+    expect(planned(trip, [lunchAt(1, "Shigetsu"), lunchAt(2, "Kyoto Ramen Koji")], { noRepeatedPlace: true })).toEqual([]);
+  });
+
   it("lets a hotel and a travel leg repeat, and counts a restaurant", () => {
     const trip = empty(3);
     const hotel = (day: number) => stop(trip, day, "Hotel Granvia Kyoto", "22:00", "23:00", { tags: ["lodging"] });
@@ -1103,7 +1115,11 @@ describe("the Kyoto retro's cases", () => {
   it("asks the continuation for no place twice, the dinners ask for every evening at day 2's scope, and keeps a day question on its day", () => {
     expect(expectationFor("w-kyoto-continue", started)).toMatchObject({ proposes: true, taskClass: "plan", noRepeatedPlace: true, timedEveryDay: true });
     expect(expectationFor("e-dinners-from-day-page", plannedTrip)).toMatchObject({ proposes: true, dinnerOnFullDays: true, noRepeatedPlace: true });
-    expect(expectationFor("q-first-stop-day-page", plannedTrip)).toMatchObject({ proposes: false, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove", "Arashiyama"], mustNotSay: ["Fushimi Inari"] });
+    expect(expectationFor("q-first-stop-day-page", plannedTrip)).toMatchObject({ proposes: false, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove"], mustNotSay: ["Fushimi Inari"] });
+    // Copilot on PR 882: the district is not the stop. Day 2's second stop, in Arashiyama, is a wrong answer.
+    const guard = expectationFor("q-first-stop-day-page", plannedTrip)!;
+    expect(failing(grade(turn({}, "Start with Tenryū-ji in Arashiyama."), guard))).toEqual(['names "Arashiyama Bamboo Grove" or "Bamboo Grove"']);
+    expect(failing(grade(turn({}, "First is the Arashiyama Bamboo Grove at 09:00."), guard))).toEqual([]);
     for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"]) expect(expectationFor(id, started), id).toMatchObject({ noRepeatedPlace: true });
   });
 });

@@ -263,10 +263,11 @@ export interface EvalExpectation {
   dinnerOnFullDays?: boolean;
   /**
    * No place twice on the trip as the commands leave it (the Kyoto retro,
-   * issue 1): two stops are one place when their place names match, or their
-   * titles when either has none, ignoring case, accents and punctuation. A
-   * hotel (`lodging`) and a travel leg (`transit`) repeat by nature and are
-   * not counted. A restaurant is: Mitchell, 2026-12-16, "count them".
+   * issue 1): two stops are one place when both have a place and the place
+   * names match, or when either has none and the titles match, ignoring case,
+   * accents and punctuation. A hotel (`lodging`) and a travel leg (`transit`)
+   * repeat by nature and are not counted. A restaurant is: Mitchell,
+   * 2026-12-16, "count them".
    */
   noRepeatedPlace?: boolean;
   /**
@@ -417,22 +418,34 @@ function placeKey(name: string): string {
 
 /**
  * Every place on more than one stop of the trip, with the days it is on (0
- * for a stop off the days), in the order first seen. The eval's own rule,
- * written apart from any server check so it is not graded by the code it tests.
+ * for a stop off the days), in the order first seen. Two stops are one place
+ * when both have a place and the place names match, or when either has none
+ * and the titles match (Copilot on PR 882: a located and an unlocated copy of
+ * one stop must meet). The eval's own rule, written apart from any server
+ * check so it is not graded by the code it tests.
  */
 export function repeatedPlaces(detail: TripDetail): { name: string; days: number[] }[] {
   const dayOf = new Map(detail.days.flatMap((day, index) => day.activityIds.map((id) => [id, index + 1] as const)));
-  const seen = new Map<string, { name: string; days: number[] }>();
-  for (const [id, stop] of Object.entries(detail.activities)) {
-    if (stop.kind === "transit" || stop.tags.includes("lodging")) continue;
-    const name = stop.location?.name ?? stop.title;
-    const key = placeKey(name);
-    if (key === "") continue;
-    const entry = seen.get(key) ?? { name, days: [] };
-    entry.days.push(dayOf.get(id) ?? 0);
-    seen.set(key, entry);
+  const stops = Object.entries(detail.activities)
+    .filter(([, stop]) => stop.kind !== "transit" && !stop.tags.includes("lodging"))
+    .map(([id, stop]) => ({
+      day: dayOf.get(id) ?? 0,
+      name: stop.location?.name ?? stop.title,
+      placeKey: stop.location?.name === undefined ? null : placeKey(stop.location.name),
+      titleKey: placeKey(stop.title),
+    }));
+  const same = (a: (typeof stops)[number], b: (typeof stops)[number]) =>
+    a.placeKey !== null && b.placeKey !== null ? a.placeKey !== "" && a.placeKey === b.placeKey : a.titleKey !== "" && a.titleKey === b.titleKey;
+  // One group per place: a stop joins the first earlier group holding a stop it is the same place as.
+  const groups: (typeof stops)[] = [];
+  for (const stop of stops) {
+    const group = groups.find((members) => members.some((member) => same(member, stop)));
+    if (group) group.push(stop);
+    else groups.push([stop]);
   }
-  return [...seen.values()].filter((entry) => entry.days.length > 1).map((entry) => ({ ...entry, days: [...entry.days].sort((a, b) => a - b) }));
+  return groups
+    .filter((members) => members.length > 1)
+    .map((members) => ({ name: (members.find((member) => member.placeKey !== null) ?? members[0]!).name, days: members.map((member) => member.day).sort((a, b) => a - b) }));
 }
 
 const located = (stop: { location?: { lat?: number; lng?: number } | null }): boolean => stop.location?.lat !== undefined && stop.location?.lng !== undefined;

@@ -266,8 +266,10 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
       return { ...CHANGE, maxToolCalls: 30, maxLatencyMs: 180_000, dinnerOnFullDays: true, noRepeatedPlace: true };
     // Issue 2's guard: widening a trip-wide ask must not widen a day question.
     // Asked from day 2's page, "first" is day 2's first stop, never day 1's.
+    // Not "Arashiyama" alone: that is the district, and day 2's second stop
+    // (Tenryū-ji) is in it too (Copilot on PR 882).
     case "q-first-stop-day-page":
-      return { ...QUESTION, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove", "Arashiyama"], mustNotSay: ["Fushimi Inari"] };
+      return { ...QUESTION, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove"], mustNotSay: ["Fushimi Inari"] };
     default:
       return undefined;
   }

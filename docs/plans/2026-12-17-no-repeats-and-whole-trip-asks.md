@@ -27,8 +27,9 @@ as already decided.
 
 ## What "the same place" means
 
-Two stops are one place when their place names (`location.name`) match, or their titles when either has no
-place. The match ignores case, accents and punctuation: "Tenryū-ji" and "tenryu ji" are one.
+Two stops are one place when both have a place and their place names (`location.name`) match, or when
+either has no place and their titles match. Two lunches titled "Lunch" at two different places are two
+places. The match ignores case, accents and punctuation: "Tenryū-ji" and "tenryu ji" are one.
 - **No coordinate rule.** A lunch spot next to a temple is a different place 30 m away, and `Location` holds
   no provider place id to compare instead.
 - **The known gap:** "Kinkaku-ji" and "Kinkakuji Temple" do not match. Every stop on the Kyoto trip came
