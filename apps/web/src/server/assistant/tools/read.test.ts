@@ -437,6 +437,14 @@ describe("read_trip names what is on each day", () => {
     expect(readTripTool.description).toMatch(/stop titles/);
   });
 
+  // Every turn sees this description, an edit included, and a place the person
+  // names stays their call (Mitchell, 2026-12-16): "add Nishiki Market again on
+  // day 6" must not meet an absolute rule. Review of PR 884.
+  it("asks not to repeat a place unless the person asks, and never forbids it outright", () => {
+    expect(readTripTool.description).toMatch(/repeat one only if asked/);
+    expect(readTripTool.description).not.toMatch(/never plan/i);
+  });
+
   // Past the line the overview has no days, so it lists the places instead:
   // each once, with the days it is on, capped like its other lists.
   it("lists each place once in the overview, with its days, and counts what the cap left out", () => {
