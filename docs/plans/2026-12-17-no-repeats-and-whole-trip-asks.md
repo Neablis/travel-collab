@@ -77,6 +77,18 @@ Not run paid.
   prompt cache survives it.
 - **Proven by:** `w-kyoto-continue` and both Tokyo cases (`noRepeatedPlace`), and a unit test of
   `repeatedPlaces` against a draft whose buffer repeats a seeded place.
+- **Carried from the review of part 1 (PR 884):**
+  - **Match like the eval, not like part 1's overview.** The overview groups by title in any case, so
+    "Kinkaku-ji" and "Kinkaku-ji Temple" stay two entries. That is fine for a list the model reads. The check
+    that steers must use the eval's rule: place names when both stops have one, titles otherwise, ignoring
+    case, accents and punctuation. There is no provider place id to match on, and coordinates are ruled out
+    (*What "the same place" means*).
+  - **A station visited as a sight.** "Kyoto Station Building" as a planned stop is not a `transit` leg, so
+    today it counts as a repeat. Mitchell named "train stations" as an exemption; this part asks him whether
+    he meant the legs only or the station as a sight too.
+  - **Places past the overview's cap.** Past 60 places the overview counts the rest, and `find_days` cannot
+    look one up by name. It is rare (over 20 days and over 60 places), and this part's server check sees the
+    whole trip regardless.
 
 ### Part 3 — the classifier decides a request's reach (#2 B)
 
