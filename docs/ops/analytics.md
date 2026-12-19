@@ -1,6 +1,6 @@
 # Analytics: Umami, its four boards, and how they reach the console
 
-M65 (ADR-094). Umami (self-hosted, 3.5.1; `docs/ops/coolify-vps.md`, *Umami*) holds one
+M65 (ADR-097). Umami (self-hosted, 3.5.1; `docs/ops/coolify-vps.md`, *Umami*) holds one
 website. Its reports are four **boards**. M65 decision 8 had them built by hand because the board
 schema was undocumented; they were built on 2026-12-04 through Umami's own API instead (the
 schema is in Umami's source, below). This file is how to rebuild them, tile by tile, if the
@@ -43,7 +43,7 @@ properties, and nothing else may be added (a test bars it):
 | `install-prompt` | browser | `outcome` |
 
 Test-mode Stripe events are never sent (ADR-076). Umami's counts are a lower bound: events
-are lost while Umami is down (ADR-094 decision 4).
+are lost while Umami is down (ADR-097 decision 4).
 
 ## The four boards
 
@@ -188,7 +188,7 @@ marker. Both use one Umami API key, created in Umami's settings:
 - `UMAMI_API_KEY` on the Coolify app (the server reads annotations with it) and as a GitHub
   **Actions secret** of the same name (the deploy posts with it).
 - Create the label once: `gh label create seo --description "Ships an SEO change; marks a release in Umami" --color 0e8a16`.
-  None exists. Put it on a PR before it merges.
+  It was created on 2026-12-04. Put it on a PR before it merges.
 - The step is `continue-on-error`: a missing key, a missing label or an Umami outage never
   fails a deploy. Read its line in the run's summary to see why a marker did not appear.
 - The annotation endpoint and its auth were taken from the plan, not exercised against Umami
@@ -201,4 +201,12 @@ marker. Both use one Umami API key, created in Umami's settings:
 Session replay is **off** (notebooks, chat and booking codes are private, and masking can
 miss one). Umami's error tracking is **off** (Sentry has it). Umami's MCP server is **on**,
 read-only, behind an API key kept in Mitchell's connector settings, never the repo
-(M65 decision 12).
+(M65 decision 12). It needs `MCP_ENABLED=1` on the Umami service, or `/mcp` answers 404. The
+endpoint is `https://umami.caesura.today/mcp` and takes a self-hosted key (`umami_…`) as a
+bearer token, which claude.ai's custom connectors do not send, so it is added to Claude Code:
+
+```bash
+claude mcp add --scope user --transport http umami https://umami.caesura.today/mcp --header "Authorization: Bearer umami_YOUR_KEY"
+```
+
+Run it in a terminal of your own, not through a chat, so the key stays out of transcripts.
