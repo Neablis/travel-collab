@@ -68,7 +68,9 @@ Open follow-ups from M52: KI-2026-10-24-a to -o (`docs/known-issues/open/`). Out
 PR 491 (dependabot) is red, and GitHub reports 5 dependabot vulnerabilities on `main` (2 high,
 3 moderate). The order is M58 (scoped 2026-11-04, building) → M53 (minted 2026-10-25 from an SEO audit, not scoped), with M48 parked.
 
-**M48 is parked, not closed** (2026-10-19, Mitchell): gate 4 of 11, its open boxes wait on
+**M48 and M53 closed 2026-12-19 on Mitchell's word** (*"Close out M48, it's done ages ago, same with M53"*): M48 gate 11 of 11 (5 boxes amended, none ticked on invented evidence), M53 gate 12 of 12 (its findings were built on `main` 2026-10-25/26; 7 boxes partly on his word). Retros are in their files, spend not measured. The paragraph below is the 2026-10-19 state, kept as history.
+
+**M48 was parked, not closed** (2026-10-19, Mitchell): gate 4 of 11, its open boxes waited on
 flag-on plan turns, which M50's launch should bring. When it resumes, its no-traffic work comes
 first: (1) ~~record the example count per plan turn in the M31 ledger~~ — built 2026-10-23
 (`ai_usage.plan_examples`, migration 0066, `ai-usage` query 12); (2) paste the baseline (the `ai-usage` skill over plan turns before 2026-10-18);
@@ -91,7 +93,7 @@ up ahead of the row order, and each was his call. This is his waiver, recorded h
 
 Also merged beside it: `docs/guidelines/building-with-judgment.md` (PR 468).
 
-Order: `… M42 ✓ → M45 ✓ → M46 ✓ → M47 ✓ → M50 ✓ → M51 ✓ → M52 ✓ → M49 ✓ → M54 ✓ → M55 ✓ → M56 ✓ → M48 (parked) → M43 ✓ → M44 → M58 → M53`; the M51 reorder is in
+Order: `… M42 ✓ → M45 ✓ → M46 ✓ → M47 ✓ → M50 ✓ → M51 ✓ → M52 ✓ → M49 ✓ → M54 ✓ → M55 ✓ → M56 ✓ → M48 ✓ (2026-12-19) → M43 ✓ → M44 → M58 → M53 ✓ (2026-12-19)`; the M51 reorder is in
 `docs/milestones/README.md`, *2026-10-20 — minted: M51, ahead of M49*. Earlier closed milestones'
 narrative is in `docs/retros/2026-10-16-status-archive.md`, `docs/retros/2026-11-14-status-archive.md`, `docs/retros/2026-11-21-status-archive.md` (M58 back to M52), `docs/retros/2026-11-24-status-archive.md` (M59) and each milestone's own file.
 
