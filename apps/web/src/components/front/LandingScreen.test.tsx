@@ -196,6 +196,8 @@ describe("LandingScreen", () => {
     render(<LandingScreen />);
     const footer = within(within(screen.getByTestId("desktop-landing")).getByRole("contentinfo"));
     expect(footer.getByText("© 2026 Caesura")).toBeDefined();
+    expect(footer.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
+    expect(footer.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
     expect(footer.getByRole("link", { name: "mitchell@demarcosoftware.com" }).getAttribute("href")).toBe(
       "mailto:mitchell@demarcosoftware.com",
     );

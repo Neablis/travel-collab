@@ -70,7 +70,10 @@ export function AnalyticsTab({
                 // no top navigation, popups or forms, which a view needs none of.
                 sandbox="allow-scripts allow-same-origin"
                 referrerPolicy="no-referrer"
-                className="h-160 w-full rounded-md border border-hairline"
+                // Near a whole screen each (2026-12-16, Mitchell: at 640px a board's
+                // numbers started below the frame's fold). A cross-origin frame cannot
+                // be sized to what it draws, so it is sized to what a reader sees.
+                className="analytics-board-frame w-full rounded-md border border-hairline"
               />
             )}
             {id === "search" && searchSlot}

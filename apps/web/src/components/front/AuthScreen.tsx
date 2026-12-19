@@ -143,7 +143,7 @@ export function AuthScreen({
   // invite-matched account is "waiting" at the address the invite went to —
   // a guarantee this app can only keep via Google's email-verified OAuth,
   // not the dev-login form (which takes an arbitrary username, not a
-  // verified address). `signup`'s footnote is generic terms/privacy
+  // verified address). Signup's terms line is generic terms/privacy
   // language that holds regardless of which provider is active, so it's
   // unaffected. This isn't new copy — see authCopy.ts's "do not reword"
   // note — just withholding a design-sourced line in a state the design
@@ -436,7 +436,23 @@ export function AuthScreen({
           </Card>
 
           {showFootnote && (
-            <Text as="p" variant="secondary" className="text-xs text-pretty">{copy.footnote}</Text>
+            <Text as="p" variant="secondary" className="text-xs text-pretty">
+              {mode === "signup" ? (
+                <>
+                  By continuing you agree to the{" "}
+                  <Link href="/terms" className="underline">
+                    terms
+                  </Link>{" "}
+                  and the{" "}
+                  <Link href="/privacy" className="underline">
+                    privacy notice
+                  </Link>
+                  .
+                </>
+              ) : (
+                copy.footnote
+              )}
+            </Text>
           )}
         </div>
       </main>

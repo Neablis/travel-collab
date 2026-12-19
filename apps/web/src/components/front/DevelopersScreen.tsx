@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE, type ApiScope } from "@tc/contracts";
+import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE, scopeRequiresPremium, type ApiScope } from "@tc/contracts";
 import { buttonVariants } from "@/components/ui/button";
 import { DataText } from "@/components/ui/data-text";
 import { Heading } from "@/components/ui/heading";
@@ -18,8 +18,9 @@ import { cn } from "@/lib/cn";
 // - open signup, with an optional invite code: `server/users.ts`
 //   `recordSignIn` (ADR-063) and the screen's own words in `front/authCopy.ts`
 //   (`ADMISSION_FIELD_COPY`). The shared super code is deliberately not named.
-// - Premium: `api.tokens` is granted by `premium` and by no other plan
-//   (`packages/contracts/src/entitlement.ts`, `planVersions.test.ts`).
+// - Premium scopes: reading is free; `api.tokens`, granted by `premium` and
+//   by no other plan, is what the write scopes and `places:read` need
+//   (`SCOPE_REQUIRES_PREMIUM`, decision 10, 2026-12-12).
 // - the form: `account/TokensSection.tsx` — Name, What it may do, Which
 //   trips, Expires after (30 days, 90 days, a year), the secret shown once.
 // - the scopes: `SCOPE_CATALOGUE`, rendered rather than retyped, the same
@@ -163,7 +164,8 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 export interface McpToolRow {
   readonly name: string;
   readonly description: string;
-  readonly scope: ApiScope;
+  /** Absent on a public read, which asks for no scope. */
+  readonly scope?: ApiScope;
   readonly orScope?: ApiScope;
 }
 
@@ -218,11 +220,11 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                 account? <InlineLink href="/signin">Sign in</InlineLink>.
               </Text>
             </Step>
-            <Step n={2} title="Be on the Premium plan">
+            <Step n={2} title="Reading is free, writing is Premium">
               <Text className="text-pretty">
-                API tokens are on the Premium plan. On any other plan the API tokens section shows an
-                upgrade prompt instead of the form, and a token stops working if its owner&rsquo;s plan
-                no longer includes the API. Restarting the subscription turns it back on.
+                A token or a connected app can read on any plan. Changing anything, and searching places, is on
+                the Premium plan. If a Premium subscription ends, writing stops and reading carries on;
+                restarting it turns writing back on, with the same token or connection.
               </Text>
             </Step>
             <Step n={3} title="Make a token">
@@ -258,9 +260,10 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
 
         {/* M55: the MCP connector (ADR-083), M63: one section per tool, in one tab list (Poppy and the script too). Production's
             URL, written out: this page is static, and the connector a person
-            adds is production's whichever deploy they read this on. Premium is
-            the same `api.tokens` entitlement (D6); the consent page ticks every
-            `:read` scope and no write scope, Notebook's included (D5, `ConsentScreen.tsx`). The
+            adds is production's whichever deploy they read this on. Premium
+            scopes are the same `api.tokens` entitlement (decision 10); the
+            consent page ticks every read scope the plan may grant and no write
+            scope, Notebook's included (D5, `ConsentScreen.tsx`). The
             anchor ids sit on the sections so `#connect-claude` scrolls to the
             whole of one. A vendor gets a tab only once it is proven against
             production, so Gemini is its CLI, which takes a remote MCP server
@@ -308,7 +311,7 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                   </Step>
                   <Step level={4} n={2} title="Sign in and allow it">
                     <Text className="text-pretty">
-                      There is no token to copy. Claude sends you to Caesura to sign in and allow it, which needs the Premium plan. The page lists
+                      There is no token to copy. Claude sends you to Caesura to sign in and allow it. Reading is free; changing anything needs the Premium plan. The page lists
                       what it asks for in the words of <InlineLink href="#scopes">the scopes below</InlineLink>, and
                       you can untick any of them. Reading starts ticked; anything that changes your data, Notebook included, starts unticked.
                     </Text>
@@ -332,7 +335,7 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                   <Step level={4} n={2} title="Sign in and allow it">
                     <Text className="text-pretty">
                       In the CLI, run <Code>/mcp auth caesura</Code>. It sends you to Caesura to sign in and allow it,
-                      which needs the Premium plan, on the same consent page as Claude&rsquo;s.
+                      on the same consent page as Claude&rsquo;s. Reading is free; changing anything needs the Premium plan.
                     </Text>
                   </Step>
                   <Step level={4} n={3} title="Ask it something">
@@ -358,7 +361,7 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                 <ConnectSection id="connect-script" title="Connect a script">
                   <Step level={4} n={1} title="Make a token with trips:read">
                     <Text className="text-pretty">
-                      A script needs only the scopes it uses. To list your trips, <Code>trips:read</Code> is enough. API tokens need the Premium plan.
+                      A script needs only the scopes it uses. To list your trips, <Code>trips:read</Code> is enough, and reading is free on any plan.
                     </Text>
                   </Step>
                   <Step level={4} n={2} title="Call the API">
@@ -395,7 +398,11 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                       </TD>
                       <TD role="cell" className={cn(tdClass, "text-sm text-pretty")}>{tool.description}</TD>
                       <TD role="cell" className={cn(tdClass, "text-sm md:w-1/4")}>
-                        <Code className="whitespace-nowrap">{tool.scope}</Code>
+                        {tool.scope === undefined ? (
+                          <span>none (public read)</span>
+                        ) : (
+                          <Code className="whitespace-nowrap">{tool.scope}</Code>
+                        )}
                         {tool.orScope === undefined ? null : (
                           <>
                             {" or "}
@@ -415,7 +422,8 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
           <SectionHeading id="scopes">Scopes</SectionHeading>
           <Text variant="secondary" className="text-base text-pretty">
             Nothing implies anything else: <Code>trips:write</Code> does not include{" "}
-            <Code>trips:read</Code>. Ask for both if you need both.
+            <Code>trips:read</Code>. Ask for both if you need both. The five read scopes are free;
+            every write, and <Code>places:read</Code>, is Premium.
           </Text>
           <div className={tableFrameClass}>
             <Table role="table" className={tableClass}>
@@ -430,6 +438,7 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
                   <TR key={scope} role="row" className={rowClass}>
                     <TD role="cell" className={cn(tdClass, "whitespace-nowrap")}>
                       <Code className="font-medium">{scope}</Code>
+                      {scopeRequiresPremium(scope) ? " (Premium)" : " (free)"}
                     </TD>
                     <TD role="cell" className={cn(tdClass, "text-sm text-pretty")}>{SCOPE_CATALOGUE[scope].description}</TD>
                   </TR>
@@ -463,6 +472,18 @@ export function DevelopersScreen({ tools }: { tools: readonly McpToolRow[] }) {
           <a href="mailto:mitchell@demarcosoftware.com" className="text-xs text-slate">
             mitchell@demarcosoftware.com
           </a>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/privacy" className="text-xs text-slate">
+            Privacy
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/terms" className="text-xs text-slate">
+            Terms
+          </Link>
         </div>
       </footer>
     </div>

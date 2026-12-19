@@ -7,7 +7,7 @@ import {
 } from "@tc/contracts";
 import { touchLastUsed } from "@/server/api-tokens";
 import { touchGrantLastUsed } from "@/server/oauth/grants";
-import { oauthChallenge } from "@/server/oauth/metadata";
+import { oauthChallenge, oauthIssuer } from "@/server/oauth/metadata";
 import { inMcpDispatch } from "@/server/oauth/dispatchContext";
 import { poppyError } from "@/server/poppy/errors";
 import { poppyGate, unknownTokenResponse } from "@/server/poppy/sessions";
@@ -27,6 +27,7 @@ import {
 import {
   actorHasScope,
   actorMayReachTrip,
+  actorPremiumScopeBlocked,
   credentialKey,
   resolveActor,
   SIGNED_OUT_ACTOR,
@@ -96,8 +97,18 @@ interface BaseDef {
    * after the scope and role lines in the operation's OpenAPI `description`.
    */
   readonly description?: string;
-  /** The single scope a token must hold. A session holds every scope. */
-  readonly scope: ApiScope;
+  /**
+   * The single scope a token must hold. A session holds every scope.
+   *
+   * **Absent only on a public read** (`signedOut`): the data is published
+   * for everyone, so no scope is asked of any caller, signed in or out
+   * (gap 9, Mitchell 2026-12-12). A grant that unticks every read scope
+   * still reads it; what stays gated is everything private, by the scopes
+   * on those endpoints. `declare` refuses the absence anywhere else, and
+   * refuses a scope beside `signedOut`, so the two spellings of a public
+   * read cannot drift apart.
+   */
+  readonly scope?: ApiScope;
   /**
    * A second scope that also satisfies this endpoint — the narrow `current:*`
    * twin of a `trips:*` scope (`current:read` for `trips:read`,
@@ -108,11 +119,12 @@ interface BaseDef {
    */
   readonly orScope?: ApiScope;
   /**
-   * Answers a Personal Agent's Session that carries no access token (Poppy 5.4,
-   * ADR-089 decision 5), and only that: a request with no `Poppy-Session`, or
-   * with a credential that fails, is refused as ever. The scope is not asked of
-   * it, so this is an opt-in for a public read, and it may not be declared on a
-   * write or a trip endpoint. `ctx.actor.via` is `"signed-out"`.
+   * A public read. Answers a Personal Agent's Session that carries no access
+   * token (Poppy 5.4, ADR-089 decision 5), and only that: a request with no
+   * `Poppy-Session`, or with a credential that fails, is refused as ever.
+   * No scope is asked of anyone, so `scope` is left out beside it; it may
+   * not be declared on a write or a trip endpoint. `ctx.actor.via` is
+   * `"signed-out"` for the tokenless Session.
    */
   readonly signedOut?: true;
   /**
@@ -361,7 +373,8 @@ export interface DeclaredHandler {
   (request: Request, context: { params: Promise<Record<string, string>> }): Promise<Response>;
   [DECLARED]: {
     readonly method: HttpMethod;
-    readonly scope: ApiScope;
+    /** Absent on a public read (`signedOut`), which asks for no scope. */
+    readonly scope?: ApiScope;
     readonly orScope?: ApiScope;
     readonly trip?: TripSource;
     readonly role?: TripRole;
@@ -486,6 +499,15 @@ function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
   if (def.signedOut === true && (method !== "GET" || def.trip !== undefined)) {
     throw new Error(`signedOut is declared on ${method}; it is only for a GET with no trip, a public read`);
   }
+  if (def.scope === undefined && def.signedOut !== true) {
+    throw new Error(`no scope is declared on ${method}; only a signedOut public read may leave it out`);
+  }
+  if (def.scope !== undefined && def.signedOut === true) {
+    throw new Error(`scope "${def.scope}" is declared beside signedOut on ${method}; a public read asks for no scope, so leave it out`);
+  }
+  if (def.orScope !== undefined && def.scope === undefined) {
+    throw new Error(`orScope "${def.orScope}" is declared with no scope on ${method}; a public read takes no scope at all`);
+  }
   if (typeof def.trip === "object" && def.body === undefined) {
     throw new Error(`trip: { body } is declared on ${method} with no body schema to read it from`);
   }
@@ -592,8 +614,33 @@ function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
     // With `orScope`, either scope satisfies the endpoint; a refusal still
     // names the primary one, so `details.required` stays one string.
     const holdsScope =
-      actorHasScope(actor, def.scope) || (def.orScope !== undefined && actorHasScope(actor, def.orScope));
-    if (actor.via !== "signed-out" && !holdsScope) {
+      def.scope === undefined ||
+      actorHasScope(actor, def.scope) ||
+      (def.orScope !== undefined && actorHasScope(actor, def.orScope));
+    // **Granted, but Premium** (decision 10): reading is free, so this is the
+    // one refusal a lapsed or free credential meets, and it must be readable
+    // by an agent without a person translating it: 402, the scope named, the
+    // upgrade page in `details`. No `WWW-Authenticate` challenge: over MCP a
+    // challenge would make this a credential refusal and end the connection,
+    // when the connection is fine and only this call needs a plan. A public
+    // read (no scope, gap 9) holds scope by definition, so it never lands here.
+    const premiumScope = holdsScope ? null : actorPremiumScopeBlocked(actor, [def.scope, def.orScope]);
+    if (premiumScope !== null) {
+      return fail(
+        "not-entitled",
+        `The "${premiumScope}" scope is on the Premium plan. Reading through the API is free; upgrade to Premium to use this scope.`,
+        402,
+        {
+          details: {
+            required: def.scope,
+            premiumScope,
+            premium: true,
+            upgradeUrl: `${oauthIssuer()}/plans`,
+          },
+        },
+      );
+    }
+    if (actor.via !== "signed-out" && !holdsScope && def.scope !== undefined) {
       return fail(
         "insufficient-scope",
         `This token does not hold the "${def.scope}" scope.`,
@@ -954,28 +1001,29 @@ export function oauthRefusalResponse(refusal: AccessRefusal, at: "mcp" | "v1" = 
       return fail("token-expired", "This access token has expired. Refresh it.", 401, { headers: oauthChallenge(true, at) });
     case "revoked":
       return fail("token-revoked", "This access token was revoked.", 401, { headers: oauthChallenge(true, at) });
+    case "account-closed":
+      // The grant may never have been revoked (consent raced the close);
+      // the wire answer is the revoked one, because that is what the
+      // client must do: stop, and not refresh its way back in.
+      return fail("token-revoked", "This account is closed.", 401, { headers: oauthChallenge(true, at) });
     case "blocked":
       // On v1 the words Poppy 7 gives a refused client_id, which an agent reads by this shape.
       return at === "v1"
         ? poppyError("invalid_session", "this client_id is refused")
         : fail("unauthenticated", "This client has been blocked.", 401, { headers: oauthChallenge(true, at) });
-    case "not-entitled":
-      // Not an invalid token: the plan, not the credential, is what lapsed.
-      return fail("not-entitled", "This account's plan does not include API access.", 402, {
-        headers: oauthChallenge(false, at),
-      });
     case "unknown":
     default:
       return unknownTokenResponse(at);
   }
 }
 
-function refusalResponse(refusal: ActorRefusal, scope: ApiScope): Response {
+function refusalResponse(refusal: ActorRefusal, scope: ApiScope | undefined): Response {
   if (refusal.reason === "oauth") return oauthRefusalResponse(refusal.refusal, inMcpDispatch() ? "mcp" : "v1");
   if (refusal.reason === "anonymous") {
     // Poppy 7: a signed-out request to an account endpoint is told which scopes to sign in for.
+    // A public read names none: any token, or a signed-out Session, may read it.
     return fail("unauthenticated", "This endpoint needs an API token.", 401, {
-      headers: { "WWW-Authenticate": `Bearer scope="${scope}"` },
+      headers: scope === undefined ? BEARER_CHALLENGE : { "WWW-Authenticate": `Bearer scope="${scope}"` },
     });
   }
   switch (refusal.refusal.reason) {
@@ -998,14 +1046,11 @@ function refusalResponse(refusal: ActorRefusal, scope: ApiScope): Response {
         );
       }
       return fail("token-revoked", "This token was revoked.", 401, { headers: BEARER_CHALLENGE });
-    case "not-entitled":
-      // A lapse disables rather than revokes, so the message names the plan
-      // and not the token — re-subscribing brings every token back.
-      return fail(
-        "not-entitled",
-        "This account's plan does not include API access.",
-        402,
-      );
+    case "account-closed":
+      // As the OAuth refusal above: revoked on the wire, whatever the row says.
+      return fail("token-revoked", "This account is closed.", 401, {
+        headers: BEARER_CHALLENGE,
+      });
     case "unknown":
     default:
       return fail("unauthenticated", "This token is not valid.", 401, {

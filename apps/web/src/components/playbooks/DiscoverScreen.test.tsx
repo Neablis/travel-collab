@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tripCoverFactory } from "@tc/factories";
 import { DiscoverResponse } from "@/lib/playbooks";
 import type { DiscoverDay } from "@/lib/playbooks";
 import { followHistory } from "@/test-support/nextHistory";
@@ -235,20 +236,21 @@ describe("Discover", () => {
     expect(await screen.findByRole("heading", { level: 2, name: title })).toBeTruthy();
   });
 
-  // Its cards come in two sizes, and their titles sit one level under it.
-  // Test-pruning: two cards, not six — this page test's contribution is
-  // that the page applies sizes and titles cards under the results
-  // heading; the six-long rhythm (wide first and every fifth) is proven
-  // at the unit layer by editorialSize in DiscoverCard.test.tsx.
-  it("lays the results out wide, then standard, each card titled under the results' heading", async () => {
-    const two = Array.from({ length: 2 }, (_, i) =>
-      day({ savedDayId: `aa000000-0000-4000-8000-00000000000${i}`, name: `Day ${i}` }),
-    );
+  // Its cards come in sizes the days decide, and their titles sit one level
+  // under it. Test-pruning: two cards — this page test's contribution is that
+  // the page applies `discoverSizes` and titles cards under the results
+  // heading; the rules themselves are proven at the unit layer in
+  // DiscoverCard.test.tsx.
+  it("sizes the results from the days, each card titled under the results' heading", async () => {
+    const two = [
+      day({ savedDayId: "aa000000-0000-4000-8000-000000000000", name: "Day 0", cover: tripCoverFactory.build(), adds: 9 }),
+      day({ savedDayId: "aa000000-0000-4000-8000-000000000001", name: "Day 1" }),
+    ];
     searchPlaybooksMock.mockResolvedValue(ok(response({ days: two })));
     render(<DiscoverScreen />);
     const results = await screen.findByRole("list", { name: "Results" });
     expect(within(results).getAllByTestId("discover-card").map((card) => card.getAttribute("data-size"))).toEqual([
-      "wide", "standard",
+      "feature", "standard",
     ]);
     expect(within(results).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(
       two.map((d) => d.name),

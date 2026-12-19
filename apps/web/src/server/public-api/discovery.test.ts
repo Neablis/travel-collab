@@ -308,7 +308,7 @@ describe("/agents.md", () => {
     for (const tool of tools) {
       const row = rows.find((line) => line.startsWith(`| \`${tool.name}\` |`));
       expect(row, tool.name).toBeDefined();
-      expect(row, tool.name).toContain(`\`${tool.scope}\``);
+      expect(row, tool.name).toContain(tool.scope === undefined ? "none (public read)" : `\`${tool.scope}\``);
       if (tool.orScope !== undefined) expect(row, tool.name).toContain(` or \`${tool.orScope}\``);
     }
     expect(tools.some((tool) => tool.orScope !== undefined), "no tool with an orScope to check").toBe(true);

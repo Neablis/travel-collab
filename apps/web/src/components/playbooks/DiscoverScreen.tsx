@@ -28,7 +28,7 @@ import {
 import { PlaceSearch, type PlacePick } from "@/components/places/PlaceSearch";
 import { track } from "@/lib/analytics";
 import { DISCOVER_URL_DEFAULTS, discoverQueryString, parseDiscoverQuery, type DiscoverUrlState } from "./discoverUrl";
-import { DiscoverCard, editorialSize } from "./DiscoverCard";
+import { DiscoverCard, discoverSizes } from "./DiscoverCard";
 import { DiscoverDaysSkeleton, DiscoverIntro } from "./DiscoverSkeleton";
 import { LibraryMoved, SyncFailure } from "./ReadStates";
 import { useLibraryRead } from "./useLibraryRead";
@@ -494,6 +494,8 @@ export function DiscoverScreen({
   const askedForPlace = cities.length > 0 || countries.length > 0;
 
   const days = feed.data?.days ?? [];
+  // Each card's size, from the page's own days: photo, and how taken-up it is beside the rest.
+  const sizes = discoverSizes(days);
   const siblings = feed.data?.siblings ?? [];
   // What the days on screen were asked for. With nothing read yet there are no
   // days, and the empty state speaks for the search as it stands.
@@ -951,6 +953,8 @@ export function DiscoverScreen({
             // Named, so a screen reader landing here hears where it is.
             tabIndex={-1}
             aria-label="Results"
+            // In order, not dense: `discoverSizes` picks sizes that leave no hole,
+            // so no later card is pulled above an earlier one (PR 880 review).
             className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
             data-testid="discover-results"
           >
@@ -961,7 +965,7 @@ export function DiscoverScreen({
                 // The search on screen rides out with the card, so the day's
                 // back link returns to this tab, these filters and this page.
                 origin={{ from: "playbooks", discover: discoverQueryString({ ...search, after: pagesByLink ? after : null }) }}
-                size={editorialSize(index)}
+                size={sizes[index]}
                 headingLevel={3}
               />
             ))}

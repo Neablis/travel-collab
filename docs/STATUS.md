@@ -33,10 +33,6 @@ general setup.
 
 **M64 closed 2026-11-27, gate 14 of 14, with the PR-previews box amended out** (*Caesura runs on one cheap box, with its own Postgres*; decisions D1–D14, evidence, retro and spend in `docs/milestones/M64-one-cheap-box-own-postgres.md`, ADR-093), by `pnpm milestone close M64 --confirm` on part 0 (PR 794, `claude/caesura-neon-migration-b5c8f3`, prose only), which **merges last**. Every code part is on `main`: PR 795, PRs 796–798 (reverted by PR 801 and restored at cutover in `9b65b733`), PR 799 (`fb30cf02`) and the `version` fix PR 803 (`216b4960`). Production has served from the Netcup box on its own Postgres since 2026-11-26 22:06Z; Hetzner is deleted and Neon is on its free plan, read-only. Monthly cost about $87 before, €16.11 after. Mitchell amended the previews box out ("skip #2"): a preview after PR 803 is not proven. No migration is due (the cutover run read 80/80, `0079_mfa` included).
 
-**M59 closed 2026-11-24, folded into M64** (gate 9 of 9, two boxes amended out to M64 by Mitchell's decision "Fold M59 into M64": the Vercel pause and PR previews). Production has served from the Hetzner box since 2026-11-09. Evidence, retro and spend are in `docs/milestones/M59-self-host-on-coolify-vps.md`; its old STATUS section is in `docs/retros/2026-11-24-status-archive.md`.
-
-**M63 closed 2026-11-22, gate 18 of 18** (*Two pages say Caesura is AI first, and safe to hand to your AI*: `/ai`, `/security`, a *Connect your AI* section on `/developers`, code samples per endpoint, and `/agents.md`; decisions, evidence and retro in `docs/milestones/M63-caesura-works-with-your-ai.md`), by `pnpm milestone close M63 --confirm` on part 0 (PR 783, `ccr-8a6d904d-vhaiet`, prose only), which **merges last**. The five code parts are on `main` through PR 788 (merge `ded937e`). Every clause was checked on production; the last two, the sitemap clause for `/ai` and `/security`, passed only after Mitchell purged Cloudflare's copy of `/sitemap.xml` on 2026-11-22, because it had served a pre-merge file (`s-maxage=86400`). A task to shorten that cache or purge on deploy was suggested and is not filed. ChatGPT was cut by decision 20 (Gemini is the Gemini CLI; Muse is named). Open known issue that recurred: KI-20261111-b. Retro: the orchestrator's share of spend missed its target again (44.5% and 37%, against 15%).
-
 **Next action:**
 000000. **M67:** closed 2026-12-12, gate 10 of 10. Mitchell merges the close PR (`claude/m67-milestone-close`, prose only). Then remove the PR 842 preview (`coolify-preview`, pr 842, `remove` ticked) and run Gate 2 when he wants it (`TODO.md`).
 00000. **M66:** closed 2026-12-07, gate 12 of 12 (three boxes ticked on Mitchell's call with partial production evidence). Mitchell merges PR 828 (part 0, prose only, last). He also deletes the test data listed in the milestone's retro (Leftovers) and does the two operator actions (a Cloudflare bot-protection exemption for `/.well-known/mcp.json` and `/.well-known/mcp`; fix the Riomaggiore pin on the Playbook that has it). Nothing is left to build.
@@ -176,22 +172,6 @@ filed it as harmless preview noise; it was not. The policy now admits the
 Toolbar's origins on preview only, gated on `VERCEL_ENV`, with a test asserting
 production's policy is untouched.
 
-**No longer pending (M59):** previews moved to Coolify and are public, so the
-Vercel Protection Bypass secret this paragraph asked for does not exist and is
-not needed.
-
-**The `_vercel_share` fallback was tested on 2026-08-30 and is not a substitute
-— tried while looking for M18b's gate evidence.** A freshly minted link gets
-*past* Deployment Protection and is then stopped by `429 Vercel Security
-Checkpoint` at the redeem step, twice, five minutes apart, before any app
-response. That is Vercel's anti-bot interstitial challenging the client —
-headless Chromium on a datacenter IP — not rate limiting and not the protection
-layer. It suits a person in a browser; it does not reliably suit the automated
-walk. The bypass secret is honoured before the checkpoint renders, which is why
-it is the only dependable route. `docs/guidelines/cloud-agent-sessions.md`
-carries the detail. Treat the secret like `FLAGS_SECRET`:
-it unlocks every protected deployment this project has.
-
 **Not blocking:** KI-15 stays downgraded — the silent-corruption half (an
 unbiased top match overwriting correct model coordinates; rate-limit failures
 swallowed into coordinate-less locations) is fixed. The remaining architectural
@@ -245,3 +225,4 @@ carries the next step.
 | The M58, M44, M57, M43, M56, M55, M54, M49 and M52 close-outs, moved 2026-11-21 to restore the surface budget's headroom | `docs/retros/2026-11-21-status-archive.md` |
 | M59's section and its *Next action* item, moved 2026-11-24 when M59 closed folded into M64 | `docs/retros/2026-11-24-status-archive.md` |
 | The M62, M60 and M61 close-out paragraphs and their *Next action* items, moved 2026-12-12 to restore the surface budget's headroom | `docs/retros/2026-12-12-status-archive.md` |
+| The M59 and M63 close-outs and the stale Vercel preview-bypass paragraphs, moved 2026-12-13 | `docs/retros/2026-12-13-status-archive.md` |

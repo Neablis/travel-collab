@@ -4,7 +4,7 @@ import type { McpTool } from "./tools";
 import { mcpToolScopes } from "./toolScopes";
 
 /** A handler that declares `scope` the way `route()` does, with nothing behind it. */
-function declaring(scope: string, orScope?: string): DeclaredHandler {
+function declaring(scope: string | undefined, orScope?: string): DeclaredHandler {
   const handler = (async () => new Response()) as unknown as DeclaredHandler;
   Object.defineProperty(handler, DECLARED, { value: { scope, orScope } });
   return handler;
@@ -24,10 +24,13 @@ describe("mcpToolScopes", () => {
     const rows = mcpToolScopes([
       fixture("fixture_read", "Reads a fixture. Then a second sentence a table does not need.", declaring("trips:read")),
       fixture("fixture_share", "Shares a fixture.", declaring("sharing:write", "trips:write")),
+      fixture("fixture_public", "Reads published fixtures.", declaring(undefined)),
     ]);
     expect(rows).toEqual([
       { name: "fixture_read", description: "Reads a fixture.", scope: "trips:read" },
       { name: "fixture_share", description: "Shares a fixture.", scope: "sharing:write", orScope: "trips:write" },
+      // A public read declares no scope, and the row says so by having none.
+      { name: "fixture_public", description: "Reads published fixtures." },
     ]);
   });
 });

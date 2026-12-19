@@ -4,6 +4,7 @@ import Credentials from "next-auth/providers/credentials";
 import type { Provider } from "next-auth/providers";
 import type { NextAuthConfig, Session } from "next-auth";
 import { isDevLoginEnabled } from "@/lib/devLogin";
+import { REVIEWER_PROVIDER_ID } from "@/lib/reviewerProvider";
 import { deployEnv } from "@/lib/deployment/env";
 
 // Proxy-safe Auth.js configuration (ADR-024, superseding ADR-023). This is
@@ -207,8 +208,8 @@ export type SessionWithMfa = Session & { mfaPending?: boolean; mfaAt?: number; s
 
 /** What the `jwt` callback may ask the server about an account (M62, ADR-092). */
 export interface SessionLookup {
-  /** The account's current second-factor state: `mfa_enabled_at` set, and `security_epoch`. */
-  stateFor(userId: string): Promise<{ enabled: boolean; epoch: number }>;
+  /** The account's current second-factor state: `mfa_enabled_at` set, `security_epoch`, and whether it is closed. */
+  stateFor(userId: string): Promise<{ enabled: boolean; epoch: number; closed: boolean }>;
   /**
    * The factor a NextAuth `update` payload proves, or null. The payload comes from
    * the browser, so only a server-minted proof counts (`server/mfa/state.ts`).
@@ -256,9 +257,13 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
       // Stamped at mint time, so the claim describes where the credential
       // was actually issued rather than where it is being presented.
       token.env = authEnvironment();
-      // Google, or dev login standing in for it, is the first factor and the
-      // only one a sign-in can be. A second is added by `update`, never here.
-      token.amr = ["google"];
+      // The first factor is whatever actually authenticated: Google (or dev
+      // login standing in for it), or the reviewer account's password
+      // (`server/reviewerLogin.ts`, registered only in `server/auth.ts`).
+      // Naming the password honestly keeps a password session from ever
+      // reading as a Google one. A second factor is added by `update`,
+      // never here.
+      token.amr = [account?.provider === REVIEWER_PROVIDER_ID ? "password" : "google"];
       delete token.mfaAt;
       delete token.proofExp;
       // Adding a first factor to an account with MFA off asks for a fresh Google
@@ -269,6 +274,12 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
       // session's proof upgrades no other, whatever the account.
       token.sid = crypto.randomUUID();
       const state = await lookup?.stateFor(subject);
+      // A sign-in can race a close: `recordSignIn` read the account open,
+      // the close committed (epoch bumped, credentials revoked), and this
+      // read is the first to see it. Stamping the new epoch would mint a
+      // session that outlives the close, so a closed account gets no
+      // session at all, here at mint time.
+      if (state?.closed) return null;
       token.epoch = state?.epoch ?? 0;
       token.mfaRequired = state?.enabled ?? false;
       return token;
@@ -299,6 +310,11 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
     // revocation check that fell back to the token's own epoch would let a revoked
     // session through for as long as the database was down.
     const state = await lookup.stateFor(userId);
+    // Closed ends the session whatever epoch the token carries, and before
+    // the proof below can adopt the current epoch: the session that raced
+    // the close holds the new epoch already, and a second-factor proof
+    // minted before it must not resurrect one that does not.
+    if (state.closed) return null;
     // Checked BEFORE the epoch: the session that just changed a factor bumped the
     // epoch under its own token, and this is how it gets a current one. The proof
     // is for this account and this epoch, so a revoked cookie cannot use it.
@@ -311,7 +327,7 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
       // An `epoch` proof presented no factor, so it neither adds one to `amr` nor
       // restarts the fresh-check clock: chaining it would keep a stolen check fresh.
       if (proved.method !== "epoch") {
-        token.amr = ["google", proved.method];
+        token.amr = [(token.amr as string[] | undefined)?.[0] ?? "google", proved.method];
         token.mfaAt = Date.now();
       }
       token.epoch = state.epoch;

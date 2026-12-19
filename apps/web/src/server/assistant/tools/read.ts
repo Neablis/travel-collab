@@ -99,6 +99,14 @@ export interface TripDayReadout {
   cities: string[];
   stopCount: number;
   /**
+   * The titles of the day's stops in time order, travel legs and the hotel
+   * left out: what is planned there, not how one gets about or where one
+   * sleeps. The 2026-12-14 Kyoto build's continuation turns read the earlier
+   * days as counts alone and planned Kinkaku-ji on days 3, 9 and 14
+   * (`docs/plans/2026-12-17-no-repeats-and-whole-trip-asks.md`, part 1).
+   */
+  stops: string[];
+  /**
    * How many of those stops still need booking, by `@/lib/needsBooking`'s rule
    * (narrower than "kind neither `booked` nor `transit`" — see KI-86).
    *
@@ -154,6 +162,7 @@ export const TripReadoutSchema: z.ZodType<TripReadout> = z.object({
       date: z.string().nullable(),
       cities: z.array(z.string()),
       stopCount: z.number(),
+      stops: z.array(z.string()),
       toBook: z.number(),
       costSubtotal: z.number(),
     }),
@@ -162,12 +171,26 @@ export const TripReadoutSchema: z.ZodType<TripReadout> = z.object({
 });
 
 /**
+ * The titles of day `index`'s planned stops in time order: every stop but a
+ * travel leg (`transit`) and a hotel (`lodging`), the two a trip repeats by
+ * nature and a plan does not choose day by day.
+ */
+function plannedTitles(detail: TripDetail, index: number): string[] {
+  const stops = (detail.days[index]?.activityIds ?? []).flatMap((id) => (detail.activities[id] ? [detail.activities[id]] : []));
+  return stopsInTimeOrder(stops)
+    .filter((stop) => stop.kind !== "transit" && !stop.tags.includes("lodging"))
+    .map((stop) => stop.title);
+}
+
+/**
  * The trip noun. No computation — ADR-022 records this tool as earned by the
  * NOUN, not by arithmetic, and the model's own reading of a day list is fine.
  *
- * Per-day stop counts and cost subtotals rather than stop titles: the point of
- * a separate `read_day` is that a 14-day trip's every stop does not have to be
- * re-sent to answer "how long is this trip?".
+ * Per-day stop titles, counts and cost subtotals, but no stop's time, place,
+ * notes or cost: those are `read_day`'s, so a 14-day trip's every stop is not
+ * re-sent in full to answer "how long is this trip?". The titles alone are here
+ * because a turn planning some days must see what the others already hold
+ * (plan part 1, the Kyoto retro).
  *
  * This is the per-day readout at every length; what the TOOL returns past
  * `OVERVIEW_ABOVE_DAYS` is `readTripForModel`'s choice, not this function's.
@@ -188,6 +211,7 @@ export function readTrip(detail: TripDetail, guests: readonly Guest[] = []): Tri
       date: day.date,
       cities: citiesOfDay(detail, index),
       stopCount: day.activityIds.length,
+      stops: plannedTitles(detail, index),
       toBook: day.activityIds.filter((id) => {
         const activity = detail.activities[id];
         return activity !== undefined && needsBooking(activity);
@@ -213,9 +237,11 @@ export function readTrip(detail: TripDetail, guests: readonly Guest[] = []): Tri
 // has rather than how many days.
 //
 // A model that needs a particular day then LOCATES it with `find_days` and reads
-// only that one. The overview is deliberately not a way to answer a stop-level
-// question — it carries no titles at all — so the honest path for "what do we
-// do in Osaka?" is overview → `find_days({ city })` → `read_day`.
+// only that one. The overview is still not a way to answer a stop-level
+// question: it carries each place's title and days (`placesOnTrip`, so a plan
+// can see what is already on the trip), never its time, notes or cost, so the
+// honest path for "what do we do in Osaka?" is overview → `find_days({ city })`
+// → `read_day`.
 
 /**
  * Above this many days, `read_trip` returns the overview rather than a row per
@@ -235,6 +261,8 @@ export const OVERVIEW_ABOVE_DAYS = 20;
 // there is nothing more.
 const MAX_OVERVIEW_SEGMENTS = 40;
 const MAX_OVERVIEW_RANGES = 30;
+/** How many places the overview lists (`placesOnTrip`); the rest are counted in `placesOmitted`. */
+const MAX_OVERVIEW_PLACES = 60;
 
 /**
  * One run of consecutive days that end in the same city.
@@ -296,6 +324,15 @@ export interface TripOverviewReadout {
   /** How many stops on days carry each tag (`ActivityTag`), and are of each kind. */
   stopTags: Record<string, number>;
   stopKinds: Record<string, number>;
+  /**
+   * Every planned place on the trip once, by title, with the days it is on
+   * ("3, 9"), in the order first planned: the overview's answer to "what is
+   * already on this trip?" (plan part 1, the Kyoto retro). Travel legs and the
+   * hotel are left out, as on the per-day rows. Capped at `MAX_OVERVIEW_PLACES`.
+   */
+  placesOnTrip: { name: string; days: string }[];
+  /** How many places past `MAX_OVERVIEW_PLACES` were left out. */
+  placesOmitted: number;
   /** Stops in the backlog, on no day. */
   backlog: number;
   /** Active conflicts by kind. Those on a day are on that day's `read_day`. */
@@ -337,6 +374,8 @@ export const TripOverviewReadoutSchema: z.ZodType<TripOverviewReadout> = z.objec
   emptyDays: z.string(),
   stopTags: z.record(z.string(), z.number()),
   stopKinds: z.record(z.string(), z.number()),
+  placesOnTrip: z.array(z.object({ name: z.string(), days: z.string() })),
+  placesOmitted: z.number(),
   backlog: z.number(),
   conflicts: z.record(z.string(), z.number()),
   tripWideConflicts: z.array(ConflictSummarySchema),
@@ -435,6 +474,17 @@ export function readTripOverview(detail: TripDetail, guests: readonly Guest[] = 
       countInto(stopKinds, activity.kind);
     }
   }
+  // One entry a place, keyed by its title in any case, named as first planned.
+  const places = new Map<string, { name: string; days: number[] }>();
+  rows.forEach((row) => {
+    for (const title of row.stops) {
+      const key = title.trim().toLowerCase();
+      const place = places.get(key) ?? { name: title, days: [] };
+      if (!place.days.includes(row.day)) place.days.push(row.day);
+      places.set(key, place);
+    }
+  });
+  const placesOnTrip = [...places.values()].map((place) => ({ name: place.name, days: rangesOf(place.days) }));
   const conflicts: Record<string, number> = {};
   const onSomeDay = new Set(detail.days.flatMap((day) => day.activityIds));
   const subjectsById = new Map(detail.conflicts.map((c) => [c.id, c.subjects]));
@@ -465,6 +515,8 @@ export function readTripOverview(detail: TripDetail, guests: readonly Guest[] = 
     emptyDays: rangesOf(rows.filter((row) => row.stopCount === 0).map((row) => row.day)),
     stopTags,
     stopKinds,
+    placesOnTrip: placesOnTrip.slice(0, MAX_OVERVIEW_PLACES),
+    placesOmitted: Math.max(0, placesOnTrip.length - MAX_OVERVIEW_PLACES),
     backlog: detail.backlog.length,
     conflicts,
     tripWideConflicts,
@@ -1226,6 +1278,7 @@ function fencedTrip(readout: TripReadout | TripOverviewReadout): TripReadout | T
         city: untrustedOrNull(segment.city),
         alsoTouches: untrustedAll(segment.alsoTouches),
       })),
+      placesOnTrip: readout.placesOnTrip.map((place) => ({ ...place, name: untrusted(place.name) })),
       tripWideConflicts: fencedConflicts(readout.tripWideConflicts),
     };
   }
@@ -1233,9 +1286,9 @@ function fencedTrip(readout: TripReadout | TripOverviewReadout): TripReadout | T
     ...readout,
     name: untrusted(readout.name),
     // `currency` is an ISO code from the contract's own enum, and every other
-    // field on a day is a count, a cost or a date. `cities` is the one that
-    // comes from `Location.city`, which a person typed.
-    days: readout.days.map((day) => ({ ...day, cities: untrustedAll(day.cities) })),
+    // field on a day is a count, a cost or a date, but two: `cities` comes from
+    // `Location.city` and `stops` from the stops' titles, both typed by a person.
+    days: readout.days.map((day) => ({ ...day, cities: untrustedAll(day.cities), stops: untrustedAll(day.stops) })),
     conflicts: fencedConflicts(readout.conflicts),
   };
 }
@@ -1309,7 +1362,7 @@ const STOP_LEVEL_CLASSES = ["question", "edit", "plan"] as const satisfies reado
 export const readTripTool = defineTool({
   name: "read_trip",
   description:
-    `Read this trip's shape: name, currency, start date, how many days, how many members and how many people are travelling (members and their guests; a member can be on the trip and not travelling; a stop nobody is picked for is priced for the travellers, so at zero when nobody is travelling), each day's date, which city (or cities, on a travel day) it touches, stop count, how many of its stops still need booking and cost subtotal, the trip cost total, and any active conflicts. Start here — the \`cities\` field is how you find which days are near a place without reading every day. Past ${OVERVIEW_ABOVE_DAYS} days it returns an overview instead (city segments with their days, and counts): find the days you need there (or with find_days, if you have it), then read only those.`,
+    `Read this trip's shape: name, currency, start date, day count, members and travellers (members plus guests; a member may be on the trip and not travelling; a stop nobody is picked for is priced for the travellers, so at zero when nobody is travelling); per day its date, the city (or cities, on a travel day) it touches, its stop titles in time order (travel legs and hotels left out; repeat one only if asked), stop count, stops still to book and cost subtotal; the trip cost total; and active conflicts. Start here; \`cities\` finds the days near a place. Past ${OVERVIEW_ABOVE_DAYS} days it returns an overview instead (city segments with their days, counts, each place with its days): find the days you need there (or with find_days, if you have it), then read only those.`,
   domain: "itinerary",
   effect: "read",
   spend: "none",

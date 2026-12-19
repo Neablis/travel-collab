@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeStripeKey, otherFakeStripeKey } from "@/test-support/stripeSignature";
 import {
+  cancelSubscription,
   createCustomer,
   findPriceByLookupKey,
+  invoiceIdForPaymentIntent,
+  retrieveInvoice,
   retrieveSubscription,
   retrieveSubscriptionWithItems,
 } from "./stripeApi";
@@ -166,5 +169,60 @@ describe("the key a request is made with", () => {
     await createCustomer({ userId: "u1", email: null, mode: "live" });
     expect(requestedHeaders(0)["Idempotency-Key"]).toBe("customer:test:u1");
     expect(requestedHeaders(1)["Idempotency-Key"]).toBe("customer:live:u1");
+  });
+});
+
+// **The refund chain's wire** (2026-12-12). On the pinned basil version a
+// charge names no invoice and an invoice names no charge: the link is the
+// invoice payment, looked up by payment intent. These pin the spellings a
+// mock cannot, the same reason `lookup_keys[]` is pinned above.
+describe("the calls a full refund makes", () => {
+  it("finds the invoice a payment intent paid, by the nested payment filter", async () => {
+    fetchMock.mockImplementation(async () =>
+      okJson({ object: "list", data: [{ id: "inpay_1", invoice: "in_123" }] })(),
+    );
+
+    await expect(invoiceIdForPaymentIntent("pi_123", "test")).resolves.toBe("in_123");
+
+    const url = requestedUrl(0);
+    expect(url.pathname).toBe("/v1/invoice_payments");
+    expect(url.searchParams.get("payment[type]")).toBe("payment_intent");
+    expect(url.searchParams.get("payment[payment_intent]")).toBe("pi_123");
+    // Only the payment that was credited to the invoice: an open or canceled
+    // invoice payment naming the same intent paid nothing, and with `limit: 1`
+    // it could otherwise be the one row returned.
+    expect(url.searchParams.get("status")).toBe("paid");
+  });
+
+  it("answers null when no invoice payment names the payment intent", async () => {
+    await expect(invoiceIdForPaymentIntent("pi_123", "test")).resolves.toBeNull();
+  });
+
+  it("retrieves the invoice by id", async () => {
+    fetchMock.mockImplementation(async () => okJson({ id: "in_123" })());
+
+    await retrieveInvoice("in_123", "test");
+
+    expect(requestedUrl(0).pathname).toBe("/v1/invoices/in_123");
+  });
+
+  // Immediate, with no final invoice and no proration credit: the refund
+  // already gave the money back, so a prorated credit on top would pay the
+  // account twice for the same period.
+  it("cancels immediately, without prorating, under the caller's idempotency key", async () => {
+    fetchMock.mockImplementation(async () => okJson({ id: "sub_123", status: "canceled" })());
+
+    await cancelSubscription("sub_123", "test", "refund-cancel:ch_123");
+
+    const url = requestedUrl(0);
+    expect(url.pathname).toBe("/v1/subscriptions/sub_123");
+    const [, init] = fetchMock.mock.calls[0] as [
+      string,
+      { method: string; body: string; headers: Record<string, string> },
+    ];
+    expect(init.method).toBe("DELETE");
+    expect(new URLSearchParams(init.body).get("prorate")).toBe("false");
+    expect(new URLSearchParams(init.body).get("invoice_now")).toBe("false");
+    expect(init.headers["Idempotency-Key"]).toBe("refund-cancel:ch_123");
   });
 });

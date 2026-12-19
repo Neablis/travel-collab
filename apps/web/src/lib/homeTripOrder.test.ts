@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TripSummary } from "@tc/contracts";
 import { tripSummaryFactory, uuidFrom } from "@tc/factories";
-import { orderHomeTrips, tripHasEnded } from "./homeTripOrder";
+import { homeTripSection, orderHomeTrips, tripHasEnded } from "./homeTripOrder";
 
 // KI-034: Home's hero is `orderHomeTrips(...)[0]`. Each list below is given in
 // the server's order (newest-created first), which is the tie-break.
@@ -108,5 +108,17 @@ describe("tripHasEnded", () => {
   it("never ends a trip with no last day", () => {
     expect(tripHasEnded(trip("undated", null), new Date(2030, 0, 1))).toBe(false);
     expect(tripHasEnded(trip("dated, no days", "2020-01-01", null), new Date(2030, 0, 1))).toBe(false);
+  });
+});
+
+// 2026-12-16: Home splits its grid into coming up, not scheduled, and past.
+describe("homeTripSection", () => {
+  it("puts under-way and upcoming trips in coming, undated in unscheduled, and finished ones in past", () => {
+    expect(homeTripSection(trip("under way", "2026-09-20", "2026-09-30"), TODAY)).toBe("coming");
+    expect(homeTripSection(trip("starts today", TODAY, null), TODAY)).toBe("coming");
+    expect(homeTripSection(trip("next month", "2026-10-20"), TODAY)).toBe("coming");
+    expect(homeTripSection(trip("no dates", null), TODAY)).toBe("unscheduled");
+    expect(homeTripSection(trip("last year", "2025-09-20"), TODAY)).toBe("past");
+    expect(homeTripSection(trip("dated, no days, gone by", "2026-09-01", null), TODAY)).toBe("past");
   });
 });

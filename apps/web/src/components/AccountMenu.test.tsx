@@ -15,6 +15,20 @@ vi.mock("next-auth/react", () => ({
 // Where the signed-out header's two doors come back to.
 vi.mock("next/navigation", () => ({ usePathname: () => "/playbooks/day/d1" }));
 
+/** Every href a `next/link` was rendered with; the real link still renders. */
+const linkHrefs = vi.hoisted(() => [] as unknown[]);
+vi.mock("next/link", async (importOriginal) => {
+  const real = await importOriginal<typeof import("next/link")>();
+  const { createElement } = await import("react");
+  return {
+    ...real,
+    default: (props: Parameters<typeof real.default>[0]) => {
+      linkHrefs.push(props.href);
+      return createElement(real.default, props);
+    },
+  };
+});
+
 // **`useSessionUser` reads `/api/auth/session` directly** rather than through
 // next-auth's `getSession()`, which returns `null` for a FAILED request and a
 // confirmed signed-out session alike (CodeRabbit, PR #196). The mock above is
@@ -490,6 +504,19 @@ describe("AccountMenu — the operator console", () => {
     await userEvent.click(screen.getByRole("button", { name: /account/i }));
     const link = await screen.findByRole("link", { name: "Operator console" });
     expect(link.getAttribute("href")).toBe("/admin");
+  });
+
+  // A client-side hop keeps the page's `frame-src 'none'`, and the Analytics
+  // tab's Umami frames were blocked until a reload (2026-12-16). A plain
+  // anchor loads `/admin` whole, with its own policy.
+  it("loads the console as a whole document, not a client-side hop", async () => {
+    fetchPreferencesMock.mockResolvedValue({ ok: true, value: { preferences: PREFS, isAdmin: true } });
+    linkHrefs.length = 0;
+    renderInShell();
+    await userEvent.click(screen.getByRole("button", { name: /account/i }));
+    await screen.findByRole("link", { name: "Operator console" });
+    expect(linkHrefs.length).toBeGreaterThan(0);
+    expect(linkHrefs).not.toContain("/admin");
   });
 
   // A failed read is a menu without the item, never a menu with it: an item

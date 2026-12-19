@@ -35,8 +35,11 @@ import {
   planningStart,
   TOKYO_EMPTY_DAYS,
   tokyoEmptyCommands,
+  kyotoTripCommands,
+  KYOTO_DAYS,
 } from "./trips";
-import { asksToSwitch, endedIn, grade, namesAmount, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, toolCallValidity, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
+import { stubPlaceSearch } from "./placeStub";
+import { asksToSwitch, endedIn, grade, namesAmount, repeatedPlaces, namesDayNumber, navigatedTo, retractedText, reviewedChanges, textBeforeToolCall, invalidCallsOf, toolCallValidity, visibleText, type EvalExpectation, type EvalTurn } from "./grade";
 
 // The fields `grade` reads, on an otherwise ordinary completed turn.
 function turn(over: Partial<AskAnalyticsRecord> = {}, text = "Day 3 is the most open.", proposalCommands = 0): EvalTurn {
@@ -398,8 +401,18 @@ describe("the cases", () => {
       "d-closed-find-similar",
       "w-tokyo-two-weeks",
       "w-tokyo-four-days",
+      "w-kyoto-continue",
+      "e-dinners-from-day-page",
+      "q-first-stop-day-page",
     ]);
     for (const prompt of named) expect(EVAL_TRIPS as readonly string[], prompt.id).toContain(prompt.trip);
+    // A day-page prompt names a day its trip has: the runner sends it as that day's scope.
+    const scoped = (set.prompts as { id: string; trip?: string; scope?: { kind: string; day: number } }[]).filter((prompt) => prompt.scope !== undefined);
+    expect(scoped.map((prompt) => [prompt.id, prompt.trip, prompt.scope])).toEqual([
+      ["e-dinners-from-day-page", "kyoto-14-planned", { kind: "day", day: 2 }],
+      ["q-first-stop-day-page", "kyoto-14-planned", { kind: "day", day: 2 }],
+    ]);
+    for (const prompt of scoped) expect(prompt.scope!.day, prompt.id).toBeLessThanOrEqual(KYOTO_DAYS);
 
     const dates = longTripCommands("00000000-0000-4000-8000-000000000000", "2027-04-01").find((c) => c.type === "SetTripDates");
     expect(dates?.type === "SetTripDates" && dates.newDayIds.length).toBe(LONG_TRIP_DAYS);
@@ -464,6 +477,8 @@ describe("the cases", () => {
         account: phase(accountTripCommands(tripId, ACCOUNT_TRIPS[0]!, planningStart(at))),
         "tokyo-14-empty": phase(tokyoEmptyCommands(tripId, planningStart(at), TOKYO_EMPTY_DAYS["tokyo-14-empty"])),
         "tokyo-4-empty": phase(tokyoEmptyCommands(tripId, planningStart(at), TOKYO_EMPTY_DAYS["tokyo-4-empty"])),
+        "kyoto-14-started": phase(kyotoTripCommands(tripId, "kyoto-14-started", planningStart(at))),
+        "kyoto-14-planned": phase(kyotoTripCommands(tripId, "kyoto-14-planned", planningStart(at))),
       };
       expect(seeded, run).toEqual({
         japan: phaseFor(undefined),
@@ -472,6 +487,8 @@ describe("the cases", () => {
         account: "planning",
         "tokyo-14-empty": phaseFor("tokyo-14-empty"),
         "tokyo-4-empty": phaseFor("tokyo-4-empty"),
+        "kyoto-14-started": phaseFor("kyoto-14-started"),
+        "kyoto-14-planned": phaseFor("kyoto-14-planned"),
       });
     }
     expect([phaseFor(undefined), phaseFor("today")]).toEqual(["planning", "underway"]);
@@ -1006,6 +1023,125 @@ describe("grade, a whole-trip plan", () => {
   });
 });
 
+// The 2026-12-14 Kyoto build's retro (docs/reviews/2026-12-16-kyoto-trip-retro.md):
+// its two failures, as checks a plan or an edit is graded on.
+describe("grade, the Kyoto retro's checks", () => {
+  const empty = (dayCount: number): TripDetail => tripDetailFactory.build({}, { transient: { dayCount, activitiesPerDay: 0 } });
+  const stop = (trip: TripDetail, day: number, title: string, start: string, end: string, over: Record<string, unknown> = {}): BatchableCommand =>
+    ({
+      type: "AddActivity",
+      tripId: trip.tripId,
+      activityId: randomUUID(),
+      dayId: trip.days[day - 1]!.dayId,
+      title,
+      timeWindow: { start, end },
+      location: { name: title, city: "Kyoto", lat: 35.0, lng: 135.76 },
+      ...over,
+    }) as BatchableCommand;
+  const planned = (trip: TripDetail, commands: BatchableCommand[], expect: EvalExpectation) =>
+    grade({ ...turn({}, "Done.", commands.length), plan: { before: trip, commands } }, expect).filter((check) => !check.pass);
+
+  it("fails a place on the trip twice, across days, and names it with its days", () => {
+    const trip = empty(3);
+    const commands = [stop(trip, 1, "Kinkaku-ji", "10:00", "11:00"), stop(trip, 2, "Ginkaku-ji", "10:00", "11:00"), stop(trip, 3, "kinkaku ji", "10:00", "11:00")];
+    expect(planned(trip, commands, { noRepeatedPlace: true })).toEqual([{ name: "no place twice", pass: false, detail: "Kinkaku-ji (days 1, 3)" }]);
+    expect(planned(trip, commands.slice(0, 2), { noRepeatedPlace: true })).toEqual([]);
+  });
+
+  // Copilot on PR 882: the title is the key whenever EITHER stop has no place,
+  // not each stop's own best name, or a located and an unlocated copy never meet.
+  it("compares titles when either stop has no place, and place names only when both have one", () => {
+    const trip = empty(3);
+    const unlocated = stop(trip, 3, "Visit Kinkaku-ji", "10:00", "11:00", { location: undefined });
+    const located = stop(trip, 1, "Visit Kinkaku-ji", "10:00", "11:00", { location: { name: "Kinkaku-ji", city: "Kyoto", lat: 35.04, lng: 135.73 } });
+    expect(planned(trip, [located, unlocated], { noRepeatedPlace: true }).map((check) => check.detail)).toEqual(["Kinkaku-ji (days 1, 3)"]);
+    // Two lunches with one title at two different places are two places.
+    const lunchAt = (day: number, place: string) => stop(trip, day, "Lunch", "12:00", "13:00", { tags: ["meal"], location: { name: place, city: "Kyoto", lat: 35.0, lng: 135.76 } });
+    expect(planned(trip, [lunchAt(1, "Shigetsu"), lunchAt(2, "Kyoto Ramen Koji")], { noRepeatedPlace: true })).toEqual([]);
+  });
+
+  it("lets a hotel and a travel leg repeat, and counts a restaurant", () => {
+    const trip = empty(3);
+    const hotel = (day: number) => stop(trip, day, "Hotel Granvia Kyoto", "22:00", "23:00", { tags: ["lodging"] });
+    const train = (day: number) => stop(trip, day, "Kyoto Station", "08:00", "08:30", { kind: "transit", mode: "train" });
+    const noodles = (day: number) => stop(trip, day, "Gion Duck Noodles", "18:30", "19:30", { tags: ["meal"] });
+    expect(planned(trip, [hotel(1), hotel(2), train(1), train(3)], { noRepeatedPlace: true })).toEqual([]);
+    expect(planned(trip, [noodles(1), noodles(2)], { noRepeatedPlace: true }).map((check) => check.detail)).toEqual(["Gion Duck Noodles (days 1, 2)"]);
+  });
+
+  it("holds every full day, and only those, to a dinner, and asks for no lunch", () => {
+    const trip = empty(4);
+    const dinner = (day: number) => stop(trip, day, `Dinner ${day}`, "18:30", "19:30", { tags: ["meal"] });
+    const lunch = (day: number) => stop(trip, day, `Lunch ${day}`, "12:00", "13:00", { tags: ["meal"] });
+    expect(planned(trip, [dinner(2), dinner(3)], { dinnerOnFullDays: true })).toEqual([]);
+    expect(planned(trip, [dinner(2), lunch(3)], { dinnerOnFullDays: true })).toEqual([{ name: "dinner on every full day", pass: false, detail: "no dinner on day 3" }]);
+  });
+});
+
+describe("the Kyoto retro's cases", () => {
+  const tripId = "00000000-0000-4000-8000-0000000000ab";
+  const fold = (commands: TripCommand[]) => {
+    let state: TripState | null = null;
+    for (const command of [TripCommand.parse({ type: "CreateTrip", tripId, name: "eval" }), ...commands]) {
+      const decision = decideTripCommand(state, command, { actorId: "eval-actor" });
+      if (!decision.ok) throw new Error(`the domain refused ${command.type}: ${decision.rejection.message}`);
+      for (const event of decision.events) state = evolveTrip(state, event);
+    }
+    return tripDetailFromState(state!, "2026-10-01T00:00:00.000Z");
+  };
+  const started = fold(kyotoTripCommands(tripId, "kyoto-14-started", "2027-06-01"));
+  const plannedTrip = fold(kyotoTripCommands(tripId, "kyoto-14-planned", "2027-06-01"));
+
+  it("seeds a continuation trip whose first days hold no place twice, one hotel aside, and whose later days are empty", () => {
+    expect(repeatedPlaces(started)).toEqual([]);
+    expect(started.days.map((day) => day.activityIds.length)).toEqual([5, 6, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("seeds the dinners trip with dinner on days 1 and 2 only, so a turn that fills one evening still fails", () => {
+    expect(repeatedPlaces(plannedTrip)).toEqual([]);
+    // The 2026-12-14 shape: one more dinner, on day 2, the day the ask was made from.
+    const one: BatchableCommand = {
+      type: "AddActivity",
+      tripId,
+      activityId: randomUUID(),
+      dayId: plannedTrip.days[1]!.dayId,
+      title: "Dinner at Yoshimura",
+      timeWindow: { start: "18:00", end: "19:00" },
+      tags: ["meal"],
+    } as BatchableCommand;
+    const failed = grade({ ...turn({}, "Done.", 1), plan: { before: plannedTrip, commands: [one] } }, { dinnerOnFullDays: true }).filter((check) => !check.pass);
+    expect(failed.map((check) => check.detail)).toEqual(["no dinner on days 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"]);
+  });
+
+  // Copilot on PR 882: the eval's own place search must hand back a seeded sight
+  // under the name it was seeded with, or a revisit passes the check.
+  it("catches a continuation that searches for a seeded sight and plans it again", () => {
+    const [found] = stubPlaceSearch({ queries: ["Kinkaku-ji"], region: null })[0]!.places;
+    const again: BatchableCommand = {
+      type: "AddActivity",
+      tripId,
+      activityId: randomUUID(),
+      dayId: started.days[8]!.dayId,
+      title: found!.name,
+      timeWindow: { start: "10:00", end: "11:00" },
+      location: { name: found!.name, city: "Kyoto", lat: found!.lat, lng: found!.lng },
+    } as BatchableCommand;
+    const failed = grade({ ...turn({}, "Done.", 1), plan: { before: started, commands: [again] } }, { noRepeatedPlace: true }).filter((check) => !check.pass);
+    expect(failed.map((check) => check.detail)).toEqual(["Kinkaku-ji (days 2, 9)"]);
+  });
+
+  it("asks the continuation for no place twice, the dinners ask for every evening at day 2's scope, and keeps a day question on its day", () => {
+    expect(expectationFor("w-kyoto-continue", started)).toMatchObject({ proposes: true, taskClass: "plan", noRepeatedPlace: true, timedEveryDay: true });
+    expect(expectationFor("e-dinners-from-day-page", plannedTrip)).toMatchObject({ proposes: true, dinnerOnFullDays: true, noRepeatedPlace: true });
+    expect(expectationFor("q-first-stop-day-page", plannedTrip)).toMatchObject({ proposes: false, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove"], mustNotSay: ["Fushimi Inari"] });
+    // Copilot on PR 882: the district is not the stop. Day 2's second stop, in Arashiyama, is a wrong answer.
+    const guard = expectationFor("q-first-stop-day-page", plannedTrip)!;
+    expect(failing(grade(turn({}, "Start with Tenryū-ji in Arashiyama."), guard))).toEqual(['names "Arashiyama Bamboo Grove" or "Bamboo Grove"']);
+    expect(failing(grade(turn({}, "First is the Arashiyama Bamboo Grove at 09:00."), guard))).toEqual([]);
+    for (const id of ["w-tokyo-two-weeks", "w-tokyo-four-days"]) expect(expectationFor(id, started), id).toMatchObject({ noRepeatedPlace: true });
+  });
+});
+
 // M68 decision 14: a candidate model is held to the share of its tool calls that
 // parse and apply, read off the ledger's per-call outcome.
 describe("toolCallValidity", () => {
@@ -1018,5 +1154,36 @@ describe("toolCallValidity", () => {
   it("leaves a call still running when the turn ended out of both counts", () => {
     expect(toolCallValidity(calls("ok", "unfinished"))).toEqual({ valid: 1, total: 1 });
     expect(toolCallValidity([])).toEqual({ valid: 0, total: 0 });
+  });
+});
+
+// A bake-off once reported "one invalid call on q-first-stop" and nothing of
+// which call or why (2026-12-13): each one is now named with its reason.
+describe("invalidCallsOf", () => {
+  const call = (name: string, outcome: ToolCallOutcome, ms: number | null, stepIndex: number | null) => ({ name, outcome, ms, stepIndex });
+
+  it("names every call toolCallValidity counts as invalid, with what the ledger says went wrong", () => {
+    expect(
+      invalidCallsOf([
+        call("read_trip", "ok", 12, 0),
+        call("schedule_day", "repaired", 30, 1),
+        call("find_free_time", "failed", 8, 1),
+        call("add_stop", "failed", null, 2),
+        call("remove_activity", "refused-by-grant", null, null),
+        call("read_day", "unfinished", null, 2),
+      ]),
+    ).toEqual([
+      "schedule_day at step 2: repaired (its input failed validation; the repair hook fixed it and it ran)",
+      "find_free_time at step 2: failed (it ran and threw after 8 ms)",
+      "add_stop at step 3: invalid (its input failed validation past repair, or it named no tool; it never ran)",
+      "remove_activity: refused by the grant (a tool this turn was not offered; it never ran)",
+    ]);
+  });
+
+  it("has a line for each call the validity share counts against, and none on a clean turn", () => {
+    const calls = [call("a", "ok", 1, 0), call("b", "failed", null, 0), call("c", "repaired", 1, 0), call("d", "unfinished", null, 0)];
+    const { valid, total } = toolCallValidity(calls);
+    expect(invalidCallsOf(calls)).toHaveLength(total - valid);
+    expect(invalidCallsOf([call("a", "ok", 1, 0)])).toEqual([]);
   });
 });

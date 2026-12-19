@@ -460,6 +460,13 @@ describe("the confirm step", () => {
     expect(changes.textContent).toContain("October 20");
     expect(changes.textContent).toContain("Until then nothing changes");
     expect(screen.queryByTestId("confirm-due-today")).toBeNull();
+    // Cancelling charges nothing and refunds nothing by itself, but the
+    // terms promise a full refund within 30 days of a charge, so the order
+    // card must point at that window instead of saying nothing is refunded.
+    const order = screen.getByTestId("confirm-order");
+    expect(order.textContent).toContain("within 30 days of a charge");
+    expect(order.textContent).toContain("full refund");
+    expect(order.textContent).not.toContain("nothing is refunded");
   });
 });
 

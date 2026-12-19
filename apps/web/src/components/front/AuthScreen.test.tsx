@@ -656,7 +656,8 @@ describe("AuthScreen", () => {
   // Google works, so it stays even when Google is unavailable.
   it("keeps the generic terms footnote in signup mode even when Google is unavailable", () => {
     render(<AuthScreen mode="signup" devLoginEnabled={false} googleAvailable={false} />);
-    expect(screen.getByText("By continuing you agree to the terms and the privacy notice.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "terms" }).getAttribute("href")).toBe("/terms");
+    expect(screen.getByRole("link", { name: "privacy notice" }).getAttribute("href")).toBe("/privacy");
   });
 
   it("still runs the dev-login form when Google is unavailable but dev login is enabled", async () => {

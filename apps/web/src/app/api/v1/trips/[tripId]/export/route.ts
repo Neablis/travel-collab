@@ -26,17 +26,12 @@ import { route } from "@/server/public-api/route";
 //
 // **Free to every plan, and that is a property of this file rather than a
 // claim about it.** There is no `accountCan` here and there is none in
-// `route()`: `api.tokens` gates minting and verifying a *token*, and a session
+// `route()`: `trips:read` is a free read scope (decision 10), and a session
 // actor satisfies every scope (`public-api/actor.ts`). So the browser calls
-// this same endpoint with the cookie it already has, and a `free` account
-// meets no entitlement anywhere on the path. That is why link 2 needs no
-// second route, no `apiClient` helper and no MSW handler.
-//
-// The asymmetry a support conversation will eventually hit, written down:
-// exporting THROUGH THE API still needs a token, and a token still needs
-// `api.tokens` on `premium@v2`. That is the API being gated, exactly as it
-// already is for `GET /v1/trips` — not export being gated. The free path is
-// the UI one.
+// this same endpoint with the cookie it already has, a `free` account's
+// token can call it too, and neither meets an entitlement anywhere on the
+// path. That is why link 2 needs no second route, no `apiClient` helper and
+// no MSW handler.
 export const { GET } = route({
   GET: {
     summary: "Download a trip's days and stops as a content-bundle file you can re-import",
