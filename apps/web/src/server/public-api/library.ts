@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SavedDay, SavedDayVisibility, type TripDetail } from "@tc/contracts";
+import { SavedDay, SavedDayVisibility, type Location, type TripDetail } from "@tc/contracts";
+import { titleNameVerdict } from "@/server/ai/geocodeNameMatch";
 import {
   captureDays,
   deleteSavedDay,
@@ -11,6 +12,7 @@ import {
   type RemovedDateAnchor,
 } from "@/server/savedDays";
 import { PublicApiError } from "./commands";
+import { foldToSlug } from "@/lib/playbookUrls";
 import {
   decodeKeyedCursor,
   keyedCursor,
@@ -40,8 +42,24 @@ import {
  */
 export const LibraryDay = SavedDay.omit({ version: true, summary: true });
 
-/** `?visibility=` on `GET /v1/playbooks` (ADR-050, Pass A). The library's list takes no query. */
-const VisibilityFilter = z.object({ visibility: SavedDayVisibility.optional() });
+/**
+ * `?visibility=`, `?q=` and `?view=` on `GET /v1/playbooks` (ADR-050, Pass A;
+ * M66 D9). The library's list takes no query.
+ */
+const PlaybookListQuery = z.object({
+  visibility: SavedDayVisibility.optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe("Only Playbooks whose name or a city contains this text, ignoring case and accents."),
+  view: z
+    .enum(["full", "summary"])
+    .optional()
+    .describe("`summary` answers each Playbook without its stops: id, name, visibility, day count, cities, version and url."),
+});
 
 /**
  * `GET` over your saved days, newest first, keyset-paged. `summary` is the only
@@ -55,32 +73,44 @@ export function savedDayCollection(
     readonly filterable?: boolean;
     readonly item?: z.ZodType<{ savedDayId: string; createdAt: string }>;
     /**
-     * The record each stored day is answered as, before `item` parses it.
-     * `/v1/playbooks` passes `asPlaybook`, which adds the `playbookId` alias
-     * its `item` requires; omitted, the day is parsed as it is stored.
+     * The records a page of stored days is answered as, before `item` parses
+     * them. `/v1/playbooks` passes `asPlaybooks`, which adds the keys its
+     * `item` requires; omitted, each day is parsed as it is stored. `summary`
+     * is what `?view=summary` makes of each record.
      */
-    readonly view?: (day: z.infer<typeof SavedDay>) => unknown;
+    readonly view?: (days: z.infer<typeof SavedDay>[]) => Promise<unknown[]>;
+    readonly summary?: (record: never) => unknown;
   } = {},
 ): CollectionDef<CollectionItem> {
   const item = options.item ?? SavedDay;
-  const view = options.view ?? ((day: z.infer<typeof SavedDay>) => day);
+  const view = options.view ?? (async (days: z.infer<typeof SavedDay>[]) => days);
   return {
     summary,
     scope: "library:read",
     // `current:read` carries the library wholesale: a token that may read the
     // current trips may also read the saved days and Playbooks.
     orScope: "current:read",
-    ...(options.filterable === true ? { query: VisibilityFilter } : {}),
+    ...(options.filterable === true ? { query: PlaybookListQuery } : {}),
     collection: {
       item,
       cursorOf: (day: z.infer<typeof LibraryDay>) => keyedCursor(day.createdAt, day.savedDayId),
     },
     handle: async ({ actor, page, query }) => {
-      const wanted = (query as z.infer<typeof VisibilityFilter> | undefined)?.visibility;
+      const { visibility, q, view: shown } = (query as z.infer<typeof PlaybookListQuery> | undefined) ?? {};
+      // Folded the way Discover matches a city (`foldToSlug`, KI-2026-10-05-d),
+      // so "sao paulo" finds "São Paulo"; the lowercase comparison always
+      // applies too. A q holding a character the fold would drop ("東京 trip",
+      // "C++") is not folded, or it would match on its ASCII part alone.
+      const needle = q?.toLowerCase();
+      const folded = q !== undefined && /^[\p{Script=Latin}\p{N}\s-]+$/u.test(q) ? foldToSlug(q) : "";
+      const hits = (text: string) =>
+        text.toLowerCase().includes(needle!) || (folded !== "" && foldToSlug(text).includes(folded));
       // Filtered before paging, so a page is `limit` matching items and the
       // cursor stays a position in the filtered list.
       const all = (await listSavedDays(actor.userId)).filter(
-        (d) => wanted === undefined || d.visibility === wanted,
+        (d) =>
+          (visibility === undefined || d.visibility === visibility) &&
+          (needle === undefined || hits(d.name) || d.cities.some(hits)),
       );
       const after = decodeKeyedCursor(page.after);
       // `listSavedDays` is newest first with `savedDayId` breaking ties, so
@@ -95,7 +125,9 @@ export function savedDayCollection(
                   (d.createdAt === after.sortKey && d.savedDayId < after.id),
               )
               .slice(0, page.limit);
-      return pageOf.map((d) => item.parse(view(d)));
+      const records = await view(pageOf);
+      const answer = shown === "summary" && options.summary !== undefined ? options.summary : (r: unknown) => r;
+      return records.map((r) => item.parse((answer as (r: unknown) => unknown)(r)));
     },
   };
 }
@@ -121,7 +153,7 @@ export function sourceTrip({ trip }: HandlerContext): TripDetail {
  * API 1.26.0 `POST /v1/library` (KI-2026-09-25-b).
  */
 export const PlaybookWarning = z.object({
-  code: z.literal("date-anchor-removed"),
+  code: z.enum(["date-anchor-removed", "name-mismatch"]),
   /** The stop's index in `stops`. */
   stopIndex: z.number().int().nonnegative(),
   title: z.string(),
@@ -136,6 +168,44 @@ export function warningsFor(removed: readonly RemovedDateAnchor[]): z.infer<type
     title: r.title,
     message: `"${r.title}" was anchored to ${r.from} to ${r.to}. A Playbook has no dates, so that anchor was removed; its other anchors were kept.`,
   }));
+}
+
+/**
+ * One warning per stop whose `location` is named for a different place than its
+ * `title` (D12): a pin from the wrong search, such as Manarola on "Riomaggiore".
+ * Warn, never refuse — a `not-comparable` name (a local-script one, or a title
+ * that names no place) passes silently, and the stop is saved as sent. Judged by
+ * `titleNameVerdict`: a title is prose, so it is not held to the all-words rule
+ * the place search's `nameMatch` uses.
+ *
+ * `previous`, an edit's stored stops, limits this to what the caller changed: a
+ * stop with the same title and pin at the same index is resent, not re-pinned.
+ */
+export function nameMismatchWarnings(
+  stops: readonly { title: string; location?: Location | null }[],
+  previous: readonly { title: string; location?: Location | null }[] = [],
+): z.infer<typeof PlaybookWarning>[] {
+  return stops.flatMap((stop, stopIndex) => {
+    const before = previous[stopIndex];
+    const unchanged =
+      before !== undefined &&
+      before.title === stop.title &&
+      before.location?.name === stop.location?.name &&
+      // The pin backfill adds coordinates to a stored stop written as a name and
+      // city, so a resent name-only stop differs in lat/lng without being changed.
+      (stop.location?.lat === undefined && stop.location?.lng === undefined
+        ? true
+        : before.location?.lat === stop.location?.lat && before.location?.lng === stop.location?.lng);
+    if (unchanged || stop.location == null || titleNameVerdict(stop.title, stop.location.name) !== "mismatch") return [];
+    return [
+      {
+        code: "name-mismatch" as const,
+        stopIndex,
+        title: stop.title,
+        message: `"${stop.title}" is pinned to "${stop.location.name}", which looks like a different place. It was saved as sent; search_places for the right pin and update the stop.`,
+      },
+    ];
+  });
 }
 
 /**

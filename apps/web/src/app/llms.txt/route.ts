@@ -1,4 +1,4 @@
-import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE } from "@tc/contracts";
+import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE, scopeRequiresPremium } from "@tc/contracts";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { SITE_DESCRIPTION } from "@/lib/siteMetadata";
 
@@ -38,12 +38,16 @@ import { SITE_DESCRIPTION } from "@/lib/siteMetadata";
 function llmsTxt(origin: string): string {
   const at = (path: string) => `${origin}${path}`;
   const scopes = API_SCOPES.map(
-    (scope) => `- [${scope}](${at("/developers#scopes")}): ${SCOPE_CATALOGUE[scope].description}`,
+    (scope) =>
+      `- [${scope}](${at("/developers#scopes")})${scopeRequiresPremium(scope) ? " (Premium)" : " (free)"}: ${SCOPE_CATALOGUE[scope].description}`,
   );
   return [
     "# Caesura",
     "",
     `> ${SITE_DESCRIPTION}`,
+    "",
+    // Directly under the blockquote, so an agent that stops reading early still has it (M66 D5).
+    `Start here: ${at("/agents.md")}`,
     "",
     "Caesura is collaborative trip planning for a group going somewhere together: one shared trip " +
       "of days and stops, with costs, a notebook and the whole change history, and playbooks — days " +
@@ -51,7 +55,7 @@ function llmsTxt(origin: string): string {
     "",
     "It has a public REST API under `/api/v1`. A token acts as the person who minted it, holds only " +
       "the scopes it was given, and can never do more than that person can. Send it on every request " +
-      `as \`Authorization: Bearer ${API_TOKEN_PREFIX}...\`. Tokens are on the Premium plan; a person mints one in ` +
+      `as \`Authorization: Bearer ${API_TOKEN_PREFIX}...\`. Reading is free on any plan; writing and searching places are Premium. A person mints a token in ` +
       "Account → Security → API tokens → New token, and the secret is shown once.",
     "",
     "## API",
@@ -60,7 +64,7 @@ function llmsTxt(origin: string): string {
     `- [OpenAPI document](${at("/api/v1/openapi")}): OpenAPI 3.0, generated from the route declarations — every endpoint, its scope, request and response. Paths are relative to \`/api\`. No token`,
     `- [API index](${at("/api/v1")}): a small JSON pointer to the OpenAPI document and how to authenticate. No token`,
     `- [API reference](${at("/developers/reference")}): the OpenAPI document rendered for a person to read`,
-    `- [MCP connector](${at("/api/mcp")}): Streamable HTTP MCP server for Claude and other MCP clients. Signs in with OAuth 2.1 as the person who allows it (Premium); discovery at \`/.well-known/oauth-protected-resource/api/mcp\``,
+    `- [MCP connector](${at("/api/mcp")}): Streamable HTTP MCP server for Claude and other MCP clients. Signs in with OAuth 2.1 as the person who allows it (reading free, writing Premium); discovery at \`/.well-known/oauth-protected-resource/api/mcp\``,
     "",
     "## For agents",
     "",

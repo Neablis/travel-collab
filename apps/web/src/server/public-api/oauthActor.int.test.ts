@@ -1,7 +1,7 @@
 // **The OAuth actor, through `route()`** (ADR-083 §7), as real HTTP against a
 // real database: a `tco_` token resolves only inside an MCP dispatch, honours
-// its grant's scopes there, reaches the owner's trips, and lapses and returns
-// with the owner's plan exactly as a `tc_` token does.
+// its grant's scopes there, reaches the owner's trips, and on a lapse keeps
+// reading while its Premium scopes wait for the plan to return.
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import { upsertUser } from "@/server/users";
 vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const { GET: ACCOUNT } = await import("@/app/api/v1/account/route");
+const { POST: CREATE_TRIP } = await import("@/app/api/v1/trips/route");
 const { GET: GET_TRIP } = await import("@/app/api/v1/trips/[tripId]/route");
 
 async function entitle(userId: string) {
@@ -102,22 +103,39 @@ describe("a tco_ token inside an MCP dispatch", () => {
     expect((await res.json()).error.message).toBe("This token was issued for a different server. Connect again.");
   });
 
-  // A lapse disables rather than revokes: the grant stays, and the same access
-  // token works again once the plan is back, with nothing written to it.
-  it("answers 402 while the owner's plan has lapsed, and 200 once they re-subscribe", async () => {
+  // A lapse disables Premium scopes rather than revoking (decision 10): the
+  // grant stays, reading keeps working for free, a write answers a 402 tool
+  // error (no OAuth challenge, so MCP does not treat it as a dead credential),
+  // and the same access token writes again once the plan is back.
+  it("keeps reading on a lapse, answers a write with 402, and writes again on re-subscribe", async () => {
     const owner = await entitled();
-    const { access } = await connect(owner, ["account:read"]);
+    const { access } = await connect(owner, ["account:read", "trips:write"]);
+    const create = () =>
+      inDispatch(() =>
+        CREATE_TRIP(
+          new Request("http://localhost/api/v1/trips", {
+            method: "POST",
+            headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+            body: JSON.stringify({ name: "Lisbon" }),
+          }),
+          NO_PARAMS,
+        ),
+      );
     expect((await inDispatch(() => account(access))).status).toBe(200);
+    expect((await create()).status).toBe(201);
 
     const [plan] = await allGrantsFor(owner);
     expect(await revokeGrant(plan!.id, "dev-operator")).toBe(true);
-    const lapsed = await inDispatch(() => account(access));
+    expect((await inDispatch(() => account(access))).status).toBe(200);
+    const lapsed = await create();
     expect(lapsed.status).toBe(402);
-    expect((await lapsed.json()).error.code).toBe("not-entitled");
-    expect(lapsed.headers.get("WWW-Authenticate")).toMatch(/^Bearer resource_metadata="[^"]+"$/);
+    expect(lapsed.headers.get("WWW-Authenticate")).toBeNull();
+    const body = await lapsed.json();
+    expect(body.error.code).toBe("not-entitled");
+    expect(body.error.details).toMatchObject({ required: "trips:write", premium: true });
 
     await entitle(owner);
-    expect((await inDispatch(() => account(access))).status).toBe(200);
+    expect((await create()).status).toBe(201);
   });
 });
 
@@ -157,16 +175,14 @@ describe("a domain-audience tco_ token on v1", () => {
     expect(refused.headers.get("WWW-Authenticate")).toBe('Bearer error="insufficient_scope", scope="account:read"');
   });
 
-  it("answers 402 while the owner's plan has lapsed, and 200 once they re-subscribe", async () => {
+  it("keeps reading while the owner's plan has lapsed, as the MCP audience does", async () => {
     const owner = await entitled();
     const { access } = await forDomain(owner, ["account:read"]);
     expect((await account(access)).status).toBe(200);
 
     const [plan] = await allGrantsFor(owner);
     expect(await revokeGrant(plan!.id, "dev-operator")).toBe(true);
-    const lapsed = await account(access);
-    expect(lapsed.status).toBe(402);
-    expect((await lapsed.json()).error.code).toBe("not-entitled");
+    expect((await account(access)).status).toBe(200);
 
     await entitle(owner);
     expect((await account(access)).status).toBe(200);

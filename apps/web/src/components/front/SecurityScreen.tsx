@@ -5,12 +5,16 @@ import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
 import { FrontDoorHeader } from "@/components/front/FrontDoorHeader";
 import { cn } from "@/lib/cn";
+import type { InferenceHosts } from "@/lib/inferenceHosts";
 import type { FaqEntry } from "@/lib/jsonLd";
 import { SECURITY_CONTACTS } from "@/lib/securityContacts";
 
 // `/security`: what protects a Caesura account, in plain words (M63 D10 to D14).
-// It states outcomes, never configuration: no header names, hosts, vendors or
-// libraries, and no certification (`SecurityScreen.test.tsx` holds it to both).
+// It states outcomes, never configuration: no header names, hosting vendors or
+// libraries, and no certification (`SecurityScreen.test.tsx` holds it to both). The one
+// exception is who sees an assistant turn: its model companies, and OpenRouter when
+// one of them is not Anthropic, which a reader is owed (M68 decision 12). That
+// paragraph is derived from the tier config by `inferenceHosts`, not typed here.
 // Every sentence is a claim the PR body lists with its code location, for the
 // milestone gate to check on production.
 //
@@ -31,9 +35,11 @@ export const SECURITY_FAQ: readonly FaqEntry[] = [
   },
   {
     question: "Can I see what is connected to my account?",
-    answer: "Yes. On the Premium plan, Account, then Security, lists your tokens and every app you have connected, and you can end any of them.",
+    answer: "Yes. Account, then Security, lists your tokens and every app you have connected, on any plan, and you can end any of them.",
   },
 ];
+
+const joinNames = (names: readonly string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 
 const linkClass = "text-brand underline";
 
@@ -56,7 +62,7 @@ function SectionHeading({ id, children }: { id: string; children: React.ReactNod
 }
 
 /** The public security page: sign-in, what an AI tool can do, taking access back, data, and how to report a problem. */
-export function SecurityScreen() {
+export function SecurityScreen({ hosts }: { hosts: InferenceHosts }) {
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">
       <FrontDoorHeader
@@ -120,8 +126,8 @@ export function SecurityScreen() {
           <SectionHeading id="sec-revoke">Taking access back</SectionHeading>
           <ul className="flex flex-col gap-3">
             <li className={itemClass}>
-              Revoke a token under Account, then Security, and it stops working. API tokens and connected apps
-              are on the Premium plan.
+              Revoke a token under Account, then Security, and it stops working. Reading through a token or a
+              connected app is free; changing anything that way is on the Premium plan.
             </li>
             <li className={itemClass}>Disconnect an app in Connected apps, and it stops working immediately.</li>
             <li className={itemClass}>
@@ -142,6 +148,15 @@ export function SecurityScreen() {
             We count visits and which buttons people use, so we can see what to improve. That count never
             includes your name or email address, and it stops when your browser sends Do Not Track or Global
             Privacy Control.
+          </Text>
+          <Text className="text-pretty">
+            {hosts.viaOpenRouter
+              ? `The assistant's answers are written by models from ${joinNames(hosts.vendors)}. Some requests go through OpenRouter, a service that sends each one to the model we chose, or to a backup if that one is down. OpenRouter may route a request to a host of that model, and we ask it to use only hosts that do not store prompts.${
+                  hosts.inChina.length > 0 ? ` ${joinNames(hosts.inChina)} are companies in China.` : ""
+                }`
+              : `The assistant's answers are written by ${joinNames(hosts.vendors)}'s models.`}{" "}
+            To answer a question, your trip text and your messages, the results of the tools it uses, and the first
+            step that sorts what you asked all go to the same hosts.
           </Text>
         </section>
 
@@ -184,6 +199,24 @@ export function SecurityScreen() {
           <Link href="/" className="text-xs text-slate">
             &larr; Caesura home
           </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/privacy" className="text-xs text-slate">
+            Privacy
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <Link href="/terms" className="text-xs text-slate">
+            Terms
+          </Link>
+          <Text as="span" variant="muted" aria-hidden>
+            &middot;
+          </Text>
+          <a href="mailto:mitchell@demarcosoftware.com" className="text-xs text-slate">
+            mitchell@demarcosoftware.com
+          </a>
         </div>
       </footer>
     </div>

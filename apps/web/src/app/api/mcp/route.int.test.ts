@@ -167,6 +167,33 @@ describe("POST /api/mcp with a connected client's token", () => {
     }
   });
 
+  // Decision 10, end to end over MCP: a free account's connector reads, and
+  // a write tool answers a tool error naming Premium, not an HTTP credential
+  // refusal that would end the connection.
+  it("serves a free account's read tool and refuses its write tool as a tool error", async () => {
+    const id = `mcp-free-${randomUUID().slice(0, 8)}`;
+    await upsertUser({ id, email: `${id}@example.test`, name: null, image: null });
+    const access = await connect(id, ["account:read", "trips:write"]);
+
+    const read = await mcp(rpc("tools/call", { name: "whoami", arguments: {} }), bearer(access));
+    expect(read.status).toBe(200);
+    const readResult = (await oneEvent(read)).result;
+    expect(readResult.isError).toBeUndefined();
+    expect(JSON.parse(readResult.content[0].text).userId).toBe(id);
+
+    const write = await mcp(
+      rpc("tools/call", { name: "create_trip", arguments: { name: "Lisbon" } }),
+      bearer(access),
+    );
+    expect(write.status).toBe(200);
+    const writeResult = (await oneEvent(write)).result;
+    expect(writeResult.isError).toBe(true);
+    expect(writeResult.content[0].text).toContain("trips:write");
+    expect(writeResult.content[0].text).toContain("Premium");
+    expect(writeResult.content[0].text).toContain("not-entitled");
+    expect(writeResult.content[0].text).toContain("upgradeUrl");
+  });
+
   it("answers a scope the grant lacks as a tool error, not an HTTP one", async () => {
     const access = await connect(await entitled(), ["trips:read"]);
     const res = await mcp(rpc("tools/call", { name: "whoami", arguments: {} }), bearer(access));
@@ -298,7 +325,11 @@ describe("POST /api/mcp on MCP 2025-11-25, after the handshake", () => {
     );
     expect(init.status).toBe(200);
     expect(init.headers.get("mcp-session-id")).toBeNull();
-    expect((await oneEvent(init)).result.protocolVersion).toBe("2025-11-25");
+    const { result: handshake } = await oneEvent(init);
+    expect(handshake.protocolVersion).toBe("2025-11-25");
+    // M66 D5: the digest rides on initialize, so a client that reads no document still learns where to.
+    expect(handshake.instructions).toContain("/agents.md");
+    expect(handshake.instructions).toContain("expectedVersion");
 
     const res = await mcp(rpc("tools/list", {}), bearer(access));
     expect(res.status).toBe(200);

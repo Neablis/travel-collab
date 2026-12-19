@@ -1,6 +1,6 @@
 # Analytics: Umami, its four boards, and how they reach the console
 
-M65 (ADR-094). Umami (self-hosted, 3.5.1; `docs/ops/coolify-vps.md`, *Umami*) holds one
+M65 (ADR-097). Umami (self-hosted, 3.5.1; `docs/ops/coolify-vps.md`, *Umami*) holds one
 website. Its reports are four **boards**. M65 decision 8 had them built by hand because the board
 schema was undocumented; they were built on 2026-12-04 through Umami's own API instead (the
 schema is in Umami's source, below). This file is how to rebuild them, tile by tile, if the
@@ -43,7 +43,7 @@ properties, and nothing else may be added (a test bars it):
 | `install-prompt` | browser | `outcome` |
 
 Test-mode Stripe events are never sent (ADR-076). Umami's counts are a lower bound: events
-are lost while Umami is down (ADR-094 decision 4).
+are lost while Umami is down (ADR-097 decision 4).
 
 ## The four boards
 

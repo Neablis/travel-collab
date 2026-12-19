@@ -187,17 +187,19 @@ export function LandingScreen() {
         />
       </main>
 
-      {/* Minimal and boring on purpose. Privacy and Terms are plain text, not
-          links, until those pages exist — a footer link that 404s is worse
-          than no link. Developers is a link because `/developers` exists: it
-          is where a person setting up an agent learns how to get a token. */}
+      {/* Minimal and boring on purpose. Developers is here because it is
+          where a person setting up an agent learns how to get a token. */}
       <footer className="border-t border-hairline">
         <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-7 py-6">
           <Text as="span" variant="muted">&copy; 2026 Caesura</Text>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Text as="span" variant="muted">Privacy</Text>
+          <Link href="/privacy" prefetch={false} className="text-xs text-slate">
+            Privacy
+          </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
-          <Text as="span" variant="muted">Terms</Text>
+          <Link href="/terms" prefetch={false} className="text-xs text-slate">
+            Terms
+          </Link>
           <Text as="span" variant="muted" aria-hidden>&middot;</Text>
           <Link href="/developers" prefetch={false} className="text-xs text-slate">
             Developers

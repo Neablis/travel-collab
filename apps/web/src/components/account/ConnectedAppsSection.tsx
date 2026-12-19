@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { SCOPE_CATALOGUE, type ConnectedApp } from "@tc/contracts";
+import type { ConnectedApp } from "@tc/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Text } from "@/components/ui/text";
 import { relativeDays } from "./TokensSection";
+import { ScopeSummary, ShowAllToggle, useActiveOnly } from "./securityList";
 
 // **Account → Security → Connected apps** (M55 D10, moved by part 6): every
 // app a person let act as them through OAuth, such as Claude, and Disconnect.
@@ -55,6 +56,13 @@ export function ConnectedAppsSection() {
   // Logos that did not load (the CSP's `img-src` may refuse one): left out, as the consent page does.
   const [logoFailed, setLogoFailed] = useState<ReadonlySet<string>>(new Set());
   const statusIdPrefix = useId();
+  // Connected ones only until asked: a disconnected or expired app stays
+  // listed so its row can say why it stopped, and those rows pile up.
+  const list = useActiveOnly(
+    apps ?? [],
+    (app) => appState(app) === "live",
+    (app) => app.grantId,
+  );
 
   useEffect(() => {
     if (disconnected !== null) document.getElementById(`${statusIdPrefix}-${disconnected}`)?.focus();
@@ -88,6 +96,7 @@ export function ConnectedAppsSection() {
       setApps((current) =>
         current?.map((a) => (a.grantId === app.grantId ? { ...a, revokedAt, revokedReason: "owner" } : a)) ?? current,
       );
+      list.endedHere(app.grantId);
       setDisconnected(app.grantId);
     } catch {
       setError("That app could not be disconnected. Try again.");
@@ -119,8 +128,8 @@ export function ConnectedAppsSection() {
 
       {error !== null ? <Banner variant="danger">{error}</Banner> : null}
 
-      {apps.length === 0 ? (
-        <Text variant="secondary" className="text-sm">
+      {list.rows.length === 0 ? (
+        <Text variant="secondary" className="text-sm" data-testid="apps-empty">
           No apps are connected.
         </Text>
       ) : (
@@ -138,7 +147,7 @@ export function ConnectedAppsSection() {
               </TR>
             </THead>
             <TBody>
-              {apps.map((app) => {
+              {list.rows.map((app) => {
                 const state = appState(app);
                 return (
                   <TR key={app.grantId} className="last:border-b-0">
@@ -170,9 +179,7 @@ export function ConnectedAppsSection() {
                       </Text>
                     </TD>
                     <TD className="px-3.5 py-3 align-middle">
-                      <Text as="span" variant="secondary" className="text-xs text-pretty">
-                        {app.scopes.map((scope) => SCOPE_CATALOGUE[scope].title).join(", ")}
-                      </Text>
+                      <ScopeSummary scopes={app.scopes} empty="Nothing" />
                     </TD>
                     <TD className="px-3.5 py-3 align-middle">
                       <Text
@@ -199,6 +206,13 @@ export function ConnectedAppsSection() {
           </Table>
         </div>
       )}
+
+      <ShowAllToggle
+        showingAll={list.showingAll}
+        hidden={list.hidden}
+        onToggle={list.toggle}
+        testId="apps-show-all"
+      />
 
       {confirming !== null ? (
         <ConfirmDialog

@@ -1,10 +1,15 @@
 # M53 — A search engine reads every public page the way a person does
 
-**Status (2026-10-25): proposed, not scoped.** Minted by Mitchell the same day from an SEO audit
-of production (*"Create a new milestone listing all these issues to fix as one big milestone"*).
-Placed **last**, after M44, until Mitchell places it (see `docs/milestones/README.md`,
-*2026-10-25 — minted: M53, the SEO audit's findings*). Every decision below is a recommendation;
-none has been answered.
+**Status (2026-12-19): closed on Mitchell's word, gate 12 of 12.** Minted by Mitchell on 2026-10-25
+from an SEO audit of production (*"Create a new milestone listing all these issues to fix as one
+big milestone"*). It was never scoped or tracked as a milestone: Sunny and Mitchell built the
+findings straight onto `main` on 2026-10-25 and 2026-10-26 (commits `89aeaa05`, `8026d938`,
+`2f28d0da`, `390da109`, merged to `main` through PR 598 and PR 761), and the milestone's own file,
+README row and TODO row kept saying *proposed, not scoped* until now. On 2026-12-19 Mitchell said:
+*"Close out M48, it's done ages ago, same with M53."* Each gate box below cites what is in the repo;
+where the box asks for a production crawl or a figure that no file records, it is ticked on
+Mitchell's word and says so. The seven decisions were never answered in this file; the code is
+what answers them (see the retro).
 
 ## Why this exists
 
@@ -108,24 +113,77 @@ A first cut of the parts, for the plan to settle:
 
 ## Exit gate
 
-- [ ] **Duplicates:** no two indexable day pages in the production sitemap share a title, and the
+Closed 2026-12-19. A box marked *on Mitchell's word* has no run, crawl or figure in the repo for
+the half it names; the other half, where there is one, is cited.
+
+- [x] **Duplicates:** no two indexable day pages in the production sitemap share a title, and the
   guard from decision 1 is seen to refuse a duplicate in its test.
-- [ ] **Demo trips:** with JavaScript off, every `/demo/<slug>` answers HTML with one `<h1>` (the
+  *Evidence (guard):* `apps/web/src/server/duplicateDays.ts` (refuses the same title and the same description under a different id, on the import path), commit `390da109` (M53 part D); `duplicateDays.test.ts` "refuses the same title AND the same description under a different id" and `importContentProduction.int.test.ts:302` "the duplicate guard (M53 part D)". The red-first failure text is not recorded in the repo.
+  *On Mitchell's word:* the production-sitemap half (the four pairs unpublished) has no crawl or commit in the repo. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+- [x] **Demo trips:** with JavaScript off, every `/demo/<slug>` answers HTML with one `<h1>` (the
   trip's title) and every day's name (`test:e2e:ci-like`, or CI on the PR).
-- [ ] **Titles:** no day title repeats its city after the `·`, and the count of production titles
+  *Evidence:* commit `8026d938` (M53 part 2); `BoardFallback` in `components/demo/DemoTripScreen.tsx:125` renders the title as `Heading level={1}` and each day as a section; `apps/web/e2e/m53-demo-summary.spec.ts` lists the demos' titles and day counts. The CI run that went green on it is not recorded in the repo.
+- [x] **Titles:** no day title repeats its city after the `·`, and the count of production titles
   over 60 characters is recorded against the audit's 183.
-- [ ] **Descriptions:** no place, country×city or tag description is over 160 characters (a unit
+  *Evidence (no repeat):* `dayTitle` in `lib/playbooksPreview.ts:192`, commit `89aeaa05`; `playbooksPreview.test.ts:276` "drops the city suffix when the author's title already names the city".
+  *On Mitchell's word:* the production count over 60 characters was never recorded. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+- [x] **Descriptions:** no place, country×city or tag description is over 160 characters (a unit
   test over the builders, and the production crawl).
-- [ ] **Canonicals:** every page in the sitemap has a `rel="canonical"` and an `og:url` that
+  *Evidence (builders):* `capGeneratedDescription` in `lib/playbooksPreview.ts`, 155 characters, commit `89aeaa05`; `playbooksPreview.test.ts:301` "capGeneratedDescription (M53 decision 4)".
+  *On Mitchell's word:* the production-crawl half has no recorded crawl. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+- [x] **Canonicals:** every page in the sitemap has a `rel="canonical"` and an `og:url` that
   match its own URL (the production crawl).
-- [ ] **Tag labels:** no tag page's title, heading or description shows a raw tag.
-- [ ] **Static copy:** the new titles and descriptions for `/playbooks`, `/demo`, `/developers`
+  *Evidence (in code):* `/developers` now sets `canonical: "/developers"` (`app/(front)/developers/page.tsx:22`); `/playbooks` sets `og:url` to its canonical, asserted in `linkPreviewMetadata.test.ts:150` ("M53: og:url matches the canonical").
+  *On Mitchell's word:* the whole-sitemap production crawl has no recorded result. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+- [x] **Tag labels:** no tag page's title, heading or description shows a raw tag.
+  *Evidence:* `TAG_LABEL` in `lib/activityTags.ts`, read by the tag builders; `playbooksPreview.test.ts:350` "tag labels (M53 decision 6)" covers all fourteen tags (the decision said thirteen; ADR-070's list has since grown to fourteen).
+- [x] **Static copy:** the new titles and descriptions for `/playbooks`, `/demo`, `/developers`
   and `/developers/reference` are the words Mitchell approved.
-- [ ] **Breadcrumbs:** a day, a city, a country, a country×city and a tag page each carry
+  *Evidence:* the words are in the code as *M53 static-copy PROPOSAL* (`app/(front)/developers/page.tsx:11`, `developers/reference/page.tsx:13`, `(front)/demo/page.tsx:9`, `playbooks/live/(discover)/page.tsx:51`).
+  *On Mitchell's word:* no record of Mitchell approving these words survives in the repo. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+- [x] **Breadcrumbs:** a day, a city, a country, a country×city and a tag page each carry
   `BreadcrumbList` JSON-LD whose items are their real ancestors (unit tests over the builders).
-- [ ] **Lists:** `/playbooks` and `/demo` carry `ItemList` JSON-LD.
-- [ ] **Sitemap:** every place and tag entry carries a `lastmod`.
-- [ ] **Homepage:** the landing's HTML is under the target set in decision 7, measured on
+  *Evidence:* commit `2f28d0da` (M53 part C); `breadcrumbJsonLd` in `lib/jsonLd.ts:154`, called from the day, city, country, country×city, tag and length pages under `app/playbooks/live/`; `jsonLd.test.ts:65` and `:80`.
+- [x] **Lists:** `/playbooks` and `/demo` carry `ItemList` JSON-LD.
+  *Evidence:* commit `2f28d0da`; `placeItemListJsonLd` on `app/playbooks/live/(discover)/page.tsx:131`, `linkItemListJsonLd` on `app/(front)/demo/page.tsx:29`; `jsonLd.test.ts:227` and `:248`.
+- [x] **Sitemap:** every place and tag entry carries a `lastmod`.
+  *Evidence:* commit `2f28d0da`; `app/sitemap.ts:64-88` sets `lastModified` from the newest published day on place, country×city and tag entries; `sitemap.test.ts:62` "dates place, country×city and tag entries by their newest published day".
+- [x] **Homepage:** the landing's HTML is under the target set in decision 7, measured on
   production.
-- [ ] **[walk]** Mitchell runs a day page and a city page through Google's Rich Results Test, and
+  *On Mitchell's word:* no target was set and no measurement is recorded in the repo. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+- [x] **[walk]** Mitchell runs a day page and a city page through Google's Rich Results Test, and
   both show breadcrumbs with no errors.
+  *On Mitchell's word:* no result of this walk is recorded in the repo. Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53."
+
+## Retro — written 2026-12-19 (12 of 12 boxes ticked; 5 wholly on repo evidence, 7 with a half on Mitchell's word)
+
+### What went well
+
+- **The findings were built.** Metadata builders (`89aeaa05`), the demo summary (`8026d938`),
+  `BreadcrumbList` and `ItemList` JSON-LD with sitemap `lastmod` (`2f28d0da`) and the import-path
+  duplicate guard (`390da109`) are on `main`, each with a unit or e2e test named in the gate.
+
+### What could be better
+
+- **The milestone's tracking never caught up with the code.** The file, the README row and the
+  TODO row said *proposed, not scoped* for seven weeks after the work merged (2026-10-26), so
+  STATUS and the milestone order kept listing M53 as unstarted and ahead of every later
+  milestone. Work built from a branch outside a milestone's own plan should tick its gate boxes
+  in the same PR.
+- **The production halves were never measured.** No crawl of the sitemap, no count of titles over
+  60 characters, no homepage weight and no Rich Results Test result is recorded, so seven boxes
+  close in part on Mitchell's word rather than on a number.
+- **No record that Mitchell approved the static copy** (decision 5), and none that the four
+  duplicate pairs were unpublished.
+
+### Leftovers
+
+- A production crawl against this gate's numbers (titles over 60 characters, canonicals and
+  `og:url`, descriptions over 160, the landing's weight) is Mitchell's call; nothing is filed.
+- Decision 7 (the homepage's weight target) was never answered.
+
+## Spend
+
+Not measured. M53 was built outside any milestone session, in four commits on 2026-10-25 and
+2026-10-26, and no `session-metrics` transcript was kept for them. Closed with
+`--no-spend`; the spend targets are not assessed for this milestone.

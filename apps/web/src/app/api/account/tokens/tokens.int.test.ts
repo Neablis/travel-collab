@@ -104,13 +104,14 @@ describe("creating a token", () => {
     expect(listed.tokens).toHaveLength(1);
   });
 
-  // 402, matching the existing `AI_NOT_ENTITLED_STATUS` rather than inventing a
-  // second shape for the same idea.
-  it("refuses a free account with 402", async () => {
+  // Decision 10: reading is free, so a free account mints a read token. A
+  // Premium scope is the 402, naming the scopes it cannot have yet.
+  it("lets a free account mint a read token, and refuses a Premium scope with 402", async () => {
     currentUserId = await account();
-    const res = await CREATE(post(valid));
+    expect((await CREATE(post(valid))).status).toBe(201);
+    const res = await CREATE(post({ ...valid, scopes: ["trips:read", "places:read"] }));
     expect(res.status).toBe(402);
-    expect((await res.json()).error).toBe("api-not-entitled");
+    expect(await res.json()).toEqual({ error: "api-not-entitled", premiumScopes: ["places:read"] });
   });
 
   it("refuses a lifetime past the ceiling rather than clamping it", async () => {
@@ -136,7 +137,7 @@ describe("creating a token", () => {
 });
 
 describe("a lapsed account keeps control of what it already holds", () => {
-  // **Listing and revoking are deliberately NOT gated on the entitlement.**
+  // **Listing and revoking are deliberately NOT gated on the plan.**
   // Refusing would leave live credentials the owner can no longer reach, which
   // is the opposite of what a lapse should do — and taking away someone's
   // ability to switch off a credential because they stopped paying is
@@ -148,9 +149,10 @@ describe("a lapsed account keeps control of what it already holds", () => {
     const [grant] = await allGrantsFor(currentUserId);
     expect(await revokeGrant(grant!.id, "dev-operator")).toBe(true);
 
-    // Minting is refused…
-    expect((await CREATE(post(valid))).status).toBe(402);
-    // …but the list still answers, and the revoke still works.
+    // Minting a Premium scope is refused; a read token would still mint,
+    // because reading is free after a lapse too.
+    expect((await CREATE(post({ ...valid, scopes: ["trips:write"] }))).status).toBe(402);
+    // And the list still answers, and the revoke still works.
     const listed = await (await LIST()).json();
     expect(listed.tokens).toHaveLength(1);
 

@@ -144,6 +144,19 @@ export const ENTRY: Readonly<Record<SurfaceKind, PersonaId>> = {
   tag: "explorer",
 };
 
+/**
+ * Where a turn enters (M68 part 10): its page's persona, except that a plan turn
+ * on a trip or day page enters Discover when the graph would let it switch
+ * there. Its work is looking places up and writing them, so entering there
+ * spares it the `switch_persona` step and the cache reset that step caused.
+ * Under caps with no such edge (a viewer, a plan without `ai.command`) it
+ * enters the page's own persona, as before.
+ */
+export function entryFor(surface: SurfaceKind, taskClass: string, caps: TurnCaps): PersonaId {
+  const page = ENTRY[surface];
+  return taskClass === "plan" && page === "schedule" && reachable(page, caps, false).includes("discover") ? "discover" : page;
+}
+
 /** The turn's three caps that are not the page's (grants.ts `EffectCaps`). */
 export interface TurnCaps {
   role: EffectLevel;

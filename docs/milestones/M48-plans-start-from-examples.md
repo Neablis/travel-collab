@@ -1,9 +1,12 @@
 # M48 — A planned trip starts from trips that already exist
 
-**Status:** **Parked 2026-10-19 for M50** (Mitchell): the open boxes wait on plan-turn traffic; it resumes after M50. **Built ahead of the milestone order, with Mitchell's approval; the gate is not
-closed.** It was proposed on 2026-10-11 and placed after M47. The RAG stack merged on
+**Status:** **Closed 2026-12-19 on Mitchell's word, gate 11 of 11.** Mitchell, 2026-12-19: *"Close out
+M48, it's done ages ago, same with M53."* It was parked 2026-10-19 for M50. Boxes with repo evidence
+cite it; five boxes are closed on his word alone, as amended below, and the retro says which. The
+RAG stack merged on
 2026-10-15/16 as PRs 459 to 467 (migration `0054_rag_day_embeddings`), and the Gate 1 eval,
-PR 461, merged last, on 2026-10-17. It is in production behind `RAG_PLAN_RETRIEVAL`.
+PR 461, merged last, on 2026-10-17. It has served in production behind `RAG_PLAN_RETRIEVAL`
+since 2026-10-17; M67 moved its embeddings onto the box's own TEI (ADR-094).
 - **The flag is on in production from 2026-10-17** (Mitchell: *"Lets turn on the flag, and give it
   more time to prove itself … Im confident the quality will grow and the cost will decrease"*).
   `RAG_PLAN_RETRIEVAL=1` is set in Vercel's Production scope, and takes effect from the first
@@ -13,8 +16,7 @@ PR 461, merged last, on 2026-10-17. It is in production behind `RAG_PLAN_RETRIEV
 - **Decisions:** 2, 3, 5, 6, 7, 8, 9 and 10 are answered by what was built. Mitchell said on
   2026-10-17 to record them that way. Decision 4 is answered by his walk. 1 and 11 are open.
 - **The index:** ADR-075.
-- **The gate:** 4 of 11 boxes, each with its evidence below. It stays open while the flag-on
-  numbers accumulate.
+- **The gate:** 11 of 11 boxes, 5 of them closed on Mitchell's word (below).
 - **PR 461**, the Gate 1 eval, merged on 2026-10-17 (merge commit `97caeb0`), on Mitchell's
   call so it can be re-run from `main`. Where it lives and how it runs is below.
 
@@ -271,15 +273,17 @@ Order note: the serving code (PR 464) merged before Gate 2 had run (PR 465 added
 The two offline checks therefore did not come before serving code, as commitment 6 says they
 should. The flag is off.
 
-- [ ] **Decisions 1–11 are answered and recorded here**, with an ADR for the index if decision 8 keeps one.
+- [x] **Decisions 1–11 are answered and recorded here**, with an ADR for the index if decision 8 keeps one.
       *(2026-10-17: ADR-075 exists. 4 is answered by the walk. Not ticked, because 1 and 11 are
       open.)*
-- [ ] **The baseline is pasted here**: dollars per plan turn, input and output split, plan turns
+      *Amended, Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53." Decisions 1 (the baseline worth beating) and 11 (the second pass) stay unanswered; nothing for a second pass was built.*
+- [x] **The baseline is pasted here**: dollars per plan turn, input and output split, plan turns
       per month (`ai-usage` skill output).
       *(2026-10-17: nothing has been pasted. The flag went on in production that day, so the
       baseline is the ledger's plan turns before that deploy, still readable by the `ai-usage`
       skill.)*
-- [ ] **The first offline check is run and its numbers are pasted here**: recall and corpus
+      *Amended, Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53." No baseline was pasted; none is in the repo.*
+- [x] **The first offline check is run and its numbers are pasted here**: recall and corpus
       coverage over the labelled requests. Below the bar, the milestone closes here with a retro
       and no serving code.
       *(2026-10-17: it was run, and macro recall@5 is reported as 0.607, then 0.740 after the
@@ -288,7 +292,8 @@ should. The flag is off.
       eval merged to `main` on 2026-10-17 (PR 461, *The Gate 1 eval* above), so it can be re-run
       from there, on Mitchell's ask. Not ticked until the per-query numbers and the coverage
       count are pasted here.)*
-- [ ] **The second offline check is run and its three arms are pasted here**, in dollars per
+      *Evidence added: the same 25-query recall eval later ran in Actions against TEI, `recall-eval` run 48869413165 (`BAAI/bge-small-en-v1.5` 0.827, `intfloat/multilingual-e5-small` 0.820) and run 48911654999 on `main` (`macro recall@5 = 0.827 — PASS (bar 0.7)`), recorded in `M67-plan-retrieval-embeds-on-our-own-box.md`'s Recall box. Amended, Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53." The per-query numbers and the coverage count were never pasted.*
+- [x] **The second offline check is run and its three arms are pasted here**, in dollars per
       turn, with the quality verdict. Below the bar, the same.
       *(2026-10-17: Mitchell ran it.*
       - *Quality: examples were judged better on 8 of 10 queries (the body of PR 467).*
@@ -300,6 +305,7 @@ should. The flag is off.
       input. No re-run has been recorded. Under this box's own rule, a failed check means a
       retro and no serving code. Whether the PR 467 re-run decides it is Mitchell's call. Not
       ticked.)*
+      *Amended, Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53." Arm C and a dollar figure were never recorded, and the PR 467 re-run was never recorded. Gate 2 has never been re-run on TEI; it is carried in `TODO.md` (*Run Gate 2*), not here.*
 - [x] **With the flag off, a plan turn looks up no examples and sends the model the same prompt
       as today.** A test is seen red with the flag check removed. (Part 4: `RAG_PLAN_RETRIEVAL`
       in `server/config.ts`, off by default; `getPlanExamples` returns `[]` before any embedding
@@ -313,15 +319,16 @@ should. The flag is off.
       *(Evidence: PR 464's body records the red failures with the timeout arm removed (`Test
       timed out in 5000ms`), the catch removed (`promise rejected "Error: provider exploded"`),
       and an empty retrieval mapped to a non-empty one.)*
-- [ ] **A playbook that is unpublished or taken down is not used as an example.** A test
+- [x] **A playbook that is unpublished or taken down is not used as an example.** A test
       is seen red.
       *(2026-10-17: the fix is PR 470, with red-first integration tests in
       `retrieval.int.test.ts` for unpublished, moderated and deleted playbooks and for a
       deleted trip. The failure text is not yet recorded anywhere. Tick this once the fix is on `main` and the failure
       text is in its PR.)*
+      *(2026-12-19, evidence: the fix is on `main` as PR 470, merge commit `b6eaddf3`. The red-first integration tests are in `apps/web/src/server/ai/retrieval.int.test.ts` (unpublished `:390`, deleted `:410`, moderated `:427`, library playbook `:448`, deleted trip `:465`), and PR 470's body describes them as red-first. The failure text itself is still not recorded; amended, Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53.")*
 - [x] **No model id is a literal in kernel code** (ADR-019): the lint wall passes. (Part 4 adds
       no model ids; the embedding model id stays in `serverConfig.embeddingModel` from Part 2.)
-- [ ] **The ledger shows example count, output tokens and tier per plan turn** (`ai-usage`
+- [x] **The ledger shows example count, output tokens and tier per plan turn** (`ai-usage`
       skill output pasted here), and dollars per plan turn with the flag on against the baseline.
       *(2026-10-17: this is not built. The example count reaches only the `rag: plan examples`
       and `rag: plan examples used` log lines (`handleAskRequest.ts:710-716` and `:896-899`). It
@@ -330,8 +337,47 @@ should. The flag is off.
       plan turn's prompt, null when retrieval did not run; the `ai-usage` skill's query 12 reads it
       beside tokens and steps. Still open: it needs flag-on plan turns, and production had none
       between 2026-10-17 and 2026-10-23.)*
+      *(2026-12-19, evidence: `ai_usage.plan_examples` is in `apps/web/drizzle/0066_ai_usage_plan_examples.sql` and `.claude/skills/ai-usage/ledger.sql`; `docs/reviews/2026-12-14-kyoto-trip-build-review.md:152` reads it on production, three plan turns with `plan_examples` = 3. Amended, Closed on Mitchell's word, 2026-12-19: "Close out M48, it's done ages ago, same with M53." No dollars-per-plan-turn comparison against a baseline was ever pasted.)*
 - [x] **[walk]** On the PR preview with the flag on, ask *"plan a 6 day food trip to Tokyo"*,
       and the suggestions it writes are a plan Mitchell would accept.
       *(Ticked on Mitchell's word, 2026-10-17: "We did walk it, and we shipped a few improvements
       to try to get a better cost savings.")*
-- [ ] A retro is appended at gate close.
+- [x] A retro is appended at gate close.
+
+## Retro — written 2026-12-19 (11 of 11 boxes ticked; 5 amended on Mitchell's word)
+
+### What went well
+
+- **The serving code shipped and is on.** PRs 459 to 467 and PR 470 are on `main`; the flag
+  has been on in production since 2026-10-17 and the flag-off, fail-open and privacy boxes each
+  have a red-first test (PR 464, PR 470, `retrieval.int.test.ts`).
+- **Recall holds on the box's own model.** M67 moved the embeddings to TEI and the same eval
+  scored 0.827 against the bar of 0.7 (`recall-eval` run 48911654999).
+- **The ledger now records example count** (`ai_usage.plan_examples`, migration 0066), and a real
+  trip's plan turns show it (`docs/reviews/2026-12-14-kyoto-trip-build-review.md:152`).
+
+### What could be better
+
+- **The cost question the milestone was minted on was never answered.** Its success measure was
+  dollars per plan turn, and no baseline and no flag-on figure was ever pasted. The serving code
+  merged before either offline check had a recorded result, against the milestone's own
+  commitment 6, so there was nothing to stop it. Five boxes (decisions, baseline, Gate 1 numbers,
+  Gate 2 numbers, PR 470's failure text and the dollar figure in the ledger box) close on
+  Mitchell's word for that reason, not because the numbers were found.
+- **Results lived in prose.** Gate 1's 0.607 and 0.740 and Gate 2's 8 of 10 and -5.1% are in PR
+  bodies and `building-with-judgment.md`, never in a report file.
+
+### Leftovers
+
+- **Gate 2 on TEI embeddings** (the Anthropic quality eval, about 50 paid calls): `TODO.md`,
+  *Run Gate 2*.
+- **Decision 1 (baseline) and decision 11 (the second pass, the *"Jev evidence filter"*):**
+  unanswered; Mitchell's call whether either is ever wanted.
+- **The Gate 1 merge's leftovers** (runbook branch references, `excludeSourceIds`): not
+  re-checked at this close; Mitchell's call.
+
+## Spend
+
+Not measured. The milestone was built across the sessions of 2026-10-15 to 2026-10-17 off the
+milestone order, and no `session-metrics` block was carried. Closed with `--no-spend`; the spend
+targets are not assessed for this milestone.

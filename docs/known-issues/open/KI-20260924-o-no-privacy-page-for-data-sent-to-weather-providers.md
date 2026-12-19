@@ -28,3 +28,8 @@
   and read "Monthly averages" or "Weather unavailable" until the next window.
   The disclosure is still owed and still Mitchell's wording; it now describes
   the default, not an opt-in.
+- **Partly settled 2026-12-12 (M68 part 13):** `/security`, under "Your data", now
+  names the companies the tier config names for the assistant's models (derived
+  from the config, so it follows it), and says that trip text, messages, tool
+  results and the classifier step go to the same hosts. Weather providers
+  (MET Norway, NASA POWER) are still not stated anywhere, so this stays open.

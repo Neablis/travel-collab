@@ -1,22 +1,45 @@
 {
   "about": "The models production runs, per tier, so the eval measures what users get (M33). Model ids, never keys. Each entry says where it was read from; refresh by reading the ledger (`ai_usage_steps.tier, model` and `ai_usage.classifier_model` on the production branch). Production's Vercel env holds these encrypted, so they are copied from what production actually ran, not from the dashboard. A tier production has never run is taken from Mitchell, and says so; a null tier is refused, never guessed.",
-  "verified": "2026-10-10",
+  "verified": "2026-12-14",
   "tiers": {
     "cheap": {
-      "model": "anthropic/claude-haiku-5.5",
-      "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "source": "Mitchell, 2026-12-14: promoted after the M68 bake-off (branch claude/model-pick-results, bakeoff-results-2026-12-14.md). Cheap tier, 25 turns x 2 repeats with pinned routing: score 99.1% vs Haiku's 98.2%, 100% valid calls, $0.0003 a turn vs $0.0006. Served by OpenRouter, falling back to anthropic/claude-haiku-5.5 (`ANTHROPIC_TIER_MODEL`, aiModelConfig.ts). Set in Coolify's caesura-web env; not yet read back from production's ledger"
     },
     "mid": {
-      "model": "anthropic/claude-sonnet-5.5",
-      "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
+      "model": "google/gemini-3.7-flash",
+      "source": "Mitchell, 2026-12-14: promoted after the M68 bake-off (branch claude/model-pick-results, bakeoff-results-2026-12-14.md). Mid tier, won both runs (4 turns, then 13): score 99.3% vs Sonnet's 98.5%, 100% valid calls, $0.0149 a turn vs $0.0413. Served by OpenRouter, falling back to anthropic/claude-sonnet-5.5 (`ANTHROPIC_TIER_MODEL`, aiModelConfig.ts). Set in Coolify's caesura-web env; not yet read back from production's ledger"
     },
     "strong": {
-      "model": "anthropic/claude-opus-5.5",
-      "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
+      "model": "anthropic/claude-sonnet-5.5",
+      "source": "M68 part 12, 2026-12-12: no model above Sonnet (decision 15), so the strong slot is Sonnet, as `config.ts` falls back to. Production's AI_MODEL_STRONG, if still set to the old model, is Mitchell's to change in Coolify; `plan` turns run on mid, so this tier is rarely reached"
     },
     "classifier": {
       "model": "anthropic/claude-haiku-5.5",
       "source": "Mitchell, 2026-10-10: set in Vercel env (Production/Preview), on our own Anthropic key (BYOK). The eval run that day was served by provider anthropic with Vercel's credit unmoved; not yet read back from production's ledger"
     }
+  },
+  "candidatesAbout": "Bake-off entrants (M68 decisions 13 to 16), all served by OpenRouter and tried against the tier's current model above. Chosen by Mitchell, 2026-12-13, from OpenRouter's price list (https://openrouter.ai/api/v1/models, fetched that day): price first, quality second, any vendor. A candidate passes on a score within 5% of that model and at least 98% valid tool calls; the cheapest that passes wins (`bakeOffTable`, spend.ts). Ids are pinned (no ~ aliases); `canonicalSlugs` records the dated slug OpenRouter reports back for each, which `ratedModelOf` (modelRates.ts) reads as the same model. Rates are in modelRates.ts, from the same list.",
+  "candidates": {
+    "cheap": [
+      "qwen/qwen3.7-flash",
+      "deepseek/deepseek-v4-flash-0731",
+      "z-ai/glm-5.3-flash"
+    ],
+    "mid": [
+      "minimax/minimax-m3",
+      "z-ai/glm-5.2",
+      "minimax/minimax-m4",
+      "google/gemini-3.7-flash"
+    ]
+  },
+  "canonicalSlugs": {
+    "qwen/qwen3.7-flash": "qwen/qwen3.7-flash-20260727",
+    "deepseek/deepseek-v4-flash-0731": "deepseek/deepseek-v4-flash-20260731",
+    "z-ai/glm-5.3-flash": "z-ai/glm-5.3-flash-20260826",
+    "minimax/minimax-m3": "minimax/minimax-m3-20260531",
+    "z-ai/glm-5.2": "z-ai/glm-5.2-20260616",
+    "minimax/minimax-m4": "minimax/minimax-m4-20261203",
+    "google/gemini-3.7-flash": "google/gemini-3.7-flash-20260813"
   }
 }

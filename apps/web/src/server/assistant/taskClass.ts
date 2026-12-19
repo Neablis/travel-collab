@@ -50,11 +50,14 @@ export const MODEL_TIERS: readonly ModelTier[] = ["cheap", "mid", "strong"];
  * `compose` is `mid` for the same reason `edit` is: a page turn writes a
  * bounded amount into one page. It is a decision about the surface, not about
  * the sentence, which is why it is a row here and not a classifier verdict.
+ *
+ * `plan` is `mid` too (M68 decision 11): the top tier's model is gone (decision 15),
+ * and a plan turn is bounded by its step budget, not by a heavier model.
  */
 const TIER_FOR: Readonly<Record<TaskClass, ModelTier>> = {
   question: "cheap",
   edit: "mid",
-  plan: "strong",
+  plan: "mid",
   compose: "mid",
 };
 
@@ -74,9 +77,49 @@ export function tierFor(taskClass: TaskClass, certainty: "sure" | "unsure" = "su
   // merely hesitated over; that is the double-counting the instruction change
   // removed, and this is the other half of it.
   //
-  // `strongerTier` rather than a literal, so `plan` + `unsure` stays `strong`
-  // instead of being quietly downgraded by a floor.
+  // `strongerTier` rather than a literal, so a verdict already above the floor
+  // is never quietly downgraded by it.
   return certainty === "unsure" ? strongerTier(TIER_FOR[taskClass], "mid") : TIER_FOR[taskClass];
+}
+
+/**
+ * **How many agent steps a turn may take** (M68 decision 6).
+ *
+ * A plan turn works in passes, a few days at a time, and eight steps cannot
+ * read a trip, look places up and write fourteen days. 16 is the number to
+ * tune on the eval (decision 10); every other turn keeps the 8 that bounded an
+ * edit. Not a function of the class alone: `handleAskRequest` gives the plan
+ * budget only to a plan turn that can propose and whose class was determined,
+ * and only once the extra steps are reserved.
+ */
+export const DEFAULT_STEP_BUDGET = 8;
+export const PLAN_STEP_BUDGET = 16;
+
+/**
+ * What one step of a plan turn re-sends, on average: a 16-step plan turn
+ * measured 180k to 190k input tokens (M68 part 11), about 11.5k a step, and
+ * the history only grows. That is the average over a full-length turn, so the
+ * cap is conservative for a short one. Rounded up so it errs toward fewer steps.
+ */
+export const PLAN_STEP_INPUT_TOKENS = 12_000;
+
+/**
+ * **A plan turn's steps, sized to the days it has left to plan** (M68 part 11):
+ * about one step per three days, plus three to read the trip, look places up
+ * and answer. A turn that needs fewer steps stops asking for more, which is
+ * what keeps it under the input ceiling instead of ending on it.
+ *
+ * Never below `DEFAULT_STEP_BUDGET`, because a plan turn is not only "fill the
+ * empty days": "redo day 2" has no day missing and still reads the trip,
+ * searches and writes, which three steps cannot do. Bounded above by
+ * `PLAN_STEP_BUDGET`, and by how many steps of `PLAN_STEP_INPUT_TOKENS` fit in
+ * `inputCeiling`, which wins over the floor: a ceiling that cannot hold eight
+ * steps is the harder limit. The ceiling is a parameter because its home,
+ * `handleAskRequest`, imports this file.
+ */
+export function planStepBudget(missingDays: number, inputCeiling: number): number {
+  const needed = Math.max(DEFAULT_STEP_BUDGET, Math.ceil(Math.max(0, missingDays) / 3) + 3);
+  return Math.max(1, Math.min(needed, PLAN_STEP_BUDGET, Math.floor(inputCeiling / PLAN_STEP_INPUT_TOKENS)));
 }
 
 /**

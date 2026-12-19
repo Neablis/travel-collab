@@ -15,7 +15,8 @@ import { mcpResource, oauthIssuer } from "@/server/oauth/metadata";
 // **There is no session endpoint, and none is missing** (Poppy 1.0 §5): a
 // Session starts with the first request whose `Poppy-Session` header carries a
 // new `sid`, and is verified on every request (`server/poppy/sessions.ts`).
-// Signed out, that header alone reads Discover; signed in, an OAuth access token
+// Signed out, that header alone reads the public library (Discover and its
+// city index); signed in, an OAuth access token
 // rides beside it as a plain `Bearer` (§7). `web: {}` is §3.1's signed-out
 // website: no `browser_session_endpoint`, so agents browse as any visitor.
 

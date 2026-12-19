@@ -6,7 +6,9 @@ import {
   API_SCOPES,
   API_TOKEN_DEFAULT_LIFETIME_DAYS,
   API_TOKEN_MAX_LIFETIME_DAYS,
+  FREE_READ_SCOPES,
   SCOPE_CATALOGUE,
+  scopeRequiresPremium,
   type ApiScope,
   type ApiToken,
   type ApiTokenCreated,
@@ -25,6 +27,7 @@ import { cn } from "@/lib/cn";
 import { ToggleChip } from "@/components/ui/toggle-chip";
 import { fetchTrips } from "@/lib/apiClient";
 import { FreshCheckOnDemand } from "./FreshCheckOnDemand";
+import { ScopeSummary, ShowAllToggle, useActiveOnly } from "./securityList";
 
 // **The Tokens section in Account settings** (M22 Phase 3).
 //
@@ -114,16 +117,17 @@ export function expiresSoon(token: ApiToken, now: Date = new Date()): boolean {
  */
 export function reachLine(token: ApiToken): string {
   const what =
-    token.scopes.length === 0
-      ? "No permissions — this token can do nothing"
-      : token.scopes.map((scope) => SCOPE_CATALOGUE[scope].title).join(", ");
-  const where =
-    token.tripIds === null
-      ? "all trips"
-      : token.tripIds.length === 1
-        ? "1 trip"
-        : `${token.tripIds.length} trips`;
-  return `${what} · ${where}`;
+    token.scopes.length === 0 ? NO_SCOPES : token.scopes.map((scope) => SCOPE_CATALOGUE[scope].title).join(", ");
+  return `${what} · ${tripReach(token)}`;
+}
+
+/** What a token with no permissions says in place of them. */
+const NO_SCOPES = "No permissions — this token can do nothing";
+
+/** *all trips*, *1 trip*, *2 trips*: `reachLine`'s second half, which the list's cut never hides. */
+function tripReach(token: ApiToken): string {
+  if (token.tripIds === null) return "all trips";
+  return token.tripIds.length === 1 ? "1 trip" : `${token.tripIds.length} trips`;
 }
 
 const STATE_LABEL = { live: "Active", expired: "Expired", revoked: "Revoked" } as const;
@@ -133,14 +137,16 @@ const STATE_BADGE = { live: "success", expired: "warning", revoked: "neutral" } 
 // existed only to close the account Sheet behind a navigation to `/plans`.
 // Account is a route now (§34.4), so there is no container to close.
 /**
- * Account's API tokens section: list and revoke tokens, and mint them on a plan with the API.
+ * Account's API tokens section: list and revoke tokens, and mint them.
  *
- * `entitled` is the Security tab's read of the plan, `null` until it lands or
- * when it failed. Only minting waits on it: the list and Revoke never do,
- * because a lapsed account must always be able to cut off what it still holds.
- * The upgrade prompt is the tab's too, said once over this and Connected apps.
+ * `premium` is the Security tab's read of the plan, `null` until it lands or
+ * when it failed. Minting waits on it, because which scopes may be ticked
+ * depends on it: reading is free, writing and places search are Premium
+ * (decision 10). The list and Revoke never wait, because a lapsed account
+ * must always be able to cut off what it still holds. The upgrade prompt is
+ * the tab's too, said once over this and Connected apps.
  */
-export function TokensSection({ entitled }: { entitled: boolean | null }) {
+export function TokensSection({ premium }: { premium: boolean | null }) {
   const [tokens, setTokens] = useState<ApiToken[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -179,6 +185,13 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
   // lately (M62 D8). The form stays as it is while the check is open, and passing it
   // sends the same request again.
   const [checking, setChecking] = useState(false);
+  // Active tokens only until asked: revoked and expired ones stay listed so
+  // they can say which kind of dead (obligation 2), and they pile up.
+  const list = useActiveOnly(
+    tokens ?? [],
+    (token) => tokenState(token) === "live",
+    (token) => token.tokenId,
+  );
 
   useEffect(() => {
     let live = true;
@@ -238,7 +251,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         // the screen said "check the name and the number of days".
         setError(
           res.status === 402
-            ? "API tokens are on the Premium plan."
+            ? "That token asks for a Premium scope. Reading is free; writing and searching places need Premium."
             : res.status >= 500
               ? "Tokens are not available on this deployment just now. This is our side, not yours."
               : "That token could not be created. Check the name and the number of days.",
@@ -296,6 +309,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
       return;
     }
     const body = (await res.json()) as { token: ApiToken };
+    list.endedHere(tokenId);
     setTokens((current) =>
       current === null ? current : current.map((t) => (t.tokenId === tokenId ? body.token : t)),
     );
@@ -403,9 +417,9 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         </Banner>
       ) : null}
 
-      {tokens.length === 0 ? (
+      {list.rows.length === 0 ? (
         <Text variant="secondary" className="text-sm" data-testid="tokens-empty">
-          You have no tokens yet.
+          {tokens.length === 0 ? "You have no tokens yet." : "You have no active tokens."}
         </Text>
       ) : (
         /* **A list of like things is a table** (§34.5). Every token carries the
@@ -437,7 +451,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
               </TR>
             </THead>
             <TBody>
-              {tokens.map((token) => {
+              {list.rows.map((token) => {
                 const state = tokenState(token);
                 const soon = state === "live" && expiresSoon(token);
                 return (
@@ -456,9 +470,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
                       </Text>
                     </TD>
                     <TD className="px-3.5 py-3 align-middle">
-                      <Text as="span" variant="secondary" className="text-xs text-pretty">
-                        {reachLine(token)}
-                      </Text>
+                      <ScopeSummary scopes={token.scopes} empty={NO_SCOPES} reach={tripReach(token)} />
                     </TD>
                     <TD className="px-3.5 py-3 align-middle">
                       {/* Obligations 1 and 2 together: time remaining while it is
@@ -500,7 +512,14 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         </div>
       )}
 
-      {entitled && !creating ? (
+      <ShowAllToggle
+        showingAll={list.showingAll}
+        hidden={list.hidden}
+        onToggle={list.toggle}
+        testId="tokens-show-all"
+      />
+
+      {premium !== null && !creating ? (
         <div>
           <Button variant="secondary" size="sm" data-testid="token-new" onClick={() => setCreating(true)}>
             New token
@@ -508,7 +527,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
         </div>
       ) : null}
 
-      {entitled && creating ? (
+      {premium !== null && creating ? (
         <div className="flex flex-col gap-4 rounded-lg border border-hairline bg-surface p-4" data-testid="token-form">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="token-name">Name</Label>
@@ -542,8 +561,8 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
                   variant="ghost"
                   size="sm"
                   data-testid="token-scopes-all"
-                  disabled={scopes.length === API_SCOPES.length}
-                  onClick={() => setScopes([...API_SCOPES])}
+                  disabled={scopes.length === (premium ? API_SCOPES.length : FREE_READ_SCOPES.length)}
+                  onClick={() => setScopes([...(premium ? API_SCOPES : FREE_READ_SCOPES)])}
                 >
                   Select all
                 </Button>
@@ -566,6 +585,7 @@ export function TokensSection({ entitled }: { entitled: boolean | null }) {
               <CheckboxField
                 key={scope}
                 checked={scopes.includes(scope)}
+                disabled={!premium && scopeRequiresPremium(scope)}
                 title={SCOPE_CATALOGUE[scope].title}
                 description={SCOPE_CATALOGUE[scope].description}
                 data-testid={`token-scope-${scope}`}

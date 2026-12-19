@@ -77,7 +77,7 @@ export async function getPlanExamples({
   try {
     const examples = await Promise.race([
       (async () => {
-        const embedding = await embedText(question);
+        const embedding = await embedText(question, "query");
         // Fail-open: the provider could not be reached in time, and the turn
         // plans from scratch.
         if (embedding === null) return [];

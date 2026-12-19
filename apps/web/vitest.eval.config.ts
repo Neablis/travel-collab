@@ -7,12 +7,29 @@ import path from "node:path";
 //
 // It is not in CI and not in `pnpm check`: every turn is a paid model call.
 // It refuses to start without `TRAVEL_COLLAB_EVAL_KEY`, an Anthropic key kept for
-// evals so their spend never lands on production's key.
+// evals so their spend never lands on production's key. The recall eval alone
+// calls no chat model (its embeddings are our own TEI box, ADR-094), so a run
+// naming only it needs no key.
 const envLocalPath = path.resolve(__dirname, ".env.local");
 if (existsSync(envLocalPath)) process.loadEnvFile(envLocalPath);
 
 const evalKey = process.env.TRAVEL_COLLAB_EVAL_KEY ?? "";
-if (!evalKey) {
+// The bake-off's OpenRouter key, kept apart from the app's `OPENROUTER_API_KEY`
+// for the same reason (M68 part 12): the app's own key is what production holds,
+// and a bake-off's spend must not land on it.
+const openrouterEvalKey = process.env.OPENROUTER_EVAL_KEY ?? "";
+// Every positional filter must name the recall eval: vitest ORs filters, so
+// `eval -- live planRetrieval.recall` would otherwise slip past without a key.
+// `-c <file>` and `--exclude <glob>` are skipped with their values, which are not filters.
+const filters = process.argv.slice(2).filter((arg, i, all) => {
+  if (arg.startsWith("-") || arg === "run") return false;
+  return !["-c", "--config", "--exclude"].includes(all[i - 1] ?? "");
+});
+const recallOnly = filters.length > 0 && filters.every((arg) => arg.includes("planRetrieval.recall"));
+if (process.env.EVAL_BAKEOFF === "1" && !openrouterEvalKey) {
+  throw new Error("OPENROUTER_EVAL_KEY is not set. The bake-off spends on OpenRouter and uses its own key, never the app's.");
+}
+if (!evalKey && !recallOnly) {
   throw new Error("TRAVEL_COLLAB_EVAL_KEY is not set. The eval calls a real model and uses its own Anthropic key.");
 }
 
@@ -40,10 +57,18 @@ export default defineConfig({
     reporters: ["default"],
     env: {
       AI_LIVE: "true",
+      // Empty when unset, on purpose: it overrides `.env.local` and the shell, so
+      // a run that got past the check above without a key fails at the gateway
+      // instead of spending production's key.
       ANTHROPIC_API_KEY: evalKey,
-      // Embeddings are OpenAI's: its own eval key, or empty so an embedding eval
-      // fails loudly instead of spending the developer's real key from .env.local.
-      OPENAI_API_KEY: process.env.TRAVEL_COLLAB_EVAL_OPENAI_KEY ?? "",
+      // Only the bake-off's candidates are served through OpenRouter (M68), and on
+      // its own key; empty otherwise, for the same reason as above.
+      OPENROUTER_API_KEY: openrouterEvalKey,
+      // Blank, so `.env.local` or the shell cannot add models to a tier's fallback
+      // chain: it ends on the tier's Anthropic model, and the bake-off empties it.
+      AI_FALLBACK_CHEAP: "",
+      AI_FALLBACK_MID: "",
+      AI_FALLBACK_STRONG: "",
       AI_MODEL_CHEAP: modelFor("cheap"),
       AI_MODEL_MID: modelFor("mid"),
       AI_MODEL_STRONG: modelFor("strong"),

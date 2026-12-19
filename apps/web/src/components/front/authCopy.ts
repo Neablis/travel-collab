@@ -9,7 +9,9 @@ export type AuthCopy = {
   swapPrompt: string;
   swapCta: string;
   swapHref: string;
-  footnote: string;
+  // Signin only: signup's terms line renders with links in AuthScreen, so a
+  // plain string here would be dead copy that can drift from what ships.
+  footnote?: string;
 };
 
 // Verbatim from `.design-sync/handoff/design/Trip Planner Redesign.dc.html`
@@ -20,7 +22,10 @@ export type AuthCopy = {
 // Mitchell before it ships") after he called the screen "really sterile and
 // boring and has no cheer". The handoff's were "Start planning with Caesura"
 // and "One trip, everyone editing it. Your account takes about four seconds to
-// make." A design sync that restores them undoes that decision.
+// make." A design sync that restores them undoes that decision. Signup's
+// footnote is the other exception: it now renders in AuthScreen with links
+// to /terms and /privacy, so the plain string was removed rather than left
+// here as dead copy.
 /**
  * **Build-side copy, awaiting design sign-off — NOT from the handoff.**
  *
@@ -63,7 +68,6 @@ export const AUTH_COPY: Record<AuthMode, AuthCopy> = {
     swapPrompt: "Already planning a trip here?",
     swapCta: "Sign in",
     swapHref: "/signin",
-    footnote: "By continuing you agree to the terms and the privacy notice.",
   },
   signin: {
     title: "Welcome back",

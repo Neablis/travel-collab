@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_SCOPES, API_TOKEN_MAX_LIFETIME_DAYS, type ApiToken } from "@tc/contracts";
@@ -114,7 +114,7 @@ describe("the way to the reference", () => {
   // On every plan, so the locked variant is the one asserted: a free account
   // deciding whether to upgrade is exactly who wants to read what it buys.
   it("links the API reference and the getting-started page, even without the plan", async () => {
-    render(<TokensSection entitled={false} />);
+    render(<TokensSection premium={false} />);
     await screen.findByTestId("tokens-section");
     expect(screen.getByTestId("tokens-reference-link").getAttribute("href")).toBe(
       "/developers/reference",
@@ -128,7 +128,7 @@ describe("what mandatory expiry owes the person looking at this", () => {
   // on; a creation date makes them do the arithmetic and they will not.
   it("shows time remaining, not a creation date", async () => {
     serve({ tokens: [token()] });
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-list");
     // The whole sentence, not a fragment of it: "in 12 days" would survive the
     // label being dropped, or "Expired" being rendered for a live token.
@@ -146,8 +146,8 @@ describe("what mandatory expiry owes the person looking at this", () => {
         token({ tokenId: "b", revokedAt: new Date(Date.now() - 1 * DAY).toISOString() }),
       ],
     });
-    render(<TokensSection entitled />);
-    await screen.findByTestId("tokens-list");
+    render(<TokensSection premium />);
+    fireEvent.click(await screen.findByTestId("tokens-show-all"));
     const expired = screen.getByTestId("token-a").textContent ?? "";
     const revoked = screen.getByTestId("token-b").textContent ?? "";
     expect(expired).toContain("Expired");
@@ -168,8 +168,8 @@ describe("what mandatory expiry owes the person looking at this", () => {
         token({ tokenId: "mine", revokedAt, revokedReason: "owner" }),
       ],
     });
-    render(<TokensSection entitled />);
-    await screen.findByTestId("tokens-list");
+    render(<TokensSection premium />);
+    fireEvent.click(await screen.findByTestId("tokens-show-all"));
     const [moved, mine] = screen.getAllByTestId("token-expiry").map((cell) => cell.textContent);
     expect(moved).toBe("Revoked when token storage changed — mint a new one.");
     expect(mine).toBe("Revoked. It stopped working immediately.");
@@ -178,7 +178,7 @@ describe("what mandatory expiry owes the person looking at this", () => {
   // **Obligation 3.** Rotation is two actions and saying so is what stops it
   // being assumed to be a feature.
   it("names rotation as two actions rather than promising a feature", async () => {
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     fireEvent.click(await screen.findByTestId("token-new"));
     const form = text("token-form");
     expect(form).toContain("create its replacement");
@@ -191,8 +191,9 @@ describe("what mandatory expiry owes the person looking at this", () => {
   // A dead token keeps no Revoke button — there is nothing left to switch off.
   it("offers Revoke only on a live token", async () => {
     serve({ tokens: [token({ tokenId: "dead", revokedAt: new Date().toISOString() })] });
-    render(<TokensSection entitled />);
-    await screen.findByTestId("tokens-list");
+    render(<TokensSection premium />);
+    fireEvent.click(await screen.findByTestId("tokens-show-all"));
+    expect(screen.getByTestId("token-dead")).toBeTruthy();
     expect(screen.queryByTestId("token-revoke")).toBeNull();
   });
 });
@@ -201,7 +202,7 @@ describe("the one-time reveal", () => {
   // **There is no second chance.** Nothing stores the secret, so a screen that
   // loses it costs the person a new token.
   it("shows the secret once, says so, and only after creating", async () => {
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     expect(screen.queryByTestId("token-revealed")).toBeNull();
 
@@ -235,7 +236,7 @@ describe("the one-time reveal", () => {
       }),
     );
     checkWithCode.mockResolvedValue("passed");
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Calendar" } });
@@ -257,7 +258,7 @@ describe("the one-time reveal", () => {
         init?.method === "POST" ? Response.json({ error: "forbidden" }, { status: 403 }) : Response.json({ tokens: [] }),
       ),
     );
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Calendar" } });
@@ -268,7 +269,7 @@ describe("the one-time reveal", () => {
 
   it("posts what the form actually says", async () => {
     const posted = serve();
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "  Calendar  " } });
@@ -291,7 +292,7 @@ describe("the one-time reveal", () => {
   // A credential that can do nothing is a mistake wearing a safe default, and
   // the person will not find out until it 403s.
   it("will not create a token with no name or no permissions", async () => {
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     expect((screen.getByTestId("token-create") as HTMLButtonElement).disabled).toBe(true);
@@ -307,7 +308,7 @@ describe("the one-time reveal", () => {
   // select or deselect all". Eight scopes is enough that picking them one at a
   // time is the tedious part of minting a token.
   it("selects and clears every scope in one click", async () => {
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
 
@@ -344,7 +345,7 @@ describe("the one-time reveal", () => {
   // ceiling would be the same defect in a new coat.
   it("offers only lifetimes it can honour, the longest being the stated ceiling", async () => {
     const posted = serve();
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
 
@@ -366,7 +367,7 @@ describe("the one-time reveal", () => {
   // for a scoped token — and this UI posted `null` whatever the person meant.
   it("posts the chosen trips when the token is scoped to some of them", async () => {
     const posted = serve();
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Calendar" } });
@@ -390,7 +391,7 @@ describe("the one-time reveal", () => {
         ? new Promise<never>(() => {})
         : realFetch(input, init),
     );
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.click(screen.getByRole("radio", { name: "Chosen trips" }));
@@ -403,7 +404,7 @@ describe("the one-time reveal", () => {
   // A token scoped to no trips can do nothing at all, which nobody means to
   // create — the one state the three-choice control can still get wrong.
   it("refuses to create a token scoped to no trips at all", async () => {
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Named" } });
@@ -417,7 +418,7 @@ describe("the one-time reveal", () => {
   // refuses the widening — it is something to STATE, so the reader meets it
   // before minting rather than as an error afterwards.
   it("states that a trip-scoped token cannot create a trip", async () => {
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.click(screen.getByRole("radio", { name: "Chosen trips" }));
@@ -433,7 +434,7 @@ describe("the one-time secret", () => {
   // token was the one on screen the person was about to navigate away from.
   it("does not say Copied when the clipboard refused", async () => {
     serve();
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Named" } });
@@ -463,7 +464,7 @@ describe("the one-time secret", () => {
     const writeText = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
     vi.stubGlobal("navigator", { clipboard: { writeText } });
 
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "First" } });
@@ -487,7 +488,7 @@ describe("the one-time secret", () => {
   it("says Copied when the clipboard took it", async () => {
     serve();
     const writeText = vi.fn(async () => undefined);
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Named" } });
@@ -515,7 +516,7 @@ describe("when it fails", () => {
         return new Response(JSON.stringify({ tokens: [] }), { status: 200 });
       }),
     );
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Anything" } });
@@ -534,7 +535,7 @@ describe("when it fails", () => {
         return new Response(JSON.stringify({ tokens: [] }), { status: 200 });
       }),
     );
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-section");
     fireEvent.click(screen.getByTestId("token-new"));
     fireEvent.change(screen.getByTestId("token-name"), { target: { value: "Anything" } });
@@ -546,14 +547,22 @@ describe("when it fails", () => {
 });
 
 describe("what a free or plus account sees", () => {
-  // **The section, not hidden, and no way to create.** The upgrade prompt that
-  // says why is the Security tab's, over this and Connected apps
-  // (`AccountScreen.security.test.tsx`).
-  it("offers no way to create", async () => {
-    render(<TokensSection entitled={false} />);
+  // Decision 10: reading is free, so creating is offered and the Premium
+  // scope boxes are the ones withheld. The upgrade prompt that says why is
+  // the Security tab's, over this and Connected apps.
+  it("offers creating a read token, with Premium scopes untickable", async () => {
+    render(<TokensSection premium={false} />);
     await screen.findByTestId("tokens-section");
-    expect(screen.queryByTestId("token-new")).toBeNull();
-    expect(screen.queryByTestId("token-form")).toBeNull();
+    fireEvent.click(screen.getByTestId("token-new"));
+    await screen.findByTestId("token-form");
+    const box = (scope: string) =>
+      screen.getByTestId(`token-scope-${scope}`) as HTMLInputElement;
+    expect(box("trips:read").disabled).toBe(false);
+    expect(box("trips:write").disabled).toBe(true);
+    expect(box("places:read").disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("token-scopes-all"));
+    expect(box("trips:write").checked).toBe(false);
+    expect(box("current:read").checked).toBe(true);
   });
 
   // **A lapsed account must still be able to see and revoke what it holds.**
@@ -561,7 +570,7 @@ describe("what a free or plus account sees", () => {
   // is the opposite of what a lapse should do.
   it("still lists and can revoke the tokens it already has", async () => {
     serve({ tokens: [token()] });
-    render(<TokensSection entitled={false} />);
+    render(<TokensSection premium={false} />);
     await screen.findByTestId("tokens-list");
     expect(screen.getByTestId("token-revoke")).toBeTruthy();
   });
@@ -570,7 +579,7 @@ describe("what a free or plus account sees", () => {
 describe("revoking", () => {
   it("marks the token revoked in place without reloading the list", async () => {
     const posted = serve({ tokens: [token()] });
-    render(<TokensSection entitled />);
+    render(<TokensSection premium />);
     await screen.findByTestId("tokens-list");
     fireEvent.click(screen.getByTestId("token-revoke"));
 
@@ -642,5 +651,59 @@ describe("what the list says about reach and urgency", () => {
     expect(reachLine(token({ tripIds: ["a", "b"] }))).toBe("Read trips · 2 trips");
     expect(reachLine(token({ tripIds: ["a"] }))).not.toContain("trip(s)");
     expect(reachLine(token({ scopes: [] }))).toContain("can do nothing");
+  });
+});
+
+describe("active tokens only, until asked", () => {
+  // Revoked and expired tokens stay listed so each can say which kind of dead,
+  // and after a few months they outnumber the live ones (Mitchell, 2026-12-09).
+  it("lists the live token and offers the rest behind Show all", async () => {
+    serve({
+      tokens: [
+        token({ tokenId: "live" }),
+        token({ tokenId: "old", revokedAt: new Date(Date.now() - DAY).toISOString() }),
+        token({ tokenId: "lapsed", expiresAt: new Date(Date.now() - DAY).toISOString() }),
+      ],
+    });
+    render(<TokensSection premium />);
+    await screen.findByTestId("token-live");
+    expect(screen.queryByTestId("token-old")).toBeNull();
+    expect(screen.queryByTestId("token-lapsed")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all (2 inactive)" }));
+    expect(screen.getByTestId("token-old")).toBeTruthy();
+    expect(screen.getByTestId("token-lapsed")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show active only" }));
+    expect(screen.queryByTestId("token-old")).toBeNull();
+  });
+
+  it("says no token is active when every one is dead, rather than that there are none", async () => {
+    serve({ tokens: [token({ tokenId: "old", revokedAt: new Date().toISOString() })] });
+    render(<TokensSection premium />);
+    expect(await screen.findByText("You have no active tokens.")).toBeTruthy();
+  });
+});
+
+describe("a long list of permissions", () => {
+  it("names the first three and the rest on a press, and never cuts the trips it reaches", async () => {
+    serve({
+      tokens: [token({ scopes: ["trips:read", "trips:write", "notebook:read", "notebook:write", "library:read"] })],
+    });
+    render(<TokensSection premium />);
+    const summary = await screen.findByTestId("scope-summary");
+    expect(summary.textContent).toBe("Read trips, Change trips, Read the Notebook +2 more · all trips");
+
+    fireEvent.click(within(summary).getByRole("button", { name: "+2 more" }));
+    expect(summary.textContent).toContain("Write the Notebook, Read your library");
+    expect(within(summary).getByRole("button", { name: "Show fewer" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("does not cut a list to hide only one", async () => {
+    serve({ tokens: [token({ scopes: ["trips:read", "trips:write", "notebook:read", "notebook:write"] })] });
+    render(<TokensSection premium />);
+    const summary = await screen.findByTestId("scope-summary");
+    expect(within(summary).queryByRole("button")).toBeNull();
+    expect(summary.textContent).toContain("Write the Notebook");
   });
 });

@@ -3,7 +3,7 @@
 // The first version decided from the hostname, and a production deployment's
 // own hashed URL passed it (Copilot on #301).
 import { describe, expect, it, vi } from "vitest";
-import { argValue, headersFor, isFatalStatus, targetVerdict, transportVerdict } from "./assistant-live-set.mjs";
+import { argValue, headersFor, isFatalStatus, runnablePrompts, targetVerdict, transportVerdict } from "./assistant-live-set.mjs";
 
 describe("the live set's target guard", () => {
   it("allows a deployment that reports preview or development", () => {
@@ -69,5 +69,19 @@ describe("the live set's request headers", () => {
     vi.unstubAllEnvs();
     expect(headers.Cookie).toBe("authjs.session-token=abc");
     expect(Object.keys(headers).map((k) => k.toLowerCase())).not.toContain("x-vercel-protection-bypass");
+  });
+});
+
+// Copilot on PR 882: this runner sends every prompt at trip scope, so a prompt
+// written for a day's page would be paid for and test nothing it was written for.
+describe("the live set's prompts this runner can send", () => {
+  it("skips a prompt asked from a day's page, and says why", () => {
+    const prompts = [
+      { id: "q-length", text: "how long is this trip?" },
+      { id: "e-dinners-from-day-page", text: "fit some dinners in", scope: { kind: "day", day: 2 } },
+    ];
+    const { run, skipped } = runnablePrompts(prompts);
+    expect(run.map((prompt: { id: string }) => prompt.id)).toEqual(["q-length"]);
+    expect(skipped).toEqual([{ id: "e-dinners-from-day-page", reason: "asked from day 2's page; this runner sends trip scope only (run it with live.eval)" }]);
   });
 });

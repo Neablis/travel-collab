@@ -12,6 +12,8 @@ import { witness } from "@/test-support/witness";
 import {
   capTier,
   MODEL_TIERS,
+  PLAN_STEP_BUDGET,
+  planStepBudget,
   strongerTier,
   TASK_CLASSES,
   tierFor,
@@ -26,7 +28,7 @@ describe("a task class picks a tier", () => {
   it.each([
     ["question", "cheap"],
     ["edit", "mid"],
-    ["plan", "strong"],
+    ["plan", "mid"],
     ["compose", "mid"],
   ] as [TaskClass, ModelTier][])("routes %s to the %s tier", (taskClass, tier) => {
     expect(tierFor(taskClass)).toBe(tier);
@@ -105,5 +107,31 @@ describe("an entitlement caps the tier a class proposed", () => {
     // `numRuns`; a ceiling that actually bit was observed 53-77, so ~half its minimum.
     w.atLeast(200);
     bound.atLeast(26);
+  });
+});
+
+
+describe("a plan turn's step budget follows the days still missing", () => {
+  const CEILING = 150_000;
+
+  // Never below the 8 every other turn has: a revision of days that already
+  // have stops ("redo day 2") has none missing and still reads, searches, writes.
+  // Above 8 only once the missing days need more (24 days: eight passes plus three).
+  it.each([
+    [0, 8],
+    [1, 8],
+    [3, 8],
+    [12, 8],
+    [24, 11],
+  ])("gives %i missing days %i steps", (missing, steps) => {
+    expect(planStepBudget(missing, CEILING)).toBe(steps);
+  });
+
+  // Never above the fixed budget it replaces, and never so many steps that the
+  // estimated input (a step re-sends the history) passes the turn's ceiling.
+  it("stops short of both the fixed budget and the input ceiling, however many days are missing", () => {
+    const steps = planStepBudget(60, CEILING);
+    expect(steps).toBeLessThan(PLAN_STEP_BUDGET);
+    expect(planStepBudget(60, 30_000)).toBeLessThan(steps);
   });
 });

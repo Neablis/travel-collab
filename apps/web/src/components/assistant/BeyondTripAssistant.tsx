@@ -78,6 +78,7 @@ export function BeyondTripAssistant({ scope }: { scope: { kind: "account" } }) {
       incoming={handOff}
       onIncomingTaken={() => setHandOff(null)}
       onNewConversation={ask.startNewConversation}
+      heldMessage={ask.heldMessage}
       onAsk={(text: string, answer?: AskAnswer) => void ask.runAsk(text, answer)}
       asking={ask.asking}
       askError={ask.askError}
@@ -165,7 +166,7 @@ function OpenablePlaybookAssistant({ page, contextLine }: { page: PlaybookAskPag
   const approve = async (turnId: string) => {
     const turn = ask.thread.find((candidate) => candidate.id === turnId);
     if (turn?.role !== "assistant" || turn.proposal == null) return;
-    if (turn.proposal.status === "applying" || turn.proposal.status === "applied") return;
+    if (turn.proposal.status === "applying" || turn.proposal.status === "applied" || turn.proposal.status === "replaced") return;
     const { target, inserts } = turn.proposal.proposal;
     const insert = inserts[0];
     if (target === undefined || insert === undefined) return;
@@ -209,6 +210,7 @@ function OpenablePlaybookAssistant({ page, contextLine }: { page: PlaybookAskPag
       incoming={handOff}
       onIncomingTaken={() => setHandOff(null)}
       onNewConversation={ask.startNewConversation}
+      heldMessage={ask.heldMessage}
       onAsk={(text: string, answer?: AskAnswer) => void ask.runAsk(text, answer)}
       onApproveProposal={(turnId) => void approve(turnId)}
       onRejectProposal={(turnId) => patchProposal(turnId, (state) => ({ ...state, status: "rejected" }))}

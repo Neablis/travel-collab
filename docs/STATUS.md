@@ -21,54 +21,24 @@ general setup.
 
 ## Where the work is right now
 
-**M65 merged 2026-11-30 as `05de8cda`, gate 9 of 11 (2026-12-04), open on the SEO release marker and Mitchell's walk of production** (*Umami knows who a visitor became, and what they paid*; decisions, evidence and retro in `docs/milestones/M65-umami-knows-who-a-visitor-became.md`, ADR-094). PR 817 landed all seven parts ("Create a merge commit", 18:50Z); its head `dbcf5f75` was green in CI run 46483306378, and `deploy-production` run 46488637605 on `05de8cda` finished green. M65 adds no migration. Part 0 is PR 807 (`claude/m65-plan`, prose only), which **merges last**. Nine of eleven gate boxes are ticked with evidence; the boards and the first-party script were checked on production on 2026-12-04. **Two are open, neither ticked nor waived:** the SEO release marker in Umami (no `seo` label, no `UMAMI_API_KEY` secret and no annotation yet) and Mitchell's [walk]. `pnpm milestone close M65` refuses until they are ticked or amended, so the plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md` is still checked out. Known issues filed: KI-20261130-a to -f; KI-20261111-b gained three occurrences.
+**M65 merged 2026-11-30 as `05de8cda`, gate 9 of 11 (2026-12-04), open on the SEO release marker and Mitchell's walk of production** (*Umami knows who a visitor became, and what they paid*; decisions, evidence and retro in `docs/milestones/M65-umami-knows-who-a-visitor-became.md`, ADR-097). PR 817 landed all seven parts ("Create a merge commit", 18:50Z); its head `dbcf5f75` was green in CI run 46483306378, and `deploy-production` run 46488637605 on `05de8cda` finished green. M65 adds no migration. Part 0 is PR 807 (`claude/m65-plan`, prose only), which **merges last**. Nine of eleven gate boxes are ticked with evidence; the boards and the first-party script were checked on production on 2026-12-04. **Two are open, neither ticked nor waived:** the SEO release marker in Umami (no `seo` label, no `UMAMI_API_KEY` secret and no annotation yet) and Mitchell's [walk]. `pnpm milestone close M65` refuses until they are ticked or amended, so the plan `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md` is still checked out. Known issues filed: KI-20261130-a to -f; KI-20261111-b gained three occurrences.
+
+**M68 closed 2026-12-19, gate 16 of 16** (*The assistant plans a whole trip, and you see it before you take it*), on Mitchell's word: 12 boxes closed on his statement that the API key is in Coolify, the bake-off and evals were done, and it has run in production; each box names what the repo shows and what it does not (the plan-case eval, tokens per stop and the 150k input have no recorded run). 13 parts merged through PR 861 (6fd3f28). Cheap tier deepseek/deepseek-v4-flash-0731 and mid google/gemini-3.7-flash since 2026-12-14 (`docs/evals/2026-12-14-model-bakeoff-results.md`); no tier reaches Opus. Retro and spend (hand-summed; most sessions' metrics not carried) are in `docs/milestones/M68-the-assistant-plans-a-whole-trip.md`; the plan is deleted. Part 0 is PR 847 (`claude/gracious-franklin-828qtd`, prose only), which **merges last**. Open bake-off known issues: `docs/known-issues/open/KI-20261213-*`.
+
+**M67 closed 2026-12-12, gate 10 of 10** (*Plan retrieval embeds on our own box*, started 2026-12-11 beside M65; decisions, evidence, retro and spend in `docs/milestones/M67-plan-retrieval-embeds-on-our-own-box.md`, ADR-094). Code on `main` through PR 841 (1ecb058), PR 842 (gate evidence), PR 843 (`recall-eval` dispatch-only, cd29f9a) and PR 844 (retro, plan deleted); `0080_tei_embeddings_384` applied. Production embeds through the TEI service `caesura-embeddings` (`BAAI/bge-small-en-v1.5`, recall 0.827 against a 0.7 bar), `embed-days` every 15 minutes, `RAG_PLAN_RETRIEVAL=1`; KI-2026-11-09-a resolved. Memory was ticked on a bar Mitchell amended (TEI under its 1536 MB limit), and the [walk] on his report, not read from logs. Open question: the first planning turn retrieved 5 examples and used none; Gate 2 (`TODO.md`) is the follow-up.
+
+**Neon is deleted** (2026-12-11, project `caesura`, on Mitchell's word; recoverable until 2026-12-18). It was still woken twice a day by the old Vercel project's last deployment, whose crons outlived the move.
+
+**M66, 2026-12-07: everything is merged and deployed; closed, gate 12 of 12** (*An agent finds Caesura on its own, and can do everything its scopes promise*, started 2026-12-06 beside M65). The four code parts are on `main` (PRs 829, 831, 832, 833), with the noindex fix PRs 835 (40dd915) and 836 (d4ce5d9); production serves d4ce5d9, and `deploy-production` succeeded on it, including the new post-deploy indexability check. No migration. Part 0 is PR 828 (`ccr-6a908e23-dug8es`, prose only, ready, merges last). Gate: 12 of 12 boxes ticked, the last three on Mitchell's call with partial production evidence (9 were evidenced: discovery, the card, `llms.txt`, CI, the walk, and, evidenced through Mitchell's connector on d4ce5d9, the `initialize` instructions, the write flow, `create_playbook` and the inline `sourceKind`); the three ticked on his call: the `trips:read`-only refusal (needs a token the agent cannot mint), `list_my_playbooks` (the url opening for its author needs Mitchell's browser) and Riomaggiore (no Manarola candidate comes back, so `mismatch` is unproven). Test-data ids for him to delete are in the retro's Leftovers. Retro and spend are written in `docs/milestones/M66-an-agent-finds-caesura-and-can-do-what-it-promises.md`. KI-2026-12-07-b (production served noindex for about six hours) is resolved; KI-2026-12-07 (name-only stop resend) is open. The plan is deleted; `pnpm milestone close M66` run after the three boxes were ticked.
 
 **M64 closed 2026-11-27, gate 14 of 14, with the PR-previews box amended out** (*Caesura runs on one cheap box, with its own Postgres*; decisions D1–D14, evidence, retro and spend in `docs/milestones/M64-one-cheap-box-own-postgres.md`, ADR-093), by `pnpm milestone close M64 --confirm` on part 0 (PR 794, `claude/caesura-neon-migration-b5c8f3`, prose only), which **merges last**. Every code part is on `main`: PR 795, PRs 796–798 (reverted by PR 801 and restored at cutover in `9b65b733`), PR 799 (`fb30cf02`) and the `version` fix PR 803 (`216b4960`). Production has served from the Netcup box on its own Postgres since 2026-11-26 22:06Z; Hetzner is deleted and Neon is on its free plan, read-only. Monthly cost about $87 before, €16.11 after. Mitchell amended the previews box out ("skip #2"): a preview after PR 803 is not proven. No migration is due (the cutover run read 80/80, `0079_mfa` included).
 
-**M59 closed 2026-11-24, folded into M64** (gate 9 of 9, two boxes amended out to M64 by Mitchell's decision "Fold M59 into M64": the Vercel pause and PR previews). Production has served from the Hetzner box since 2026-11-09. Evidence, retro and spend are in `docs/milestones/M59-self-host-on-coolify-vps.md`; its old STATUS section is in `docs/retros/2026-11-24-status-archive.md`.
-
-**M63 closed 2026-11-22, gate 18 of 18** (*Two pages say Caesura is AI first, and safe to hand to your AI*: `/ai`, `/security`, a *Connect your AI* section on `/developers`, code samples per endpoint, and `/agents.md`; decisions, evidence and retro in `docs/milestones/M63-caesura-works-with-your-ai.md`), by `pnpm milestone close M63 --confirm` on part 0 (PR 783, `ccr-8a6d904d-vhaiet`, prose only), which **merges last**. The five code parts are on `main` through PR 788 (merge `ded937e`). Every clause was checked on production; the last two, the sitemap clause for `/ai` and `/security`, passed only after Mitchell purged Cloudflare's copy of `/sitemap.xml` on 2026-11-22, because it had served a pre-merge file (`s-maxage=86400`). A task to shorten that cache or purge on deploy was suggested and is not filed. ChatGPT was cut by decision 20 (Gemini is the Gemini CLI; Muse is named). Open known issue that recurred: KI-20261111-b. Retro: the orchestrator's share of spend missed its target again (44.5% and 37%, against 15%).
-
-**M62 closed 2026-11-21, gate 10 of 10, the walk amended** (*An account can ask for a second factor, and you control every one*; decisions, evidence and retro in `docs/milestones/M62-a-second-factor-you-control.md`, ADR-092), by `pnpm milestone close M62 --confirm` on part 0 (PR 773, `ccr-f7b14b1c-can07a`, prose only), **merged as 5db7b06**. All six code parts are on `main`: PRs 774 to 778 through PR 778 (2557e2e, 18:19Z), then PR 779 (301f28e, 18:26Z). `deploy-production` run 44934907812 on 2557e2e applied `0079_mfa`; run 44935504221 on 301f28e is green. Mitchell walked production the same day with no iPhone: an authenticator app, and a biometric passkey on Android and on desktop. He amended the [walk] box for that (Face ID replaced) and it is ticked. **Not walked on production:** removing a factor, turning MFA off, iOS Safari. One known issue: `KI-20261121-m62-early-lock-script-warns-on-client-navigation`.
-
-**M60 closed 2026-11-14, gate 11 of 11, with two boxes amended out** (*A personal agent can find
-Caesura, and act for you within what you allow*; decisions, evidence and retro in
-`docs/milestones/M60-personal-agents-act-for-you.md`, mechanisms in ADR-089), by `pnpm milestone
-close M60 --confirm` on part 0 (PR 712, `claude/relaxed-pascal-i6125m`, prose only), which **waits
-on Mitchell's merge**. All code is on `main`: PRs 714 to 717 in `d05a1fd` and PR 718 in `44eac29`
-(2026-11-11). Migration `0075_agent_sessions` is applied (`migrate-production` run 43155805732 on
-`678a90d`, which contains `44eac29`). Four boxes (the walk, Disconnect, Claude's connector, the
-tasks endpoint and a console report) are ticked on Mitchell's word of 2026-11-14 that he saw them
-work on production; PR previews never had working sign-in. **Two boxes are amended out, not
-passed:** the kit validator run on `poppy.json` (KI-2026-11-14-a, since run 2026-11-15 and resolved) and a domain-audience token
-through v1's gates (KI-2026-11-14-b, since tested 2026-11-15 and resolved); Mitchell confirms both when he merges. KI-2026-11-01-u is
-resolved by PR 721.
-
-**M61 closed 2026-11-14, gate 9 of 9, with the *[walk]* box waived, not walked** (*Discover ranks
-what's worth borrowing now*; decisions, evidence and retro in
-`docs/milestones/M61-discover-ranks-what-is-worth-borrowing.md`, rule in ADR-090). PR 727 landed
-parts 1 to 5 as 678a90d on 2026-11-12, `migrate-production` applied `0076_saved_day_ranks`
-(run 43155805732), and the Coolify task `discover-rank` ran hourly (`17 * * * *`) until Mitchell
-asked on 2026-11-18 for daily (`17 4 * * *`), with the cache cleared only when the order moves
-(ADR-090's amendment; the schedule is set in Coolify, not in the repo). Mitchell said
-*"Let's close out the gate and merge"* without saying he had walked production; the orchestrator
-took that as a waiver, and nobody has opened preview or production in a browser. `pnpm milestone
-close M61 --confirm` has run (TODO.md row ticked). Production was down for about 8 minutes after
-the merge, because the code deployed before `0076` was applied (inferred, not traced); no known
-issue exists for that ordering yet. Part 0 is PR 722 (`ccr-229c0104-j14ya5`, prose only), waiting
-for Mitchell to merge.
-
 **Next action:**
-00000. **M65:** Mitchell walks production (the milestone file's [walk] box, the boards, the first-party script and Cloudflare ranges, the search annotation) and says what he saw. Then run `pnpm milestone close M65 --confirm` on part 0, delete the plan in that commit, and Mitchell merges PR 807. Also his: subscribe the live Stripe webhook to `charge.refunded`. After that, remove the orchestrator's `tc-orchestrator` guard file and close nothing else: every code part is on `main`, so no lower draft stays open. **M53 follows M65** (not scoped: scope it with Mitchell, `plan-a-milestone`).
+00000. **M65:** Mitchell walks production (the milestone file's [walk] box, the boards, the first-party script and Cloudflare ranges, the search annotation) and says what he saw. Then run `pnpm milestone close M65 --confirm` on part 0, delete the plan in that commit, and Mitchell merges PR 807. Also his: subscribe the live Stripe webhook to `charge.refunded`. After that, remove the orchestrator's `tc-orchestrator` guard file and close nothing else: every code part is on `main`, so no lower draft stays open. M53 is closed (2026-12-19), so nothing follows M65 in the table.
+00000000. **M68:** closed 2026-12-19, gate 16 of 16. Mitchell merges PR 847 (part 0, prose only, last; every code part is on `main`, so no lower draft is open). Then read the promoted tiers back from the ledger (`ai-usage` skill), since `models.json` says they were not. **M65 is current:** see its line above.
+000000. **M67:** closed 2026-12-12, gate 10 of 10. Mitchell merges the close PR (`claude/m67-milestone-close`, prose only). Then remove the PR 842 preview (`coolify-preview`, pr 842, `remove` ticked) and run Gate 2 when he wants it (`TODO.md`).
+00000. **M66:** closed 2026-12-07, gate 12 of 12 (three boxes ticked on Mitchell's call with partial production evidence). Mitchell merges PR 828 (part 0, prose only, last). He also deletes the test data listed in the milestone's retro (Leftovers) and does the two operator actions (a Cloudflare bot-protection exemption for `/.well-known/mcp.json` and `/.well-known/mcp`; fix the Riomaggiore pin on the Playbook that has it). Nothing is left to build.
 0000. **M63:** Mitchell merges PR 783 (part 0, prose only; every code part is on `main` in `ded937e`, so no lower draft is open and no migration is due). Then remove the orchestrator's `tc-orchestrator` guard file. Optional: file the task to shorten the sitemap cache or purge it on deploy.
-000. **M62:** closed and merged (5db7b06). Optional: walk remove-a-factor and turn-off on production, and an iPhone when one is at hand.
-00. **M60:** Mitchell merges PR 712 (part 0, prose only; all code is merged and `0075` is applied, so
-   no `migrate-production` is due and no lower draft is open) and confirms the two amended-out boxes. The kit validator ran 2026-11-15
-   and was re-run after an Allow (KI-2026-11-14-a resolved; its leftovers are KI-2026-11-15-a, since resolved, and
-   KI-2026-11-15-b). The v1 domain-audience test is in (KI-2026-11-14-b resolved).
-0a. **M61:** Mitchell merges PR 722. File a known issue for deploy-before-migrate ordering; the
-   unwalked *Discover rank* tab and `first_published_at` back-fill are the retro's leftovers. No
-   migration is outstanding.
 0. **M64:** Mitchell merges PR 794 (part 0, prose only; every code part is on `main`, so no lower
    draft is open and no `migrate-production` is due). Then remove the orchestrator's
    `tc-orchestrator` guard file. Follow-ups (the retro's *Leftovers*): label a PR `preview` and read
@@ -97,7 +67,9 @@ Open follow-ups from M52: KI-2026-10-24-a to -o (`docs/known-issues/open/`). Out
 PR 491 (dependabot) is red, and GitHub reports 5 dependabot vulnerabilities on `main` (2 high,
 3 moderate). The order is M58 (scoped 2026-11-04, building) → M53 (minted 2026-10-25 from an SEO audit, not scoped), with M48 parked.
 
-**M48 is parked, not closed** (2026-10-19, Mitchell): gate 4 of 11, its open boxes wait on
+**M48 and M53 closed 2026-12-19 on Mitchell's word** (*"Close out M48, it's done ages ago, same with M53"*): M48 gate 11 of 11 (5 boxes amended, none ticked on invented evidence), M53 gate 12 of 12 (its findings were built on `main` 2026-10-25/26; 7 boxes partly on his word). Retros are in their files, spend not measured. The paragraph below is the 2026-10-19 state, kept as history.
+
+**M48 was parked, not closed** (2026-10-19, Mitchell): gate 4 of 11, its open boxes waited on
 flag-on plan turns, which M50's launch should bring. When it resumes, its no-traffic work comes
 first: (1) ~~record the example count per plan turn in the M31 ledger~~ — built 2026-10-23
 (`ai_usage.plan_examples`, migration 0066, `ai-usage` query 12); (2) paste the baseline (the `ai-usage` skill over plan turns before 2026-10-18);
@@ -120,7 +92,7 @@ up ahead of the row order, and each was his call. This is his waiver, recorded h
 
 Also merged beside it: `docs/guidelines/building-with-judgment.md` (PR 468).
 
-Order: `… M42 ✓ → M45 ✓ → M46 ✓ → M47 ✓ → M50 ✓ → M51 ✓ → M52 ✓ → M49 ✓ → M54 ✓ → M55 ✓ → M56 ✓ → M48 (parked) → M43 ✓ → M44 → M58 → M53`; the M51 reorder is in
+Order: `… M42 ✓ → M45 ✓ → M46 ✓ → M47 ✓ → M50 ✓ → M51 ✓ → M52 ✓ → M49 ✓ → M54 ✓ → M55 ✓ → M56 ✓ → M48 ✓ (2026-12-19) → M43 ✓ → M44 → M58 → M53 ✓ (2026-12-19)`; the M51 reorder is in
 `docs/milestones/README.md`, *2026-10-20 — minted: M51, ahead of M49*. Earlier closed milestones'
 narrative is in `docs/retros/2026-10-16-status-archive.md`, `docs/retros/2026-11-14-status-archive.md`, `docs/retros/2026-11-21-status-archive.md` (M58 back to M52), `docs/retros/2026-11-24-status-archive.md` (M59) and each milestone's own file.
 
@@ -202,22 +174,6 @@ filed it as harmless preview noise; it was not. The policy now admits the
 Toolbar's origins on preview only, gated on `VERCEL_ENV`, with a test asserting
 production's policy is untouched.
 
-**No longer pending (M59):** previews moved to Coolify and are public, so the
-Vercel Protection Bypass secret this paragraph asked for does not exist and is
-not needed.
-
-**The `_vercel_share` fallback was tested on 2026-08-30 and is not a substitute
-— tried while looking for M18b's gate evidence.** A freshly minted link gets
-*past* Deployment Protection and is then stopped by `429 Vercel Security
-Checkpoint` at the redeem step, twice, five minutes apart, before any app
-response. That is Vercel's anti-bot interstitial challenging the client —
-headless Chromium on a datacenter IP — not rate limiting and not the protection
-layer. It suits a person in a browser; it does not reliably suit the automated
-walk. The bypass secret is honoured before the checkpoint renders, which is why
-it is the only dependable route. `docs/guidelines/cloud-agent-sessions.md`
-carries the detail. Treat the secret like `FLAGS_SECRET`:
-it unlocks every protected deployment this project has.
-
 **Not blocking:** KI-15 stays downgraded — the silent-corruption half (an
 unbiased top match overwriting correct model coordinates; rate-limit failures
 swallowed into coordinate-less locations) is fixed. The remaining architectural
@@ -270,3 +226,5 @@ carries the next step.
 | The M45, M46, M47, M50 and M51 close-outs, moved 2026-11-14 to bring this file back under its surface budget's headroom | `docs/retros/2026-11-14-status-archive.md` |
 | The M58, M44, M57, M43, M56, M55, M54, M49 and M52 close-outs, moved 2026-11-21 to restore the surface budget's headroom | `docs/retros/2026-11-21-status-archive.md` |
 | M59's section and its *Next action* item, moved 2026-11-24 when M59 closed folded into M64 | `docs/retros/2026-11-24-status-archive.md` |
+| The M62, M60 and M61 close-out paragraphs and their *Next action* items, moved 2026-12-12 to restore the surface budget's headroom | `docs/retros/2026-12-12-status-archive.md` |
+| The M59 and M63 close-outs and the stale Vercel preview-bypass paragraphs, moved 2026-12-13 | `docs/retros/2026-12-13-status-archive.md` |

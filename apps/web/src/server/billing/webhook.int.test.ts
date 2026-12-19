@@ -26,9 +26,21 @@ import type { StripeMode } from "./config";
 import type { StripeSubscription } from "./stripeApi";
 
 const retrieveSubscription = vi.fn<(id: string, mode: StripeMode) => Promise<StripeSubscription>>();
+const updateSubscription = vi.fn(async (..._args: unknown[]) => ({}));
+const cancelSubscription =
+  vi.fn<(id: string, mode: StripeMode, idempotencyKey: string) => Promise<StripeSubscription>>();
+const invoiceIdForPaymentIntent =
+  vi.fn<(paymentIntentId: string, mode: StripeMode) => Promise<string | null>>();
+const retrieveInvoice = vi.fn<(id: string, mode: StripeMode) => Promise<Record<string, unknown>>>();
 vi.mock("./stripeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./stripeApi")>()),
   retrieveSubscription: (id: string, mode: StripeMode) => retrieveSubscription(id, mode),
+  cancelSubscription: (id: string, mode: StripeMode, idempotencyKey: string) =>
+    cancelSubscription(id, mode, idempotencyKey),
+  invoiceIdForPaymentIntent: (paymentIntentId: string, mode: StripeMode) =>
+    invoiceIdForPaymentIntent(paymentIntentId, mode),
+  retrieveInvoice: (id: string, mode: StripeMode) => retrieveInvoice(id, mode),
+  updateSubscription: (...args: unknown[]) => updateSubscription(...args),
 }));
 const captureMessage = vi.fn();
 vi.mock("@sentry/nextjs", () => ({
@@ -85,6 +97,11 @@ function event(type: string, object: unknown, at: Date, id = `evt_${randomUUID()
 
 beforeEach(() => {
   retrieveSubscription.mockReset();
+  cancelSubscription.mockReset();
+  invoiceIdForPaymentIntent.mockReset();
+  retrieveInvoice.mockReset();
+  updateSubscription.mockReset();
+  updateSubscription.mockResolvedValue({});
   captureMessage.mockReset();
 });
 
@@ -596,7 +613,7 @@ describe("the same event delivered twice", () => {
   // running. The retry below is dated past `CLAIM_LEASE_MS` for that reason;
   // the test under it pins the other side, that a retry arriving DURING the
   // first delivery is refused. Stripe's own retry schedule is minutes apart,
-  // so waiting out a minute costs a real deployment nothing.
+  // so waiting out the lease costs a real deployment nothing.
   it("lets Stripe's retry finish a delivery that died after claiming it", async () => {
     const userId = await makeAccount();
     const subId = `sub_${randomUUID()}`;
@@ -617,7 +634,7 @@ describe("the same event delivered twice", () => {
 
     // The retry: same event id, past the lease, and this time it works.
     retrieveSubscription.mockResolvedValue(sub);
-    expect(await applyStripeEvent(evt, new Date(T0.getTime() + 120_000))).toEqual({
+    expect(await applyStripeEvent(evt, new Date(T0.getTime() + 180_000))).toEqual({
       applied: true,
       note: "written",
     });
@@ -625,7 +642,7 @@ describe("the same event delivered twice", () => {
     expect(account!.planId).toBe("plus");
 
     // And once it HAS completed, a third delivery is an ordinary replay.
-    expect(await applyStripeEvent(evt, new Date(T0.getTime() + 180_000))).toEqual({
+    expect(await applyStripeEvent(evt, new Date(T0.getTime() + 240_000))).toEqual({
       applied: false,
       note: "replay",
     });
@@ -658,10 +675,13 @@ describe("the same event delivered twice", () => {
     const [claimed] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
     expect(claimed!.appliedAt, "the claim is unstamped, as an in-flight one is").toBeNull();
 
-    // Ten seconds later: unstamped, but well inside the lease. This is the
-    // live-work case, not the abandoned one.
+    // Ninety seconds later: unstamped, but still inside the lease. That is
+    // past the old one-minute lease on purpose — a full refund makes up to
+    // four sequential Stripe calls, each bounded at 15s, so a delivery can
+    // still be live work at ninety seconds, and re-claiming it there would
+    // run the refund (and its analytics send) twice.
     retrieveSubscription.mockResolvedValue(subscription({ id: subId, userId }));
-    expect(await applyStripeEvent(evt, new Date(T0.getTime() + 10_000))).toEqual({
+    expect(await applyStripeEvent(evt, new Date(T0.getTime() + 90_000))).toEqual({
       applied: false,
       note: "replay",
     });
@@ -876,14 +896,20 @@ describe("the analytics a delivery sends", () => {
       return { userId, customer };
     }
 
-    const charge = (customer: string, refunded = 900) => ({
+    // A partial refund by default: 900 of a 1900 charge. A full refund is the
+    // one that ends the subscription (the tests below), so the fixture says
+    // which it is rather than leaving `amount` off.
+    const charge = (customer: string, refunded = 900, amount = 1900) => ({
       id: `ch_${randomUUID()}`,
       customer,
       currency: "usd",
+      amount,
       amount_refunded: refunded,
+      refunded: refunded >= amount,
+      payment_intent: `pi_${randomUUID()}`,
     });
 
-    it("sends a negative refund and changes no subscription state, but is recorded", async () => {
+    it("a partial refund sends a negative refund and changes no subscription state, but is recorded", async () => {
       const { userId, customer } = await withCustomer();
       await applySubscriptionFacts(
         {
@@ -914,6 +940,7 @@ describe("the analytics a delivery sends", () => {
         ["refund", { revenue: -9, currency: "USD" }],
       ]);
       expect(await db.select().from(subscriptions).where(eq(subscriptions.userId, userId))).toEqual(before);
+      expect(cancelSubscription).not.toHaveBeenCalled();
       const [claim] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
       expect(claim).toMatchObject({ type: "charge.refunded", livemode: true });
       expect(claim!.appliedAt).not.toBeNull();
@@ -961,6 +988,194 @@ describe("the analytics a delivery sends", () => {
       await capture.flush();
       capture.restore();
       expect(capture.events).toHaveLength(1);
+    });
+
+    // **A full refund ends Premium when it is issued and cancels renewal**
+    // (Mitchell, 2026-12-12). The charge names no subscription on the pinned
+    // API version, so the chain is charge -> invoice payment -> invoice ->
+    // subscription, and the cancellation goes to Stripe first: the local row
+    // is written from Stripe's answer, never from the refund alone.
+    async function onPremium(): Promise<{ userId: string; customer: string; subId: string }> {
+      const { userId, customer } = await withCustomer();
+      const subId = `sub_${randomUUID()}`;
+      retrieveSubscription.mockResolvedValue(
+        subscription({
+          id: subId,
+          userId,
+          customer,
+          metadata: { userId, planVersionRef: "premium@v1" },
+        }),
+      );
+      await applyStripeEvent(
+        event(
+          "checkout.session.completed",
+          { id: "cs_refund", subscription: subId, client_reference_id: `${userId}|premium@v1` },
+          T0,
+        ),
+        T0,
+      );
+      const [account] = await db.select().from(users).where(eq(users.id, userId));
+      expect(account!.planId).toBe("premium");
+      return { userId, customer, subId };
+    }
+
+    /** Point the charge -> invoice -> subscription chain at `subId`. */
+    function refundOf(subId: string): void {
+      const invoiceId = `in_${randomUUID()}`;
+      invoiceIdForPaymentIntent.mockResolvedValue(invoiceId);
+      retrieveInvoice.mockResolvedValue({
+        id: invoiceId,
+        parent: { subscription_details: { subscription: subId } },
+      });
+    }
+
+    it("a full refund cancels the subscription in Stripe and drops the account to free", async () => {
+      const { userId, customer, subId } = await onPremium();
+      refundOf(subId);
+      cancelSubscription.mockResolvedValue(
+        subscription({
+          id: subId,
+          userId,
+          customer,
+          status: "canceled",
+          metadata: { userId, planVersionRef: "premium@v1" },
+        }),
+      );
+      const capture = captureAnalytics();
+      const full = charge(customer, 1900, 1900);
+      const evt = event("charge.refunded", full, new Date(T0.getTime() + DAY));
+
+      const outcome = await applyStripeEvent(evt, new Date(T0.getTime() + DAY));
+      await capture.flush();
+      capture.restore();
+
+      expect(outcome).toEqual({ applied: true, note: "written" });
+      expect(invoiceIdForPaymentIntent).toHaveBeenCalledWith(full.payment_intent, "live");
+      // The idempotency key names the charge, so a retry of this delivery is
+      // the same cancellation and a later refund is a different one.
+      expect(cancelSubscription).toHaveBeenCalledWith(
+        subId,
+        "live",
+        expect.stringContaining(full.id),
+      );
+      const row = await subscriptionFor(userId);
+      expect(row).toMatchObject({ status: "canceled", stripeSubscriptionId: subId });
+      const [account] = await db.select().from(users).where(eq(users.id, userId));
+      expect(account!.planId).toBe("free");
+      // The refund still reaches Umami; the cancellation reaches it on the
+      // `customer.subscription.deleted` Stripe sends for the cancel.
+      expect(capture.events.map((sent) => sent.name)).toEqual(["refund"]);
+
+      // A redelivery is a replay and cancels nothing twice.
+      const replay = await applyStripeEvent(evt, new Date(T0.getTime() + DAY + 60_000));
+      expect(replay).toEqual({ applied: false, note: "replay" });
+      expect(cancelSubscription).toHaveBeenCalledTimes(1);
+    });
+
+    it("a full refund that names no subscription here is recorded and alerts, and cancels nothing", async () => {
+      const { userId, customer } = await onPremium();
+      invoiceIdForPaymentIntent.mockResolvedValue(null);
+
+      const outcome = await applyStripeEvent(
+        event("charge.refunded", charge(customer, 1900, 1900), new Date(T0.getTime() + DAY)),
+        new Date(T0.getTime() + DAY),
+      );
+
+      expect(outcome).toEqual({ applied: false, note: "recorded" });
+      expect(cancelSubscription).not.toHaveBeenCalled();
+      const [account] = await db.select().from(users).where(eq(users.id, userId));
+      expect(account!.planId).toBe("premium");
+      // Live money was given back and Premium is still on: that is a person
+      // cancelling by hand, so it is never quiet.
+      expect(captureMessage).toHaveBeenCalledWith(
+        "Stripe full refund did not cancel a subscription",
+        expect.objectContaining({ level: "error" }),
+      );
+    });
+
+    // The customer id is reused across a resubscription, so resolving by
+    // customer alone would cancel the new subscription for the old one's
+    // refund. The invoice chain is what tells them apart.
+    it("a full refund of an old subscription leaves a resubscription alone", async () => {
+      const { userId, customer, subId: oldSubId } = await onPremium();
+      await applyStripeEvent(
+        event(
+          "customer.subscription.deleted",
+          subscription({
+            id: oldSubId,
+            userId,
+            customer,
+            status: "canceled",
+            metadata: { userId, planVersionRef: "premium@v1" },
+          }),
+          new Date(T0.getTime() + DAY),
+        ),
+        new Date(T0.getTime() + DAY),
+      );
+      const newSubId = `sub_${randomUUID()}`;
+      retrieveSubscription.mockResolvedValue(
+        subscription({
+          id: newSubId,
+          userId,
+          customer,
+          metadata: { userId, planVersionRef: "premium@v1" },
+        }),
+      );
+      await applyStripeEvent(
+        event(
+          "checkout.session.completed",
+          { id: "cs_refund_2", subscription: newSubId, client_reference_id: `${userId}|premium@v1` },
+          new Date(T0.getTime() + 2 * DAY),
+        ),
+        new Date(T0.getTime() + 2 * DAY),
+      );
+      refundOf(oldSubId);
+
+      const outcome = await applyStripeEvent(
+        event("charge.refunded", charge(customer, 1900, 1900), new Date(T0.getTime() + 3 * DAY)),
+        new Date(T0.getTime() + 3 * DAY),
+      );
+
+      expect(outcome).toEqual({ applied: false, note: "recorded" });
+      expect(cancelSubscription).not.toHaveBeenCalled();
+      const [account] = await db.select().from(users).where(eq(users.id, userId));
+      expect(account!.planId).toBe("premium");
+      expect((await subscriptionFor(userId))!.stripeSubscriptionId).toBe(newSubId);
+    });
+
+    // A Stripe failure mid-cancel must not stamp the claim: the 500 makes
+    // Stripe retry, and the retry is the same cancellation, key and all.
+    it("a failed cancellation leaves the event retryable and the retry cancels once", async () => {
+      const { userId, customer, subId } = await onPremium();
+      refundOf(subId);
+      cancelSubscription.mockRejectedValueOnce(new Error("Stripe is down"));
+      const full = charge(customer, 1900, 1900);
+      const evt = event("charge.refunded", full, new Date(T0.getTime() + DAY));
+      const at = new Date(T0.getTime() + DAY);
+
+      await expect(applyStripeEvent(evt, at)).rejects.toThrow("Stripe is down");
+      const [claim] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
+      expect(claim!.appliedAt).toBeNull();
+      const [before] = await db.select().from(users).where(eq(users.id, userId));
+      expect(before!.planId).toBe("premium");
+
+      cancelSubscription.mockResolvedValue(
+        subscription({
+          id: subId,
+          userId,
+          customer,
+          status: "canceled",
+          metadata: { userId, planVersionRef: "premium@v1" },
+        }),
+      );
+      // Past the claim lease, as Stripe's retry schedule is.
+      const outcome = await applyStripeEvent(evt, new Date(at.getTime() + 121_000));
+
+      expect(outcome).toEqual({ applied: true, note: "written" });
+      expect(cancelSubscription).toHaveBeenCalledTimes(2);
+      expect(cancelSubscription.mock.calls[1]).toEqual(cancelSubscription.mock.calls[0]);
+      const [after] = await db.select().from(users).where(eq(users.id, userId));
+      expect(after!.planId).toBe("free");
     });
   });
 
@@ -1166,5 +1381,96 @@ describe("the analytics a delivery sends", () => {
       expect(attempts).toEqual(["http://umami.test/api/send"]);
       expect((await subscriptionFor(userId))!.stripeSubscriptionId).toBe(subId);
     });
+  });
+});
+
+// A checkout that completed after the close sweep read the account's
+// subscriptions leaves a renewing subscription under a closed account. The
+// webhook is where that subscription first becomes visible here, so it is
+// where Stripe is asked to stop it renewing. The ask is a Stripe request,
+// never a row write: the row records what the event said, and the
+// `customer.subscription.updated` answering the ask reconciles it, which
+// keeps the webhook the sole writer of subscription state.
+describe("a subscription arriving for a closed account", () => {
+  async function closedAccount(): Promise<string> {
+    const userId = await makeAccount();
+    await db.update(users).set({ closedAt: T0 }).where(eq(users.id, userId));
+    return userId;
+  }
+
+  it("asks Stripe to stop it renewing, and writes only what the event said", async () => {
+    const userId = await closedAccount();
+    const subId = `sub_${randomUUID()}`;
+    retrieveSubscription.mockResolvedValue(subscription({ id: subId, userId }));
+
+    const outcome = await applyStripeEvent(
+      event("checkout.session.completed", {
+        id: "cs_closed",
+        subscription: subId,
+        client_reference_id: `${userId}|plus@v1`,
+      }, T0),
+      T0,
+    );
+
+    expect(outcome).toEqual({ applied: true, note: "written" });
+    expect(updateSubscription).toHaveBeenCalledTimes(1);
+    expect(updateSubscription.mock.calls[0]?.[0]).toBe(subId);
+    expect(updateSubscription.mock.calls[0]?.[1]).toEqual({ cancel_at_period_end: true });
+    expect(updateSubscription.mock.calls[0]?.[2]).toBe("live");
+    // Sole writer: the row still says what this event said. The answer to
+    // the ask arrives as its own event and is written then.
+    const row = await subscriptionFor(userId);
+    expect(row).toMatchObject({ status: "active", cancelAtPeriodEnd: false });
+  });
+
+  it("asks for a revivable subscription too, and not for a terminal or already-cancelling one", async () => {
+    const userId = await closedAccount();
+    for (const status of ["incomplete", "unpaid", "paused"] as const) {
+      const subId = `sub_${randomUUID()}`;
+      await applyStripeEvent(
+        event("customer.subscription.created", subscription({ id: subId, userId, status }), T0),
+        T0,
+      );
+    }
+    expect(updateSubscription).toHaveBeenCalledTimes(3);
+
+    updateSubscription.mockClear();
+    for (const over of [
+      { status: "canceled" as const },
+      { status: "incomplete_expired" as const },
+      { status: "active" as const, cancel_at_period_end: true },
+    ]) {
+      const subId = `sub_${randomUUID()}`;
+      await applyStripeEvent(
+        event("customer.subscription.created", subscription({ id: subId, userId, ...over }), T0),
+        T0,
+      );
+    }
+    expect(updateSubscription).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for an open account's subscription", async () => {
+    const userId = await makeAccount();
+    const subId = `sub_${randomUUID()}`;
+    await applyStripeEvent(
+      event("customer.subscription.created", subscription({ id: subId, userId }), T0),
+      T0,
+    );
+    expect(updateSubscription).not.toHaveBeenCalled();
+  });
+
+  // A failed ask must not be stamped as applied: throwing leaves the claim
+  // unstamped, so Stripe's redelivery re-applies the event and asks again
+  // instead of the renewal surviving because one call failed.
+  it("throws when Stripe refuses the ask, so the delivery is retried", async () => {
+    const userId = await closedAccount();
+    const subId = `sub_${randomUUID()}`;
+    updateSubscription.mockRejectedValue(new Error("stripe down"));
+    const evt = event("customer.subscription.created", subscription({ id: subId, userId }), T0);
+
+    await expect(applyStripeEvent(evt, T0)).rejects.toThrow("stripe down");
+
+    const [claim] = await db.select().from(billingEvents).where(eq(billingEvents.id, evt.id));
+    expect(claim?.appliedAt).toBeNull();
   });
 });

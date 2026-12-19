@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { HAND_OFF_TARGETS } from "@tc/contracts";
 import { capabilitiesOf, type ChangeLimit } from "./capabilities";
-import { EDGES, ENTRY, PERSONAS, guardHolds, reachable, switchTargetsOf, type PersonaId, type TurnCaps } from "./personas";
+import { EDGES, ENTRY, PERSONAS, entryFor, guardHolds, reachable, switchTargetsOf, type PersonaId, type TurnCaps } from "./personas";
 import { SURFACES, type SurfaceKind } from "./grants";
 import { SURFACE_INTENTS } from "./intents";
 import { ASSISTANT_TOOLS } from "./registry";
@@ -138,5 +138,24 @@ describe("the persona graph", () => {
 
   it("derives SURFACES from the entry map", () => {
     for (const kind of SURFACE_KINDS) expect(SURFACES[kind]).toBe(PERSONAS[ENTRY[kind]].grants);
+  });
+});
+
+// M68 part 10: a plan turn starts where its work is, so it never pays a step to
+// `switch_persona` and the prefix the provider cached is not reset by one.
+describe("where a turn enters", () => {
+  it("enters a plan turn on a trip or day page in Discover, and every other turn where its page does", () => {
+    for (const surface of ["trip", "day"] as const) {
+      expect(entryFor(surface, "plan", OPEN)).toBe("discover");
+      expect(entryFor(surface, "edit", OPEN)).toBe("schedule");
+      expect(entryFor(surface, "question", OPEN)).toBe("schedule");
+    }
+    expect(entryFor("page", "plan", OPEN)).toBe("page-writer");
+    expect(entryFor("account", "plan", OPEN)).toBe("account");
+  });
+
+  it("enters Discover only where the graph lets a turn get there", () => {
+    expect(entryFor("trip", "plan", { ...OPEN, role: "read" })).toBe("schedule");
+    expect(entryFor("trip", "plan", { ...OPEN, plan: "read" })).toBe("schedule");
   });
 });

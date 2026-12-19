@@ -8,10 +8,10 @@
         "ask_user",
         "hand_off"
       ],
-      "toolChars": 4948,
-      "instructionChars": 2795,
-      "totalChars": 7743,
-      "approxTokens": 2339
+      "toolChars": 4944,
+      "instructionChars": 2809,
+      "totalChars": 7753,
+      "approxTokens": 2342
     },
     "trip · question": {
       "tools": [
@@ -25,10 +25,10 @@
         "request_change_tools",
         "switch_persona"
       ],
-      "toolChars": 9049,
-      "instructionChars": 3420,
-      "totalChars": 12469,
-      "approxTokens": 3767
+      "toolChars": 9045,
+      "instructionChars": 3434,
+      "totalChars": 12479,
+      "approxTokens": 3770
     },
     "trip · question · under way": {
       "tools": [
@@ -42,10 +42,10 @@
         "request_change_tools",
         "switch_persona"
       ],
-      "toolChars": 9049,
-      "instructionChars": 3835,
-      "totalChars": 12884,
-      "approxTokens": 3892
+      "toolChars": 9045,
+      "instructionChars": 3849,
+      "totalChars": 12894,
+      "approxTokens": 3895
     },
     "trip · edit": {
       "tools": [
@@ -70,10 +70,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24128,
-      "instructionChars": 4658,
-      "totalChars": 28786,
-      "approxTokens": 8697
+      "toolChars": 24132,
+      "instructionChars": 4672,
+      "totalChars": 28804,
+      "approxTokens": 8702
     },
     "trip · plan": {
       "tools": [
@@ -81,6 +81,9 @@
         "read_day",
         "find_days",
         "find_free_time",
+        "search_playbooks",
+        "search_places",
+        "schedule_day",
         "AddDay",
         "RemoveDay",
         "SetTripStartDate",
@@ -90,15 +93,16 @@
         "UpdateActivity",
         "MoveActivity",
         "RemoveActivity",
+        "insert_playbook_day",
         "go_to",
         "ask_user",
-        "hand_off",
-        "switch_persona"
+        "show_options",
+        "hand_off"
       ],
-      "toolChars": 23069,
-      "instructionChars": 4965,
-      "totalChars": 28034,
-      "approxTokens": 8469
+      "toolChars": 26865,
+      "instructionChars": 6709,
+      "totalChars": 33574,
+      "approxTokens": 10143
     },
     "trip · unsure": {
       "tools": [
@@ -106,6 +110,7 @@
         "read_day",
         "find_days",
         "find_free_time",
+        "schedule_day",
         "AddDay",
         "RemoveDay",
         "SetTripStartDate",
@@ -123,10 +128,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24128,
-      "instructionChars": 4658,
-      "totalChars": 28786,
-      "approxTokens": 8697
+      "toolChars": 25380,
+      "instructionChars": 4672,
+      "totalChars": 30052,
+      "approxTokens": 9079
     },
     "trip · question · switched to discover": {
       "tools": [
@@ -142,10 +147,10 @@
         "hand_off",
         "request_change_tools"
       ],
-      "toolChars": 11007,
-      "instructionChars": 3500,
-      "totalChars": 14507,
-      "approxTokens": 4383
+      "toolChars": 11003,
+      "instructionChars": 3514,
+      "totalChars": 14517,
+      "approxTokens": 4386
     },
     "trip · edit · switched to discover": {
       "tools": [
@@ -173,38 +178,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 26672,
-      "instructionChars": 4930,
-      "totalChars": 31602,
-      "approxTokens": 9547
-    },
-    "trip · plan · switched to discover": {
-      "tools": [
-        "read_trip",
-        "read_day",
-        "find_days",
-        "find_free_time",
-        "search_playbooks",
-        "search_places",
-        "AddDay",
-        "RemoveDay",
-        "SetTripStartDate",
-        "SetTripName",
-        "SetTripDates",
-        "AddActivity",
-        "UpdateActivity",
-        "MoveActivity",
-        "RemoveActivity",
-        "insert_playbook_day",
-        "go_to",
-        "ask_user",
-        "show_options",
-        "hand_off"
-      ],
-      "toolChars": 25613,
-      "instructionChars": 5237,
-      "totalChars": 30850,
-      "approxTokens": 9320
+      "toolChars": 26676,
+      "instructionChars": 4944,
+      "totalChars": 31620,
+      "approxTokens": 9553
     },
     "page · compose": {
       "tools": [
@@ -219,10 +196,10 @@
         "ask_user",
         "hand_off"
       ],
-      "toolChars": 8798,
+      "toolChars": 8794,
       "instructionChars": 4310,
-      "totalChars": 13108,
-      "approxTokens": 3960
+      "totalChars": 13104,
+      "approxTokens": 3959
     },
     "page · question": {
       "tools": [
@@ -238,10 +215,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 10433,
+      "toolChars": 10429,
       "instructionChars": 2500,
-      "totalChars": 12933,
-      "approxTokens": 3907
+      "totalChars": 12929,
+      "approxTokens": 3906
     },
     "account · question": {
       "tools": [
@@ -254,9 +231,9 @@
         "hand_off"
       ],
       "toolChars": 5699,
-      "instructionChars": 3644,
-      "totalChars": 9343,
-      "approxTokens": 2823
+      "instructionChars": 3658,
+      "totalChars": 9357,
+      "approxTokens": 2827
     },
     "playbook day · question": {
       "tools": [
@@ -267,9 +244,9 @@
         "hand_off"
       ],
       "toolChars": 4419,
-      "instructionChars": 3381,
-      "totalChars": 7800,
-      "approxTokens": 2356
+      "instructionChars": 3395,
+      "totalChars": 7814,
+      "approxTokens": 2361
     },
     "playbook list · question": {
       "tools": [
@@ -278,9 +255,9 @@
         "hand_off"
       ],
       "toolChars": 3260,
-      "instructionChars": 2956,
-      "totalChars": 6216,
-      "approxTokens": 1878
+      "instructionChars": 2970,
+      "totalChars": 6230,
+      "approxTokens": 1882
     }
   },
   "tools": {
@@ -289,8 +266,8 @@
       "approxTokens": 2001
     },
     "AddActivity": {
-      "chars": 5796,
-      "approxTokens": 1751
+      "chars": 5804,
+      "approxTokens": 1753
     },
     "ask_user": {
       "chars": 1594,
@@ -303,6 +280,10 @@
     "search_widgets": {
       "chars": 1288,
       "approxTokens": 389
+    },
+    "schedule_day": {
+      "chars": 1248,
+      "approxTokens": 377
     },
     "hand_off": {
       "chars": 1248,
@@ -337,8 +318,8 @@
       "approxTokens": 263
     },
     "read_trip": {
-      "chars": 861,
-      "approxTokens": 260
+      "chars": 857,
+      "approxTokens": 259
     },
     "add_playbook_to_trip": {
       "chars": 854,

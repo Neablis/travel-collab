@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Location } from "./activity.ts";
+import { Location, NameMatch } from "./activity.ts";
 
 /**
  * The public REST API's wire vocabulary (M22, the 2026-09-16 design).
@@ -72,6 +72,51 @@ export type ApiScope = z.infer<typeof ApiScope>;
 
 /** Every scope, for a call site that must handle all of them. */
 export const API_SCOPES: readonly ApiScope[] = ApiScope.options;
+
+/**
+ * Which scopes need Premium, exhaustively (decision 10, 2026-12-12).
+ *
+ * **Reading through a connector or a token is free; writing is Premium.**
+ * Every `:write` scope is Premium, and so is `places:read`, the one
+ * read-named exception: it reads nothing of the account's, but every lookup
+ * spends a geocoding budget shared by every account, so a free tier holding
+ * it could spend Premium accounts' share. That is the same reason
+ * `current:read` never carried it. The other five reads, `current:read`
+ * included, are free on every plan.
+ *
+ * **A Record, not a suffix check.** `scope.endsWith(":write")` would classify
+ * `places:read` free and would silently classify the next scope anyone adds.
+ * A new scope fails to compile here until somebody decides which side of the
+ * paywall it is on, the same exhaustiveness `SCOPE_CATALOGUE` forces for copy.
+ */
+export const SCOPE_REQUIRES_PREMIUM: Readonly<Record<ApiScope, boolean>> = Object.freeze({
+  "trips:read": false,
+  "trips:write": true,
+  "notebook:read": false,
+  "notebook:write": true,
+  "library:read": false,
+  "library:write": true,
+  "sharing:write": true,
+  "account:read": false,
+  "places:read": true,
+  "current:read": false,
+  "current:write": true,
+});
+
+/** Whether using this scope needs the Premium plan (`api.tokens`). */
+export function scopeRequiresPremium(scope: ApiScope): boolean {
+  return SCOPE_REQUIRES_PREMIUM[scope];
+}
+
+/** The scopes a free account may use through a connector or token: the five reads. */
+export const FREE_READ_SCOPES: readonly ApiScope[] = API_SCOPES.filter(
+  (scope) => !SCOPE_REQUIRES_PREMIUM[scope],
+);
+
+/** The scopes only Premium may use: every write, plus `places:read` for its shared geocoding spend. */
+export const PREMIUM_SCOPES: readonly ApiScope[] = API_SCOPES.filter(
+  (scope) => SCOPE_REQUIRES_PREMIUM[scope],
+);
 
 /** One scope, in the words a person reads when deciding whether to grant it. */
 export interface ApiScopeDescription {
@@ -147,7 +192,7 @@ export const SCOPE_CATALOGUE: Readonly<Record<ApiScope, ApiScopeDescription>> = 
   "places:read": {
     title: "Search places",
     description:
-      "Look up real places by name, outside any trip. Every search counts against your daily geocoding allowance (the one the app's own place search uses) and a daily budget shared by every account; one token may make at most 100 a day. Finding a place by name outside a trip needs this scope, while a trip's own place search takes trips:write instead; without either, stops can still be added with coordinates, but not found by name.",
+      "Look up real places by name, outside any trip. Searching places is on the Premium plan, because every search counts against your daily geocoding allowance (the one the app's own place search uses) and a daily budget shared by every account; one token may make at most 100 a day. Finding a place by name outside a trip needs this scope, while a trip's own place search takes trips:write instead; without either, stops can still be added with coordinates, but not found by name.",
   },
   // **The narrow pair** (Mitchell, 2026-11-15): an agent that only needs the
   // trip a person is on should not also read every planned and past trip. A
@@ -220,10 +265,13 @@ export const SCOPE_HINTS: Readonly<Record<ApiScope, ScopeHint>> = Object.freeze(
  * trip.
  *
  * **`not-entitled` is 402**, matching `AI_NOT_ENTITLED_STATUS` rather than
- * inventing a second shape for the same idea. It is the answer both when a
- * `free` or `plus` account tries to mint a token and when a lapsed account tries
- * to use one — a lapse disables tokens without revoking them (Decision 12), so
- * the code says "your plan", not "your token".
+ * inventing a second shape for the same idea. Since decision 10 (2026-12-12)
+ * it is per scope: reading is free, so it answers only a Premium scope
+ * (`SCOPE_REQUIRES_PREMIUM`) presented by an account without Premium, whether
+ * the credential was minted free, granted free, or kept through a lapse. A
+ * lapse disables Premium scopes without revoking the credential, so the code
+ * says "your plan", not "your token", and `details` names the scope and the
+ * upgrade page.
  */
 export const ApiErrorCode = z.enum([
   /** 400 — the request did not parse against the endpoint's declared schema. */
@@ -234,7 +282,7 @@ export const ApiErrorCode = z.enum([
   "token-expired",
   /** 401 — the token was real and someone revoked it. */
   "token-revoked",
-  /** 402 — the owner's plan does not grant `api.tokens`. */
+  /** 402 — this scope is Premium and the owner's plan does not grant `api.tokens`. */
   "not-entitled",
   /** 403 — the token does not hold the scope this endpoint declares. */
   "insufficient-scope",
@@ -549,6 +597,15 @@ export const GEOCODE_OUTCOME_HEADER = "Geocode-Outcome";
  */
 export const GEOCODE_OUTCOME_END_HEADER = "Geocode-Outcome-End";
 
-/** `GET /v1/trips/{tripId}/geocode` — each result is a `Location` a caller can send back as a stop's `location` unchanged. */
-export const GeocodeCandidates = z.object({ results: z.array(Location) });
+/**
+ * `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode` — each result is a `Location` a caller can send
+ * back as a stop's `location` unchanged (the extra `nameMatch` is dropped by the write), plus whether
+ * its own name is the place `q` asked for. `not-comparable` is a name the check cannot read (a
+ * local-script name for a romanised query), which is not a mismatch.
+ */
+export const GeocodeCandidate = Location.extend({
+  nameMatch: NameMatch.describe("Whether this candidate's own name is the place `q` asked for. Treat a `mismatch` as a different place."),
+});
+export type GeocodeCandidate = z.infer<typeof GeocodeCandidate>;
+export const GeocodeCandidates = z.object({ results: z.array(GeocodeCandidate) });
 export type GeocodeCandidates = z.infer<typeof GeocodeCandidates>;

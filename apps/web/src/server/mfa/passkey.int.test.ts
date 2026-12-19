@@ -5,6 +5,7 @@ import { softAuthenticator } from "@/server/test-support/softAuthenticator";
 import {
   authenticationOptions,
   registrationOptions,
+  requestTransports,
   rpId,
   verifyAuthentication,
   verifyRegistration,
@@ -58,6 +59,25 @@ describe("passkey registration", () => {
     expect(await verifyRegistration("u1", SID, response, "not-a-ticket", NOW)).toBeNull();
     // And the same response is good for the right account inside its window.
     expect(await verifyRegistration("u1", SID, response, ticket, new Date(NOW.getTime() + MINUTE))).not.toBeNull();
+  });
+});
+
+// 2026-12-16: a passkey on a phone has to be offered to a computer's prompt,
+// which shows the code the phone scans. The list is the browser's hint of
+// where to look; `hybrid` is the phone.
+describe("which transports a passkey is asked over", () => {
+  it("adds the phone (hybrid) to a passkey that lives on a device", async () => {
+    expect(requestTransports(["internal"])).toEqual(["internal", "hybrid"]);
+    expect(requestTransports(["internal", "hybrid"])).toEqual(["internal", "hybrid"]);
+    const { stored } = await registered("u1");
+    const { options } = await authenticationOptions("u1", SID, [{ ...stored, transports: ["internal"] }], NOW);
+    expect(options.allowCredentials?.[0]?.transports).toEqual(["internal", "hybrid"]);
+  });
+
+  it("leaves a security key's transports, and a passkey that named none, as they were", () => {
+    expect(requestTransports(["usb", "nfc"])).toEqual(["usb", "nfc"]);
+    expect(requestTransports([])).toBeUndefined();
+    expect(requestTransports(null)).toBeUndefined();
   });
 });
 

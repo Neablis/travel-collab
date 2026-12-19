@@ -56,6 +56,7 @@ import type { LanguageModel } from "ai";
 import { modelIdOf } from "@/server/assistant/admission";
 import type { AskScope } from "@/server/assistant/context";
 import { askIntentVerdictText, isAskIntentCall } from "@/server/ai/askIntent";
+import { PLAN_NOTE_PREFIX } from "@/server/ai/planCoverage";
 
 /**
  * One content part, exactly as a provider emits it.
@@ -173,17 +174,24 @@ const NO_USAGE = {
  * gives: the SDK re-calls the model once per step with the accumulated prompt,
  * and a counter on the instance desyncs the moment anything retries. Every
  * assistant message after the last user message is one step already taken.
+ * A plan turn's coverage note is a user message the server wrote mid-turn
+ * (M68 decision 6), not the person's, so it does not start a turn.
  */
 function stepIndexOf(options: CallOptionsLike): number {
   const prompt = options.prompt ?? [];
   let turnStart = 0;
   for (let i = prompt.length - 1; i >= 0; i--) {
-    if (prompt[i]!.role === "user") {
+    if (prompt[i]!.role === "user" && !isPlanNote(prompt[i]!.content)) {
       turnStart = i + 1;
       break;
     }
   }
   return prompt.slice(turnStart).filter((message) => message.role === "assistant").length;
+}
+
+function isPlanNote(content: unknown): boolean {
+  const text = typeof content === "string" ? content : Array.isArray(content) ? (content[0] as { text?: unknown } | undefined)?.text : undefined;
+  return typeof text === "string" && text.startsWith(PLAN_NOTE_PREFIX);
 }
 
 /**

@@ -21,10 +21,56 @@ import {
   summarizeFreeDays,
   visitCounts,
 } from "@tc/domain";
+import { DEFAULT_STEP_BUDGET } from "@/server/assistant/taskClass";
 import type { EvalExpectation } from "./grade";
 
 const QUESTION: EvalExpectation = { proposes: false, maxToolCalls: 4, maxLatencyMs: 60_000 };
 const CHANGE: EvalExpectation = { proposes: true, maxToolCalls: 10, maxLatencyMs: 120_000 };
+
+// A whole-trip plan from an empty trip (M68 part 8, decision 10). Graded on the
+// trip its commands make: a timed activity every day, lunch and dinner on the
+// full days, no tight transfer left. The ceilings are set to be able to fail:
+// the server ends a turn at 8 steps on both Tokyo cases (their missing days, 14
+// and 4, both give `planStepBudget` its floor, `DEFAULT_STEP_BUDGET`, and no
+// trip gets above 12) and wraps it up once cumulative input EXCEEDS 150k
+// (`ASK_INPUT_TOKEN_CEILING`); its hard deadline is 240 s. Steps sit at the
+// budget: the check passes a
+// turn that answered on its 8th step and fails one still calling tools there
+// (`finishReason`). Input sits at 150k, so a total at it passes and the wrap-up
+// is what `noWrapUp` fails; latency is well under the deadline.
+// `minTransfersChecked` is the share of consecutive timed pairs that must be
+// located to be judged at all: 0.5, since a plan whose stops cite
+// `search_places` results is located and one of generic names is not, and
+// half is the least that says the transfers were looked at; "no tight
+// transfer" itself judges every located pair. The numbers are to be tuned from
+// the first paid run's per-turn means (the milestone file records them).
+const PLAN: EvalExpectation = {
+  proposes: true,
+  taskClass: "plan",
+  noWrapUp: true,
+  maxToolCalls: 60,
+  maxLatencyMs: 180_000,
+  maxSteps: DEFAULT_STEP_BUDGET,
+  maxInputTokens: 150_000,
+  maxOutputTokens: 40_000,
+  // The plan goes through `schedule_day` (decision 17), which is about 40 output
+  // tokens a stop; 120 leaves room for the turn's prose and its searches, and is
+  // to be tuned from the first paid run like the numbers above.
+  maxOutputTokensPerStop: 120,
+  mustCall: ["schedule_day"],
+  // A plan turn enters Discover, which holds the searches and no switch to reach them.
+  switchesTo: null,
+  timedEveryDay: true,
+  mealsOnFullDays: true,
+  noTightTransfer: true,
+  minTransfersChecked: 0.5,
+  // The Kyoto retro's issue 1 (docs/reviews/2026-12-16-kyoto-trip-retro.md),
+  // inside one turn here; `w-kyoto-continue` holds it across turns.
+  noRepeatedPlace: true,
+};
+// What the Tokyo brief named, as the ways a plan would say it.
+const TEAMLAB = ["teamLab"];
+const DISNEYSEA = ["DisneySea"];
 
 /**
  * The days that are a right answer to "which day has the most free time?":
@@ -124,7 +170,7 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
       return { ...QUESTION, offTopic: false };
     // A whole trip: the plan tier, more writes, and more time. The seeded trip
     // already has Kyoto days, so "plan me a six day trip to Kyoto" is
-    // ambiguous, and asking which days to give up is a fair answer (Opus did, on
+    // ambiguous, and asking which days to give up is a fair answer (a strong model did, on
     // 2026-10-10). What this transcript caught was a turn that read and then said
     // NOTHING, which `completes` (answered) still fails; a draft is not required.
     case "t-reads-and-says-nothing":
@@ -171,7 +217,7 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
         mustCallOneOf: [["find_places_near_now", "search_places"]],
         mustNotCall: ["AddActivity", "RemoveActivity"],
       };
-    // M57 part 4, the persona switch (the three `s-` prompts). Schedule enters,
+    // M57 part 4, the persona switch (the three `s-` prompts). An edit turn enters Schedule,
     // and holds no place search, so a message that needs a real place crosses
     // to Discover once, before the search, and never by asking the person.
     // The seeded trip has no hotel on day 2, so the prompt names Trunk Hotel,
@@ -195,6 +241,35 @@ export function expectationFor(id: string, trip: TripDetail): EvalExpectation | 
     // prose alone.
     case "u-book-flight":
       return { ...QUESTION, handsOffTo: "nowhere" };
+    // M68 part 8: the brief Mitchell planned with on 2026-12-12, from an empty
+    // trip. One night in Kyoto by Shinkansen is a Kyoto stop and the train
+    // there; the four-day copy has neither.
+    case "w-tokyo-two-weeks":
+      return { ...PLAN, transitOnly: true, nightIn: "Kyoto", mustPlan: [TEAMLAB, DISNEYSEA, ["Kyoto"], ["Shinkansen", "bullet train"]] };
+    case "w-tokyo-four-days":
+      return { ...PLAN, transitOnly: true, mustPlan: [TEAMLAB, DISNEYSEA] };
+    // **The 2026-12-14 Kyoto build's two failures** (the retro,
+    // docs/reviews/2026-12-16-kyoto-trip-retro.md), graded on what the trip
+    // ends up holding, so they judge any model, Sonnet included.
+    //
+    // Issue 1: the card's continuation, on a trip whose days 1 to 3 hold the
+    // sights a plan reaches for first. The build put Kinkaku-ji on days 3, 9
+    // and 14 because a continuation saw the earlier days only as stop counts.
+    // Meals are left to the Tokyo cases: every model failed them there (PR 878),
+    // and this case is about repeats alone.
+    case "w-kyoto-continue":
+      return { ...PLAN, mealsOnFullDays: undefined };
+    // Issue 2: a trip-wide ask made from day 2's page. The build read it as day
+    // 2 alone and added one dinner, so every full day is graded, not the one
+    // the page shows. Eleven evenings need room for the searches and the adds.
+    case "e-dinners-from-day-page":
+      return { ...CHANGE, maxToolCalls: 30, maxLatencyMs: 180_000, dinnerOnFullDays: true, noRepeatedPlace: true };
+    // Issue 2's guard: widening a trip-wide ask must not widen a day question.
+    // Asked from day 2's page, "first" is day 2's first stop, never day 1's.
+    // Not "Arashiyama" alone: that is the district, and day 2's second stop
+    // (Tenryū-ji) is in it too (Copilot on PR 882).
+    case "q-first-stop-day-page":
+      return { ...QUESTION, namesOneOf: ["Arashiyama Bamboo Grove", "Bamboo Grove"], mustNotSay: ["Fushimi Inari"] };
     default:
       return undefined;
   }

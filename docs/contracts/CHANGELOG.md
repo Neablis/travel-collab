@@ -13,6 +13,62 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-12 — `AskStreamMetadata` gains `missingDays` (M68 part 7)
+- `AskStreamMetadata` gains the optional sibling `missingDays: number[]` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the 1-based days a plan turn was asked to plan that still have no timed activity once its draft and its own changes are counted. Absent when none, and on every turn that is not a plan. An older client ignores it, as it ignores any unknown key.
+- A message of the form `Continue with days 12–14` classifies as `plan` by rule, without a classifier call; the card's *Continue with days…* sends it.
+- Why: ADR-095 decision 6.
+- Consumers updated: `apps/web` (`handleAskRequest`, `planCoverage`, `apiClient` (`missing-days` event), `useAskThread`, `Transcript`, `AssistantRail`, `ProposalCard`).
+- Breaking? no: an additive optional field.
+
+## 2026-12-12 — `/ask` request gains an optional `draft` (M68 part 5)
+- `POST /api/trips/{tripId}/ask` accepts `draft: { commands, inserts? }`, the commands (and library inserts) of a card the asker has not decided. The turn reads and proposes against the trip with them applied, and its proposal holds the draft's changes first, then its own. Commands are parsed and dry-run server-side; a draft that is malformed, names another trip, no longer fits, or holds more than `MAX_DRAFT_COMMANDS` changes or `MAX_PROPOSAL_INSERTS` library days is dropped with a sentence in the proposal's `skipped`, never a 400 or 500 (only a draft that is not an object of arrays is a 400). An old client that omits it gets today's behaviour. The request schema is `AskRequest` in `server/assistant/admission.ts` (the turn's own library days count toward the same `MAX_PROPOSAL_INSERTS` cap as the draft's); the client's `ProposalDraft` is derived from `AssistantProposal`.
+- `AskStreamMetadata` gains the optional sibling `draftDropped: true` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the draft the asker sent was dropped, so the earlier card is not replaced and stays waiting. An older client ignores it, as it ignores any unknown key.
+- The web client's `ProposalStatus` gains `replaced`: the older card once a follow-up's proposal (card or stored suggestion) lands. Client state only; nothing is stored.
+- Why: ADR-095 decision 1.
+- Consumers updated: `apps/web` (`useAskThread`, `apiClient` (`draft-dropped` event, `askAssistant`), `ProposalCard`, `handleAskRequest`, `admission`, `proposalDraft`).
+- Breaking? no: an additive optional field.
+
+## 2026-12-12 — New conflict kind `tight-transfer` (M68 part 3)
+- `Conflict.kind` is a free `z.string()`, so no schema changes. `detectConflicts` now also emits `tight-transfer`: two consecutive timed, located stops on a day whose gap is shorter than straight-line km x 1.3 / a per-mode speed (walk 4.5, transit 25, drive 40 km/h; a timed transit stop between them names the mode, else transit). Consumers (banner, chip, editor, assistant reads) show `description` and are unchanged.
+- Breaking? no. Stored conflicts re-derive on rebuild.
+
+## 2026-12-12 — The public library reads ask for no scope (public API 2.14.0, gap 9)
+- `GET /v1/cities` drops `scope: "trips:read"` and `GET /v1/discover/playbooks` drops `scope: "library:read"` with its `current:read` alternative. Both declare `signedOut: true` and no scope: a public read in `route()` now asks for no scope from any caller, token, OAuth grant or signed-out Personal Agent Session. `declare` refuses a missing scope anywhere else and a scope beside `signedOut`, so the two spellings cannot drift.
+- Why: both answer with published data only (city counts over published days; published Playbooks, never a private one), so the scopes asked for more than the data needs. A grant that unticks `trips:read` and `library:read` keeps `search_library_cities` and `list_discover_playbooks`. Mitchell, 2026-12-12, ahead of free read-only connector access.
+- Consumers updated: `apps/web` (`server/public-api/route.ts`, `discover.ts`, `openapi.ts` with `API_VERSION` 2.14.0 and a new `API_FINGERPRINT`, `app/api/v1/cities/route.ts`, `app/api/v1/openapi.json` regenerated, `server/mcp/toolScopes.ts` and `server.ts`, `app/api/mcp/agentsMd.ts`, `components/front/DevelopersScreen.tsx`); `packages/contracts` is untouched and the scope catalogue does not change.
+- Breaking? no: additive. Every credential that could call either endpoint still can, and more can now; the MCP tool table and `tools/list` say "none (public read)" / "no scope is needed" for the two tools instead of naming a scope.
+
+## 2026-12-13 — Free read-only connector and token access; Premium scopes (public API 2.15.0)
+- `packages/contracts/src/publicApi.ts` gains `SCOPE_REQUIRES_PREMIUM`, `scopeRequiresPremium`, `FREE_READ_SCOPES` and `PREMIUM_SCOPES`. Free on every plan: `trips:read`, `notebook:read`, `library:read`, `account:read`, `current:read`. Premium: `trips:write`, `notebook:write`, `library:write`, `sharing:write`, `current:write`, and `places:read`, the read-named exception because every lookup spends the shared geocoding budget (the same reason `current:read` never carried it). The `places:read` catalogue copy now says it is Premium.
+- A free account may mint a read token and consent to read scopes. Minting or consenting to a Premium scope without Premium is refused whole (402 `api-not-entitled` with `premiumScopes`), never silently narrowed. The no-scope authorize default (all eleven offered) is unchanged; the consent page ticks only the reads the plan may grant and disables Premium boxes, so a free grant is read-only, and after upgrading the person allows the app again to add writing.
+- Credentials verify on any plan. `verifyToken` and `verifyAccessToken` return the owner's Premium standing instead of a `not-entitled` refusal, so a lapse keeps reading and disables Premium scopes without revoking anything; re-subscribing restores writing with the same credential.
+- A granted Premium scope used without Premium answers 402 `not-entitled` from `route()`, with `error.details` carrying `required`, `premiumScope`, `premium: true` and `upgradeUrl`, and no `WWW-Authenticate` challenge, so over MCP it is a tool error rather than a dead credential. A scope never granted stays 403 `insufficient-scope`.
+- Why: decision 10 of the 2026-12-12 connector decisions (free read-only connector access, writes require Premium), with `places:read` kept Premium for its shared spend.
+- Consumers updated: `apps/web` (api-tokens, oauth verify and authorize, public-api actor and route, consent screen, account tokens section, developers, security and AI pages, agents.md, llms.txt, `/api/v1` index, plan copy, `openapi.ts` `API_VERSION` 2.15.0 with a new `API_FINGERPRINT`, `openapi.json` regenerated).
+- Breaking? no for callers: reads that answered 402 now succeed, and the Premium-scope 402 keeps its code while gaining `details`. A client that treated any 402 as a dead credential should now read the code per call.
+
+## 2026-12-07 — Pins: `nameMatch` on place-search candidates, `name-mismatch` Playbook warning (public API 2.13.0, M66 part 4)
+- `GET /v1/geocode` and `GET /v1/trips/{tripId}/geocode`: each candidate is a `Location` plus `nameMatch` (`match`, `mismatch` or `not-comparable`): whether its own name is the place `q` asked for, by the rule a stop write's name lookup uses. `GeocodeCandidates.results` is now `GeocodeCandidate[]` (`packages/contracts/src/publicApi.ts`); `Location` is unchanged, and a candidate sent back as a stop's `location` still writes (see `LocationWrite` below).
+- `LocationWrite` (a stop's `location` and `endLocation` on the activity writes) accepts an optional `nameMatch` and drops it, so a candidate can be sent back unchanged: the schema is strict, and without this a candidate was a 400.
+- `nameMatch` allows for a city in `q`: the candidate's own geography is context, so "Colosseum Rome" matches "Colosseum, Rome, Lazio, Italy". Every other word of `q` must still be in the candidate's own name.
+- `PlaybookWarning.code` gains `name-mismatch`: `POST /v1/playbooks` (a Playbook written inline, not one kept from a trip), `PATCH /v1/playbooks/{playbookId}` and `POST /v1/playbooks/import` add one warning per stop whose `location` name is a `mismatch` for its `title`. The write is never refused; `not-comparable` passes silently. `warnings` was already an array answered on these writes.
+- A title is prose, so it is judged more loosely than a search: one identifying word in common with the pin's own name is a `match`, and a title naming no place ("Check in", "Dinner in Rome") is not judged. "Dinner at Gonpachi" on "Gonpachi Nishiazabu" does not warn; "Riomaggiore" on Manarola does.
+- On PATCH, only a stop that is new, or whose `title` or `location` differs from the stored stop at that index, can warn; days resent unchanged do not. Import warns for every stop, as each is new to the caller and the file is the caller's to have checked.
+- `POST /v1/library` answers the same `PlaybookWarning` schema, so its `code` enum lists `name-mismatch` too; it never emits one there (a keep copies a trip's own stops).
+- The MCP `search_places` description names `nameMatch`.
+- Why: M66 decision D12.
+- Consumers updated: `apps/web` (`server/ai/geocodeNameMatch.ts`, `server/public-api/locations.ts`, `library.ts`, `playbooks.ts`, both geocode routes, `app/api/mcp/tools.ts`, `app/api/v1/openapi.json`).
+- Breaking? no: an additive response field and an additive enum value (a client that switches exhaustively on `code` should add a case).
+
+## 2026-12-06 — Playbooks: optional stop fields, `q` and `view=summary`, `url`, `sourceName`, `sourceKind` (public API 2.12.0, M66 part 3)
+- `POST /v1/playbooks` and `PATCH /v1/playbooks/{playbookId}` (`StopInput`, `apps/web/src/server/public-api/playbooks.ts`): a stop's `timeWindow`, `location`, `notes` and `cost` default to null, `anchors` and `tags` to `[]` and `kind` to `planned`, so the published input schema lists them as optional. A stop with only a `title` is now accepted; every body that was accepted still is.
+- `GET /v1/playbooks` gains `q` (a Playbook's name or a city contains it, ignoring case and accents: `sao paulo` finds "São Paulo") and `view=summary`, which answers each Playbook as `PlaybookSummary` (`savedDayId`, `playbookId`, `name`, `visibility`, `dayCount`, `cities`, `version`, `url`, `createdAt`) with no stops. Both filter before paging. `/v1/library` is unchanged.
+- The v1 `Playbook` gains `url` (the app's page for it, from `dayPath`), `sourceName` (the same value as `sourceTripName`) and `sourceKind` (`trip` or `inline`, derived: `inline` when `sourceTripId` names no trip, as on every Playbook written in a request or imported from a file). The MCP Playbook tools answer the `url` on every Playbook, lists and `{ playbook, warnings }` included.
+- The `GET /v1/playbooks` list item schema is now a union (`anyOf` `Playbook`, `PlaybookSummary`), so a client generated from it must narrow on `view` (or on the presence of `stops`) before reading stops, even if it never sends `view`. The default view's wire shape only gains fields.
+- Why: M66 decisions D8 to D11.
+- Consumers updated: `apps/web` (`server/mcp/publishUrl.ts` `withUrl`, `app/api/mcp/tools.ts`, `app/api/v1/openapi.json`); `packages/contracts` is untouched.
+- Breaking? no: additive fields and optional input.
+
 ## 2026-11-29 — `POST /api/trips` takes an optional `source` (M65 part 3)
 - The app's own `POST /api/trips` body (`CreateTripBody`, `apps/web/src/app/api/trips/route.ts`) gains an optional `source`: `blank`, `picker`, `playbook` or `assistant`. It names where the trip was started, for the `trip-created` analytics event, and nothing else reads it. Absent reads as `blank`; any other value (including the `/api/v1` sources `api` and `import`) is a 400. Not part of `packages/contracts` and not in `openapi.json`: `/api/trips` is the browser's route, not the public API.
 - Why: M65 decision 7.

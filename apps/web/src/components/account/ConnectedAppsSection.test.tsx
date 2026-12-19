@@ -62,6 +62,21 @@ describe("ConnectedAppsSection", () => {
     expect(claude.textContent).not.toContain("name not verified");
   });
 
+  // Disconnected and expired apps stay listed so their rows can say why, and
+  // pile up; the connected ones are what the tab is opened for (Mitchell, 2026-12-09).
+  it("lists the connected apps and offers the rest behind Show all", async () => {
+    serve([
+      app(),
+      app({ grantId: "3f1a5b6c-7d8e-4f90-a1b2-c3d4e5f60722", clientName: "Old app", revokedAt: new Date().toISOString(), revokedReason: "owner" }),
+    ]);
+    render(<ConnectedAppsSection />);
+    await screen.findByRole("row", { name: /Test app/ });
+    expect(screen.queryByRole("row", { name: /Old app/ })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all (1 inactive)" }));
+    expect(screen.getByRole("row", { name: /Old app/ })).toBeTruthy();
+  });
+
   it("says so when nothing is connected", async () => {
     serve([]);
     render(<ConnectedAppsSection />);
@@ -117,7 +132,8 @@ describe("ConnectedAppsSection", () => {
   it("tells a grant the server cut off from one its owner disconnected", async () => {
     serve([app({ revokedAt: new Date().toISOString(), revokedReason: "refresh-reuse" })]);
     render(<ConnectedAppsSection />);
-    expect(await screen.findByText(/one of its keys was used twice/)).toBeTruthy();
+    await userEvent.click(await screen.findByTestId("apps-show-all"));
+    expect(screen.getByText(/one of its keys was used twice/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
   });
 

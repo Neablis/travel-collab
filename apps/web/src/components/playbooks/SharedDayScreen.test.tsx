@@ -894,6 +894,24 @@ describe("a shared day", () => {
     expect(await screen.findByTestId("library-moved")).toBeTruthy();
   });
 
+  // Mitchell, 2026-12-09: "you click then it takes like 5s to actually change
+  // to unpublished, making a user double click". The press moves the button
+  // before the server answers, and a refusal moves it back.
+  it("moves Publish to Unpublish at the press, before the server answers, and back on a refusal", async () => {
+    fetchSavedDayMock.mockResolvedValue(ok({ savedDay: savedDay({ visibility: "private" }), isAuthor: true }));
+    renderDay();
+    const publish = await screen.findByRole("button", { name: "Publish" });
+    let answer: (value: unknown) => void = () => {};
+    publishMock.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await userEvent.click(publish);
+    expect(await screen.findByRole("button", { name: "Unpublish" })).toBeTruthy();
+    expect(screen.queryByText("Private")).toBeNull();
+
+    answer({ ok: false, error: { status: 500, message: "down" } });
+    expect(await screen.findByRole("button", { name: "Publish" })).toBeTruthy();
+    expect(screen.getByTestId("visibility-failed").textContent).toContain("could not be published");
+  });
+
   it("says Publish on the author's own private day", async () => {
     fetchSavedDayMock.mockResolvedValue(
       ok({ savedDay: savedDay({ visibility: "private" }), isAuthor: true }),

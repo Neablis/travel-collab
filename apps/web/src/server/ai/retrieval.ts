@@ -3,6 +3,7 @@
 // stack. The embed side is `embeddings.ts`; the caller that spends the
 // budget and injects the context is Part 4.
 import { sql } from "drizzle-orm";
+import { serverConfig } from "@/server/config";
 import { db } from "@/server/db/client";
 
 /** One retrieved day-chunk: a playbook or trip day the model can adapt from. */
@@ -80,7 +81,8 @@ const privacyFilter = (userId: string | null) => sql`
 /**
  * The top-k day-chunks for a plan query, fused from two ranked legs:
  *
- * - **Dense:** cosine distance (`<=>`) between the query embedding and the
+ * - **Dense:** only vectors the configured embedding model made (a vector from
+ *   another model is not comparable, even at the same width), then cosine distance (`<=>`) between the query embedding and the
  *   chunk's, served by the HNSW index, top 2k.
  * - **Sparse:** full-text rank (`ts_rank` over `plainto_tsquery('english')`),
  *   top 2k.
@@ -165,6 +167,7 @@ export async function retrieveDayChunks({
         SELECT id, ROW_NUMBER() OVER (ORDER BY embedding <=> (${queryVector}::vector), id) AS rnk
         FROM day_embeddings
         WHERE embedding IS NOT NULL
+          AND embedding_model = ${serverConfig.embeddingModel}
           AND ${privacyFilter(userId)}
           ${exclusion}
         ORDER BY embedding <=> (${queryVector}::vector), id

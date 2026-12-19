@@ -39,14 +39,18 @@ export type RackItem = {
    * without a time is in unscheduled? … not sure how we should show the date
    * ownership still in the unscheduled rack"* — this is that ownership: `tag`
    * on the card itself ("Day 3"), so it still says whose it is while dragged,
-   * and `heading` ("Day 3 · Kyoto") naming the day's group to assistive tech.
-   * `heading` is not drawn: *"Drop the header, i can see the Day 3 in the card
-   * already"* (Mitchell, PR #269 preview).
+   * and `heading` ("Day 3 · Kyoto") heading the day's group, drawn and named
+   * to assistive tech. M68 decision 9 brought the heading back after PR #269's
+   * *"Drop the header"*: with the assistant planning whole trips, a group has
+   * to say whose it is where it begins, not only on each card.
    */
   day: { dayId: string; tag: string; heading: string } | null;
   /** The stop's kind badge (`board/activityKind`'s `kindBadge`), or null for a planned stop. */
   badge: { label: string; variant: "warning" | "info" | "neutral" } | null;
 };
+
+/** How long a revealed day's group stays lit. */
+const REVEAL_LIGHT_MS = 1800;
 
 /** The rack's cards in the order they are drawn: day-less first, then each day's, in trip order. */
 type RackGroup = { day: RackItem["day"]; items: RackItem[] };
@@ -137,6 +141,8 @@ export function UnscheduledRack({
 }) {
   const ref = useRef<HTMLElement>(null);
   const [isOver, setIsOver] = useState(false);
+  // The day group a chip just revealed, lit until the timer lets it go.
+  const [lit, setLit] = useState<string | null>(null);
   // The cards outlive `open` by their exit (M54), so the bar says "closed" at
   // once while they sink out, inert; Transcript's tool steps do the same.
   const [listed, setListed] = useState(open);
@@ -160,12 +166,23 @@ export function UnscheduledRack({
   // DOM until this effect runs. Focus rather than only scroll, so a keyboard
   // reader who pressed the chip is taken to the stops it counted.
   // `scrollIntoView` is guarded because jsdom does not implement it.
+  // The board keeps a spent reveal, so reopening from the bar re-runs this
+  // with the same object: only a reveal not yet handled lights, scrolls, focuses.
+  const handled = useRef<typeof reveal>(null);
   useEffect(() => {
-    if (!open || reveal === null) return;
+    if (!open || reveal === null || handled.current === reveal) return;
     const group = ref.current?.querySelector<HTMLElement>(`[data-rack-day="${reveal.dayId}"]`);
     if (!group) return;
+    handled.current = reveal;
     group.scrollIntoView?.({ block: "nearest", inline: "start", behavior: "smooth" });
     group.focus({ preventScroll: true });
+    setLit(reveal.dayId);
+    const timer = setTimeout(() => setLit(null), REVEAL_LIGHT_MS);
+    // Letting go on close too, or a drawer shut mid-flash reopens still lit.
+    return () => {
+      clearTimeout(timer);
+      setLit(null);
+    };
   }, [open, reveal]);
 
   // Registered on the outer <section>, which is always rendered — the card row
@@ -318,22 +335,27 @@ export function UnscheduledRack({
                   ))}
                 </NoDayGroup>
               ) : (
-                // A day's untimed stops. No visible heading — each card wears
-                // its day's tag — but a named group, so a screen reader hears
-                // whose they are once, and the target a day column's
-                // "N Unscheduled" chip reveals (`data-rack-day`).
-                // `tabIndex={-1}`: focusable by that reveal, not a Tab stop.
+                // A day's untimed stops under their day's heading, and the
+                // target a day column's "N Unscheduled" chip reveals
+                // (`data-rack-day`). `tabIndex={-1}`: focusable by that
+                // reveal, not a Tab stop.
                 <div
                   key={group.day.dayId}
                   role="group"
                   aria-label={group.day.heading}
                   data-rack-day={group.day.dayId}
+                  data-revealed={lit === group.day.dayId || undefined}
                   tabIndex={-1}
-                  className="flex shrink-0 gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-brand"
+                  className={`flex shrink-0 flex-col gap-1 rounded-lg transition-colors duration-500 focus-visible:outline-2 focus-visible:outline-brand ${lit === group.day.dayId ? "bg-brand-tint" : ""}`}
                 >
-                  {group.items.map((item) => (
-                    <RackCard key={item.activityId} item={item} onEdit={onEdit} />
-                  ))}
+                  <span aria-hidden className="text-xs font-semibold text-slate">
+                    {group.day.heading}
+                  </span>
+                  <div className="flex gap-2.5">
+                    {group.items.map((item) => (
+                      <RackCard key={item.activityId} item={item} onEdit={onEdit} />
+                    ))}
+                  </div>
                 </div>
               ),
             )

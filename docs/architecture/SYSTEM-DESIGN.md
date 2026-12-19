@@ -389,6 +389,7 @@ dispatched workflow. Details: `docs/guidelines/content-bundles.md`.
 | ⌘K runs the page's own actions, named Action › Type › Target | commands with handlers of their own (copies drift); a flat list of labels and keywords (names and ranking stopped agreeing as it grew) | 068, 069 |
 | Plan examples come from pgvector in our own Postgres: hybrid HNSW and full-text search with RRF, embedded on write by a daily sweep, privacy decided in the query | Upstash Vector (a second store with its own lifecycle); Postgres RLS (no precedent here) | 075 |
 | A Claude connector is our own OAuth server in front of a stateless MCP route whose tools call v1's own handlers; every API secret is HMAC-SHA256; registration is open | a hosted identity provider (a vendor and a second user directory); JWT access tokens (cannot be revoked early); a Claude-only redirect allowlist; scrypt (37ms a request for no gain on 256-bit secrets) | 083 |
+| A waiting proposal is the next turn's draft and is replaced; Stop keeps a partial proposal; proposal ghosts reuse the suggestion overlay; plan turns run in passes under a server coverage check; a tight transfer is a heuristic conflict | "Apply these first?" (interrupts every follow-up); a stored draft row; a second overlay; a background planner; a routing API (money or another service for a rough warning) | 095 |
 | Money is integer minor units, one currency per trip | floats (break bit-identical rebuild); live FX (a projection cannot call an API) | 008 |
 | Production migrates on every push to `main`, then deploys; Coolify Auto Deploy is off; migrations are expand/contract | a human dispatch (forgotten: `0078` sat 20 h behind live code); holding the deploy until someone dispatches (still a step to forget); migrating at container start | 004, 091 |
 
@@ -399,7 +400,7 @@ dispatched workflow. Details: `docs/guidelines/content-bundles.md`.
 - **Still marked Proposed, but built**: 025–029, 057, 058.
 - **Proposed and only half built**: 062 (ledger and evals yes, eve port no).
 - **Draft, nothing built**: 040.
-- **Accepted, not built yet**: 083 (M55, 2026-10-27).
+- **Accepted, not built yet**: 083 (M55, 2026-10-27); 095 (M68, 2026-12-12).
 - **Two files are ADR-063**: signup-is-open and the-public-library-is-cached-for-a-day. Grandfathered in
   `scripts/check-adr-numbers.mjs`. A bare "ADR-063" is ambiguous; say which.
 

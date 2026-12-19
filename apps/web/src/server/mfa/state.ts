@@ -3,23 +3,30 @@ import { db, type Queryable } from "@/server/db/client";
 import { users } from "@/server/db/schema";
 import { digestsMatch, keyedDigest } from "@/server/secrets/keyedDigest";
 
-/** What the session callback needs to know about an account's second factor. */
+/** What the session callback needs to know about an account's second factor, and whether the account is closed. */
 export interface MfaState {
   enabled: boolean;
   epoch: number;
+  /** Closed accounts hold no session, whatever epoch a token carries. */
+  closed: boolean;
 }
 
 /**
  * One indexed read by primary key. An account with no row reads as off at epoch
  * 0, the same as a token minted before M62 existed: refusing it is
  * `recordSignIn`'s job, not this read's.
+ *
+ * `closed` rides along because the epoch alone cannot refuse every session
+ * a close must end: a sign-in that raced the close reads the account after
+ * the epoch bump and would stamp the new epoch onto a fresh session, so the
+ * callback needs the flag itself, read in the same row.
  */
 export async function mfaStateFor(userId: string): Promise<MfaState> {
   const [row] = await db
-    .select({ enabledAt: users.mfaEnabledAt, epoch: users.securityEpoch })
+    .select({ enabledAt: users.mfaEnabledAt, epoch: users.securityEpoch, closedAt: users.closedAt })
     .from(users)
     .where(eq(users.id, userId));
-  return { enabled: row?.enabledAt != null, epoch: row?.epoch ?? 0 };
+  return { enabled: row?.enabledAt != null, epoch: row?.epoch ?? 0, closed: row?.closedAt != null };
 }
 
 /**

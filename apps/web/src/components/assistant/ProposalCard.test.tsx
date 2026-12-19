@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CommandCard, ProposalCard, proposalUndoFor, proposalWords, type ProposalState } from "./ProposalCard";
+import { CommandCard, MissingDays, ProposalCard, proposalUndoFor, proposalWords, type ProposalState } from "./ProposalCard";
 import { registerPaletteCommands } from "@/components/palette/paletteRegistry";
 import { notebookEditingCommand } from "@/components/palette/commands";
+import { ProposalPreviewProvider } from "@/components/trip/context/ProposalPreview";
 import { offerPaletteCommand } from "./runPaletteCommands";
 import type { AssistantProposal, HistoryEntry, TripHistory } from "@tc/contracts";
 
@@ -188,6 +189,14 @@ describe("ProposalCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  // M68 decision 3: a newer card holds this one's changes, so this one is
+  // history. Approving both would apply the draft's changes twice.
+  it("reads Replaced once a newer card holds its changes, and offers nothing to approve", () => {
+    renderCard({ state: state({ status: "replaced" }) });
+    expect(card().textContent).toContain("Replaced");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("stays open after a refused batch, and says why it was refused", () => {
     renderCard({ state: state({ status: "failed", note: "someone else changed this trip" }) });
     expect(screen.getByText("someone else changed this trip")).not.toBeNull();
@@ -229,6 +238,27 @@ describe("ProposalCard", () => {
       expect(card().textContent).toBe("Put back the way it was.");
       expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     });
+  });
+});
+
+// M68 decision 4: the eye and the tappable sentences are for what the board
+// draws, which `suggestions.test.tsx` shows with a real board. Here: a card
+// under a provider whose trip draws none of its changes offers neither.
+describe("ProposalCard previewing on the board", () => {
+  it("has no eye and no tappable sentences where there is no board to draw on", () => {
+    renderCard();
+    expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /^Add “Sample: coffee stop”/ })).toBeNull();
+  });
+
+  it("has none where the board draws nothing of it", () => {
+    render(
+      <ProposalPreviewProvider trip={null} drawn={null}>
+        <ProposalCard state={state()} onApprove={vi.fn()} onReject={vi.fn()} />
+      </ProposalPreviewProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "Preview on the board" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /^Add “Sample: coffee stop”/ })).toBeNull();
   });
 });
 
@@ -364,5 +394,24 @@ describe("CommandCard", () => {
     offerEditing();
     render(<CommandCard offer={{ id: "notebook-editing", key: "from-before-the-reload" }} />);
     expect(within(action()).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("MissingDays", () => {
+  it("names the days left and sends them back as the continuation", () => {
+    const onContinue = vi.fn();
+    render(<MissingDays days={[12, 13, 14]} onContinue={onContinue} />);
+    const group = screen.getByRole("group", { name: "Days still to plan" });
+    expect(group.textContent).toContain("Missing days 12–14");
+    fireEvent.click(within(group).getByRole("button", { name: "Continue with days 12–14" }));
+    expect(onContinue).toHaveBeenCalledWith([12, 13, 14]);
+  });
+
+  it("says day, not days, for one, and holds still while a turn is in flight", () => {
+    const onContinue = vi.fn();
+    render(<MissingDays days={[3]} onContinue={onContinue} disabled />);
+    const button = screen.getByRole("button", { name: "Continue with day 3" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("group", { name: "Days still to plan" }).textContent).toContain("Missing day 3");
   });
 });

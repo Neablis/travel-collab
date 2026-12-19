@@ -190,6 +190,23 @@ describe("POST /v1/playbooks/import", () => {
     expect((await res.json()).error.message).toMatch(/^This file contains 1 trip\./);
   });
 
+  // Every stop of an import is new to the caller, so a pin on the wrong place is
+  // warned about, and the Playbook is still saved as the file has it (D12).
+  it("warns of a stop pinned to a different place than its title, and saves it as sent", async () => {
+    const { secret } = await entitledToken();
+    const stops = [
+      { title: "Riomaggiore", location: { name: "Manarola, Riomaggiore, La Spezia, Liguria, Italy" } },
+      { title: "Dinner at Gonpachi", location: { name: "Gonpachi Nishiazabu, Minato, Tokyo, Japan" } },
+    ];
+
+    const res = await IMPORT(req(secret, fileWith([onePlaybook({ days: [{ stops }] })]), "POST"), NO_PARAMS);
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as Imported;
+    expect(body.playbook.stops).toHaveLength(2);
+    expect(body.warnings).toEqual([expect.objectContaining({ code: "name-mismatch", stopIndex: 0, title: "Riomaggiore" })]);
+  });
+
   it("makes the caller the owner, private, at version 1 — and says what it reset", async () => {
     const { owner, secret } = await entitledToken();
     const res = await IMPORT(

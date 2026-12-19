@@ -1,11 +1,13 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { McpCaller } from "@/server/mcp/dispatch";
+import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { buildServer, reportMcpError } from "@/server/mcp/server";
 import { runInMcpDispatch } from "@/server/oauth/dispatchContext";
 import { poppyGate } from "@/server/poppy/sessions";
 import { resolveActor } from "@/server/public-api/actor";
 import { oauthChallenge } from "@/server/oauth/metadata";
 import { oauthRefusalResponse } from "@/server/public-api/route";
+import { agentDigest } from "./agentsMd";
 import { TOOLS } from "./tools";
 
 // **The MCP connector: `POST /api/mcp`** (ADR-083 §8). Streamable HTTP,
@@ -73,7 +75,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const caller: McpCaller = { request, userId: resolution.actor.userId, grantId: resolution.actor.grantId };
-  const handler = createMcpHandler(() => buildServer(TOOLS, caller), {
+  const handler = createMcpHandler(() => buildServer(TOOLS, caller, agentDigest(deploymentOrigin())), {
     legacy: "stateless",
     onerror: reportMcpError,
   });

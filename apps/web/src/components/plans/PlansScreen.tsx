@@ -731,8 +731,13 @@ function Confirm({
               (KI-2026-09-20-e) — never the word `Loading…`. */}
           {preview === null ? null : preview.kind === "cancel" ? (
             <Text variant="secondary" className="text-sm">
-              Nothing is charged, and nothing is refunded. You keep what you have until the date
-              above.
+              Nothing is charged today, and cancelling does not refund a charge you already paid.
+              You keep what you have until the date above. If you are within 30 days of a charge,
+              you can ask for a full refund instead, as the{" "}
+              <Link href="/terms" className="underline">
+                terms
+              </Link>{" "}
+              describe.
             </Text>
           ) : (
             <>

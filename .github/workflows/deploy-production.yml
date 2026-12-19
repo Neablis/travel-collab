@@ -141,6 +141,17 @@ jobs:
           VARS: ${{ toJSON(vars) }}
         run: node scripts/build-secrets.mjs PRODUCTION_ APP_ENV=production
 
+      # BuildKit leaves secret values out of a layer's cache key, so the build
+      # layer is keyed on this hash of the values it reads (all public
+      # `NEXT_PUBLIC_*`, APP_ENV and the origin). It prints no value.
+      - name: Key the build layer on its environment
+        id: buildenv
+        if: steps.head.outputs.current == 'true'
+        shell: bash
+        env:
+          BUILD_SECRETS: ${{ steps.secrets.outputs.secrets }}
+        run: echo "key=$(printf '%s' "$BUILD_SECRETS" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push the image
         if: steps.head.outputs.current == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -151,9 +162,13 @@ jobs:
           tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
           build-args: |
             SOURCE_COMMIT=${{ github.sha }}
+            CACHE_KEY_BUILD_ENV=${{ steps.buildenv.outputs.key }}
           secrets: ${{ steps.secrets.outputs.secrets }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Its own scope: a cache shared with the preview workflow let the
+          # preview's `next build` layer (noindex, preview canonical) be reused
+          # for production on 2026-12-07.
+          cache-from: type=gha,scope=production
+          cache-to: type=gha,scope=production,mode=max
 
       - name: Deploy caesura-web and wait for it
         if: steps.head.outputs.current == 'true'
@@ -175,6 +190,13 @@ jobs:
           if [ "$live" != "$GITHUB_SHA" ]; then
             echo "::warning::caesura.today reports version ${live}, not ${GITHUB_SHA}."
           fi
+
+      # A gate, unlike the report above: production once served the preview
+      # build (noindex, a preview canonical) under the right commit. Retries
+      # until /api/health reports this commit, then judges the page.
+      - name: Production is indexable
+        if: steps.head.outputs.current == 'true'
+        run: node scripts/check-live-indexable.mjs https://caesura.today "$GITHUB_SHA"
 
       # A release marker for the Search charts (M65 decision 17): a deploy whose
       # PR carries the `seo` label leaves an annotation in Umami, titled with the

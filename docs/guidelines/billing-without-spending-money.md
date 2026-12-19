@@ -410,8 +410,12 @@ To see a `refund`, you need a live one: refund a real charge from the dashboard
 then look for a `refund` event with negative `revenue` in Umami's event list
 for that visitor. Its integration test is
 `webhook.int.test.ts`, *the analytics a delivery sends*. `charge.refunded` is
-claimed and recorded in `billing_events` like any handled event but writes
-nothing to `subscriptions`.
+claimed and recorded in `billing_events` like any handled event. A partial
+refund writes nothing to `subscriptions`; a full refund (the charge's whole
+amount back, in one step or several) also cancels that charge's subscription
+in Stripe immediately and drops the account to free (Mitchell, 2026-12-12),
+so do not fully refund a charge whose subscription should stay on. Refund
+part of it instead.
 
 ---
 

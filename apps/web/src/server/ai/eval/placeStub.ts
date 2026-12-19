@@ -61,8 +61,9 @@ function isDescribedKind(what: string): boolean {
 }
 
 /**
- * The names one query gets. A query with a capital past its first word is a
- * place someone named ("Fushimi Inari Shrine"), and a real search finds it
+ * The names one query gets. A query with a capital past its first word, or one
+ * capitalised hyphenated word ("Kinkaku-ji"), is a place someone named
+ * ("Fushimi Inari Shrine"), and a real search finds it
  * first, unless its every word only describes a kind ("Japanese Garden").
  * Anything else is a kind of place, however it is cased ("Tea house"), which a
  * real search answers with places of that kind, never one called "ramen" or
@@ -73,7 +74,11 @@ function namesFor(query: string): string[] {
   // types, neither of which a place is named after.
   const what = query.split(",")[0]!.replace(/\s+near\s.*$/i, "").trim() || query;
   if (COFFEE.test(what)) return CAFES;
-  if (/\s\p{Lu}/u.test(what) && !isDescribedKind(what)) return [what, `${what} North Gate`, `${what} South Gate`];
+  // One capitalised hyphenated word is a name too: a temple is often called
+  // that alone ("Kinkaku-ji", "Tenryū-ji"), and answering "Hinode Kinkaku-Ji"
+  // let a revisit of a seeded sight escape the repeat check (Copilot on PR 882).
+  const hyphenatedName = /^\p{Lu}\p{L}*-\p{L}+$/u.test(what);
+  if ((hyphenatedName || /\s\p{Lu}/u.test(what)) && !isDescribedKind(what)) return [what, `${what} North Gate`, `${what} South Gate`];
   const kind = KINDS.find(({ match }) => match.test(what));
   if (kind) return kind.names;
   const title = what.replace(/\b\w/g, (letter) => letter.toUpperCase());

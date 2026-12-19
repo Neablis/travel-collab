@@ -7,6 +7,7 @@ import {
   countrySlug,
   dayPath,
   daySegment,
+  foldToSlug,
   LENGTH_PAGE_SLUG,
   lengthBandOfSlug,
   lengthPath,
@@ -26,6 +27,13 @@ describe("slugify", () => {
     expect(slugify("A Slow Day in Gion")).toBe("a-slow-day-in-gion");
     expect(slugify("São Paulo — café crawl!")).toBe("sao-paulo-cafe-crawl");
     expect(slugify("  --Kyoto--  ")).toBe("kyoto");
+  });
+
+  it("keeps the whole text in foldToSlug, which slugify cuts at 60 characters", () => {
+    const long = `${"word ".repeat(15)}tail`;
+    expect(foldToSlug(long)).toBe(`${"word-".repeat(15)}tail`);
+    expect(slugify(long)).toBe("word-".repeat(12).slice(0, -1));
+    expect(foldToSlug("São Paulo")).toBe(slugify("São Paulo"));
   });
 
   it("spells out the Latin letters that have no decomposition, rather than dropping them", () => {

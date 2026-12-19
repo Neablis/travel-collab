@@ -22,8 +22,9 @@
   | 2026-11-29 | 46366745481 | 141674159332, `test / e2e (1/2)` | `127eaea1`, PR 817 (M65 top) |
   | 2026-11-30 | 46480783808 | 142068063200, `test / e2e (1/2)` | `e47c1003`, PR 810 (M65 part 3, after main carried up) |
   | 2026-11-30 | 46480700386 | 142066995647, `test / e2e (1/2)` | `a6bddf17`, PR 811 (M65 part 4, after main carried up) |
+  | 2026-12-11 | 48878226919 attempt 1 | 150312632270, `test / e2e (1/2)` | `f57d000`, PR 841 (M67 part 2); line 117 both attempts of that push, a re-run of failed jobs passed |
 
-  The last three: each job's annotations name this test alone (line 117, both attempts, `231 passed`).
+  The three M65 rows: each job's annotations name this test alone (line 117, both attempts, `231 passed`).
   M65's part 5 (`f84b26c3`, run 46480920036) ran the same spec on the same code and passed. M65
   part 2 did add `track()` calls to `NewTripWizard.tsx`, so the flake is not proven independent of
   M65 by these runs alone; the part 5 pass and the five earlier occurrences, all before M65, are the

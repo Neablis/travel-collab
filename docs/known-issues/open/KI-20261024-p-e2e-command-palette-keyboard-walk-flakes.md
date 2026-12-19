@@ -55,3 +55,14 @@
   (`TripBoardScreen`'s reveal, which follows the URL's round trip and the `next/dynamic` board),
   and CI's 5 s `expect` budget is all it gets. **Stays open** for that half; a first-attempt
   failure now gets a fair retry instead of a certain second red.
+- **Recurrence, a sibling test (2026-12-13).** `Add › Trip from Home is Home's own
+  button` (:106) failed on PR 866's restacked head `a7d446b5`, `test / e2e (1/2)`
+  run 49143495452, and again on the failed-jobs re-run: `command(page, "add trip")`
+  closed the palette and no `New trip` dialog appeared, on the first attempt and
+  Retry #1 both times. The same shard passed on the heads directly below (#865)
+  and above (#862) it in the stack, whose diffs do not touch the palette, Home,
+  or this spec. The step typed and pressed Enter without waiting for the
+  *Add › Trip* row, so Enter could land while Home's commands were still
+  registering. Fixed the same way `command()`'s `waitFor` already exists for:
+  wait for the row before Enter. Whether that was the whole race is unproven;
+  this entry stays open.

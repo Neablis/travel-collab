@@ -21,6 +21,11 @@ export const PROXY_TIMEOUT_MS = 3000;
 // A collect payload is a few hundred bytes; anything near this is not one.
 const MAX_BODY_BYTES = 64 * 1024;
 
+// A failure answer must never be cached: on 2026-12-04 Cloudflare cached a
+// bare 204 from this proxy for four hours, so one edge kept serving "no
+// tracker" long after Umami was back. Every soft-fail answer says no-store.
+const FAIL_HEADERS = { "Cache-Control": "no-store" };
+
 // Request headers Umami needs, and nothing else. `User-Agent` and
 // `Accept-Language` feed its device and language reports, `Content-Type` the
 // JSON body. Not `Referer`: on a same-origin post it is our own page URL, and
@@ -111,7 +116,7 @@ function outgoingHeaders(request: Request): Headers {
  */
 export async function proxyToUmami(request: Request, path: string): Promise<Response> {
   const base = serverConfig.umamiInternalUrl;
-  if (!base) return new Response(null, { status: 404 });
+  if (!base) return new Response(null, { status: 404, headers: FAIL_HEADERS });
   const isScript = request.method === "GET";
   try {
     let body: string | undefined;
@@ -119,9 +124,10 @@ export async function proxyToUmami(request: Request, path: string): Promise<Resp
       // Content-Length is the cheap early out; `readCapped` is the answer, and
       // cancels the upload as soon as it passes the cap.
       const claimed = Number(request.headers.get("content-length"));
-      if (Number.isFinite(claimed) && claimed > MAX_BODY_BYTES) return new Response(null, { status: 204 });
+      if (Number.isFinite(claimed) && claimed > MAX_BODY_BYTES)
+        return new Response(null, { status: 204, headers: FAIL_HEADERS });
       const read = await readCapped(request, MAX_BODY_BYTES);
-      if (read === TOO_LARGE) return new Response(null, { status: 204 });
+      if (read === TOO_LARGE) return new Response(null, { status: 204, headers: FAIL_HEADERS });
       body = read;
     }
     const upstream = await fetch(`${base}${path}`, {
@@ -133,7 +139,7 @@ export async function proxyToUmami(request: Request, path: string): Promise<Resp
     });
     if (!upstream.ok) {
       await upstream.body?.cancel();
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: 204, headers: FAIL_HEADERS });
     }
     // Content-Type only: Umami's `Set-Cookie` or anything else stays behind.
     const headers = new Headers({
@@ -146,6 +152,6 @@ export async function proxyToUmami(request: Request, path: string): Promise<Resp
     return new Response(upstream.body, { status: upstream.status, headers });
   } catch (error) {
     console.warn(`[analytics] ${path} not proxied: ${error instanceof Error ? error.message : String(error)}`);
-    return new Response(null, { status: 204 });
+    return new Response(null, { status: 204, headers: FAIL_HEADERS });
   }
 }

@@ -13,35 +13,35 @@
     "00000000-0000-4000-8004-000000000010": "info"
   },
   "river": {
-    "dayId": "00000000-0000-4000-8004-000000000002",
-    "ordinal": 2,
-    "city": "Bangkok",
+    "dayId": "00000000-0000-4000-8004-000000000003",
+    "ordinal": 3,
+    "city": "Krabi",
     "activityIds": [
-      "00000000-0000-4000-8004-000000000017",
-      "00000000-0000-4000-8004-000000000018",
-      "00000000-0000-4000-8004-000000000019",
-      "00000000-0000-4000-8004-000000000020",
-      "00000000-0000-4000-8004-000000000021",
-      "00000000-0000-4000-8004-000000000022",
-      "00000000-0000-4000-8004-000000000023"
+      "00000000-0000-4000-8004-000000000024",
+      "00000000-0000-4000-8004-000000000025",
+      "00000000-0000-4000-8004-000000000026",
+      "00000000-0000-4000-8004-000000000027",
+      "00000000-0000-4000-8004-000000000028",
+      "00000000-0000-4000-8004-000000000029",
+      "00000000-0000-4000-8004-000000000030"
     ],
     "activities": {
-      "00000000-0000-4000-8004-000000000017": {
-        "activityId": "00000000-0000-4000-8004-000000000017",
-        "title": "Breakfast at Sarnies, Charoen Krung",
+      "00000000-0000-4000-8004-000000000024": {
+        "activityId": "00000000-0000-4000-8004-000000000024",
+        "title": "Breakfast on the Riva Surya terrace, then check out",
         "timeWindow": {
-          "start": "08:00",
-          "end": "08:50"
+          "start": "08:30",
+          "end": "09:20"
         },
         "location": {
-          "name": "Sarnies Bangkok, Charoen Krung Soi 44",
-          "lat": 13.72106,
-          "lng": 100.514802,
+          "name": "Riva Surya Bangkok, Phra Athit Road",
+          "lat": 13.762158,
+          "lng": 100.493083,
           "countryCode": "TH",
           "city": "Bangkok",
-          "area": "Bang Rak"
+          "area": "Banglamphu"
         },
-        "notes": "Charoen Krung wakes up late; this is one of the few places doing a real breakfast before nine. Sit upstairs in the old shophouse, not in the ground-floor coffee queue.",
+        "notes": "Repack for the islands before you go down — the ferry on day six has a 20 kg limit that nobody weighs and a boat deck that soaks anything soft.",
         "anchors": [],
         "kind": "planned",
         "tags": [
@@ -50,193 +50,186 @@
         "cost": null,
         "bookedBy": null,
         "participants": [],
-        "addedBy": "Oskar",
+        "addedBy": "Tomás",
         "mode": null,
         "endLocation": null,
         "pendingReason": null,
         "flightNumber": null,
         "booking": null
       },
-      "00000000-0000-4000-8004-000000000018": {
-        "activityId": "00000000-0000-4000-8004-000000000018",
-        "title": "Orange-flag express boat up the Chao Phraya",
+      "00000000-0000-4000-8004-000000000025": {
+        "activityId": "00000000-0000-4000-8004-000000000025",
+        "title": "Taxi to Don Mueang",
         "timeWindow": {
-          "start": "09:15",
-          "end": "09:45"
+          "start": "10:00",
+          "end": "11:05"
         },
         "location": {
-          "name": "Chao Phraya Express Boat, Si Phraya pier to Tha Chang",
-          "lat": 13.748158,
-          "lng": 100.497558,
+          "name": "Don Mueang International Airport, Terminal 2",
+          "lat": 13.737507,
+          "lng": 100.560342,
           "countryCode": "TH",
           "city": "Bangkok",
-          "area": "Chao Phraya river"
+          "area": "Don Mueang"
         },
-        "notes": "Take the orange flag, 16 baht, pay the conductor on board. Ignore the blue-flag tourist boat at four times the price on the same water — the only difference is a commentary and a guaranteed seat.",
+        "notes": "The airport is DMK, not BKK. The low-cost Krabi flights go from Don Mueang and the two airports are 50 km apart — this is the single most expensive mistake available on this trip. Meter plus 50 baht airport surcharge plus tolls.",
         "anchors": [],
         "kind": "transit",
         "tags": [],
         "cost": null,
         "bookedBy": null,
         "participants": [],
-        "addedBy": "Oskar",
+        "addedBy": "Tomás",
         "mode": null,
         "endLocation": null,
         "pendingReason": null,
         "flightNumber": null,
         "booking": null
       },
-      "00000000-0000-4000-8004-000000000019": {
-        "activityId": "00000000-0000-4000-8004-000000000019",
-        "title": "Grand Palace and Wat Phra Kaew",
+      "00000000-0000-4000-8004-000000000026": {
+        "activityId": "00000000-0000-4000-8004-000000000026",
+        "title": "Flight Bangkok to Krabi (DMK–KBV)",
         "timeWindow": {
-          "start": "09:50",
-          "end": "12:00"
+          "start": "12:55",
+          "end": "14:20"
         },
         "location": {
-          "name": "The Grand Palace",
-          "lat": 13.749351,
-          "lng": 100.491864,
+          "name": "Krabi International Airport",
+          "lat": 8.096408,
+          "lng": 98.985124,
           "countryCode": "TH",
-          "city": "Bangkok",
-          "area": "Phra Nakhon"
+          "city": "Krabi",
+          "area": "Nuea Khlong"
         },
-        "notes": "500 baht each, bought online to skip the ticket window. Gates open at 08:30 and the Emerald Buddha hall is a shuffling queue by 10:30. Shoulders and knees covered or you buy a cover-up at the gate at a tourist price.",
+        "notes": "85 minutes. Pay for the checked bag when you book, not at the desk — the airport rate is roughly triple, and hand baggage is genuinely weighed at the gate.",
         "anchors": [],
         "kind": "planned",
-        "tags": [
-          "ticketed",
-          "sight"
-        ],
+        "tags": [],
         "cost": null,
         "bookedBy": null,
         "participants": [],
-        "addedBy": "Oskar",
+        "addedBy": "Tomás",
         "mode": null,
         "endLocation": null,
         "pendingReason": null,
         "flightNumber": null,
         "booking": null
       },
-      "00000000-0000-4000-8004-000000000020": {
-        "activityId": "00000000-0000-4000-8004-000000000020",
-        "title": "Lunch at Err Urban Rustic Thai",
+      "00000000-0000-4000-8004-000000000027": {
+        "activityId": "00000000-0000-4000-8004-000000000027",
+        "title": "Airport minivan to Ao Nang",
         "timeWindow": {
-          "start": "12:30",
-          "end": "13:40"
+          "start": "15:00",
+          "end": "15:55"
         },
         "location": {
-          "name": "Err Urban Rustic Thai, Maha Rat Road",
-          "lat": 13.724956,
-          "lng": 100.579491,
+          "name": "Krabi airport shuttle to Ao Nang beach road",
+          "lat": 8.033122,
+          "lng": 98.820331,
           "countryCode": "TH",
-          "city": "Bangkok",
-          "area": "Tha Tien"
+          "city": "Krabi",
+          "area": "Ao Nang"
         },
-        "notes": "Down an alley behind Wat Pho and much cooler than anything on the palace side. The pork and the pickles are the point; the som tam is fierce even by local standards, so say 'phet nit noi' unless you mean it.",
+        "notes": "150 baht a head at the desk in arrivals. It drops on the beach road about 200 m from the longtail ticket hut — walk toward the water, not toward the taxi touts.",
         "anchors": [],
-        "kind": "planned",
-        "tags": [
-          "meal"
-        ],
+        "kind": "transit",
+        "tags": [],
         "cost": null,
         "bookedBy": null,
         "participants": [],
-        "addedBy": "Oskar",
+        "addedBy": "Tomás",
         "mode": null,
         "endLocation": null,
         "pendingReason": null,
         "flightNumber": null,
         "booking": null
       },
-      "00000000-0000-4000-8004-000000000021": {
-        "activityId": "00000000-0000-4000-8004-000000000021",
-        "title": "Cross to Wat Arun",
+      "00000000-0000-4000-8004-000000000028": {
+        "activityId": "00000000-0000-4000-8004-000000000028",
+        "title": "Longtail from Ao Nang to Railay West",
         "timeWindow": {
-          "start": "14:10",
-          "end": "15:40"
+          "start": "16:20",
+          "end": "16:50"
         },
         "location": {
-          "name": "Wat Arun Ratchawararam",
-          "lat": 13.743876,
-          "lng": 100.489941,
+          "name": "Ao Nang longtail pier",
+          "lat": 8.031092,
+          "lng": 98.821883,
           "countryCode": "TH",
-          "city": "Bangkok",
-          "area": "Thonburi"
+          "city": "Krabi",
+          "area": "Ao Nang"
         },
-        "notes": "The cross-river ferry from Tha Tien is 5 baht and leaves every few minutes; the queue for it is always shorter than the queue for a taxi round by the bridge. The steep upper terrace of the prang has been closed on and off — the porcelain detail is at eye level anyway.",
+        "notes": "Boats leave when eight people show up, not on a timetable — pay at the hut, take a numbered ticket, and expect to wait up to half an hour. The last boat is around 18:00 in low season and you land in the surf, so bags go on heads and shoes come off.",
         "anchors": [],
-        "kind": "planned",
-        "tags": [
-          "ticketed",
-          "sight"
-        ],
+        "kind": "transit",
+        "tags": [],
         "cost": null,
         "bookedBy": null,
         "participants": [],
-        "addedBy": "Oskar",
+        "addedBy": "Tomás",
         "mode": null,
         "endLocation": null,
         "pendingReason": null,
         "flightNumber": null,
         "booking": null
       },
-      "00000000-0000-4000-8004-000000000022": {
-        "activityId": "00000000-0000-4000-8004-000000000022",
-        "title": "Sunset drink at Sala Rattanakosin",
+      "00000000-0000-4000-8004-000000000029": {
+        "activityId": "00000000-0000-4000-8004-000000000029",
+        "title": "Check in at Railay Bay Resort",
         "timeWindow": {
           "start": "17:00",
-          "end": "18:15"
+          "end": "17:45"
         },
         "location": {
-          "name": "Sala Rattanakosin rooftop bar, Maha Rat Road",
-          "lat": 13.744493,
-          "lng": 100.492573,
+          "name": "Railay Bay Resort & Spa",
+          "lat": 8.009694,
+          "lng": 98.839744,
           "countryCode": "TH",
-          "city": "Bangkok",
-          "area": "Tha Tien"
+          "city": "Krabi",
+          "area": "Railay"
         },
-        "notes": "Nobody has committed to this. It is a small roof directly opposite Wat Arun and it takes no bookings, so it is either empty at five or impossible at six-thirty. If it is full, the Amorosa roof at Arun Residence next door is the same view.",
+        "notes": "Three nights, and it runs the width of the peninsula so you can walk to either beach in two minutes. Railay has no road access: anything you forgot is a boat ride away, and the two shops here sell sunscreen at four times the Ao Nang price.",
+        "anchors": [],
+        "kind": "planned",
+        "tags": [
+          "lodging"
+        ],
+        "cost": null,
+        "bookedBy": null,
+        "participants": [],
+        "addedBy": "Tomás",
+        "mode": null,
+        "endLocation": null,
+        "pendingReason": null,
+        "flightNumber": null,
+        "booking": null
+      },
+      "00000000-0000-4000-8004-000000000030": {
+        "activityId": "00000000-0000-4000-8004-000000000030",
+        "title": "Dinner at the Last Bar, East Railay",
+        "timeWindow": {
+          "start": "19:00",
+          "end": "20:45"
+        },
+        "location": {
+          "name": "The Last Bar, East Railay walking street",
+          "lat": 8.012898,
+          "lng": 98.844317,
+          "countryCode": "TH",
+          "city": "Krabi",
+          "area": "Railay"
+        },
+        "notes": "Nothing booked; it is a deck over the mangrove tide and the tables at the end go first. East Railay is the mangrove side and smells like it at low tide — that is normal and the food is better here than on the resort beach.",
         "anchors": [],
         "kind": "pending",
         "tags": [
+          "meal",
           "drinks"
         ],
         "cost": null,
         "bookedBy": null,
         "participants": [],
-        "addedBy": "Oskar",
-        "mode": null,
-        "endLocation": null,
-        "pendingReason": null,
-        "flightNumber": null,
-        "booking": null
-      },
-      "00000000-0000-4000-8004-000000000023": {
-        "activityId": "00000000-0000-4000-8004-000000000023",
-        "title": "Dinner at Supanniga Eating Room",
-        "timeWindow": {
-          "start": "19:30",
-          "end": "21:30"
-        },
-        "location": {
-          "name": "Supanniga Eating Room, Tha Tien",
-          "lat": 13.746481,
-          "lng": 100.490557,
-          "countryCode": "TH",
-          "city": "Bangkok",
-          "area": "Tha Tien"
-        },
-        "notes": "Held two seats on the river terrace; they confirm 48 hours out and release the table if nobody replies. Trat-province home cooking rather than hotel Thai — the moo cha muang and the crab curry are what to order.",
-        "anchors": [],
-        "kind": "pending",
-        "tags": [
-          "meal"
-        ],
-        "cost": null,
-        "bookedBy": null,
-        "participants": [],
-        "addedBy": "Oskar",
+        "addedBy": "Tomás",
         "mode": null,
         "endLocation": null,
         "pendingReason": null,
@@ -361,49 +354,48 @@
     },
     "day": {
       "kind": "itinerary-day",
-      "dayId": "00000000-0000-4000-8004-000000000003",
+      "dayId": "00000000-0000-4000-8004-000000000004",
       "cities": [
-        "Bangkok",
         "Krabi"
       ],
-      "window": "8:30 am – 8:45 pm",
+      "window": "7 am – 9 pm",
       "cost": null,
-      "ordinal": 3,
+      "ordinal": 4,
       "date": null,
       "activities": [
         {
-          "title": "Breakfast on the Riva Surya terrace, then check out",
-          "timeWindow": "8:30 am – 9:20 am",
+          "title": "Phra Nang Cave Beach before the boats",
+          "timeWindow": "7 am – 8:05 am",
           "cost": null
         },
         {
-          "title": "Taxi to Don Mueang",
-          "timeWindow": "10 am – 11:05 am",
+          "title": "Breakfast at Mama's Chicken",
+          "timeWindow": "8:15 am – 9 am",
           "cost": null
         },
         {
-          "title": "Flight Bangkok to Krabi (DMK–KBV)",
-          "timeWindow": "12:55 pm – 2:20 pm",
+          "title": "Half-day climbing course with King Climbers",
+          "timeWindow": "9:30 am – 12:30 pm",
           "cost": null
         },
         {
-          "title": "Airport minivan to Ao Nang",
-          "timeWindow": "3 pm – 3:55 pm",
+          "title": "Lunch back on East Railay",
+          "timeWindow": "12:45 pm – 1:45 pm",
           "cost": null
         },
         {
-          "title": "Longtail from Ao Nang to Railay West",
-          "timeWindow": "4:20 pm – 4:50 pm",
+          "title": "Railay viewpoint, and as far up the lagoon trail as it is worth",
+          "timeWindow": "2:30 pm – 4:10 pm",
           "cost": null
         },
         {
-          "title": "Check in at Railay Bay Resort",
-          "timeWindow": "5 pm – 5:45 pm",
+          "title": "Beer on West Railay for the sunset",
+          "timeWindow": "5:45 pm – 6:45 pm",
           "cost": null
         },
         {
-          "title": "Dinner at the Last Bar, East Railay",
-          "timeWindow": "7 pm – 8:45 pm",
+          "title": "Dinner at Flame Tree Restaurant",
+          "timeWindow": "7:30 pm – 9 pm",
           "cost": null
         }
       ]

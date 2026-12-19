@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Guest, TripDetail } from "@tc/contracts";
-import { rollupCosts } from "@tc/domain";
+import { detectConflicts, hydrate, rollupCosts } from "@tc/domain";
 import { tripDetailFactory } from "@tc/factories";
 import { newDayReadBudget, type AssistantDeps } from "@/server/assistant/deps";
 import { MAX_DAYS_READ_PER_TURN } from "@/server/assistant/limits";
@@ -314,6 +314,23 @@ describe("read_trip on a long trip", () => {
     ]);
   });
 
+  // M68 decision 8: the plan turn reads its own tight transfers here and fixes them.
+  // The conflict comes from the real rule, so deleting the rule fails this test.
+  it("read_day carries a tight transfer the rule detects on its day, with the minutes the words name", () => {
+    const trip = structuredClone(LONG);
+    const [first, second] = trip.days[5]!.activityIds;
+    const stop = (id: string, name: string, lat: number, lng: number, start: string, end: string) => {
+      trip.activities[id] = { ...trip.activities[id]!, anchors: [], location: { name, lat, lng }, timeWindow: { start, end } };
+    };
+    stop(first!, "Shibuya", 35.658, 139.7016, "10:00", "11:00");
+    stop(second!, "Asakusa", 35.7148, 139.7967, "11:10", "12:00");
+    trip.conflicts = detectConflicts(hydrate(trip)).filter((c) => c.kind === "tight-transfer");
+    const day = readDay(trip, 6, []);
+    if ("error" in day) throw new Error(day.error);
+    expect(day.conflicts).toEqual([{ ref: 1, kind: "tight-transfer", description: expect.stringContaining("about 34 min by transit") }]);
+    expect((readTripForModel(trip) as TripOverviewReadout).conflicts).toEqual({ "tight-transfer": 1 });
+  });
+
   it("tells the model where to go next, in a field nobody can type into", () => {
     const overview = readTripForModel(LONG) as TripOverviewReadout;
     expect(overview.overview).toMatch(/find_days/);
@@ -387,5 +404,74 @@ describe("the per-turn read cap", () => {
     // At the cap, the days already read still come back.
     expect(await outcomes([1, 2])).toEqual([1, 2]);
     expect(budget.read()).toBe(2);
+  });
+});
+
+// The 2026-12-14 Kyoto build (docs/plans/2026-12-17-no-repeats-and-whole-trip-asks.md,
+// part 1): a continuation turn saw the earlier days only as stop counts, and put
+// Kinkaku-ji on days 3, 9 and 14. So each day says what is on it.
+describe("read_trip names what is on each day", () => {
+  /** Day 1: lunch, a train, then a temple, out of time order; day 2: only the hotel; day 3 empty. */
+  function kyoto(): TripDetail {
+    const trip = tripThrough([["Kyoto", "Kyoto", "Kyoto"], ["Kyoto"], []]);
+    const [lunch, train, temple] = trip.days[0]!.activityIds;
+    const [hotel] = trip.days[1]!.activityIds;
+    const set = (id: string | undefined, over: Record<string, unknown>) => (trip.activities[id!] = { ...trip.activities[id!]!, ...over } as never);
+    set(lunch, { title: "Nishiki Market", tags: ["meal"], timeWindow: { start: "12:00", end: "13:00" } });
+    set(train, { title: "Kyoto Station", kind: "transit", mode: "train", timeWindow: { start: "08:00", end: "08:30" } });
+    set(temple, { title: "Kinkaku-ji", tags: ["sight"], timeWindow: { start: "10:00", end: "11:00" } });
+    set(hotel, { title: "Hotel Granvia Kyoto", tags: ["lodging"], timeWindow: null });
+    return trip;
+  }
+
+  it("lists each day's stops by title in time order, leaving out travel legs and the hotel", () => {
+    expect(readTrip(kyoto()).days.map((day) => day.stops)).toEqual([["Kinkaku-ji", "Nishiki Market"], [], []]);
+  });
+
+  it("fences every title the model reads, as it fences a city", async () => {
+    const readout = (await readTripTool.invoke({}, { trip: kyoto(), guests: [] } as unknown as AssistantDeps)) as TripReadout;
+    expect(readout.days[0]!.stops).toEqual([untrusted("Kinkaku-ji"), untrusted("Nishiki Market")]);
+  });
+
+  it("says so in its description, so a continuation knows it can see what is planned", () => {
+    expect(readTripTool.description).toMatch(/stop titles/);
+  });
+
+  // Every turn sees this description, an edit included, and a place the person
+  // names stays their call (Mitchell, 2026-12-16): "add Nishiki Market again on
+  // day 6" must not meet an absolute rule. Review of PR 884.
+  it("asks not to repeat a place unless the person asks, and never forbids it outright", () => {
+    expect(readTripTool.description).toMatch(/repeat one only if asked/);
+    expect(readTripTool.description).not.toMatch(/never plan/i);
+  });
+
+  // Past the line the overview has no days, so it lists the places instead:
+  // each once, with the days it is on, capped like its other lists.
+  it("lists each place once in the overview, with its days, and counts what the cap left out", () => {
+    const long = tripThrough([...repeat(OVERVIEW_ABOVE_DAYS, ["Kyoto"]), ["Kyoto"]]);
+    long.days.forEach((day, index) => {
+      const id = day.activityIds[0]!;
+      long.activities[id] = { ...long.activities[id]!, title: index === 2 || index === 8 ? "Kinkaku-ji" : `Sight ${index + 1}` };
+    });
+    const overview = readTripForModel(long) as TripOverviewReadout;
+    expect(overview.placesOnTrip).toContainEqual({ name: "Kinkaku-ji", days: "3, 9" });
+    expect(overview.placesOnTrip.filter((place) => place.name === "Kinkaku-ji")).toHaveLength(1);
+    expect(overview.placesOmitted).toBe(0);
+  });
+
+  // Copilot on PR 884: the trip above never reaches the cap. Sixty-one places,
+  // the first of them planned again after the cap is reached: the sixty kept
+  // are the first planned, the one past them is counted, and a kept place
+  // still lists every day it is on.
+  it("keeps the first sixty places past the cap, counts the rest, and keeps a kept place's later days", () => {
+    const long = tripThrough(repeat(62, ["Kyoto"]));
+    long.days.forEach((day, index) => {
+      const id = day.activityIds[0]!;
+      long.activities[id] = { ...long.activities[id]!, title: index === 61 ? "Sight 1" : `Sight ${index + 1}` };
+    });
+    const overview = readTripForModel(long) as TripOverviewReadout;
+    expect(overview.placesOnTrip.map((place) => place.name)).toEqual(Array.from({ length: 60 }, (_, i) => `Sight ${i + 1}`));
+    expect(overview.placesOmitted).toBe(1);
+    expect(overview.placesOnTrip[0]).toEqual({ name: "Sight 1", days: "1, 62" });
   });
 });

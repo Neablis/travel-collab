@@ -4,7 +4,7 @@
 (see `docs/milestones/README.md`, *2026-11-28 — minted and placed: M65*). **Scoped 2026-11-29:**
 Mitchell answered all seventeen decisions that day, every one as recommended, and approved the
 interaction sketch below. Plan: `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`
-(seven parts as one stack, part 7 on top, then part 0 last). Part 0 is `claude/m65-plan`. ADR-094.
+(seven parts as one stack, part 7 on top, then part 0 last). Part 0 is `claude/m65-plan`. ADR-097.
 
 Mitchell, 2026-11-28: *"Can you make a new milestone to more deeply integrate the analytics with
 umami, move what we can into it, custom dashboards, connecting the IDs to our system, stripe
@@ -93,7 +93,7 @@ traffic) go to Umami from the start, not into new console panels.
 live mode only (no test-mode Umami website), decision 6 is net revenue with `refund` events sent,
 and decision 9 embeds the boards view-only. The plan is
 `docs/plans/2026-11-29-M65-umami-knows-who-a-visitor-became.md`; the ADR is
-`docs/architecture/ADR-094-analytics-identity-is-an-hmac-and-sends-never-fail-a-request.md`.
+`docs/architecture/ADR-097-analytics-identity-is-an-hmac-and-sends-never-fail-a-request.md`.
 
 1. **Who is identified, and by what.** *Recommendation:* signed-in visitors only, by an opaque
    **distinct id**, `HMAC-SHA256(UMAMI_ID_SECRET, users.id)`, truncated to 32 hex characters.
@@ -280,7 +280,7 @@ parts as one stack:
 7. **The move** (decision 10), **in the stack**: it needs no production window, since the
    parity test sits in part 3. Deleting *Signups by channel*, its table, `signupsByRef` and its
    script.
-0. **The gate**: ADR-094, the evidence, the retro.
+0. **The gate**: ADR-097, the evidence, the retro.
 
 ## Out of scope
 
@@ -463,7 +463,7 @@ parts as one stack:
   `main` was carried up. Part 5 (`f84b26c3`, run 46480920036) passed the same code.
 - **Accepted, not filed:** concurrent duplicate sends (a signup, a publish or an invite accept
   racing itself) are counted twice. The repo records accepted limits in an ADR's *Consequences*, so
-  it is a bullet in ADR-094, not a known issue.
+  it is a bullet in ADR-097, not a known issue.
 - **Mitchell's hand task from the milestone's *Needs Mitchell*:** subscribe the live Stripe webhook
   endpoint to `charge.refunded` (part 4's PR body names it). Until he does, no `refund` reaches Umami.
 

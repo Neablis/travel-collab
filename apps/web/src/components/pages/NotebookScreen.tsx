@@ -900,6 +900,7 @@ export function NotebookScreen({ tripId }: { tripId: string }) {
           incoming={handOff}
           onIncomingTaken={() => setHandOff(null)}
           onNewConversation={ask.startNewConversation}
+          heldMessage={ask.heldMessage}
           onAsk={(text, answer) => void ask.runAsk(text, answer)}
           asking={ask.asking}
           askError={ask.askError}

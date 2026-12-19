@@ -134,6 +134,9 @@ function nodeTsTargets(command) {
   const targets = [];
   for (const segment of command.replace(/\\\n/g, " ").split(/&&|\|\||;|\n/)) {
     if (!/(^|\s)node\s/.test(segment)) continue;
+    // `node scripts/with-test-db.mjs vitest run x.eval.ts`: node runs the
+    // wrapper, and vitest/playwright compile the .ts themselves.
+    if (/\b(vitest|playwright)\b/.test(segment)) continue;
     for (const token of segment.split(/\s+/)) {
       if (/\.m?ts$/.test(token)) targets.push(token.replace(/^\.\//, ""));
     }

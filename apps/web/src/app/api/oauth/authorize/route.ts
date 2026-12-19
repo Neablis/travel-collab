@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiScope } from "@tc/contracts";
+import { ApiScope, scopeRequiresPremium } from "@tc/contracts";
 import type { SessionWithMfa } from "@/lib/authConfig";
 import { auth } from "@/server/auth";
 import { needsFreshSecondFactor } from "@/server/mfa/state";
@@ -57,11 +57,18 @@ export async function POST(request: Request) {
   if (await needsFreshSecondFactor(userId, session as SessionWithMfa, new Date())) {
     return Response.json({ error: "fresh-check-required" }, { status: 403 });
   }
-  // D6: the same entitlement minting a token needs. Checked again on every use (part 3).
-  if (!(await accountCan(userId, "api.tokens"))) return Response.json({ error: "api-not-entitled" }, { status: 402 });
   const scopes = body.data.scopes;
   if (scopes.length === 0 || scopes.some((scope) => !authorize.scopes.includes(scope))) {
     return Response.json({ error: "invalid-scopes" }, { status: 400 });
+  }
+  // Decision 10: reading is free, so a free account consents to read scopes.
+  // A Premium scope in the choice is refused whole, never silently dropped:
+  // the consent screen disables those boxes, so one arriving here did not come
+  // from the screen the person read. Checked again on every use, so a lapse
+  // stops Premium scopes while the grant keeps reading.
+  const premiumScopes = scopes.filter(scopeRequiresPremium);
+  if (premiumScopes.length > 0 && !(await accountCan(userId, "api.tokens"))) {
+    return Response.json({ error: "api-not-entitled", premiumScopes }, { status: 402 });
   }
   // A metadata document is fetched again here, so its owner could rename it
   // between the page and the click. The grant keeps this name, so it must be

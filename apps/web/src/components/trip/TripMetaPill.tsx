@@ -116,6 +116,13 @@ function isCalendarDate(value: string): boolean {
 // An undated trip still gets the button. "No dates set" is exactly the state
 // the popover fixes, so it opens on an empty input rather than withholding the
 // one control in the header that can set a date.
+//
+// And a dated trip can go back. A new trip may be undated, so the header's one
+// date control has to be able to take a start date off as well as put one on —
+// without it, the only way back was Trip settings' Dates row, which nobody
+// looking at this pill would think to open. "Clear date" sends `null` and
+// closes; an emptied input does not, because Chromium's date input also reads
+// "" while a segment is half-deleted, and that must not wipe the dates on blur.
 export function TripMetaPill({
   detail,
   readOnly,
@@ -133,6 +140,10 @@ export function TripMetaPill({
   // Clicking Done blurs the input first (the popover focuses it on open), so
   // one edit reaches `commitStart` twice before the new start renders back.
   const sent = useRef<string | null>(null);
+  // Tabbing from the input to Clear is the user abandoning the edit, not
+  // finishing it, so that blur must not commit (see the input's onBlur). A
+  // click on Clear never blurs the input at all (its onMouseDown).
+  const clearButton = useRef<HTMLButtonElement>(null);
   // Re-seeded whenever the trip's start moves, from here or from anyone else —
   // `TripDateControl`'s reasoning for its own copy: fresher server data beats
   // an unsaved local value.
@@ -202,7 +213,10 @@ export function TripMetaPill({
             type="date"
             value={pendingStart}
             onChange={(e) => setPendingStart(e.target.value)}
-            onBlur={commitStart}
+            onBlur={(e) => {
+              if (e.relatedTarget !== null && e.relatedTarget === clearButton.current) return;
+              commitStart();
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") commitStart();
             }}
@@ -215,7 +229,29 @@ export function TripMetaPill({
             It said "Every day moves with it. Order, times and notes stay as
             they are." — true, and shown by the end date beside the field
             moving as you pick. */}
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2">
+          {detail.startDate !== null && (
+            <Button
+              ref={clearButton}
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mr-auto"
+              // Pressing Clear must not take focus: Safari and macOS Firefox
+              // blur the input to nothing on a button click, which the
+              // input's onBlur cannot tell from finishing the edit.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                // `setOpen`, not `changeOpen`: closing through `changeOpen`
+                // would run `commitStart` on the edit being thrown away.
+                setPendingStart("");
+                onCommand({ type: "SetTripStartDate", tripId: detail.tripId, startDate: null });
+                setOpen(false);
+              }}
+            >
+              Clear date
+            </Button>
+          )}
           <Button type="button" variant="secondary" size="sm" onClick={() => changeOpen(false)}>
             Done
           </Button>

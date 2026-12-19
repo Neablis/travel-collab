@@ -561,6 +561,27 @@
       "when": 1795216045521,
       "tag": "0079_mfa",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1797020060834,
+      "tag": "0080_tei_embeddings_384",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797149770736,
+      "tag": "0081_account_closed",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797183627440,
+      "tag": "0082_reviewer_login_attempts",
+      "breakpoints": true
     }
   ]
 }

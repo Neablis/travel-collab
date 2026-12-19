@@ -144,6 +144,25 @@ async function runTurn(base, tripId, cookie, text) {
   return { status: res.status, simulated: res.headers.get("x-tc-ai-simulated"), ms: Date.now() - startedAt };
 }
 
+/**
+ * The prompts this runner can send as written, and the ones it skips with why.
+ * It sends every turn at trip scope, so a prompt asked from a day's page
+ * (`scope`) would be paid for and test nothing it was written for (Copilot on
+ * PR 882). `live.eval.ts` sends those.
+ */
+export function runnablePrompts(prompts) {
+  const run = [];
+  const skipped = [];
+  for (const prompt of prompts) {
+    if (prompt.scope?.kind === "day") {
+      skipped.push({ id: prompt.id, reason: `asked from day ${prompt.scope.day}'s page; this runner sends trip scope only (run it with live.eval)` });
+    } else {
+      run.push(prompt);
+    }
+  }
+  return { run, skipped };
+}
+
 /** Parses the arguments, refuses a non-preview target, then runs the set or prints what it would run. */
 async function main() {
   const raw = process.argv[2];
@@ -169,9 +188,11 @@ async function main() {
     process.exit(2);
   }
   const set = JSON.parse(readFileSync(SET, "utf8"));
-  const turns = set.prompts.flatMap((prompt) => Array.from({ length: set.repeat }, () => prompt));
+  const { run, skipped } = runnablePrompts(set.prompts);
+  for (const { id, reason } of skipped) console.log(`live-set: skipping ${id}: ${reason}.`);
+  const turns = run.flatMap((prompt) => Array.from({ length: set.repeat }, () => prompt));
   if (!process.argv.includes("--confirm")) {
-    console.log(`live-set: would run ${turns.length} turns (${set.prompts.length} prompts × ${set.repeat}) against ${base.origin}.`);
+    console.log(`live-set: would run ${turns.length} turns (${run.length} prompts × ${set.repeat}) against ${base.origin}.`);
     console.log("live-set: each is a real model call once ai-live is on. Pass --confirm to run them.");
     return;
   }

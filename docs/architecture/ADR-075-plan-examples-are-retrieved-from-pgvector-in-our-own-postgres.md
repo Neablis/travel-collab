@@ -4,6 +4,7 @@
 to recording it on 2026-10-17. Built 2026-10-15/16 in PRs 459 to 467, ahead of the milestone
 order, with Mitchell's approval; PR 461, the Gate 1 eval, is the one still open, as a draft. This file records what was built; it adds no decision
 the code did not make.
+**Amended by ADR-094 (2026-12-11):** the embedding model, its width (1536 becomes 384), the gateway call and the manual reset on a model change in this record are superseded. Embeddings now come from a TEI container on the box. The store, the queue and the privacy rules stand.
 **Deciders:** Mitchell (product: the store, 2026-10-12; the library owner rule, 2026-10-16); Sunny
 (the build); Claude — drafted
 Related: **ADR-019** (no model id as a literal in kernel code), **ADR-043** (outside text arrives as

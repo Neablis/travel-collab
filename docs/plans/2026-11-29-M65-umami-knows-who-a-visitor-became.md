@@ -1,6 +1,6 @@
 # M65 plan — Umami knows who a visitor became, and what they paid
 
-Milestone: `docs/milestones/M65-umami-knows-who-a-visitor-became.md` (decisions 1–17, answered 2026-11-29, every one as recommended). ADR: `docs/architecture/ADR-094-analytics-identity-is-an-hmac-and-sends-never-fail-a-request.md`.
+Milestone: `docs/milestones/M65-umami-knows-who-a-visitor-became.md` (decisions 1–17, answered 2026-11-29, every one as recommended). ADR: `docs/architecture/ADR-097-analytics-identity-is-an-hmac-and-sends-never-fail-a-request.md`.
 Part 0 is the prose-only tracking PR on `claude/m65-plan`; it merges last, after the stack (part 7 is the top part).
 Deleted at gate close (`docs/plans/README.md`).
 

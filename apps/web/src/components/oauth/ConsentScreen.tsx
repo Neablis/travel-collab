@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { SCOPE_CATALOGUE, type ApiScope } from "@tc/contracts";
+import { SCOPE_CATALOGUE, scopeRequiresPremium, type ApiScope } from "@tc/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -44,8 +44,12 @@ export interface ConsentScreenProps {
   personalAgent?: { logoUri: string | null } | null;
   /** What the app asked for. */
   scopes: readonly ApiScope[];
-  /** Whether this account may connect apps (`api.tokens`). */
-  entitled: boolean;
+  /**
+   * Whether this account holds Premium (`api.tokens`). Reading is free on
+   * every plan; without Premium the write boxes, and places search, cannot
+   * be ticked (decision 10).
+   */
+  premium: boolean;
   /** The authorize request, posted back so the server checks it again. */
   params: Readonly<Record<string, string>>;
 }
@@ -70,7 +74,7 @@ export function ConsentScreen({
   cimdHost,
   personalAgent = null,
   scopes,
-  entitled,
+  premium,
   params,
 }: ConsentScreenProps) {
   const logoUri = personalAgent?.logoUri ?? null;
@@ -93,12 +97,17 @@ export function ConsentScreen({
     };
   }, [logoUri]);
   const [logoFailed, setLogoFailed] = useState(false);
-  const [chosen, setChosen] = useState<ApiScope[]>(() => scopes.filter(isRead));
+  // Ticked by default: every read this plan may grant. A free account's
+  // places:read stays unticked with the writes, because it is Premium too.
+  const [chosen, setChosen] = useState<ApiScope[]>(() =>
+    scopes.filter((scope) => isRead(scope) && (premium || !scopeRequiresPremium(scope))),
+  );
   const sectionId = useId();
   const noneHintId = useId();
   const noneChosen = chosen.length === 0;
-  // A free account's boxes are all disabled: the plan banner is its reason, not an empty choice.
-  const showNoneHint = entitled && noneChosen;
+  // When nothing tickable was asked for, the plan banner is the reason Allow
+  // is disabled, not an empty choice the person can fix by ticking.
+  const showNoneHint = noneChosen && scopes.some((scope) => premium || !scopeRequiresPremium(scope));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Allow answered 403: two-step sign-in is on and no second factor has passed lately
@@ -188,20 +197,23 @@ export function ConsentScreen({
           </Banner>
         ) : null}
 
-        {!entitled ? (
+        {!premium ? (
           <Banner variant="info">
-            Connecting apps is on the Premium plan, with API tokens.{" "}
+            Reading through a connected app is free. Changing anything, and searching places, needs Premium, so those
+            boxes cannot be ticked on this plan. You can allow reading now; after upgrading, the app would ask you to
+            allow it again for changes.{" "}
             <Link href="/plans" className={buttonVariants({ variant: "secondary", size: "sm" })}>
               See plans
             </Link>
           </Banner>
         ) : null}
 
-        <fieldset className="flex flex-col gap-5" disabled={!entitled || busy}>
+        <fieldset className="flex flex-col gap-5" disabled={busy}>
           <legend className="mb-2 text-sm font-semibold text-ink">It will be able to</legend>
           {SECTIONS.map(({ title, kind, holds }) => {
             const section = scopes.filter(holds);
             if (section.length === 0) return null;
+            const tickable = section.filter((scope) => premium || !scopeRequiresPremium(scope));
             const others = (current: ApiScope[]) => current.filter((scope) => !holds(scope));
             return (
               // Named by its heading alone: a legend would fold the buttons' names into the group's.
@@ -215,7 +227,7 @@ export function ConsentScreen({
                     <Button
                       size="sm"
                       aria-label={`Select all ${kind} access`}
-                      onClick={() => setChosen((current) => [...others(current), ...section])}
+                      onClick={() => setChosen((current) => [...others(current), ...tickable])}
                     >
                       Select all
                     </Button>
@@ -228,6 +240,7 @@ export function ConsentScreen({
                   <CheckboxField
                     key={scope}
                     checked={chosen.includes(scope)}
+                    disabled={!premium && scopeRequiresPremium(scope)}
                     title={SCOPE_CATALOGUE[scope].title}
                     description={SCOPE_CATALOGUE[scope].description}
                     onCheckedChange={(checked) =>
@@ -252,7 +265,7 @@ export function ConsentScreen({
           <div className="flex gap-2">
             <Button
               variant="primary"
-              disabled={!entitled || busy || noneChosen}
+              disabled={busy || noneChosen}
               aria-describedby={showNoneHint ? noneHintId : undefined}
               onClick={() => void decide("allow")}
             >

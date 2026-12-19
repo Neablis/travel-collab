@@ -27,6 +27,7 @@ import { isIPv6 } from "node:net";
 import { and, eq, lte, sql } from "drizzle-orm";
 import { NO_CEILINGS, type EntitlementCeilings } from "./assistant/entitlements";
 import { db } from "./db/client";
+import { MODEL_RATES, microUsdFor, STEP_QUOTA_MICRO_USD, UNRATED_MODEL_STAND_IN } from "./entitlements/modelRates";
 import type { Db, Queryable } from "./db/client";
 import { rateLimitCounters } from "./db/schema";
 
@@ -179,8 +180,9 @@ export function aiQuotas(ceilings: EntitlementCeilings = NO_CEILINGS): QuotaPoli
  * used to derive and document the step ceilings below, and to bound what
  * `settleAiSteps` will accept from a caller.
  *
- * It deliberately sits ABOVE the only budget compiled in today — a `/ask` turn
- * is 8 (`MAX_ASK_STEPS`, handleAskRequest.ts), and since ADR-033 there is no
+ * It deliberately sits ABOVE the only budgets compiled in today — a `/ask` turn
+ * is 8 (`MAX_ASK_STEPS`, handleAskRequest.ts), a plan turn 16 in two
+ * reservations (M68 decision 6), and since ADR-033 there is no
  * other AI entry point to have one. It used to equal the board surface's 32-step
  * planning budget, which ADR-033 Decision 4 retired; the number is kept as a
  * bound on a bad caller, not as a mirror of a real budget. Lowering it to the
@@ -211,6 +213,12 @@ export const AI_MAX_STEPS_PER_REQUEST = 32;
  * their meaning, so no operator's configured value silently changes unit. A
  * request is refused if it exceeds EITHER layer, so this can only ever tighten
  * the ceiling, never loosen it.
+ *
+ * **Metered in dollars since M68 part 11.** The reservation is still a count
+ * of round-trips (the most a turn can take); what a turn settles is each
+ * round-trip's cost at its model's rate, in units of one mid-tier step
+ * (`stepQuotaUnits`). The paragraph below is why it was steps first, and the
+ * product decision it names (per token or per currency) is now made: currency.
  *
  * **Why steps and not tokens.** `meta.usage.totalTokens` is the truer cost
  * signal and is already computed, but a token budget has to answer "per token
@@ -840,6 +848,61 @@ export async function consumeQuotaUnits(
   };
 }
 
+/** What `stepQuotaUnits` reads of a turn's ledger: its steps' spend, the classifier's, and the count. */
+export interface StepQuotaLedger {
+  readonly stepSpend: readonly {
+    model: string;
+    tokensIn: number | null;
+    tokensOut: number | null;
+    cacheReadTokens: number | null;
+    cacheWriteTokens: number | null;
+  }[];
+  readonly classifier: { model: string; tokensIn: number | null; tokensOut: number | null } | null;
+  readonly steps: number;
+}
+
+/**
+ * **What a turn settles against the step quotas: dollars, in step-sized units**
+ * (M68 part 11). Each round-trip weighs what it cost at its model's rate
+ * (`STEP_QUOTA_MICRO_USD` to the unit), so a cheap-tier step uses less of the
+ * allowance than a mid-tier one did. A model with no rate is weighed at Sonnet's
+ * (`UNRATED_MODEL_STAND_IN`), never as the cheapest, and at least a whole step.
+ * A round-trip with no token count, which cannot be priced even at Sonnet's rate,
+ * or one the ledger counted but did not record, weighs a whole step: unmeasured
+ * is the conservative charge, as it is in `settleAiSteps`.
+ *
+ * **Dollars only meter downward, by design.** `settleAiSteps` caps the charge
+ * at what admission reserved (a count of steps), so a turn dearer than its
+ * reservation, a step several times the unit, is charged the reservation and
+ * no more. Nobody pays beyond what was reserved before the turn, cheap turns are
+ * refunded, and dear ones are clamped. That is the trade-off taken rather than
+ * reserving in dollars; the dear tier is leaving the plan path, so it is rare.
+ * May be fractional; `settleAiSteps`
+ * rounds the total up.
+ */
+export function stepQuotaUnits(ledger: StepQuotaLedger, at: Date = new Date()): number {
+  // Whole micro-dollars are summed and divided once: summing the fractional
+  // weights drifts (15 steps of 3,000 reach 3.0000000000000004), and
+  // `settleAiSteps` rounds up, so an exact total would be charged one more.
+  const micro = (spend: { model: string; tokensIn: number | null; tokensOut: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null }) => {
+    const priced = (model: string) =>
+      microUsdFor(model, spend.tokensIn, spend.tokensOut, at, MODEL_RATES, spend.cacheReadTokens ?? null, spend.cacheWriteTokens ?? null);
+    // No rate: Sonnet's price for the same tokens, and never under one whole
+    // step, which is what an unrated model was charged before.
+    const rated = priced(spend.model);
+    if (rated !== null) return rated;
+    const standIn = priced(UNRATED_MODEL_STAND_IN);
+    return standIn === null ? STEP_QUOTA_MICRO_USD : Math.max(standIn, STEP_QUOTA_MICRO_USD);
+  };
+  const unrecorded = Math.max(0, ledger.steps - ledger.stepSpend.length);
+  return (
+    (ledger.stepSpend.reduce((sum, spend) => sum + micro(spend), 0) +
+      unrecorded * STEP_QUOTA_MICRO_USD +
+      (ledger.classifier === null ? 0 : micro(ledger.classifier))) /
+    STEP_QUOTA_MICRO_USD
+  );
+}
+
 /**
  * What a reservation charged, and where. The `windowStarts` map is the whole
  * reason this is a value rather than a number: a release must target the exact
@@ -866,7 +929,8 @@ export interface StepReservation {
  * **`budget` defaults to the defensive bound, not to a real one.**
  * `AI_MAX_STEPS_PER_REQUEST` exists to cap a caller this module knows nothing
  * about; a caller that DOES know its own per-request ceiling (`/ask`'s
- * `MAX_ASK_STEPS`) passes it explicitly, so in-flight exposure is the real
+ * `MAX_ASK_STEPS`, and a plan turn's top-up once it is classified) passes it
+ * explicitly, so in-flight exposure is the real
  * budget rather than 4x it. This keeps the AI loop's actual step count out of
  * `quota.ts` entirely — the caller supplies the number, this module never
  * imports it.
@@ -1012,7 +1076,9 @@ export async function settleAiSteps(
   // count is garbage rather than a measurement of zero. Only a real, non-
   // negative number is trusted, which is what keeps "a genuine zero" and
   // "nobody knows" distinguishable.
-  const counted = Math.trunc(steps);
+  // Rounded UP: the weight is fractional now, and a turn is never charged less
+  // than it spent.
+  const counted = Math.ceil(steps);
   const used =
     Number.isFinite(steps) && counted >= 0 ? Math.min(counted, reservation.reserved) : reservation.reserved;
   const unused = reservation.reserved - used;

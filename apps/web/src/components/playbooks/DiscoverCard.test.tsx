@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { unsplashCreditHref } from "@tc/contracts";
 import { tripCoverFactory } from "@tc/factories";
 import type { DiscoverDay } from "@/lib/playbooks";
-import { DiscoverCard, editorialSize } from "./DiscoverCard";
+import { DiscoverCard, discoverSizes, FEATURE_EVERY, FEATURE_FLOOR, popularity } from "./DiscoverCard";
 
 /** Every set of props a `next/link` was rendered with; the real link still renders. */
 const linkProps = vi.hoisted(() => [] as { href?: unknown; prefetch?: unknown }[]);
@@ -312,28 +312,76 @@ describe("a Discover card's description", () => {
   });
 });
 
-// M50 part 6: Discover reads as a page someone laid out, not a uniform grid.
-// One wide card in every five, first on the page, so a three-column row is a
-// wide card and one beside it, then three; on two columns, a wide row then two
-// pairs. Any other rhythm leaves a hole in one of the two grids.
+// Mitchell, 2026-12-16: "more variability in the cards sizes … no image -
+// always 1x1, image + popular 3x1, somewhere between 1x1 or 1x2".
 describe("a Discover card's size", () => {
-  it("is wide for the first card and every fifth after it, standard otherwise", () => {
-    expect(Array.from({ length: 11 }, (_, i) => editorialSize(i))).toEqual([
-      "wide", "standard", "standard", "standard", "standard",
-      "wide", "standard", "standard", "standard", "standard",
-      "wide",
-    ]);
+  const cover = tripCoverFactory.build();
+  const plain = { cover: null, adds: 0, reviewCount: 0, rating: null };
+  const photo = { ...plain, cover };
+  const popular = { ...photo, adds: 10 };
+
+  it("is always one cell for a day with no photo, however popular", () => {
+    expect(discoverSizes([{ ...plain, adds: 50, reviewCount: 9, rating: 5 }, plain])).toEqual(["standard", "standard"]);
   });
 
-  // `data-size` echoes the prop; the span is what makes a card wide, and jsdom
-  // has no layout to measure it by, so the class is the cheapest pin.
-  it("takes two columns from sm up when wide, and one when standard", () => {
-    render(<DiscoverCard day={day()} origin={{ from: "playbooks" }} size="wide" />);
-    expect(screen.getByTestId("discover-card").className.split(" ")).toContain("sm:col-span-2");
+  it("makes a popular day with a photo the row's feature", () => {
+    expect(discoverSizes([popular, plain, plain])).toEqual(["feature", "standard", "standard"]);
+  });
+
+  // PR 880 review: the grid flows in order now, not dense, so a feature is only
+  // given where it would start an empty row on three columns; anywhere else it
+  // would leave a hole, and it is drawn as any other photo day.
+  it("features a popular day only where it would start an empty row", () => {
+    expect(discoverSizes([plain, popular, plain])).toEqual(["standard", "tall", "standard"]);
+    expect(discoverSizes([plain, plain, plain, popular])).toEqual(["standard", "standard", "standard", "feature"]);
+    // A tall card in the row above reaches into this one: no room for a row of three.
+    expect(discoverSizes([photo, plain, plain, popular])).toEqual(["tall", "standard", "standard", "standard"]);
+  });
+
+  it("alternates other photo days between tall and one cell", () => {
+    expect(discoverSizes([photo, photo, plain, photo, photo])).toEqual(["tall", "standard", "standard", "tall", "standard"]);
+  });
+
+  it("features only a day in the page's top fifth and over the floor", () => {
+    // Under the floor: nobody has taken it up enough, top of the page or not.
+    expect(discoverSizes([{ ...photo, adds: FEATURE_FLOOR - 1 }])).toEqual(["tall"]);
+    // Every day over the floor, but of ten only the best two are the top fifth;
+    // the first of them is featured, and the second is too close behind it.
+    const days = Array.from({ length: 10 }, (_, i) => ({ ...photo, adds: FEATURE_FLOOR + i }));
+    expect(discoverSizes(days).flatMap((s, i) => (s === "feature" ? [i] : []))).toEqual([8]);
+  });
+
+  it("features at most one card in every six", () => {
+    const sizes = discoverSizes(Array.from({ length: 24 }, () => popular));
+    const at = sizes.flatMap((s, i) => (s === "feature" ? [i] : []));
+    expect(at[0]).toBe(0);
+    expect(at.length).toBeGreaterThan(1);
+    for (let k = 1; k < at.length; k += 1) expect(at[k]! - at[k - 1]!).toBeGreaterThanOrEqual(FEATURE_EVERY);
+  });
+
+  it("counts reviews, and a high rating, as interest", () => {
+    expect(popularity({ adds: 1, reviewCount: 2, rating: 4.8 })).toBe(1 + 4 + 2);
+    expect(popularity({ adds: 1, reviewCount: 2, rating: 4.0 })).toBe(5);
+    expect(popularity({ adds: 0, reviewCount: 0, rating: null })).toBe(0);
+  });
+
+  // `data-size` echoes the prop; the spans are what make the size, and jsdom
+  // has no layout to measure them by, so the classes are the cheapest pin.
+  it("spans the row when a feature, two rows when tall, and one cell when standard", () => {
+    const classes = () => screen.getByTestId("discover-card").className.split(" ");
+    render(<DiscoverCard day={day({ cover })} origin={{ from: "playbooks" }} size="feature" />);
+    // Two rows of one column below `lg`, where one-column cards leave no hole; the whole row on `lg`.
+    expect(classes()).toEqual(expect.arrayContaining(["sm:row-span-2", "lg:col-span-3", "lg:row-span-1", "lg:flex-row"]));
+    expect(classes()).not.toContain("sm:col-span-2");
+    cleanup();
+    render(<DiscoverCard day={day({ cover })} origin={{ from: "playbooks" }} size="tall" />);
+    expect(classes()).toContain("sm:row-span-2");
+    expect(classes()).not.toContain("sm:col-span-2");
     cleanup();
     render(<DiscoverCard day={day()} origin={{ from: "playbooks" }} />);
     expect(screen.getByTestId("discover-card").getAttribute("data-size")).toBe("standard");
-    expect(screen.getByTestId("discover-card").className.split(" ")).not.toContain("sm:col-span-2");
+    expect(classes()).not.toContain("sm:col-span-2");
+    expect(classes()).not.toContain("sm:row-span-2");
   });
 });
 

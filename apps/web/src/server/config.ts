@@ -4,17 +4,18 @@
 // connect to a local default that doesn't exist in preview/production.
 
 import { deployEnv } from "@/lib/deployment/env";
+import { ANTHROPIC_TIER_MODEL, aiModelsFromEnv } from "@/lib/aiModelConfig";
+
+// Read once, so the tiers, classifier and fallbacks come from one parse of the
+// env (`lib/aiModelConfig.ts`, shared with the public security page).
+const models = aiModelsFromEnv(process.env);
+export { ANTHROPIC_TIER_MODEL };
 if (!process.env.DATABASE_URL) {
   throw new Error(
     "DATABASE_URL is not set. Copy .env.example to apps/web/.env.local for local dev.",
   );
 }
 export const DATABASE_URL = process.env.DATABASE_URL;
-
-// One literal, read by both model ids below, so "the classifier uses the same
-// model as the answer unless told otherwise" holds by construction rather than
-// by two copies of a string that can drift.
-const DEFAULT_AI_MODEL = "anthropic/claude-haiku-4-5";
 
 /**
  * A positive-int env var with a safe default: unparsable, zero, negative, or
@@ -51,8 +52,12 @@ export const serverConfig = {
   // Direct provider keys (M59 part 4; the Vercel AI Gateway key is gone). Trimmed:
   // a pasted secret can carry a newline.
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
-  openaiApiKey: (process.env.OPENAI_API_KEY ?? "").trim(),
-  aiModel: process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
+  // Optional while every tier is on an Anthropic id (M68 part 12). Unset with
+  // any tier or the classifier on another vendor's id, the model handle cannot
+  // be built: every assistant turn fails until the key is set. It
+  // does NOT fall back to Anthropic, so set the key before the model ids.
+  openrouterApiKey: (process.env.OPENROUTER_API_KEY ?? "").trim(),
+  aiModel: models.aiModel,
   // The pre-turn intent classifier's model (askIntent.ts). Falls through to
   // AI_MODEL, not to the literal: setting AI_MODEL alone must move both, so
   // nothing about today's behaviour changes until AI_CLASSIFIER_MODEL is set
@@ -60,16 +65,17 @@ export const serverConfig = {
   // verdict against a 15-tool planning turn — but which model is cheapest at
   // the small one is a tuning call to make against live records, not a default
   // to guess at.
-  aiClassifierModel: process.env.AI_CLASSIFIER_MODEL ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-  // The embedding model for plan-retrieval RAG (`server/ai/embeddings.ts`),
-  // reached straight through OpenAI (`OPENAI_API_KEY`). One
-  // named slot with a built-in default — ADR-019's rule, same as the
-  // classifier above: no model id as a literal in kernel code, overrideable
-  // with an env var. `text-embedding-3-small` (1536 dims) is the size the
-  // `day_embeddings` column is built for; changing the model means changing
-  // the column AND re-embedding the corpus, so this is not a dial to turn
-  // casually — that pairing is the point of stating the default here.
-  embeddingModel: process.env.AI_EMBEDDING_MODEL ?? "openai/text-embedding-3-small",
+  aiClassifierModel: models.aiClassifierModel,
+  // Our own text-embeddings-inference box (ADR-094), for plan-retrieval RAG
+  // (`server/ai/embeddings.ts`). Unset means no embedding: the sweep skips and
+  // the query side fails open. Trimmed, and a trailing slash dropped, because
+  // a pasted value carries either and the path is appended to it.
+  embeddingUrl: (process.env.EMBEDDING_URL ?? "").trim().replace(/\/+$/, ""),
+  // The model TEI serves, named here so the app knows its prefixes and stamps
+  // `day_embeddings.embedding_model`. It must match TEI's `--model-id`: a
+  // different id means a re-embed, which the sweep does by itself on the
+  // mismatch. The ids the app can speak for live in `ai/embeddingModels.ts`.
+  embeddingModel: (process.env.EMBEDDING_MODEL ?? "BAAI/bge-small-en-v1.5").trim(),
   // The ceiling for one embedding call before it counts as a failure (Part 1
   // of the RAG stack). The turn-level budget belongs to the caller (Part 4),
   // but a single embed must never hang a request: past this it is fail-open,
@@ -154,11 +160,11 @@ export const serverConfig = {
   // swap without a redeploy during a provider incident. The map is built as one
   // resolved value either way, so whichever source feeds it is this object's
   // implementation and not a change to anything that reads it.
-  aiModelTiers: {
-    cheap: process.env.AI_MODEL_CHEAP ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-    mid: process.env.AI_MODEL_MID ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-    strong: process.env.AI_MODEL_STRONG ?? process.env.AI_MODEL ?? DEFAULT_AI_MODEL,
-  },
+  aiModelTiers: models.aiModelTiers,
+  // What an OpenRouter model falls back to, per tier, in order: the optional
+  // `AI_FALLBACK_<TIER>` list, then the tier's Anthropic model. Unused while a
+  // tier's model is Anthropic's own.
+  aiModelFallbacks: models.aiModelFallbacks,
   // Plan-turn RAG examples (Part 4 of the RAG stack, `server/ai/planExamples.ts`).
   // Off unless RAG_PLAN_RETRIEVAL=1: with it off a plan turn looks up no
   // examples and sends the model the same prompt as today — that is the flag's

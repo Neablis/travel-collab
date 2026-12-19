@@ -146,6 +146,16 @@ export const users = pgTable("users", {
   // number is refused. An integer in the row, never a claim in the token alone:
   // a token cannot revoke itself.
   securityEpoch: integer("security_epoch").notNull().default(0),
+  // **When the account was closed** (2026-12-12 decision 3), null while it is
+  // open. Closing is a flag, not a deletion: the row and everything it owns
+  // are retained, access ends (sign-in refused in `recordSignIn`, sessions
+  // cut off by the epoch bump that accompanies it, tokens and grants
+  // revoked), and restoring is support's act, never a sign-in's. Absent from
+  // `upsertUser`'s `set` list like the settings above, so a Google sign-in
+  // cannot clear it even if it reached the upsert. Erasure, where the law
+  // requires it, is a separate support process by email; nothing sweeps or
+  // purges on this column.
+  closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull(),
 });
@@ -213,6 +223,32 @@ export const mfaAttempts = pgTable(
     at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
   },
   (t) => [index("mfa_attempts_user_at").on(t.userId, t.at)],
+);
+
+// **Reviewer password login attempts** (2026-12-12 decision 11): one row per
+// attempt against the single allowlisted reviewer account, success, failure
+// and lockout alike. The rows are both the rate limiter's memory (five
+// failures inside fifteen minutes lock the path, `server/reviewerLogin.ts`)
+// and the audit trail. No submitted address and never the password: the
+// account is one configured address, so the outcome, the internal reason and
+// the source address are the whole record. Growth is bounded by the limiter
+// itself, not by a sweeper: failure rows are capped at five per fifteen
+// minutes by the lockout and locked rows are capped per lock episode
+// (`MAX_LOCKED_AUDIT_ROWS`), so hammering the route cannot flood the table.
+// The composite index serves the limiter's one query, latest failures first.
+export const reviewerLoginAttempts = pgTable(
+  "reviewer_login_attempts",
+  {
+    id: uuid("id").primaryKey(),
+    at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
+    // `success` | `failure` | `locked`, checked by the writer's type.
+    outcome: text("outcome").notNull(),
+    // Internal reason (`ok`, `bad-password`, `not-allowlisted`, ...). Never
+    // shown to the caller, whose every refusal is the same generic error.
+    reason: text("reason").notNull(),
+    ip: text("ip"),
+  },
+  (t) => [index("reviewer_login_attempts_outcome_at").on(t.outcome, t.at)],
 );
 
 // **M62 (D15): operator resets**, the audit trail of the one recovery past the
@@ -2250,8 +2286,8 @@ export const tierWeekly = pgTable(
 // trip's `TripCreated.createdBy` at write time, because the owner has no
 // `trip_memberships` row — without it the owner could never see their own
 // trip's days back).
-const vector1536 = customType<{ data: number[] | null; driverData: string | null }>({
-  dataType: () => "vector(1536)",
+const vector384 = customType<{ data: number[] | null; driverData: string | null }>({
+  dataType: () => "vector(384)",
   // node-postgres has no idea what a vector is: hand it the text form
   // pgvector accepts (`[0.1,0.2,...]`).
   toDriver: (value) => (value === null ? null : `[${value.join(",")}]`),
@@ -2279,7 +2315,11 @@ export const dayEmbeddings = pgTable(
     // Day title + stop titles + stop notes + tags + city/country, built at
     // embed time (Part 2). What the model sees when this day is retrieved.
     chunkText: text("chunk_text").notNull(),
-    embedding: vector1536("embedding"),
+    embedding: vector384("embedding"),
+    // Which model made `embedding` (`EMBEDDING_MODEL`). Vectors from two models
+    // are not comparable even at the same width, so retrieval reads only rows
+    // stamped with the configured one and the sweep re-embeds the rest.
+    embeddingModel: text("embedding_model"),
     fts: tsvector("fts"),
     city: text("city"),
     countryCode: text("country_code"),
@@ -2300,8 +2340,8 @@ export const dayEmbeddings = pgTable(
     // HNSW with cosine, not IVFFlat: approximate recall without the
     // training step IVFFlat needs before it answers (lists must be built
     // from data), which fits a corpus that grows one day at a time. Cosine,
-    // because OpenAI's embeddings are compared by angle in the corpus we
-    // evaluated against. The opclass is explicit: pgvector has no default
+    // because the bge and e5 models are trained to be compared by angle.
+    // The opclass is explicit: pgvector has no default
     // opclass for HNSW, so omitting it is a migration-time error, not a
     // slower index.
     index("day_embeddings_embedding").using("hnsw", t.embedding.op("vector_cosine_ops")),

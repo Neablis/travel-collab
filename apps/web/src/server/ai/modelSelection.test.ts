@@ -15,10 +15,10 @@ vi.mock("@/server/flags", () => ({ aiLiveFlag: () => aiLiveFlag() }));
 // `aiModel` echoes the id it was handed, because the tier map is the thing
 // under test: a stub that returned one constant for every tier would make
 // "each slot resolved to its own configured id" unassertable.
-const aiModel = vi.fn((modelId?: string) => `gateway/${modelId ?? "default"}`);
+const aiModel = vi.fn((modelId?: string, _tier?: string) => `gateway/${modelId ?? "default"}`);
 const aiClassifierModel = vi.fn(() => "gateway/fake-classifier");
 vi.mock("@/server/ai/gateway", () => ({
-  aiModel: (modelId?: string) => aiModel(modelId),
+  aiModel: (modelId?: string, tier?: string) => aiModel(modelId, tier),
   aiClassifierModel: () => aiClassifierModel(),
 }));
 
@@ -192,6 +192,9 @@ describe("selectAiModel", () => {
       // of not making the "never constructs a client when the flag is off"
       // promise vacuous by deferring construction on both branches.
       expect(aiModel).toHaveBeenCalledTimes(MODEL_TIERS.length);
+      // Each slot is built knowing its tier, because the tier is what picks the
+      // fallback list an OpenRouter model ends on (M68 part 12).
+      for (const tier of MODEL_TIERS) expect(aiModel).toHaveBeenCalledWith(expect.any(String), tier);
       expect(aiClassifierModel).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllEnvs();

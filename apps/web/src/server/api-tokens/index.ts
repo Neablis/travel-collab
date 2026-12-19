@@ -8,10 +8,12 @@ import {
   API_TOKEN_PREFIX_LENGTH,
   ApiScope,
   ApiTokenCreateInput,
+  scopeRequiresPremium,
   type ApiToken,
   type ApiTokenCreated,
   type ApiTokenRevokedReason,
 } from "@tc/contracts";
+import { closedAtOf } from "@/server/accountClosed";
 import { db } from "@/server/db/client";
 import { apiTokens } from "@/server/db/schema";
 import { accountCan } from "@/server/entitlements/resolver";
@@ -53,14 +55,22 @@ export type TokenRefusal =
   | { reason: "revoked"; revokedAt: Date; revokedReason: ApiTokenRevokedReason | null }
   /** Real, and its time ran out. Refused, never deleted. */
   | { reason: "expired"; expiresAt: Date }
-  /** Real and live, but its owner's plan no longer grants `api.tokens`. */
-  | { reason: "not-entitled"; ownerId: string };
+  // No not-entitled refusal: since decision 10 a credential verifies on any
+  // plan, and Premium is a per-scope question the wrapper answers.
+  /** Real and live, but its owner closed the account (a mint that raced the close sweep). */
+  | { reason: "account-closed"; ownerId: string };
 
 /** A verified credential, and everything the wrapper needs to decide with. */
 export interface VerifiedToken {
   tokenId: string;
   ownerId: string;
   scopes: ReadonlySet<ApiScope>;
+  /**
+   * Whether the owner's plan grants `api.tokens` right now, resolved on this
+   * read. False still verifies: the free read scopes work, and the wrapper
+   * refuses a Premium scope with a 402 naming the upgrade.
+   */
+  premium: boolean;
   /** `null` is account-wide — every trip the owner can reach, now and later. */
   tripIds: ReadonlySet<string> | null;
 }
@@ -71,7 +81,8 @@ export type VerifyResult =
 
 export type MintResult =
   | { ok: true; created: ApiTokenCreated }
-  | { ok: false; reason: "not-entitled" }
+  /** The Premium scopes asked for, on an account without Premium. Reading is free. */
+  | { ok: false; reason: "not-entitled"; scopes: ApiScope[] }
   | { ok: false; reason: "invalid-lifetime"; maxDays: number }
   | { ok: false; reason: "invalid-input"; issues: z.ZodIssue[] };
 
@@ -109,11 +120,14 @@ function toDto(row: TokenRow): ApiToken {
 }
 
 /**
- * Mint a token for an account that is entitled to have one.
+ * Mint a token. Reading is free; a Premium scope needs Premium.
  *
- * **The entitlement is checked here AND on every use** (Decision 12). Checking
- * only here would let a token minted while entitled outlive the entitlement by
- * up to a year, which is the defect with the longest fuse in this milestone.
+ * **The entitlement is checked here AND on every use** (Decision 12, narrowed
+ * by decision 10). Checking only here would let a token minted while entitled
+ * keep writing after a lapse for up to a year, which is the defect with the
+ * longest fuse in this milestone. Refusing a Premium scope here, rather than
+ * minting it dormant, means the person choosing scopes learns the boundary
+ * while they can still pick the read-only token instead.
  *
  * **The lifetime ceiling refuses rather than clamps.** Quietly shortening a
  * lifetime someone asked for is how an integration dies on a date nobody chose.
@@ -126,9 +140,6 @@ export async function mintToken(
   input: ApiTokenCreateInput,
   now: Date = new Date(),
 ): Promise<MintResult> {
-  if (!(await accountCan(ownerId, "api.tokens", now))) {
-    return { ok: false, reason: "not-entitled" };
-  }
   // **The WHOLE input is parsed here, not just the lifetime.**
   //
   // The lifetime was already re-checked with the argument that *"a ceiling that
@@ -148,6 +159,11 @@ export async function mintToken(
       : { ok: false, reason: "invalid-input", issues: parsed.error.issues };
   }
   const valid = parsed.data;
+
+  const premiumScopes = valid.scopes.filter(scopeRequiresPremium);
+  if (premiumScopes.length > 0 && !(await accountCan(ownerId, "api.tokens", now))) {
+    return { ok: false, reason: "not-entitled", scopes: premiumScopes };
+  }
 
   const secret = mintSecret();
   const { digest, keyVersion } = keyedDigest(secret);
@@ -235,22 +251,30 @@ export async function verifyToken(secret: string, now: Date = new Date()): Promi
     return { ok: false, refusal: { reason: "expired", expiresAt: row.expiresAt } };
   }
 
+  // **The owner, resolved now.** Closing revokes every token it can see,
+  // but a mint that raced the sweep inserts after it and leaves a live row
+  // behind. Asking here, on read, refuses that row anyway, and writes
+  // nothing: only a support restore could revive a token the sweep missed.
+  if ((await closedAtOf(row.ownerId)) !== null) {
+    return { ok: false, refusal: { reason: "account-closed", ownerId: row.ownerId } };
+  }
+
   // **The owner's entitlements, resolved now, from the database.** Never cached
   // on the row and never read from a JWT (M20's third rule) — a downgrade must
   // bite before a token refreshes, and a token lives for months.
   //
-  // **A lapse DISABLES rather than revokes**: `revoked_at` stays null, so
-  // re-subscribing restores every token this account holds with no writes at
-  // all. A billing lapse can never destroy a customer's integration.
-  if (!(await accountCan(row.ownerId, "api.tokens", now))) {
-    return { ok: false, refusal: { reason: "not-entitled", ownerId: row.ownerId } };
-  }
+  // **A lapse disables Premium scopes rather than revoking** (decision 10):
+  // the token verifies with `premium: false`, its read scopes keep working
+  // for free, and re-subscribing restores writing with no writes at all. A
+  // billing lapse can never destroy a customer's integration.
+  const premium = await accountCan(row.ownerId, "api.tokens", now);
 
   return {
     ok: true,
     token: {
       tokenId: row.id,
       ownerId: row.ownerId,
+      premium,
       scopes: new Set(
         row.scopes.filter((scope): scope is ApiScope => ApiScope.safeParse(scope).success),
       ),

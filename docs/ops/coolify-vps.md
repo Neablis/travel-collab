@@ -35,6 +35,10 @@ manager, not here.
   `KV_REST_API_URL` names it by its bare resource ID; with it off the container gets a
   timestamp suffix, the name does not resolve, and the cache fails open silently
   (KI-2026-11-15-a).
+- **One web container each.** Production and preview each run a single web
+  container, and the assistant's Stop registry (`askStop.ts`, in memory) depends on it:
+  a second replica would answer a Stop for a turn it is not running with a miss, and
+  the client would fall back to hanging up, which loses the proposal card.
 - **DNS** is a Cloudflare zone since 2026-11-09 (Vercel DNS stopped taking writes when the
   account was blocked). The domain is a Vercel-resold registration, so its nameservers are
   set in Vercel's domain dashboard. The apex, `www`, `staging.`, `coolify.`, `umami.`
@@ -108,23 +112,24 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `PUBLIC_ORIGIN` | `https://caesura.today`, build and runtime | build and runtime | `lib/deployment/env.ts`. **Build too**: prerendered pages bake `metadataBase` from it, and without it they name `http://localhost:3001` as their canonical (found 2026-11-09). `scripts/check-public-origin.mjs` fails a production build that lacks it |
 | `APP_VERSION` | runtime | runtime | `lib/deployment/env.ts` |
 | `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The tag is absent when either is unset. Since M65 the browser loads the script from our own origin (`/m/s.js`) and posts events to `/m/e`; the route handlers `app/m/s.js` and `app/m/e` proxy both to `UMAMI_INTERNAL_URL` (below), read at runtime |
-| `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-094 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
+| `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-097 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
 | `UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL` | runtime | runtime | The console's *Analytics* tab and the account page's *View in Umami* (M65 decisions 4, 8, 9; `docs/ops/analytics.md`). `UMAMI_BOARD_SHARE_URLS` is one JSON object of the four boards' view-only share links; `UMAMI_PUBLIC_URL` is Umami as an operator's browser reaches it. Both server-only, read behind the admin gate; unset, the tab says *Not configured* and the button is absent |
 | `GSC_SERVICE_ACCOUNT_JSON`, `UMAMI_API_KEY` | runtime | runtime | The console's *Search performance* section (M65 decisions 16 and 17; `docs/ops/analytics.md`). `GSC_SERVICE_ACCOUNT_JSON` is a Google service account's key file as one JSON string, read-only on the `sc-domain:caesura.today` property. `UMAMI_API_KEY` is an Umami API key the server reads annotations with, for the release markers. Both server-only; unset, the section reads *Search Console unavailable* and the boards above it still render |
-| `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-094). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op **and `/m/s.js` and `/m/e` answer 404**, so the tracker never loads. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
+| `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-097). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op **and `/m/s.js` and `/m/e` answer 404**, so the tracker never loads. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_PROFILE_SESSION_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`, `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE` | build | build | Sentry, browser side |
 | `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE` | runtime | runtime | Sentry, server side |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | runtime | runtime | Google sign-in |
 | `AUTH_SECRET`, `AUTH_URL` | runtime | runtime | Auth.js. Off Vercel, Auth.js trusts no host unless `AUTH_URL` (the public origin) or `AUTH_TRUST_HOST=true` is set, and every visitor then reads as signed out. **`AUTH_URL` must equal the public origin** (`https://caesura.today` in production, the same as `PUBLIC_ORIGIN`): without it Auth.js builds its origin from the container's bind address and sends `https://0.0.0.0:3000/api/auth/callback/google` as the OAuth callback, which Google refuses (found at the cutover). With `AUTH_URL` set, `proxy.ts` must build its rewrites from the request's own URL, not Auth.js's copy of it (fixed 2026-11-09) |
 | `API_TOKEN_PEPPER`, `API_TOKEN_PEPPER_PREVIOUS`, `COVER_PROXY_SECRET`, `INVITE_SUPER_CODE`, `CRON_SECRET` | runtime | runtime | Secrets the app signs or checks with |
 | `ADMIN_USER_IDS` | runtime | runtime | |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_LIVE`, `AI_MODEL`, `AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`, `AI_CLASSIFIER_MODEL`, `AI_EMBEDDING_MODEL` | runtime | runtime | The assistant |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `AI_LIVE`, `AI_MODEL`, `AI_MODEL_CHEAP`, `AI_MODEL_MID`, `AI_MODEL_STRONG`, `AI_CLASSIFIER_MODEL`, `AI_FALLBACK_CHEAP`, `AI_FALLBACK_MID`, `AI_FALLBACK_STRONG` | runtime | runtime | The assistant. `OPENROUTER_API_KEY` must be set before any `AI_MODEL_*` or `AI_FALLBACK_*` names a non-`anthropic/` id, or every turn fails. `/security` reads them when it renders (it is not prerendered), so its "Your data" paragraph follows what the running server holds |
+| `EMBEDDING_URL`, `EMBEDDING_MODEL` | runtime | runtime | The TEI service's internal URL (port 80, no trailing slash) and the model it serves; they must name the same model (*TEI*, ADR-094). Unset `EMBEDDING_URL` means no embedding: the sweep skips and retrieval returns nothing |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; `STRIPE_TEST_SECRET_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` | runtime | test keys only | |
 | `RESEND_API_KEY`, `RESEND_EMAIL_DOMAIN` | runtime | runtime | Sign-in email |
 | `LOCATIONIQ_API_KEY`, `UNSPLASH_ACCESS_KEY` | runtime | runtime | Geocoding, cover photos |
 | `CACHE_DRIVER`, `KV_REST_API_URL`, `KV_REST_API_TOKEN` | runtime | runtime | Cache through serverless-redis-http on the box. The URL is the private service address, never public |
 | `FLAG_AI_LIVE` | runtime | runtime | The `ai-live` flag; `true` is the only value that turns it on. See `environments-and-deploys.md`, *Feature flags* |
-| `RAG_PLAN_RETRIEVAL` | `0` | `0` | **Plan retrieval is paused** until `OPENAI_API_KEY` exists (Anthropic has no embedding model). To restore: add the key, set this back to `1`, run `/api/cron/embed-days` once by hand |
+| `RAG_PLAN_RETRIEVAL` | `1` (since 2026-12-12) | `0` | Plan retrieval. Set `1` only once TEI answers and `embed-days` has drained `pending` to 0 (*TEI*), then redeploy |
 
 There is no `VERCEL_AUTOMATION_BYPASS_SECRET`: previews are public and NOINDEX, so
 there is nothing to bypass. A `VERCEL_*` variable left on the application does
@@ -136,7 +141,38 @@ delete them.
 `LOCATIONIQ_API_KEY` and `UNSPLASH_ACCESS_KEY`); they are to be deleted (`KI-20261109-b`).
 
 **Embeddings live in the app's own Postgres.** `day_embeddings` is a pgvector table in it
-(the `vector` extension, migration `0054`). There is no Upstash Vector, and no index to move.
+(the `vector` extension, migration `0054`; `vector(384)` since `0080`). There is no Upstash Vector, and no index to move. The vectors come from the TEI service below.
+
+## TEI
+
+Embeddings are computed on the box (ADR-094), not by a hosted API. One Coolify service,
+shared by production and previews (it is stateless):
+
+- **App:** Coolify application `caesura-embeddings`, uuid `son3xz6gjrgcdrc4q8qbhxeb`, consistent container name
+  on, so its internal hostname is the uuid.
+- **Image:** `ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.2`, the tag `docker-compose.yml` and
+  `.github/workflows/recall-eval.yml` use. Bump all three together.
+- **Model:** env `MODEL_ID=BAAI/bge-small-en-v1.5` (TEI reads it in place of `--model-id`; Coolify's image app takes
+  no start command). It won the D3 recall eval (recall-eval run 48869413165): macro recall@5 0.827 against 0.820 for
+  `intfloat/multilingual-e5-small`, bar 0.7 (OpenAI scored 0.84); run 48911654999, dispatched on main, scored bge
+  0.827 again. A persistent volume at `/data` keeps a restart from downloading the model again.
+- **Network:** no domain, no public port. `EMBEDDING_URL=http://son3xz6gjrgcdrc4q8qbhxeb:80` and
+  `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5` on both `caesura-web` and `caesura-preview`; `OPENAI_API_KEY` is set on
+  neither.
+- **Memory:** limit **1536 MB**. At 1 GB it sat at 1015 MiB of 1024 (99%) after the first drain (2026-12-12 ~00:50Z,
+  `docker stats`), so Mitchell raised it; the milestone's estimate of 300–500 MB was wrong for TEI's CPU build. The same
+  reading of the box: `free -m` total 7945, used 3428, available 4516, swap 450 of 2047; web 406 MiB, Coolify 500,
+  Umami 259, the rest under 120 each.
+- **Health:** health check on `GET /health`, which answers 200 once the model is loaded. If TEI is down, retrieval
+  degrades to no examples and the sweep leaves rows `pending`; nothing else breaks.
+- **Changing the model:** change `MODEL_ID` and `EMBEDDING_MODEL` together. The sweep re-embeds every row whose
+  `embedding_model` differs, in `embed-days` batches. Read `dead` as well as `pending` after the first run:
+  `pending` falling to 0 with `dead` above 0 means rows gave up, not that the drain finished.
+- **Previews:** `caesura-preview` has its own `CRON_SECRET` (random, not production's) and a task `embed-days (manual)`, disabled, so a preview embeds only when someone presses *Execute now*. It writes to `caesura_preview` only. M67's check, 2026-12-12: 50 embedded on the first run.
+- **The first drain (2026-12-12):** 17 runs of `embed-days` by hand embedded 833 days and tombstoned 26, `dead` 0,
+  `pending` 0; the first scheduled run (01:00:08Z) claimed 0, `pending` 0.
+- **Choosing a model:** dispatch `recall-eval` (Actions) once per candidate and compare macro recall@5 against the
+  0.7 bar (`docs/evals/gate1-recall-runbook.md`); the score is the last line of the job's log.
 
 ## Deploy
 
@@ -544,7 +580,7 @@ route with `Authorization: Bearer $CRON_SECRET` (the app checks it,
 
 | Route | When (UTC) | Does |
 |---|---|---|
-| `/api/cron/embed-days` | 04:00 daily | Embeds changed days into pgvector. A no-op while `RAG_PLAN_RETRIEVAL=0` has nothing to read |
+| `/api/cron/embed-days` | `*/15 * * * *` | Embeds changed days into pgvector through TEI. Run it with *Execute now* after a model change and read `pending` fall to 0 |
 | `/api/cron/tier-rollup` | 04:30 daily | Rewrites this week's plan-tier rollup rows (daily, so a missed day heals) |
 | `/api/cron/discover-rank` | 04:17 daily (`17 4 * * *`) | Rewrites every public day's Discover rank row (ADR-090: the score decays) and clears the `discover-rank` cache tag only when the order a visitor sees moved; its answer's `cleared` says which. Was hourly until 2026-11-18 (ADR-090's amendment): every run woke Postgres |
 

@@ -16,6 +16,9 @@ import {
   ApiTokenCreateInput,
   ApiTokenCreated,
   ConnectedApp,
+  FREE_READ_SCOPES,
+  PREMIUM_SCOPES,
+  scopeRequiresPremium,
   OAUTH_ACCESS_PREFIX,
   OAUTH_CODE_PREFIX,
   OAUTH_REFRESH_PREFIX,
@@ -69,6 +72,32 @@ describe("ApiScope", () => {
       "current:read",
       "current:write",
     ]);
+  });
+
+  // Decision 10 (2026-12-12): reading through a connector or token is free,
+  // writing is Premium. `places:read` is the one read-named exception: every
+  // lookup spends the shared geocoding budget, the same reason `current:read`
+  // never carried it.
+  it("partitions the eleven scopes into free reads and Premium scopes", () => {
+    expect(FREE_READ_SCOPES).toEqual([
+      "trips:read",
+      "notebook:read",
+      "library:read",
+      "account:read",
+      "current:read",
+    ]);
+    expect(PREMIUM_SCOPES).toEqual([
+      "trips:write",
+      "notebook:write",
+      "library:write",
+      "sharing:write",
+      "places:read",
+      "current:write",
+    ]);
+    expect([...FREE_READ_SCOPES, ...PREMIUM_SCOPES].sort()).toEqual([...API_SCOPES].sort());
+    for (const scope of API_SCOPES) {
+      expect(scopeRequiresPremium(scope)).toBe(PREMIUM_SCOPES.includes(scope));
+    }
   });
 
   it("refuses a scope outside the vocabulary", () => {

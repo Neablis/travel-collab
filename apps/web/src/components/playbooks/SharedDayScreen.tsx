@@ -422,10 +422,19 @@ export function SharedDayScreen({
   async function setVisibility(next: "public" | "private") {
     setBusy(true);
     setVisibilityError(null);
+    // **Optimistic, as the rest of the app is** (Mitchell, 2026-12-09: "you
+    // click then it takes like 5s to actually change", so people pressed
+    // twice). The button, the Private badge and the delete rail move at once;
+    // a refusal puts them back and says so below.
+    const was = next === "public" ? "private" : "public";
+    const toVisibility = (visibility: "public" | "private") =>
+      feed.patch((value) => ({ ...value, day: { ...value.day, visibility } }));
+    toVisibility(next);
     const result = next === "public" ? await publishSavedDay(savedDayId) : await unpublishSavedDay(savedDayId);
     setBusy(false);
-    // Re-read rather than patching local state from the response: the author
-    // strip's numbers are computed server-side and a publish moves one of them.
+    if (!result.ok) toVisibility(was);
+    // Then re-read, beyond the patch: the author strip's numbers are computed
+    // server-side and a publish moves one of them.
     //
     // `refreshWithoutComparing`, not `reload` (KI-20260831). `visibility` is
     // half this screen's signature, so a plain reload answered a successful

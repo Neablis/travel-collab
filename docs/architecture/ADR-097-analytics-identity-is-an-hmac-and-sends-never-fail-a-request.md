@@ -1,4 +1,4 @@
-# ADR-094: Analytics identity is an HMAC of the account id, and an analytics send never fails a request
+# ADR-097: Analytics identity is an HMAC of the account id, and an analytics send never fails a request
 
 **Status:** **Accepted 2026-11-29.** Mitchell scoped M65 on 2026-11-29, every decision as
 recommended (`docs/milestones/M65-umami-knows-who-a-visitor-became.md`, decisions 1–17).

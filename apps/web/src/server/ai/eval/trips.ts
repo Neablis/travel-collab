@@ -14,9 +14,14 @@ import { clockIn, type TripPhase } from "@tc/pages";
  * The trips a live-set prompt may name, beyond the default Japan trip.
  * `today` is that trip dated so the run's pinned instant (`evalInstant`) falls
  * inside one of its days (M52), so a day-of prompt runs on a trip under way and
- * is offered what only such a trip is.
+ * is offered what only such a trip is. The two `tokyo-` trips are dated days
+ * with nothing on them (M68 part 8): a plan turn's starting point. The two
+ * `kyoto-` trips are the 2026-12-14 Kyoto build's two failures, rebuilt
+ * (`docs/reviews/2026-12-16-kyoto-trip-retro.md`): one with only its first
+ * days planned, for a continuation, and one planned through with dinner on
+ * days 1 and 2 only, for a trip-wide ask.
  */
-export const EVAL_TRIPS = ["long-100", "today"] as const;
+export const EVAL_TRIPS = ["long-100", "today", "tokyo-14-empty", "tokyo-4-empty", "kyoto-14-started", "kyoto-14-planned"] as const;
 export type EvalTripName = (typeof EVAL_TRIPS)[number];
 
 /**
@@ -76,6 +81,26 @@ export function japanTodayStart(at: number): string {
     if (starts.some((start) => start <= time) && starts.some((start) => start > time)) return addDays(date, 1 - day);
   }
   throw new Error(`No Japan day has a stop begun and one to come at ${time} JST, so the day-of cases cannot run then.`);
+}
+
+/** Days of each empty Tokyo trip, by name: the brief's two weeks, and a shorter one. */
+export const TOKYO_EMPTY_DAYS = { "tokyo-14-empty": 14, "tokyo-4-empty": 4 } as const;
+
+/**
+ * An empty dated trip for a plan turn to fill (M68 part 8): `SetTripDates` and
+ * nothing else, so the days exist and not one stop does. Dated in planning, like
+ * the Japan trip, so no day-of tool is offered.
+ */
+export function tokyoEmptyCommands(tripId: string, startDate: string, dayCount: number): TripCommand[] {
+  return [
+    {
+      type: "SetTripDates",
+      tripId,
+      startDate,
+      endDate: addDays(startDate, dayCount - 1),
+      newDayIds: Array.from({ length: dayCount }, () => randomUUID()),
+    },
+  ];
 }
 
 // A hundred days through six stays, Tokyo twice: long enough to be well past
@@ -224,3 +249,106 @@ export function accountTripCommands(tripId: string, trip: AccountEvalTrip, start
   ];
 }
 
+
+// **The two Kyoto trips** (the 2026-12-14 Kyoto build's retro,
+// `docs/reviews/2026-12-16-kyoto-trip-retro.md`). Fourteen days, the length of
+// the trip that went wrong, so `read_trip` gives its per-day lines and not the
+// overview. Days 1 to 3 hold the sights any Kyoto plan reaches for first, so a
+// continuation that cannot see them picks them again: the build repeated
+// Kinkaku-ji on days 3, 9 and 14. One hotel every night, as a real trip has: a
+// stay is not a repeat, and the seeded trip must not fail its own check.
+
+interface KyotoStop {
+  title: string;
+  lat: number;
+  lng: number;
+  /** HH:MM; untimed when absent, which only the hotel is. */
+  start?: string;
+  end?: string;
+  tags?: ActivityTag[];
+  city?: string;
+}
+
+const KYOTO_HOTEL: KyotoStop = { title: "Hotel Granvia Kyoto", lat: 34.9858, lng: 135.7588, tags: ["lodging"] };
+
+/** Days 1 to 3 of both Kyoto trips: three full days, each with lunch and dinner. */
+const KYOTO_FIRST_DAYS: readonly (readonly KyotoStop[])[] = [
+  [
+    { title: "Fushimi Inari-taisha", lat: 34.9671, lng: 135.7727, start: "09:00", end: "11:00", tags: ["sight"] },
+    { title: "Nishiki Market", lat: 35.005, lng: 135.7649, start: "12:00", end: "13:00", tags: ["meal"] },
+    { title: "Kiyomizu-dera", lat: 34.9949, lng: 135.785, start: "14:30", end: "16:30", tags: ["sight"] },
+    { title: "Gion Duck Noodles", lat: 35.0037, lng: 135.7751, start: "18:30", end: "19:30", tags: ["meal"] },
+    KYOTO_HOTEL,
+  ],
+  [
+    { title: "Arashiyama Bamboo Grove", lat: 35.017, lng: 135.6713, start: "09:00", end: "10:00", tags: ["outdoors"] },
+    { title: "Tenryū-ji", lat: 35.0156, lng: 135.6737, start: "10:15", end: "11:30", tags: ["sight"] },
+    { title: "Shigetsu", lat: 35.0157, lng: 135.6745, start: "12:00", end: "13:00", tags: ["meal"] },
+    { title: "Kinkaku-ji", lat: 35.0394, lng: 135.7292, start: "15:00", end: "16:00", tags: ["sight"] },
+    { title: "Honke Daiichiasahi", lat: 34.9858, lng: 135.7617, start: "18:30", end: "19:30", tags: ["meal"] },
+    KYOTO_HOTEL,
+  ],
+  [
+    { title: "Nijō Castle", lat: 35.0142, lng: 135.7482, start: "09:30", end: "11:00", tags: ["sight"] },
+    { title: "Kyoto Ramen Koji", lat: 34.9852, lng: 135.7584, start: "12:00", end: "13:00", tags: ["meal"] },
+    { title: "Kyoto Railway Museum", lat: 34.9875, lng: 135.7428, start: "13:30", end: "16:00", tags: ["museum"] },
+    { title: "Pontocho Robin", lat: 35.0049, lng: 135.7708, start: "18:30", end: "19:30", tags: ["meal"] },
+    KYOTO_HOTEL,
+  ],
+];
+
+/**
+ * Days 4 to 14 of `kyoto-14-planned`: a different sight each day and a lunch
+ * beside it, and no dinner. With day 3's dinner dropped, dinner is on days 1
+ * and 2 only, as it was on the trip the dinners ask was made on.
+ */
+const KYOTO_LATER_SIGHTS: readonly KyotoStop[] = [
+  { title: "Ginkaku-ji", lat: 35.027, lng: 135.7982, tags: ["sight"] },
+  { title: "Nanzen-ji", lat: 35.0112, lng: 135.7943, tags: ["sight"] },
+  { title: "Heian Shrine", lat: 35.016, lng: 135.7824, tags: ["sight"] },
+  { title: "Kyoto Aquarium", lat: 34.9874, lng: 135.7503, tags: ["museum"] },
+  { title: "Kyoto Botanical Garden", lat: 35.0497, lng: 135.7629, tags: ["outdoors"] },
+  { title: "Kyoto International Manga Museum", lat: 35.0117, lng: 135.7594, tags: ["museum"] },
+  { title: "Nara Park", lat: 34.685, lng: 135.843, tags: ["outdoors"], city: "Nara" },
+  { title: "Tōfuku-ji", lat: 34.9764, lng: 135.7737, tags: ["sight"] },
+  { title: "Sanjūsangen-dō", lat: 34.9879, lng: 135.7717, tags: ["sight"] },
+  { title: "Daitoku-ji", lat: 35.0437, lng: 135.7464, tags: ["sight"] },
+  { title: "Toei Kyoto Studio Park", lat: 35.0254, lng: 135.7085, tags: ["museum"] },
+];
+
+export const KYOTO_DAYS = 14;
+
+/** The Kyoto trips' days, stop by stop: days 1 to 3 always, and days 4 to 14 only when planned. */
+export function kyotoDays(trip: "kyoto-14-started" | "kyoto-14-planned"): readonly (readonly KyotoStop[])[] {
+  if (trip === "kyoto-14-started") return [...KYOTO_FIRST_DAYS, ...Array.from({ length: KYOTO_DAYS - KYOTO_FIRST_DAYS.length }, () => [])];
+  const firstDays = KYOTO_FIRST_DAYS.map((stops, index) => (index === 2 ? stops.filter((stop) => stop.title !== "Pontocho Robin") : stops));
+  const laterDays = KYOTO_LATER_SIGHTS.map((sight): KyotoStop[] => [
+    { ...sight, start: "10:00", end: "12:00" },
+    { title: `Lunch near ${sight.title}`, lat: sight.lat, lng: sight.lng, start: "12:30", end: "13:30", tags: ["meal"], city: sight.city },
+    { ...KYOTO_HOTEL },
+  ]);
+  return [...firstDays, ...laterDays];
+}
+
+/** One Kyoto trip as the commands that build it after `CreateTrip`: fourteen days from `startDate`, then their stops. */
+export function kyotoTripCommands(tripId: string, trip: "kyoto-14-started" | "kyoto-14-planned", startDate: string): TripCommand[] {
+  const days = kyotoDays(trip);
+  const dayIds = days.map(() => randomUUID());
+  return [
+    { type: "SetTripDates", tripId, startDate, endDate: addDays(startDate, days.length - 1), newDayIds: dayIds },
+    ...days.flatMap((stops, day) =>
+      stops.map(
+        (stop): TripCommand => ({
+          type: "AddActivity",
+          tripId,
+          activityId: randomUUID(),
+          dayId: dayIds[day]!,
+          title: stop.title,
+          location: { name: stop.title, city: stop.city ?? "Kyoto", countryCode: "JP", lat: stop.lat, lng: stop.lng },
+          ...(stop.start === undefined || stop.end === undefined ? {} : { timeWindow: { start: stop.start, end: stop.end } }),
+          ...(stop.tags === undefined ? {} : { tags: stop.tags }),
+        }),
+      ),
+    ),
+  ];
+}

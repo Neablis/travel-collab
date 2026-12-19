@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db/client";
-import { oauthClientBlocks, oauthCodes, oauthTokens } from "@/server/db/schema";
+import { oauthClientBlocks, oauthCodes, oauthTokens, users } from "@/server/db/schema";
 import { createMemoryClient } from "@/server/cache/memory";
 import { createRedisCache } from "@/server/cache/redis";
 import type { Fetcher } from "@/server/external/remoteImage/fetchImage";
@@ -64,11 +64,11 @@ async function client(): Promise<OAuthClient> {
 }
 
 /** A consented grant and one fresh code for it, as the consent decision leaves them. */
-async function consented(over: { codeChallenge?: string; resource?: string } = {}) {
+async function consented(over: { codeChallenge?: string; resource?: string; ownerId?: string } = {}) {
   const app = await client();
   const now = new Date();
   const grant = await createGrant({
-    ownerId: `dev-${randomUUID()}`,
+    ownerId: over.ownerId ?? `dev-${randomUUID()}`,
     client: app,
     redirectUri: REDIRECT,
     scopes: ["trips:read", "library:write"],
@@ -768,5 +768,38 @@ describe("a blocked client_id", () => {
     const refused = await exchange();
     expect(errorOf(refused)).toBe("invalid_client");
     expect(describedAs(refused)).toBe("this client has been blocked");
+  });
+});
+
+// Consent that raced a close leaves a grant the close sweep never revoked.
+// The token endpoint resolves the grant's owner on every exchange, so the
+// code cannot be redeemed and the refresh token cannot rotate, however the
+// grant row got there.
+describe("a closed account's grant", () => {
+  async function closedOwner(): Promise<string> {
+    const id = `dev-${randomUUID()}`;
+    await upsertUser({ id, email: `${id}@example.test`, name: null, image: null });
+    await db.update(users).set({ closedAt: new Date() }).where(eq(users.id, id));
+    return id;
+  }
+
+  it("refuses the code exchange for a grant consented after its owner closed", async () => {
+    const { exchange } = await consented({ ownerId: await closedOwner() });
+    const outcome = await exchange();
+    expect(errorOf(outcome)).toBe("invalid_grant");
+    expect(describedAs(outcome)).toContain("closed");
+  });
+
+  it("refuses refresh once the owner has closed, though the grant was never revoked", async () => {
+    const ownerId = `dev-${randomUUID()}`;
+    await upsertUser({ id: ownerId, email: `${ownerId}@example.test`, name: null, image: null });
+    const { app, exchange, grant } = await consented({ ownerId });
+    const { refresh_token } = tokensOf(await exchange());
+    await db.update(users).set({ closedAt: new Date() }).where(eq(users.id, ownerId));
+
+    const outcome = await refresh({ refreshToken: refresh_token, clientId: app.clientId });
+    expect(errorOf(outcome)).toBe("invalid_grant");
+    expect(describedAs(outcome)).toContain("closed");
+    expect((await grantOf(grant.id))!.revokedAt).toBeNull();
   });
 });

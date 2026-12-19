@@ -18,6 +18,7 @@ import { InstallNudge } from "@/components/install/InstallNudge";
 import { NextTripHeroSkeleton, TripGridSkeleton } from "@/components/home/HomeSkeletons";
 import { RegionError } from "@/components/ui/skeleton";
 import { TripCard } from "@/components/home/TripCard";
+import { TripSection } from "@/components/home/TripSection";
 import { NewTripWizard, focusNewTripPage, type KeyedHandOff } from "@/components/home/NewTripWizard";
 import { FirstTripStart } from "@/components/home/FirstTripStart";
 import { NextTripPrompt } from "@/components/home/NextTripPrompt";
@@ -35,7 +36,7 @@ import { takeDemoClone } from "@/lib/pendingDemoClone";
 import { pendingPlaybookAddDay } from "@/lib/pendingPlaybookAdd";
 import { takeNewTripHandOff } from "@/lib/pendingCarriedAsks";
 import { plannedOfBudgetLine } from "@/lib/cost";
-import { orderHomeTrips } from "@/lib/homeTripOrder";
+import { homeTripSection, orderHomeTrips, type HomeTripSection } from "@/lib/homeTripOrder";
 import { newTripCommand } from "@/components/palette/commands";
 import { PAGE_SOURCES, usePaletteSource } from "@/components/palette/paletteRegistry";
 import { AssistantAskButton, BeyondTripAssistant } from "@/components/assistant/BeyondTripAssistant";
@@ -103,10 +104,17 @@ export interface HomeScreenProps {
   initialToday?: string | null;
 }
 
+/** Home's sections under the hero, top to bottom: past trips last. */
+const SECTIONS: readonly { id: HomeTripSection; title: string }[] = [
+  { id: "coming", title: "Coming up" },
+  { id: "unscheduled", title: "Not scheduled yet" },
+  { id: "past", title: "Past trips" },
+];
+
 /**
- * Home ("Your trips"): the next-trip hero, the other trips as cards, and the
- * new-trip sheet — and where a copy of the demo trip, or a Playbook add, asked
- * for before sign-up is finished.
+ * Home ("Your trips"): the next-trip hero, the other trips as cards in three
+ * paged sections, and the new-trip sheet — and where a copy of the demo trip,
+ * or a Playbook add, asked for before sign-up is finished.
  */
 export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScreenProps) {
   const router = useRouter();
@@ -591,8 +599,6 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
 
   if (unauthenticated) return null;
 
-  const tripCountLabel = `${otherTrips.length} trip${otherTrips.length === 1 ? "" : "s"}`;
-
   /**
    * **A trip's lifecycle menu — one builder, for the cards and the hero** (M27
    * D3). §35.2 takes the hero out of the grid, and the grid's cards were the
@@ -868,28 +874,39 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
             />
           ) : trips === null ? null : (
             <>
+              {/* **Three sections, not one grid** (2026-12-16, Mitchell): what
+                  is coming, what has no dates yet, and what is over, last.
+                  Each pages on its own (`TripSection`), and a rule marks where
+                  one ends. In `orderHomeTrips`'s order within each. */}
               {gridTrips.length > 0 && (
-                <>
-                  <div className="mb-3 flex items-baseline justify-between gap-3">
-                    <Heading level={3}>Other trips</Heading>
-                    <Text variant="secondary">{tripCountLabel}</Text>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {gridTrips.map((t) => (
-                      <TripCard
-                        key={t.tripId}
-                        trip={t}
-                        plannedOfBudget={plannedOfBudgetOf(t)}
-                        menuSlot={tripMenu(t)}
-                        viewerId={viewerId}
-                        unreadChat={t.unreadChat}
-                        arriving={listDrawn}
-                        leaving={leavingOnly.some((l) => l.tripId === t.tripId)}
-                        onGone={() => forgetLeaving(t.tripId)}
+                <div data-testid="home-trip-sections" className="flex flex-col">
+                  {SECTIONS.map(({ id, title }) => ({ id, title, trips: gridTrips.filter((t) => homeTripSection(t, dateIso) === id) }))
+                    .filter((section) => section.trips.length > 0)
+                    .map((section, index) => (
+                      <TripSection
+                        key={section.id}
+                        title={section.title}
+                        trips={section.trips}
+                        separated={index > 0}
+                        testId={`home-trips-${section.id}`}
+                        isLeaving={(t) => leavingOnly.some((l) => l.tripId === t.tripId)}
+                        onLeftUnseen={(t) => forgetLeaving(t.tripId)}
+                        renderCard={(t) => (
+                          <TripCard
+                            key={t.tripId}
+                            trip={t}
+                            plannedOfBudget={plannedOfBudgetOf(t)}
+                            menuSlot={tripMenu(t)}
+                            viewerId={viewerId}
+                            unreadChat={t.unreadChat}
+                            arriving={listDrawn}
+                            leaving={leavingOnly.some((l) => l.tripId === t.tripId)}
+                            onGone={() => forgetLeaving(t.tripId)}
+                          />
+                        )}
                       />
                     ))}
-                  </div>
-                </>
+                </div>
               )}
               {/* **One trip, and nothing under it** — Mitchell, PR 269
                   preview, asked for a larger call to action here on a new

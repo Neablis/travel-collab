@@ -1,6 +1,7 @@
 import { markdownToPageNodes } from "@/server/assistant/markdownToPageNodes";
 import { describe, expect, it } from "vitest";
 import { simulatedModel, SIMULATED_MODEL_ID } from "@/server/ai/simulatedModel";
+import { PLAN_NOTE_PREFIX } from "@/server/ai/planCoverage";
 import { askScopeLine, type AskScope } from "@/server/assistant/context";
 import { ASK_INTENT_INSTRUCTION, askIntentVerdictText, classifyAskIntent } from "@/server/ai/askIntent";
 
@@ -74,9 +75,9 @@ const TRIP_READOUT = {
   travellers: 2,
   tripCostTotal: 1000,
   days: [
-    { day: 1, date: "2026-09-08", cities: [], stopCount: 2, toBook: 0, costSubtotal: 500 },
-    { day: 2, date: "2026-09-09", cities: [], stopCount: 1, toBook: 0, costSubtotal: 500 },
-    { day: 3, date: "2026-09-10", cities: [], stopCount: 0, toBook: 0, costSubtotal: 0 },
+    { day: 1, date: "2026-09-08", cities: [], stopCount: 2, stops: [], toBook: 0, costSubtotal: 500 },
+    { day: 2, date: "2026-09-09", cities: [], stopCount: 1, stops: [], toBook: 0, costSubtotal: 500 },
+    { day: 3, date: "2026-09-10", cities: [], stopCount: 0, stops: [], toBook: 0, costSubtotal: 0 },
   ],
   conflicts: [{ ref: 1, kind: "time-overlap", description: "\"A\" and \"B\" overlap on day 2." }],
 };
@@ -326,7 +327,7 @@ describe("simulatedModel — the ask surface", () => {
       startDate: "2026-09-08",
       dayCount: 1,
       tripCostTotal: 0,
-      days: [{ day: 1, date: "2026-09-08", cities: [], stopCount: 0, toBook: 0, costSubtotal: 0 }],
+      days: [{ day: 1, date: "2026-09-08", cities: [], stopCount: 0, stops: [], toBook: 0, costSubtotal: 0 }],
       // `conflicts` is required by `TripReadoutSchema` and omitted here on
       // purpose — a shape a real `read_trip` call can never produce, but one
       // a cast (rather than a parse) would have let straight through.
@@ -431,9 +432,9 @@ describe("simulatedModel — the ask surface", () => {
             value: {
               ...TRIP_READOUT,
               days: [
-                { day: 1, date: "2026-09-08", cities: [], stopCount: 2, toBook: 2, costSubtotal: 500 },
-                { day: 2, date: "2026-09-09", cities: [], stopCount: 1, toBook: 0, costSubtotal: 500 },
-                { day: 3, date: "2026-09-10", cities: [], stopCount: 1, toBook: 1, costSubtotal: 0 },
+                { day: 1, date: "2026-09-08", cities: [], stopCount: 2, stops: [], toBook: 2, costSubtotal: 500 },
+                { day: 2, date: "2026-09-09", cities: [], stopCount: 1, stops: [], toBook: 0, costSubtotal: 500 },
+                { day: 3, date: "2026-09-10", cities: [], stopCount: 1, stops: [], toBook: 1, costSubtotal: 0 },
               ],
             },
           },
@@ -457,8 +458,8 @@ describe("simulatedModel — the ask surface", () => {
             value: {
               ...TRIP_READOUT,
               days: [
-                { day: 1, date: "2026-09-08", cities: [], stopCount: 2, toBook: 0, costSubtotal: 500 },
-                { day: 2, date: "2026-09-09", cities: [], stopCount: 1, toBook: 1, costSubtotal: 500 },
+                { day: 1, date: "2026-09-08", cities: [], stopCount: 2, stops: [], toBook: 0, costSubtotal: 500 },
+                { day: 2, date: "2026-09-09", cities: [], stopCount: 1, stops: [], toBook: 1, costSubtotal: 500 },
               ],
             },
           },
@@ -671,6 +672,17 @@ describe("simulatedModel — proposing a change", () => {
       ["AddActivity", { title: "Sample: coffee stop", dayRef: "day 3" }],
     ]);
     expect(result.finishReason.unified).toBe("tool-calls");
+  });
+
+  // A plan turn steers a coverage note in as the newest user message
+  // (handleAskRequest `planStep`); the simulated model must keep reading the
+  // person's own question, or the switched-off deployment answers a
+  // draft-the-trip chip with a read.
+  it("still proposes when the server's coverage note is the newest user message", async () => {
+    const options = askPrompt({ kind: "trip" }, READ_RESULTS, { question: "how should I start planning this trip?", writeTools: true });
+    options.prompt.splice(2, 0, { role: "user", content: `${PLAN_NOTE_PREFIX} no timed activity yet on day 1.` } as never);
+    const result = await probe().doGenerate(options);
+    expect(callsOf(result).map((c) => c.toolName)).toContain("AddActivity");
   });
 
   // ...and more than one for a request to plan, which the server stores as

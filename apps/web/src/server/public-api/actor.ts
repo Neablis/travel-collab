@@ -1,4 +1,4 @@
-import { OAUTH_ACCESS_PREFIX, type ApiScope } from "@tc/contracts";
+import { OAUTH_ACCESS_PREFIX, scopeRequiresPremium, type ApiScope } from "@tc/contracts";
 import { auth } from "@/server/auth";
 import { verifyToken, type TokenRefusal } from "@/server/api-tokens";
 import { inMcpDispatch } from "@/server/oauth/dispatchContext";
@@ -32,6 +32,8 @@ export type Actor =
       via: "token";
       tokenId: string;
       scopes: ReadonlySet<ApiScope>;
+      /** The owner's Premium standing at verification. False keeps the free reads. */
+      premium: boolean;
       /** `null` is account-wide — every trip the owner can reach, now and later. */
       tripIds: ReadonlySet<string> | null;
     }
@@ -41,6 +43,8 @@ export type Actor =
       grantId: string;
       clientName: string;
       scopes: ReadonlySet<ApiScope>;
+      /** The owner's Premium standing at verification. False keeps the free reads. */
+      premium: boolean;
       /** A grant is never confined to trips; the field is here so code over the union reads one shape. */
       tripIds: null;
     }
@@ -91,6 +95,7 @@ export async function resolveActor(request: Request, now: Date = new Date()): Pr
         via: "token",
         tokenId: verified.token.tokenId,
         scopes: verified.token.scopes,
+        premium: verified.token.premium,
         tripIds: verified.token.tripIds,
       },
     };
@@ -127,6 +132,7 @@ async function resolveOAuth(secret: string, now: Date): Promise<ActorResolution>
       grantId: verified.access.grantId,
       clientName: verified.access.clientName,
       scopes: verified.access.scopes,
+      premium: verified.access.premium,
       tripIds: null,
     },
   };
@@ -150,14 +156,35 @@ export function credentialKey(actor: Actor): string | null {
 }
 
 /**
- * Does this actor hold this scope?
+ * Does this actor hold this scope, on this plan?
  *
- * A session holds every scope; a token or a grant holds what it was granted. There is no
- * implication anywhere — `trips:write` does not satisfy `trips:read`, because a
- * scope is a set and not a rank (ADR-045 rule 4's reasoning, applied here).
+ * A session holds every scope; a token or a grant holds what it was granted,
+ * and a Premium scope only while the owner holds Premium (decision 10:
+ * reading is free, writing and `places:read` are Premium). There is no
+ * implication anywhere: `trips:write` does not satisfy `trips:read`, because
+ * a scope is a set and not a rank (ADR-045 rule 4's reasoning, applied here).
  */
 export function actorHasScope(actor: Actor, scope: ApiScope): boolean {
-  return actor.via === "session" || actor.scopes.has(scope);
+  if (actor.via === "session") return true;
+  if (!actor.scopes.has(scope)) return false;
+  return actor.via === "signed-out" || actor.premium || !scopeRequiresPremium(scope);
+}
+
+/**
+ * The granted Premium scope blocking this actor, or null.
+ *
+ * This is what tells a 402 from a 403 in `route()`: the credential was granted
+ * one of these scopes, so reconnecting or re-minting changes nothing; the
+ * plan is the missing half, and the error can say so. A scope never granted
+ * stays `insufficient-scope`, free or Premium alike.
+ */
+export function actorPremiumScopeBlocked(
+  actor: Actor,
+  scopes: readonly (ApiScope | undefined)[],
+): ApiScope | null {
+  if (actor.via !== "token" && actor.via !== "oauth") return null;
+  if (actor.premium) return null;
+  return scopes.find((scope) => scope !== undefined && actor.scopes.has(scope) && scopeRequiresPremium(scope)) ?? null;
 }
 
 /**
