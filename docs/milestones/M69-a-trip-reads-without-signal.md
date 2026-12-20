@@ -1,7 +1,7 @@
 # M69 — A trip reads without signal, and a cover goes where you put it
 
 **Status (2026-12-20): scoped, every decision answered by Mitchell the same day; started beside
-M65, which stays current until its walk.** ADR-098. Plan:
+M65, which stays current until its walk.** ADR-098 and ADR-099. Plan:
 `docs/plans/2026-12-20-M69-a-trip-reads-without-signal.md`. Part 0 is on
 `claude/trusting-mayer-amgk19` (prose only, merges last).
 
@@ -11,7 +11,9 @@ cover* (asked 2026-10-25 on M49's preview). Asked whether a person should also b
 image link as a cover, he said yes. On offline he added: *"I don't want us to wear every data
 handler in its own custom code to handle this. It either needs to be built into the general way we
 read and write data so it just works magically in background, or it has a single way of syncing
-that works for all data sets."*
+that works for all data sets."* And later the same day: *"let's make it part of the plan to really
+get a handle on network calls"*: one handler for every read and write, tests that enforce it,
+writes optimistic by default with an opt-out, and, some day, any write working offline.
 
 ## Why this exists
 
@@ -43,6 +45,11 @@ notebook typing done offline.
 | D9 | How does a person paste an image link? | **In the cover picker, under the Unsplash grid: *Use an image link*.** It asks for the link, an optional credit (name and link) and an optional description (alt text), then *Use this image*. While it checks, the picker shows *Checking the image…*. A refused link shows its reason inline and changes nothing. An accepted link replaces the cover, centred. |
 | D10 | Who may paste a link? | **Anyone who may change that cover**: a trip's editors and a playbook day's author, on any plan, the same as Unsplash covers. Each person may set at most **30 covers an hour**, so that our image proxy is not used as free hosting. |
 | D11 | Where is a pasted link allowed? | **On trips and on playbook days, published or not**, with one line under the field: *Use an image you have the right to share.* A credit is optional and shown when given. This is the rule the API already has. |
+| D12 | Which calls go through one handler? | **Every browser call to our origin** (about 122 today) goes through one `send()` (ADR-099): reads, writes, polls and keepalive flushes. The server's own calls to outside services keep their own guarded fetchers. |
+| D13 | How is that enforced? | **The existing fetch wall, tightened** (`apps/web/eslint.config.mjs:703-747`, proved by `scripts/check-lint-wall.mjs`). Only `lib/net.ts` is exempt; the wall also bans `XMLHttpRequest`, `navigator.sendBeacon`, `EventSource` and `WebSocket`. `check-lint-wall.mjs` counts the `eslint-disable` lines that switch it off (33 in 25 files today); the count only falls, and is zero at the gate. |
+| D14 | What does "optimistic" do? | **The screen updates at once.** A write names the cached reads it changes. `send()` updates them at once (by default merging the sent fields in; a write can pass its own update), then confirms in the background. On failure it rolls back and shows the shared notice, *Couldn't save · Retry*, through the existing `SaveLight`. `{ optimistic: false, reason }` waits for the server. |
+| D15 | Which writes are optimistic in M69? | **Default on, with a pinned opt-out list.** The trip, notebook-page and cover writes become optimistic. Every other existing write carries `optimistic: false` with its reason, and a test pins the list, so new code is optimistic by default and the list only shrinks. Never optimistic: payments, sign-in and second factors, tokens, closing an account, admin, assistant asks, a pasted cover link, and creates that need a server id. The board's units keep their own queue (ADR-066). |
+| D16 | Offline writes for everything? | **Not in M69; it is the direction (ADR-099 decision 6).** `send()` mints an `Idempotency-Key` on every write now. A later milestone moves each write family from *refuse* to *queue* once its route honours the key. |
 
 ### Interaction sketches (approved 2026-12-20)
 
@@ -102,15 +109,20 @@ One stack. The parts and their files are in the plan.
 |---|---|
 | 1 | *Reposition* on a playbook day's cover (D8) |
 | 2 | Paste an image link as a cover (D9–D11) |
-| 3 | One `send()` for every client request (D6). Mechanical, no behaviour change |
-| 4 | The read cache keeps a copy on the device, the policy table and the sign-out wipe (D3, D6) |
-| 5 | Filling the copy when a trip opens, and the offline bar (D3, D7) |
-| 6 | Moving between a trip's screens offline (D2, D6) |
-| 7 | The outbox, the conflict bar and the read-only board (D4, D5, D6) |
+| 3 | One `send()` for the trip and notebook client modules, the wall tightened around it, and the pinned opt-out list started (D12, D13, D15). No behaviour change |
+| 4 | Account, sign-in, the app lock and analytics onto `send()` (D12). No behaviour change |
+| 5 | Admin, plans, OAuth consent and the rest onto `send()`; the wall's disable count reaches zero (D12, D13). No behaviour change |
+| 6 | Optimistic by default: the interface, `SaveLight` as the notice, the trip, notebook and cover writes, the idempotency key (D14, D15, D16) |
+| 7 | The read cache keeps a copy on the device, the policy table and the sign-out wipe (D3, D6) |
+| 8 | Filling the copy when a trip opens, and the offline bar (D3, D7) |
+| 9 | Moving between a trip's screens offline (D2, D6) |
+| 10 | The outbox, the conflict bar and the read-only board (D4, D5, D6) |
 
 ## Out of scope
 
-- Editing the board offline (ADR-098 says how it would come later).
+- Editing the board offline, and offline writes for any family but notebook pages (ADR-098 and ADR-099 decision 6 say how they come later).
+- Converting every existing write to optimistic (D15 pins the opt-outs instead).
+- Routing the server's own outbound calls through a handler.
 - A cold start with no signal, an offline launcher page, and any service-worker fetch listener.
 - Cover photos and map tiles offline.
 - Uploading an image file as a cover (only links).
@@ -130,6 +142,10 @@ Every box is ticked only with evidence. CI on the top part's head is the e2e evi
 - [ ] **One policy row is enough:** a unit test registers a new key family with one policy row, and its reads are kept and answered offline with no other code. Seen red.
 - [ ] **Retention and privacy:** signing out wipes the store, a different account at start-up wipes it, a trip more than 3 days past its end is dropped, and a 403 or 404 drops that trip (unit or int tests). Seen red.
 - [ ] **No fetch listener, no lost unload flush:** `serviceWorker.test.ts` and the existing unload-flush coverage stay green on the top's CI.
-- [ ] **Contracts and docs:** `docs/contracts/CHANGELOG.md` records the app cover routes' url body, and ADR-098 is accepted.
+- [ ] **One handler, enforced:** adding a raw `fetch` (and, separately, an `XMLHttpRequest`) to a browser component fails `pnpm lint`; an `eslint-disable` for the wall fails `check-lint-wall.mjs`; and the wall's disable count is zero on the top part. Seen red.
+- [ ] **Optimistic by default:** a write with no options updates its cached read at once, and on a refusal rolls back and shows *Couldn't save · Retry*. A write with its own `apply` uses it, and two overlapping writes roll back correctly (unit tests). Seen red.
+- [ ] **Covers are optimistic:** with the server's answer delayed, a new cover position shows at once; with a refusal it rolls back and the notice offers Retry (component test or e2e). Seen red.
+- [ ] **The opt-out list is pinned:** a test lists every `optimistic: false` write with its reason, and it fails when one is added without changing the list. Every write sends an `Idempotency-Key`. Seen red.
+- [ ] **Contracts and docs:** `docs/contracts/CHANGELOG.md` records the app cover routes' url body, and ADR-098 and ADR-099 are accepted.
 - [ ] **CI green** on the top part's PR, retargeted to `main`.
 - [ ] **[walk]** Mitchell, on the top part's preview: a playbook day's cover repositioned on desktop and on his phone; a pasted link on a trip and on a day; on his phone, a trip under way opened, then airplane mode on: board, notebook and a page read; typing in a page, airplane mode off, and it saves.

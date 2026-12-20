@@ -46,8 +46,8 @@ sets take part. No screen and no data handler carries offline code of its own.
    network has failed, and never in place of a fresh read.
 2. **Writes: one `send()`.** Every request in the client data modules (`lib/apiClient.ts`,
    `lib/pagesClient.ts`, `lib/savedNotebooksClient.ts`) goes through one function, `lib/net.ts`,
-   and every write declares its family. A test keeps a raw `fetch(` out of those modules. Account
-   and admin screens that call `fetch` directly carry no trip data and stay as they are. The policy gives each family one of two modes:
+   and every write declares its family. ADR-099 widens this to every browser request, enforced by
+   the tightened fetch wall. The policy gives each family one of two modes:
    - `queue`: the write goes to an IndexedDB outbox with its base version. The outbox merges by
      key, and replays in order on `online` and at app start, in one tab at a time (Web Locks).
    - `refuse`: the screen shows *Reconnect to edit*.
