@@ -768,8 +768,8 @@ Mitchell added from his Inspector run) each added a box; Mitchell's production w
   and its raw message goes back to the client. Mitchell chose to record it, not fix it in M55.
 - KI-2026-10-28-a: the responsive hero guard fails on a first attempt and passes on retry (filed
   by part 10).
-- `docs/candidates.md`, *Claude can search for a cover photo*: a v1 Unsplash search with a
-  quota, and an MCP search tool, deferred out of M55 by Mitchell (the licensing risk is PR 621's).
+- A cover-photo search (a v1 Unsplash search with a quota, and an MCP search tool), deferred out
+  of M55 by Mitchell and dropped from the candidates 2026-12-19 (the licensing risk is PR 621's).
 - `docs/candidates.md`: *Writes made through an API token or a connected app say so* (the
   *"via <client>"* labels, D10), and the operator-console mirror of grants and tokens.
 - Listing Caesura in Claude's connector directory: Mitchell's call, once the connector has been

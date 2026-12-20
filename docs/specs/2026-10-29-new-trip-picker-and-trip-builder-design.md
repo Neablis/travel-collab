@@ -60,8 +60,7 @@ Changes are proposals the person approves (ADR-022, ADR-067); nothing in the age
 and nothing else … if you are asked to [change a trip], say plainly that changes are made inside
 a trip"* (`ai/handleAskRequest.ts`, `accountInstructionBlocks`). Asked to plan a new trip, it
 refuses in prose and offers nothing to press. That is the failure Mitchell describes, and it is
-filed as a candidate (`docs/candidates.md`, *"The assistant knows which surface started the
-conversation, and can start a trip from scratch"*).
+filed as a candidate, since absorbed by M56 and M68.
 
 **Place search only knows our own library.** `searchCities` and `searchPlaces`
 (`lib/apiClient.ts`) match cities that already have published days. The world is reachable only

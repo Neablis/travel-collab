@@ -13,7 +13,7 @@
   notebooks. Until that lands, either keep a way back to the reset in the page's own history, or
   say on the reset confirm that History cannot undo it.
 - **Cross-reference:** KI-2026-09-22-c; M52 decision 9 (Reset to default instead of restoring
-  deleted notebooks; the candidate *Recently deleted: restore any notebook*).
+  deleted notebooks; the candidate *Recently deleted: restore any notebook*, dropped 2026-12-19).
 - **First noted:** 2026-10-24, M52's walk of part 9.
 - **Re-verified 2026-10-25 (KI sweep 2), and it is worse than written.** History's Undo does not
   just miss the reset. It takes back the trip change *behind* it, because a page-only batch never
