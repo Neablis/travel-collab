@@ -56,7 +56,7 @@ here two days later.
   and the stronger case of the two: roaming abroad is exactly when today's plan is most needed.
   `sw.js` forbids a fetch listener today (`:5-19`), and its comments say offline needs its own ADR.
   The smallest version is a read-only cache of an under-way trip's *During the trip* notebook and
-  today's stops, refreshed whenever the trip opens online.
+  today's stops, refreshed whenever the trip opens online. **Placed in M69 (scoped 2026-12-20, ADR-098); M69's gate deletes this entry at close.**
 
 - **Real reviews replace the landing's sample ratings (asked 2026-10-20).** M51 gives the
   landing's sea of day cards sample ratings in `ratingLine`'s format (*★ 4.8 · 37 reviews*, about
@@ -104,7 +104,7 @@ here two days later.
   - **Decisions it needs.** Whether the day cover's stored shape already carries `position`. If
     it does not, this needs a migration and a contract change logged in
     `docs/contracts/CHANGELOG.md`. Also whether choosing a new photo resets the position, as it
-    does for trips.
+    does for trips. **Placed in M69 (scoped 2026-12-20, part 1); M69's gate deletes this entry at close.**
 
 - **Trip chat follow-ups from M46's preview walk (asked 2026-10-13).** Mitchell, testing PR 439:
   - **Link a notebook from a chat message.** *Shipped in PR 446 (2026-10-14), with people as
