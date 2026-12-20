@@ -30,21 +30,6 @@ here two days later.
   connector set `authorKind: "ai"` (M55 leaves `authorKind` as it is today), and what a token
   with no client name is labelled as.
 
-- **Claude can search for a cover photo, through a v1 search with a quota (asked 2026-10-28).**
-  Deferred out of M55 by Mitchell at its close. M55 part 8 (PR 621) gave the connector
-  `set_playbook_cover` / `set_trip_cover`, which take an image URL Claude brings itself, because v1
-  has no cover search. The app's two searches, `trips/[tripId]/cover/search` and
-  `saved-days/[savedDayId]/cover/search`, spend Caesura's Unsplash quota, so
-  `apps/web/src/server/public-api/exposure.ts:219,229` mark both `never` (M49 D8, ADR-081 item 7).
-  The idea: a **v1 Unsplash search endpoint with its own per-token / per-grant quota** (a quota
-  decision, and those two `never` lines reversed or a new v1 route beside them), plus an **MCP
-  search tool** over it, so Claude picks a licensed photo with its attribution instead of any
-  image it found on the web. **The risk it would close (PR 621):** on a published Playbook the
-  cover Claude sets is its public Discover cover at once, it can be any https image with unknown
-  licensing, and `credit` is optional, so it may carry no attribution. v1 tokens could already do
-  this; the connector makes it the easy path. Open: the quota's size and who it is charged to,
-  and whether Unsplash's API terms allow serving search to a third-party client.
-
 - **The operator console shows a person's API tokens and connected apps (asked 2026-10-27).**
   Moved out of M55 at scoping (decision 10): M55's *Connected apps* is in Account → Profile only.
   The M36 account page (`apps/web/src/components/admin/AccountPage.tsx`) shows no tokens today.
@@ -58,35 +43,8 @@ here two days later.
   step because its turn streams. Trip chat's `@assistant` reply lands whole (M52 decision 18),
   so the motion pass gives it only the dots (`ChatPanel.tsx`'s `thinkingUntil`). Showing
   "Searching places…" there means getting tool progress into the chat thread: streamed, or
-  carried on the events poll. That meets the same poll limits as *X is typing* below
-  (ADR-049), so the two may want one transport decision.
-
-- **"X is typing" in trip chat (asked 2026-10-25).** Left out of the motion pass (decision 14).
-  Mitchell's design: on focus and first keystroke, send a short-lived invisible signal that
-  expires after a few seconds, or as soon as that person sends. Others see "X is typing" until
-  then. The app has no live transport: chat refreshes on the events poll (ADR-049), and presence
-  rides that poll with a 5-minute heartbeat (ADR-073 §6). ADR-049 names presence as the one
-  thing a poll serves worse than a stream, so this reopens its Decision 2. Open questions: the
-  freshness to accept (a 2–5s lag at today's interval), the write cost of a typing signal per
-  member, and whether it rides with live assistant progress (above).
-
-- **Recently deleted: restore any notebook (asked 2026-10-24).** Considered for M52 and not
-  taken: Mitchell chose *Reset to default* for the undeletable *Today* notebook instead
-  (decision 9). The idea is a *Recently deleted* list in the notebook index, from which any
-  deleted notebook comes back: fold the page's events up to just before its `PageDeleted`, and
-  recreate it under the **same page id**, so links, history and anything citing the id keep
-  working. Open questions: how long a deleted notebook stays restorable, who may restore it (the
-  editor rule that deletes it, or the owner only), and how it meets
-  `instantiateMissingDefaults`, which re-adds a deleted seed under its old id.
-  KI-2026-09-22-c records what folding a page's history back must not do. Template-version tracking is **not** part of this:
-  Mitchell ruled it out on 2026-10-24 (M52 decision 9).
-
-- **Live flight status: delays, gate changes and a heads-up when they change (asked
-  2026-10-22).** Left out of M52 by Mitchell (decision 4). M52 gives a flight leg its number, its
-  times in each end's zone and a countdown, with no vendor. Live status needs a paid flight-data
-  provider (FlightAware, AeroDataBox, Cirium), a key, a cost line and a terms review, a job that
-  polls flights departing in the next day, and push (below) for the heads-up to reach anyone.
-  Read-only on open, behind `EXTERNAL_DATA_OFFLINE` like weather, is the smallest version.
+  carried on the events poll. That meets the poll limits of ADR-049 (the
+  "X is typing" idea that shared them was dropped 2026-12-19).
 
 - **Push notifications (asked 2026-10-22).** Left out of M52 (decision 7). `public/sw.js` has no
   push handler, and adding one is its own ADR (VAPID keys, a subscriptions table, per-person
@@ -100,29 +58,6 @@ here two days later.
   The smallest version is a read-only cache of an under-way trip's *During the trip* notebook and
   today's stops, refreshed whenever the trip opens online.
 
-- **The book motif across the app: the trip notebook as a bound book, with a page flip
-  (asked 2026-10-20).** Direction B2 of M51's design review: the landing as a real bound book
-  (cloth spine with head-band and stitching, board edges, a stacked fore-edge, a hardback cover),
-  whose pages turn to tell the borrowed-day story (*"Her day 3 becomes your day 1"*). Motion
-  prototype: https://claude.ai/artifact/1nbkRFcYQN4jM2UgVi5J5T. Mitchell, round 1: *"the notebook
-  design is maybe the most ambitious and the one that is currently resonating with me the
-  most"*. **Why it waits**, verbatim: *"i love the book motif but i am not commited to rewriting
-  rest of app right now"*. It only works if the app's notebooks become books too, which is a
-  rewrite of the notebook surfaces, so M51 took C2 instead. His open comments on the prototype go
-  with it:
-  - *"Its not obvious these are books. I dont mind them being single pages, and the page turn will
-    probably still look fine, but they need to be clearly a book for this to work"* (phone).
-  - *"Can we try a different color than the dark blue that can accent the dark green of the rest
-    of the colors? Also any ideas for some more texture to the cover? right now it feels too
-    flat"*.
-  - *"the cost page should be the second to last page, the last page should be the CTA to
-    signup/find a day to start with. Also try out making them top to bottom rather than left to
-    right"*.
-  - *"use the camera, bike, boat emoji on the chips on the cards, and drop them from the top"*.
-
-  Open: whether the notebook screen itself adopts the book (spine, page turn) before the landing
-  does, and how a book reads on a phone. Unplaced; no gate deletes this entry yet.
-
 - **Real reviews replace the landing's sample ratings (asked 2026-10-20).** M51 gives the
   landing's sea of day cards sample ratings in `ratingLine`'s format (*★ 4.8 · 37 reviews*, about
   one in nine *"No reviews yet"*). That reverses M50 part 9's no-invented-rating call for the
@@ -132,18 +67,6 @@ here two days later.
   sea's generator from M51 part 1) takes each day's real rating and count at generation time, and
   the sample values go. Open: the threshold for showing a real count, and whether the sea prefers
   well-reviewed days. Unplaced; no gate deletes this entry yet.
-
-- **Country + tag playbook pages (asked 2026-10-21).** Mitchell, walking PR 510: *"I actually
-  thought we had /playbooks/country/italy/tags/food but we dont, a nice to have feature would be
-  to have more deeply nested tags / country and use those like we do country / city"*. City + tag
-  exists (`app/playbooks/{[copy],live}/city/[slug]/[tag]/page.tsx`); country has only
-  `country/[slug]`. Mirror city/[slug]/[tag]: `tagPath` (`lib/playbookUrls.ts`), `publishedTagPages`
-  (`server/playbooks.ts`, which counts per city only), `tagPageFor` and `tagPage.ts`, so `sitemap.ts`
-  and `placeIndexable` pick it up; city/tag renders no JSON-LD, so add `placeItemListJsonLd` as
-  `country/[slug]` does. Route: `/playbooks/country/<slug>/<tag>` (tag key, so Food is `meal`), not
-  `/tags/`: one shape with city/tag, and `tagPath` gains a branch, not a new scheme. M51's landing
-  accent cells (PR 510) link to country, city and tag pages and could use it. Unplaced; no gate
-  deletes this entry yet.
 
 - **Gesture and keyboard follow-ups left out of M41 (2026-10-10).** Considered while scoping M41
   and left for later, in rough order of value:
@@ -158,23 +81,6 @@ here two days later.
     Google per paste, against a redirect that is not a documented API. Worth it if people are seen
     pasting short links and retyping the place.
 
-- **The assistant on eve: the port, deferred until there are users (asked 2026-10-02,
-  deferred 2026-10-03).** ADR-062 records the decision and the Phase 0 spike's evidence.
-  Mitchell chose a full port onto Vercel's eve framework, with the ledger first. On
-  2026-10-03 he built the ledger (**M31**, which is ADR-062's Phase 1) and parked the rest:
-  *"I want to get some users before i increase the cost of my AI usage by moving to eve and
-  workflow"*.
-  - **Cost.** Phase 0 measured Workflow at roughly 20–70% on top of a turn's model cost.
-  - **Benefit.** It protects real traffic, and there is none yet: `ai-live` is still
-    Simulated in production.
-  - **What is left.** ADR-062 Phases 2–5: the adapter, `apply_proposal`, the client, and the
-    parity gate.
-  - **What reopens it.** One of the four triggers in ADR-062 § *Deferred: the port*: turns
-    lost at the deadline, a feature needing background work, eve 1.0, or paying traffic.
-    That section also keeps the steps for reopening it and the proposed, never-approved
-    parity thresholds.
-  - **Scoped, not placed.** No gate deletes this entry.
-
 - **User memory: the assistant knows who you are and what trips you like
   (asked 2026-10-02).** Deferred out of ADR-062 by agreement. The expected shape is
   a per-user profile derived from the command and event log, recalled through
@@ -182,85 +88,6 @@ here two days later.
   §6 leaves open: whether conversation text is stored at all, and how memory
   behaves on a shared trip. It depends on the eve port (the entry above), which is
   deferred.
-
-- **An architecture map that is generated, drift-checked, and annotated at gate
-  close (designed 2026-09-18 — `docs/specs/2026-09-18-architecture-map-and-drift-audit-design.md`).**
-  Mitchell's ask: a skill that reviews the codebase and keeps an up-to-date
-  diagram of the code and its models, audits it for drift, and updates it — so
-  that reviewing a new feature means reading the diagram rather than re-reading
-  the whole codebase, keeping structure consistent and duplication visible.
-  **Repo automation in the sense of `AGENTS.md`'s "Repo automation" section, not
-  a milestone** — which is why it is here rather than in the list above.
-  Three things were settled in the conversation that designed it:
-  - **Two layers.** A mechanical layer **generated from source and drift-checked
-    in CI** (the `content:verify` / `seed:verify` / lint-wall precedent), and an
-    annotation layer **written by a person or agent**. The split is the one
-    `pnpm state` and `/roadmap` already use, and the reason is this repo's own
-    history: `STATUS.md` records that a drifted first-read file is worse than
-    none, and that **the stale section was the defect, length only the symptom**.
-  - **The annotation layer is written at GATE CLOSE, not from scratch** —
-    Mitchell's argument, and it is right: describing a part of the system is far
-    cheaper at the end of the milestone that built it, with the context live,
-    than reconstructed cold later. Its home is the **gate-close checklist** in
-    `docs/milestones/README.md`, which has already grown once for exactly this
-    reason (step 5, STATUS.md, was missing and cost two gates).
-  - **Known issues bind to diagram nodes, and the binding is DERIVED.** KI
-    entries already carry an `- **Area:**` line of real paths; map path → node
-    from those rather than adding a field, so none of the ~68 open entries needs
-    editing and there is nothing new to keep in sync. The payoff: an agent about
-    to change an area can ask what is already known-broken there, which makes
-    `CLAUDE.md` rule 2 structural rather than remembered.
-  **One thing it will not do, stated so it is not expected**: a diagram does not
-  enforce DRY, it makes duplication *visible*. `KI-20260905-o`'s 21 files
-  hand-enumerating activity fields would render beautifully and still compile
-  green. What enforces DRY here is executable — the lint wall, the contracts
-  protocol, `soleWriter.test.ts`, `planVersions.noExtension.test.ts`.
-  **Approved in principle 2026-09-18; the spec is for approval and mints
-  nothing.** Proposed to run before M23.
-  **Status (audited 2026-09-25): the drift-check half shipped** — `pnpm arch`
-  runs dependency-cruiser inside `pnpm lint` (#204, `AGENTS.md`'s architecture
-  wall). **What is left:** a committed map, or the `pnpm map --for <path>`
-  query that `docs/reviews/2026-09-23-architecture-wall-first-run.md` proposes
-  instead (`pnpm arch:graph` only prints Mermaid on demand); the gate-close
-  annotation step, which `docs/milestones/README.md` records as not adopted and
-  `scripts/milestone.mjs`'s checklist does not have; and the KI `Area:` → node
-  binding.
-  **Status (2026-10-17): the annotation layer exists by hand.**
-  `docs/architecture/SYSTEM-DESIGN.md` (as of 2026-10-05) is the as-built design, and `CLAUDE.md`
-  points to it; it is written by a person, not at gate close, and its own header says nothing
-  checks it. Still not built: the generated map (that file says so), the gate-close step, and
-  the KI binding.
-
-- **AI cost/quality tuning — "best model for my buck" (Mitchell, 2026-07-25).**
-  **Thread (1), prompt trimming, was measured on 2026-07-27 and is NOT worth
-  doing.** The per-round-trip payload is small: context envelope ~623 tokens for
-  a 7-day/21-activity trip (board surface; 858 for `combined`), derived planning
-  tool schemas ~816 tokens, system rules ~450 — about **1,900 tokens per model
-  round-trip**. The live run that recorded ~33.5k input tokens was therefore
-  ~18 round-trips, not a fat prompt: the cost was **step count**, which the
-  2026-07-26 step-budget fix already addressed (system prompt now tells the
-  model to emit every call in one message; typical runs should be 1–3 steps).
-  Trimming `context.ts` would save tens of tokens per step and cost legibility.
-  **Watch `meta.steps` instead — that is the cost driver, and it is already
-  instrumented.**
-  **Thread (2), the model harness, still stands and is the valuable half:**
-  build a small harness that runs a fixed set of representative prompts (e.g.
-  "plan a N-day trip", "move X to day 2", "add lunch on day 3") against several
-  gateway models and records, per model, the `meta` we already emit
-  (input/output tokens, steps, durationMs) alongside a quality score (did the
-  batch apply? correct day placement? no dropped/duplicate commands?). Goal:
-  pick the cheapest model that clears a quality bar. Weak models loop and
-  over-generate; the harness makes that measurable instead of anecdotal.
-  **Status (audited 2026-09-25):** the measuring side exists — `ai.ask` usage
-  records and the `ai-usage` skill that reports them, and a replay harness over
-  recorded transcripts (`server/ai/eval/replay.int.test.ts`, which closed
-  KI-011). What does not exist is the comparison itself: nothing runs the same
-  prompts against several models and scores them side by side.
-  **Status (2026-10-17): M33 built the harness.** `pnpm --filter web eval` runs the live set
-  through the real `/ask` handler on production's per-tier models and scores each turn by code,
-  and `EVAL_MODEL_<TIER>` swaps one tier's model to measure a candidate against the same prompts
-  (`docs/milestones/M33-evals.md`); the 2026-10-05 cheap-tier switch was chosen that way. What
-  is left is only a sweep of several models in one run, and a table of the results.
 
 - **Reposition a playbook day's cover, as the trip band does (asked 2026-10-25).** Mitchell,
   walking M49's preview: *"Is it expected i cant reposition the playbook covers?"*, then *"make it
@@ -279,24 +106,6 @@ here two days later.
     `docs/contracts/CHANGELOG.md`. Also whether choosing a new photo resets the position, as it
     does for trips.
 
-- **The assistant knows which surface started the conversation, and can start a trip from scratch
-  (asked 2026-10-13).** Mitchell, walking M45 on production: *"it should be conscious of what tab
-  started the conversation and outside a specific trip should be a place to have the tool to start
-  a new trip"*, and *"we want to do [that] from the assistant … file that as a future improvement
-  to build"*.
-  - **What exists.** M45 (`docs/milestones/M45-the-assistant-beyond-one-trip.md`, the assistant
-    beyond one trip) put an assistant on Home and on the playbook pages. A playbook day's assistant
-    can **start a trip with this day**, as a proposal that runs after Approve (M45 decision 9).
-    Nothing starts a brand-new trip from scratch: asked to do that on Home, the assistant refused.
-  - **The idea.** The assistant is aware of the surface or tab that opened it (Home, a playbook
-    day, a trip, and so on) and acts accordingly. Outside a specific trip, for example Home's
-    account assistant, it has a tool to start a new trip from scratch. M45's
-    start-a-trip-from-a-day proposal and Approve flow is the natural shape.
-  - **Designed 2026-10-29** with the New-trip redesign:
-    `docs/specs/2026-10-29-new-trip-picker-and-trip-builder-design.md` (a picker for everyone, a
-    paid trip builder on a draft, `hand_off` so the assistant never declines without a button).
-  **Not placed.**
-
 - **Trip chat follow-ups from M46's preview walk (asked 2026-10-13).** Mitchell, testing PR 439:
   - **Link a notebook from a chat message.** *Shipped in PR 446 (2026-10-14), with people as
     well: `@` mentions a person or a notebook, checked server-side against the trip.*
@@ -304,11 +113,6 @@ here two days later.
     today only draws their name; nothing tells them.
   - **Group a run of messages.** When one person sends several messages in a row within 30 minutes,
     show the author once and draw the run as one visual block.
-
-- **The tier charts show gross added and lost, not only net (Mitchell, 2026-10-17, at M47's
-  part 4).** `tier_weekly` holds one count per plan per week, so the Users tab can draw net change
-  only. *+N added / −N lost* needs a per-account weekly snapshot (or a holdings diff in the rollup
-  job), so the job can tell an account that moved between tiers from one that joined or left.
 
 - **The trip page renders its first data on the server (found by PR 481's audit, 2026-10-18).**
   The biggest load-time item that pass left out: it was larger than a cleanup.
@@ -323,34 +127,6 @@ here two days later.
     build the demo's `TripDetail` at build time).
   - **Measure first and after:** the Vercel Real Experience Score and Sentry, which PR 481 had no
     access to. Its numbers came from a local production build.
-
-- **The Overview document is in the first HTML (found by PR 486, 2026-10-18).** On a phone the
-  trip page's LCP element is a `<p>` of the Overview notebook. Since PR 486 the first HTML holds
-  the trip's header and the lens's skeleton, but no lens: the board is `inert` and every lens is
-  its placeholder until hydration (so no tap lands on a dead control, and a phone sees no lens in
-  its desktop form — only, at `?view=Plan`, the placeholder's day chips in the body, which move
-  into the pinned header once the phone hook corrects), and the lens's chunk loads after it. The paragraph then waits on the
-  editor too: `PageEditor` creates TipTap with `immediatelyRender: false`. It needs a static
-  server render of the document — TipTap's static renderer or `generateHTML`, a new dependency,
-  or a second renderer — swapped for the editor once the editor exists. Mitchell deferred it on
-  2026-10-18, out of the trip page's first-data stack. Measured in PR 486.
-  - **What PR 486 measured** (Lighthouse 12, mobile, local production build, median of 5,
-    devtools throttling): LCP 10.70s on main, 8.11s with the PR. Under Lighthouse's default
-    simulated throttling LCP is about 7.7s for every variant, because Lantern charges all
-    JavaScript evaluation before the paint. A throwaway prototype that put the Overview's
-    paragraphs in the server HTML, in the editor's own classes, moved the observed (unthrottled)
-    LCP to the first paint but not the simulated one — so a static render's lab value has to be
-    judged under devtools throttling. LCP's remaining ~8s is main-thread render delay, not
-    network: React hydrating the board in the framework chunk, about 2.7s of scripting at 4x.
-  - **A phone's first HTML is the desktop form until hydration.** `useIsPhone` is `false` on
-    the server and on the first client render, so `TripHeader` (its one-row phone header) is
-    drawn in its desktop form in the server HTML and shifts when the hook corrects after
-    hydration. Before PR 486 it did not render until the provider had loaded, by which time the
-    hook had. The lenses no longer do this, being placeholders until hydration, except that
-    Plan's placeholder draws its day chips in the body, where a phone pins them in the header
-    after hydration. Accepted for
-    part 1; the fix is the same breakpoint in CSS (`max-md:`) wherever the form is only a
-    restyle.
 
 - **Trip requests stop re-reading the whole trip (found by PR 481's audit, 2026-10-18).** Every
   `/api/trips/[tripId]/**` request runs `requireTripAccess`, which reads and Zod-parses the whole
@@ -403,18 +179,6 @@ here two days later.
   - `@sentry/nextjs` / `@sentry/profiling-node` 10 → 11.
   - `@atlaskit/pragmatic-drag-and-drop` 3 → 4, together with auto-scroll ≥3.2.1, which
     `dependabot.yml` pins until this migration (`check-singletons`).
-
-- **Facts from PR 485's Lighthouse pass, kept so they are not measured again (2026-10-18).**
-  - **"Legacy JavaScript" is Next's own `polyfill-module`** (`Array.prototype.at`, `flat`,
-    `Object.hasOwn`, `URL.canParse`…, ~15KB raw). Next ships it unconditionally and `browserslist`
-    cannot remove it. Aliasing it away would also drop `URL.canParse` for Safari 16. Left alone.
-  - **The Replay split can regress silently.** PR 485 moved Sentry Replay into a chunk loaded at
-    idle (`lib/lazySentryReplay.ts`). Any static client reference to `Sentry.replayIntegration`
-    pulls rrweb back into every page with every test green. A build-output check beside
-    `check:build-sentry` (no `rrweb` in `rootMainFiles`) would hold it.
-  - **Prefetch volume on `/playbooks`:** 20+ RSC prefetches on load, each card link twice. Left
-    alone on purpose, because they are what makes opening a day feel instant. Revisit only if
-    field data shows contention.
 
 - **The share page shows a stop is booked (found 2026-11-02, M44 pre-walk).** M44's share API
   already returns `booking: { provider }` for a booked stop (no code, no link), but the share

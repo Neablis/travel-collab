@@ -370,7 +370,7 @@ holding the gate:
 - Re-proving the gate's red evidence after pruning: KI-2026-10-22-b.
 - Checking production's sea links: KI-2026-10-20-c.
 - Filed during the build and still open: KI-2026-10-20-b and KI-2026-10-21-a.
-- Real reviews on the landing's cards, and the book motif across the app: `docs/candidates.md`.
+- Real reviews on the landing's cards, in `docs/candidates.md`; the book motif across the app was dropped 2026-12-19.
 - The Railay stops are still unpinned until the geocoder re-pins them (decision 12).
 
 ## Spend
