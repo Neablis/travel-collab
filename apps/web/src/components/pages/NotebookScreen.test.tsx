@@ -34,7 +34,10 @@ import { registerPhoneAsk, usePhoneAsk } from "@/components/nav/phoneAsk";
 import { DEMO_TRIPS } from "@/lib/demoTrip";
 import { fetchTripAccess } from "@/lib/apiClient";
 import { fetchSavedNotebooks } from "@/lib/savedNotebooksClient";
-import { cachedRead } from "@/lib/queryCache";
+import { attachDeviceStore, cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { offlinePolicy } from "@/lib/offline/policy";
+import { warmSteps } from "@/lib/offline/warm";
+import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 
 /**
@@ -999,5 +1002,45 @@ describe("NotebookScreen — the states between asked and answered", () => {
 
     expect(await screen.findByRole("region", { name: "Your notebooks" })).toBeTruthy();
     expect(screen.queryByTestId("ask-tab")).toBeNull();
+  });
+});
+
+// M69 part 8: the device can answer this screen offline only for the keys it was
+// given when the trip opened. The screen is not changed for it; what has to
+// agree is the key each read is made under and the key `warmTrip` fills.
+describe("NotebookScreen's reads and what a trip's warm fills", () => {
+  afterEach(() => attachDeviceStore(null));
+
+  it("asks the device for no key that warming does not fill", async () => {
+    clearQueryCache();
+    const asked: string[] = [];
+    const recording: DeviceStore = {
+      read: async (key) => {
+        asked.push(key);
+        return null;
+      },
+      write: async () => undefined,
+      dropTrip: async () => undefined,
+    };
+    attachDeviceStore(recording);
+    // No network: each read falls back to the device, which is where its key shows.
+    server.use(
+      http.get("/api/trips/:tripId/pages", () => HttpResponse.error()),
+      http.get("/api/trips/:tripId", () => HttpResponse.error()),
+    );
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    await waitFor(() => expect(asked).toContain(tripKeys.pages(TRIP_ID)));
+    await waitFor(() => expect(asked).toContain(tripKeys.detail(TRIP_ID)));
+
+    const filled: string[] = [];
+    for (const row of offlinePolicy.filter((r) => r.warm)) {
+      await warmSteps[row.family]?.(TRIP_ID, async (key) => {
+        filled.push(key);
+        return { ok: false, error: { status: 0, message: "not read here" } };
+      });
+    }
+    const screenKeys = asked.filter((key) => key.startsWith(tripKeys.all(TRIP_ID)));
+    expect(screenKeys.length).toBeGreaterThan(0);
+    for (const key of screenKeys) expect(filled, key).toContain(key);
   });
 });

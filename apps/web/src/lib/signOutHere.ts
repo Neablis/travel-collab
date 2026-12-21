@@ -4,7 +4,7 @@ import { forgetActivity } from "@/lib/pwaLock";
 import { clearSignedInHint } from "@/lib/sessionHint";
 import { offlineStatus } from "@/lib/offline/status";
 import { wipeDeviceStore } from "@/lib/offline/store";
-import { attachDeviceStore } from "@/lib/queryCache";
+import { detachAccount } from "@/lib/offline/device";
 
 /** The longest sign-out waits on the device copy being emptied. A blocked database must not keep a person signed in. */
 const WIPE_WAIT_MS = 2_000;
@@ -33,7 +33,7 @@ export function signOutHere(userId: string | null | undefined): void {
   forgetActivity();
   clearSignedInHint();
   // Nothing may be answered from the copy from here on, wiped yet or not.
-  attachDeviceStore(null);
+  detachAccount();
   offlineStatus.reset();
   void withinWait(wipeDeviceStore()).then(() => signOut({ callbackUrl: "/" }));
 }

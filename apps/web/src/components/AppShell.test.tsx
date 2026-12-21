@@ -2,6 +2,9 @@ import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { AppHeader } from "@/components/AppHeader";
 import { PhoneTabBar } from "@/components/nav/PhoneTabBar";
+import { DeviceCopy } from "@/components/offline/DeviceCopy";
+import { OfflineBar } from "@/components/offline/OfflineBar";
+import { SessionUserProvider } from "@/components/account/useSessionUser";
 import { RouteViewTransition } from "@/components/RouteViewTransition";
 import { AppShell } from "./AppShell";
 
@@ -43,5 +46,21 @@ describe("AppShell's route cross-fade", () => {
   it("names the header and the phone tab bar out of it, so they hold still", () => {
     expect(viewTransitionsOn(pathTo(shell, (e) => e.type === AppHeader) ?? [])).toEqual(["app-header"]);
     expect(viewTransitionsOn(pathTo(shell, (e) => e.type === PhoneTabBar) ?? [])).toEqual(["phone-tab-bar"]);
+  });
+});
+
+// M69: the shell is where offline lives for the UI. The bar sits with the page
+// but outside its cross-fade (it must not fade with every route), and the copy
+// of trips opens under the session, which is where the account is known.
+describe("AppShell's offline pieces", () => {
+  it("mounts the offline bar, held still while the page cross-fades", () => {
+    const path = pathTo(shell, (e) => e.type === OfflineBar) ?? [];
+    expect(path.length).toBeGreaterThan(0);
+    expect(viewTransitionsOn(path)).toEqual([]);
+  });
+
+  it("opens the device copy under the session provider, so it knows the account", () => {
+    const path = pathTo(shell, (e) => e.type === DeviceCopy) ?? [];
+    expect(path.some((e) => e.type === SessionUserProvider)).toBe(true);
   });
 });

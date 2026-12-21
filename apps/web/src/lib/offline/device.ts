@@ -1,0 +1,52 @@
+import { openDeviceStore, type DeviceStore } from "@/lib/offline/store";
+import { attachDeviceStore } from "@/lib/queryCache";
+
+/**
+ * **Whose copy this browser holds**, once the signed-in account is known
+ * (ADR-098 decision 6). `openDeviceStore` wipes a copy that belongs to another
+ * account, or to nobody, so one person's trips are never read back to the next
+ * to sign in; this is the one place that asks it to, from the app shell and
+ * nowhere else.
+ *
+ * It also keeps the opened store, so the warm step (`warm.ts`) writes to the
+ * very copy the read cache answers from.
+ */
+type Open = (accountKey: string) => Promise<DeviceStore>;
+
+let opening: Promise<DeviceStore | null> = Promise.resolve(null);
+let attachedFor: string | null = null;
+/** A later `attachAccount` or `detachAccount` supersedes an open still running. */
+let generation = 0;
+
+/**
+ * Opens the copy for `accountKey` and attaches it to the read cache. Asking
+ * again for the account already attached does nothing. A failed open leaves the
+ * app as it was before M69: reads go to the network and nothing is kept.
+ */
+export function attachAccount(accountKey: string, open: Open = (key) => openDeviceStore(key)): void {
+  if (attachedFor === accountKey) return;
+  attachedFor = accountKey;
+  const mine = ++generation;
+  attachDeviceStore(null);
+  opening = open(accountKey).then(
+    (store) => {
+      if (mine !== generation) return null;
+      attachDeviceStore(store);
+      return store;
+    },
+    () => null,
+  );
+}
+
+/** Nobody is signed in, or sign-out is under way: nothing is read from or written to the copy any more. */
+export function detachAccount(): void {
+  attachedFor = null;
+  generation += 1;
+  attachDeviceStore(null);
+  opening = Promise.resolve(null);
+}
+
+/** The attached copy, waiting for an open still running; `null` with none. */
+export function deviceStore(): Promise<DeviceStore | null> {
+  return opening;
+}

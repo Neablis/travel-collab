@@ -49,6 +49,10 @@ async function lateAnswerErrors(release: () => void): Promise<unknown[]> {
   return errors;
 }
 
+// The device copy `warmTrip` fills, in place of the one the app shell opens.
+const deviceStoreMock = vi.fn();
+vi.mock("@/lib/offline/device", () => ({ deviceStore: () => deviceStoreMock() }));
+
 vi.mock("@/lib/apiClient", async (orig) => {
   const actual = await orig<typeof import("@/lib/apiClient")>();
   return {
@@ -82,6 +86,7 @@ const accessAs = (myRole: "owner" | "editor" | "viewer") => ({
 });
 
 beforeEach(() => {
+  deviceStoreMock.mockReset().mockResolvedValue(null);
   resetQueueDrains();
   sendTripCommandMock.mockReset();
   sendTripCommandBatchMock.mockReset();
@@ -2214,5 +2219,92 @@ describe("TripProvider unload flush (KI-5)", () => {
     act(() => { window.dispatchEvent(new Event("pagehide")); });
 
     expect(sendTripUnitsMock).not.toHaveBeenCalled();
+  });
+});
+
+// M69 part 8: a trip that has loaded is filled onto the device when it is in the
+// window (D3). The window and the filling are `warmTrip`'s; this is that the
+// provider asks, once it is ready, and not before and not with no signal.
+describe("TripProvider fills the device copy", () => {
+  const underway = () =>
+    tripDetailFixture({
+      tripId: "x",
+      days: [{ dayId: "d1", activityIds: [], date: "2027-06-11", costSubtotal: 0 }],
+    });
+  const copy = () => ({ read: vi.fn(), write: vi.fn(async () => undefined), dropTrip: vi.fn(async () => undefined) });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
+    clearQueryCache();
+    // `send` is not mocked here, so the notebook and globals reads warm makes
+    // reach this, and a 500 is an answer the cache never stores.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a trip in the window once the board has loaded", async () => {
+    const store = copy();
+    deviceStoreMock.mockResolvedValue(store);
+    fetchTripDetailMock.mockResolvedValue({ ok: true, value: underway() });
+    render(
+      <TripProvider tripId="x">
+        <Probe />
+      </TripProvider>,
+    );
+    await waitFor(() => expect(store.write).toHaveBeenCalledWith(tripKeys.detail("x"), expect.objectContaining({ tripId: "x" })));
+    expect(store.dropTrip).not.toHaveBeenCalled();
+  });
+
+  it("drops the copy of a trip outside the window instead", async () => {
+    const store = copy();
+    deviceStoreMock.mockResolvedValue(store);
+    render(
+      <TripProvider tripId="x">
+        <Probe />
+      </TripProvider>,
+    );
+    await waitFor(() => expect(store.dropTrip).toHaveBeenCalledWith("x"));
+    expect(store.write).not.toHaveBeenCalled();
+  });
+
+  it("waits for the board to load before it looks at the device", async () => {
+    fetchTripDetailMock.mockReturnValue(new Promise(() => undefined));
+    render(
+      <TripProvider tripId="x">
+        <Probe />
+      </TripProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(deviceStoreMock).not.toHaveBeenCalled();
+  });
+
+  it("does nothing while the browser has no signal, and fills the copy when the signal returns", async () => {
+    const onLine = (value: boolean) => {
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+      window.dispatchEvent(new Event(value ? "online" : "offline"));
+    };
+    const store = copy();
+    deviceStoreMock.mockResolvedValue(store);
+    fetchTripDetailMock.mockResolvedValue({ ok: true, value: underway() });
+    onLine(false);
+    try {
+      render(
+        <TripProvider tripId="x">
+          <Probe />
+        </TripProvider>,
+      );
+      await waitFor(() => expect(screen.getByTestId("trip").textContent).toBe("Rome 2027"));
+      expect(deviceStoreMock).not.toHaveBeenCalled();
+      act(() => onLine(true));
+      await waitFor(() => expect(store.write).toHaveBeenCalledWith(tripKeys.detail("x"), expect.objectContaining({ tripId: "x" })));
+    } finally {
+      onLine(true);
+    }
   });
 });

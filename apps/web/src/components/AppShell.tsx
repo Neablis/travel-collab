@@ -4,6 +4,8 @@ import { AppHeader } from "@/components/AppHeader";
 import { CommandPalette } from "@/components/palette/CommandPalette";
 import { RouteViewTransition } from "@/components/RouteViewTransition";
 import { PhoneTabBar, PhoneTabBarFallback } from "@/components/nav/PhoneTabBar";
+import { DeviceCopy } from "@/components/offline/DeviceCopy";
+import { OfflineBar } from "@/components/offline/OfflineBar";
 import { PreferencesProvider } from "@/components/account/PreferencesProvider";
 import { type SessionUser, SessionUserProvider } from "@/components/account/useSessionUser";
 import type { AccountPreferencesRead } from "@/lib/apiClient";
@@ -65,6 +67,12 @@ export function AppShell({
           <RouteViewTransition name="app-header">
             <AppHeader />
           </RouteViewTransition>
+          {/* The copy of trips kept on this device opens here, once the session names the
+              account, and the bar that says it is being shown sits under the header: both
+              are the shell's, so no screen carries offline code of its own (ADR-098). The
+              notebook index draws no trip header, which is why the bar is not the header's. */}
+          <DeviceCopy />
+          <OfflineBar />
           {/* ⌘K, from every app page (M41 D9). The page below registers what it offers. */}
           <CommandPalette />
           {/* `.phone-tab-bar-inset` (globals.css) keeps the page's last row clear
