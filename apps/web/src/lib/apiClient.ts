@@ -1246,7 +1246,7 @@ export async function createTripShare(tripId: string): Promise<ApiResult<TripSha
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/shares`, method: "POST" },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+      { family: "share", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
     );
     return await readJson(res, (data) => TripShare.parse((data as { share: unknown }).share));
   } catch (err) {
