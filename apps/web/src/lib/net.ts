@@ -126,6 +126,12 @@ export type SendOptions = {
    * the cached reads under it are cleared on the way out, whatever the outcome.
    */
   scope?: string;
+  /**
+   * The device keys this write makes stale, when that is fewer than its family's
+   * side of the scope: a page autosave changes its own page, not the other pages
+   * nor the list. Without it a write drops everything on its side (`staleAfterWrite`).
+   */
+  stale?: readonly string[];
 };
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
@@ -331,7 +337,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
-    if (scope !== undefined) endWrite(scope, { applied, family: options.family });
+    if (scope !== undefined) endWrite(scope, { applied, family: options.family, stale: options.stale });
   }
   if (write && !res.ok && !options.selfReported) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);

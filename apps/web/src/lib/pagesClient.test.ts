@@ -1,5 +1,5 @@
 import { newPageDoc } from "@tc/contracts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import * as pagesClientModule from "@/lib/pagesClient";
@@ -22,7 +22,7 @@ import {
   updatePage,
 } from "@/lib/pagesClient";
 import { pageFixture } from "@tc/factories";
-import { cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
+import { attachDeviceStore, cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { makePagesHandlers } from "@/mocks/handlers";
 
@@ -71,6 +71,24 @@ describe("pagesClient", () => {
     await updatePage(TRIP_ID, page.id, { title: "Renamed" });
     await updatePage(TRIP_ID, page.id, { title: "x".repeat(70_000) }, { keepalive: true });
     expect(seen).toEqual([true, false, false]);
+  });
+
+  // The autosave runs every few seconds while typing; offline, the traveller then opens
+  // another page or the notebook list, which must still be on the device.
+  it("an autosave drops its own page's device copy and no other page's, nor the list", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    const OTHER_PAGE = "00000000-0000-4000-8000-000000000009";
+    server.use(...makePagesHandlers([page]));
+    const store = { read: vi.fn(), write: vi.fn(), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
+    attachDeviceStore(store);
+    await updatePage(TRIP_ID, page.id, { title: "Renamed" });
+    attachDeviceStore(null);
+    const stale = store.dropUnder.mock.calls[0]?.[1];
+    expect([page.id, OTHER_PAGE].map((id) => [stale?.(tripKeys.page(TRIP_ID, id)), stale?.(tripKeys.pageView(TRIP_ID, id))])).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+    expect(stale?.(tripKeys.pages(TRIP_ID))).toBe(false);
   });
 
   it("fetches a single page by id, and 404s for an unknown id", async () => {
