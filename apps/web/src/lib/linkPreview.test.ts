@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { linkPreviewMetadata } from "./linkPreview";
 
-// The marker package is a build-time guard only; the test runs outside Next.
-vi.mock("server-only", () => ({}));
-
 const fetchMock = vi.fn();
 
 afterEach(() => {
