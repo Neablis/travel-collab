@@ -147,8 +147,42 @@ describe("CoverPicker — Use an image link", () => {
     expect((screen.getByRole("textbox", { name: "Credit name (optional)" }) as HTMLInputElement).value).toBe("Ana Reis");
     expect((screen.getByRole("textbox", { name: "Description (optional)" }) as HTMLInputElement).value).toBe("Boats");
 
-    // With the link mode closed again, Escape is the dialog's own.
     await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Image link" })).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Use an image link" }).matches(":focus")).toBe(true);
+
+    // With the link mode closed again, one Escape is the dialog's own.
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("leaves an Escape from outside the picker to the dialog, link mode still open", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange} title="Cover photo">
+        <button type="button">Elsewhere in the dialog</button>
+        <CoverPicker api={apiWith(vi.fn(ok))} canEdit initial={null} heading={false} />
+      </Dialog>,
+    );
+    await openMode();
+    screen.getByRole("button", { name: "Elsewhere in the dialog" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.getByRole("textbox", { name: "Image link" })).toBeTruthy();
+  });
+
+  it("lets Escape dismiss the dialog while the link is being checked", async () => {
+    const onOpenChange = vi.fn();
+    const setUrl = vi.fn(() => new Promise<CoverResult<TripCover>>(() => {}));
+    render(
+      <Dialog open onOpenChange={onOpenChange} title="Cover photo">
+        <CoverPicker api={apiWith(setUrl)} canEdit initial={null} heading={false} />
+      </Dialog>,
+    );
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), `${LINK}{Enter}`);
+    expect(setUrl).toHaveBeenCalledTimes(1);
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

@@ -518,6 +518,7 @@ function LinkMode({
   const [error, setError] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const linkRef = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const fieldsId = useId();
 
   useEffect(() => {
@@ -556,21 +557,24 @@ function LinkMode({
   // Escape closes this mode and nothing around it. A listener on `window`, in
   // the capture phase, because the host dialog's own Escape (Radix) is a
   // capture listener on `document` and runs before any React handler: it
-  // skips its dismiss when the event is already `defaultPrevented`. Not while
-  // a check is out: closing then would hide the answer.
+  // skips its dismiss when the event is already `defaultPrevented`. Only for
+  // an Escape that starts inside the picker (a layer opened above it keeps its
+  // own), and not while a check is out: closing then would hide the answer, so
+  // it passes through and the host can still be dismissed.
   useEffect(() => {
     if (!open) return;
     const onEscape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || checking) return;
+      if (!(e.target instanceof Node) || !root.current?.contains(e.target)) return;
       e.preventDefault();
-      if (!checking) close();
+      close();
     };
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
   });
 
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={root} className="flex flex-col gap-2">
       <Button
         ref={toggle}
         variant="ghost"
