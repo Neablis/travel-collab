@@ -90,9 +90,6 @@ export function TripCoverBanner({
   // read): no retry can store a position on it, so the mode closes and says
   // so. Held against the cover it was found for, so any newer read clears it.
   const [removed, setRemoved] = useState<TripCover | null>(null);
-  // The cover a *Remove* failed on. Held against it, as `removed` is, so a
-  // saved position or a new cover (each a newer cover) drops the alert.
-  const [removeFailed, setRemoveFailed] = useState<TripCover | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // Back to the cover itself, not to <body>: the mode's controls are gone.
   const done = () => {
@@ -100,25 +97,24 @@ export function TripCoverBanner({
     requestAnimationFrame(() => trigger.current?.focus());
   };
   const save = async (position: number) => {
-    const result = await setTripCoverPosition(tripId, position);
+    // `send()` has already moved the cached cover, so the band is at the new
+    // position and the mode closes now, not after the round trip. A refusal puts
+    // the cover back and the save light offers Retry.
+    const sending = setTripCoverPosition(tripId, position);
+    done();
+    const result = await sending;
     if (!result.ok) {
-      if (result.error.message !== "no-cover") return false;
-      setRemoved(cover);
-      done();
+      if (result.error.message === "no-cover") setRemoved(cover);
       return false;
     }
     primeCached(coverKeys.trip(tripId), result.value);
-    done();
     return true;
   };
   const remove = async () => {
-    setRemoveFailed(null);
+    // The band is gone from the moment this is sent (`send()` applied it); a
+    // refusal brings it back, and the save light says it was not removed.
     const result = await clearTripCover(tripId);
-    if (!result.ok) {
-      setRemoveFailed(cover);
-      trigger.current?.focus();
-      return;
-    }
+    if (!result.ok) return;
     primeCached(coverKeys.trip(tripId), null);
     onRemoved?.();
   };
@@ -127,12 +123,7 @@ export function TripCoverBanner({
     else if (action === "reposition") setDraft(cover.position);
     else void remove();
   };
-  const notice =
-    removed === cover
-      ? "This cover was removed, so its position wasn’t saved."
-      : removeFailed === cover
-        ? "Couldn’t remove the cover. Try again."
-        : null;
+  const notice = removed === cover ? "This cover was removed, so its position wasn’t saved." : null;
   return (
     <CoverImage
       photo={draft === null ? cover : { ...cover, position: draft }}

@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { apiUrl, networkError, OPT_OUT_REASON, refusal, send } from "@/lib/net";
-import { cachedRead, clearQueryCache, writesOpen } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import {
+  apiUrl,
+  clearSendFailures,
+  getSendFailures,
+  networkError,
+  OPT_OUT_REASON,
+  refusal,
+  retryFailedSends,
+  send,
+} from "@/lib/net";
+import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
+import { coverKeys, tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const WRITE = { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED } as const;
@@ -14,6 +23,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   clearQueryCache();
+  clearSendFailures();
 });
 
 describe("send", () => {
@@ -28,7 +38,7 @@ describe("send", () => {
     expect(fetchMock).toHaveBeenCalledWith(apiUrl("/api/trips"), {
       method: "POST",
       body: "{}",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": expect.any(String) },
     });
   });
 
@@ -41,6 +51,11 @@ describe("send", () => {
 
   it.each(["POST", "PUT", "PATCH", "DELETE"])("rejects a %s that names no opt-out, before any request leaves", async (method) => {
     await expect(send({ path: "/api/trips", method })).rejects.toThrow(/optimistic: false/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a write that names neither affects nor an opt-out, before any request leaves", async () => {
+    await expect(send({ path: "/api/trips", method: "POST" }, { family: "trip" })).rejects.toThrow(/affects/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -103,6 +118,230 @@ describe("send", () => {
       await cachedRead(key, read);
       expect(read).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+const COVER = { source: "url", url: "https://x.test/a.jpg", alt: null, credit: null, position: 50 };
+const key = coverKeys.trip(TRIP);
+
+/** A response that stays unanswered until the test lets it through, or fails it. */
+function held() {
+  let answer!: (res: Response) => void;
+  let fail!: (err: Error) => void;
+  const promise = new Promise<Response>((resolve, reject) => {
+    answer = resolve;
+    fail = reject;
+  });
+  return { promise, answer, fail };
+}
+const ok = () => new Response("{}", { status: 200 });
+const refused = (status = 500, body: object = { error: "no" }) => new Response(JSON.stringify(body), { status });
+const PATCH = (position: number) => ({
+  path: "/api/trips/x/cover",
+  method: "PATCH",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ position }),
+});
+const AFFECTS_COVER = { family: "cover", affects: [{ key }] } as const;
+
+describe("an optimistic write", () => {
+  it("shows its sent fields on the cached read at once, before the server has answered", async () => {
+    primeCached(key, COVER);
+    const pending = held();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const sending = send(PATCH(80), AFFECTS_COVER);
+    expect(peekCached(key)).toEqual({ ...COVER, position: 80 });
+    pending.answer(ok());
+    await sending;
+    expect(peekCached(key)).toEqual({ ...COVER, position: 80 });
+  });
+
+  it("uses the write's own apply in place of the merge", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockReturnValueOnce(held().promise);
+    void send(PATCH(80), { family: "cover", affects: [{ key, apply: () => null }] });
+    expect(peekCached(key)).toBeNull();
+  });
+
+  it("takes a refusal back off the read", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(403));
+    const res = await send(PATCH(80), AFFECTS_COVER);
+    expect(res.status).toBe(403);
+    expect(peekCached(key)).toEqual(COVER);
+  });
+
+  it("takes a lost connection back off the read, and still rejects as it always did", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(send(PATCH(80), AFFECTS_COVER)).rejects.toThrow("Failed to fetch");
+    expect(peekCached(key)).toEqual(COVER);
+  });
+
+  // The rule ADR-099 gives the rollback: replay what is left, never restore a snapshot.
+  // Restoring the value from before the first write would also drop the second, which
+  // the person made and the server has not refused.
+  it("replays the writes that survive: the first fails, the second stays on the read", async () => {
+    primeCached(key, COVER);
+    const first = held();
+    const second = held();
+    fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const a = send(PATCH(10), { family: "cover", affects: [{ key, apply: (c) => ({ ...(c as object), alt: "first" }) }] });
+    const b = send(PATCH(20), { family: "cover", affects: [{ key, apply: (c) => ({ ...(c as object), position: 20 }) }] });
+    expect(peekCached(key)).toEqual({ ...COVER, alt: "first", position: 20 });
+
+    first.answer(refused());
+    await a;
+    expect(peekCached(key)).toEqual({ ...COVER, position: 20 });
+
+    second.answer(ok());
+    await b;
+    expect(peekCached(key)).toEqual({ ...COVER, position: 20 });
+  });
+
+  it("keeps the first write when the second is the one refused", async () => {
+    primeCached(key, COVER);
+    const first = held();
+    const second = held();
+    fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const a = send(PATCH(10), AFFECTS_COVER);
+    const b = send(PATCH(20), AFFECTS_COVER);
+    first.answer(ok());
+    await a;
+    second.answer(refused());
+    await b;
+    expect(peekCached(key)).toEqual({ ...COVER, position: 10 });
+  });
+
+  it("keeps an entry its write scope would clear until the write settles, and clears it then", async () => {
+    const access = tripKeys.access(TRIP);
+    primeCached(access, { members: ["a"] });
+    const pending = held();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const sending = send(
+      { path: "/api/x", method: "PATCH", body: JSON.stringify({ members: ["a", "b"] }) },
+      { family: "trip", affects: [{ key: access }], scope: tripKeys.all(TRIP) },
+    );
+    expect(peekCached(access)).toEqual({ members: ["a", "b"] });
+    pending.answer(ok());
+    await sending;
+    // The scope's invalidation was only deferred: the next read asks the server.
+    expect(peekCached(access)).toBeUndefined();
+  });
+
+  it("does not report a stale page save as a failure, since the page handles that conflict itself", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(409, { error: "changed", code: "page-changed" }));
+    await send(PATCH(80), AFFECTS_COVER);
+    expect(peekCached(key)).toEqual(COVER);
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  it("never applies on an unload flush, which has no page left to show it on", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockReturnValueOnce(held().promise);
+    void send(PATCH(80), { ...AFFECTS_COVER, keepalive: true });
+    expect(peekCached(key)).toEqual(COVER);
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ keepalive: true });
+  });
+
+  it("never applies for a write that opted out", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockReturnValueOnce(held().promise);
+    void send(PATCH(80), WRITE);
+    expect(peekCached(key)).toEqual(COVER);
+  });
+});
+
+describe("a failed optimistic write", () => {
+  it("is held for the save light, once per failure", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(80), AFFECTS_COVER);
+    expect(getSendFailures()).toHaveLength(1);
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    await send(PATCH(70), AFFECTS_COVER).catch(() => {});
+    expect(getSendFailures().map((failure) => failure.message)).toEqual(["", "offline"].map((m, i) => (i === 0 ? expect.any(String) : m)));
+  });
+
+  it("is not counted a second time when the caller reports it itself, though the change still comes back off the read", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(80), { ...AFFECTS_COVER, selfReported: true });
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    await send(PATCH(80), { ...AFFECTS_COVER, selfReported: true }).catch(() => {});
+    expect(peekCached(key)).toEqual(COVER);
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  it("is sent again by Retry with the same key and the same body, and leaves the list once it lands", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(80), AFFECTS_COVER);
+    const first = fetchMock.mock.calls[0]![1] as RequestInit;
+
+    retryFailedSends();
+    expect(getSendFailures()).toEqual([]);
+    // The retry shows the change again while it is in flight.
+    expect(peekCached(key)).toEqual({ ...COVER, position: 80 });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const again = fetchMock.mock.calls[1]![1] as RequestInit;
+    expect(again.body).toBe(first.body);
+    expect((again.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      (first.headers as Record<string, string>)["Idempotency-Key"],
+    );
+    await vi.waitFor(() => expect(peekCached(key)).toEqual({ ...COVER, position: 80 }));
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  it("is listed again when the retry fails too", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValue(refused(500));
+    await send(PATCH(80), AFFECTS_COVER);
+    retryFailedSends();
+    await vi.waitFor(() => expect(getSendFailures()).toHaveLength(1));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peekCached(key)).toEqual(COVER);
+  });
+});
+
+describe("the idempotency key", () => {
+  const keyOf = (call: number) =>
+    ((fetchMock.mock.calls[call]![1] as RequestInit).headers as Record<string, string>)["Idempotency-Key"];
+
+  it("is minted for each write, and differs between two", async () => {
+    await send({ path: "/api/a", method: "POST" }, WRITE);
+    await send({ path: "/api/a", method: "POST" }, WRITE);
+    expect(keyOf(0)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keyOf(1)).not.toBe(keyOf(0));
+  });
+
+  it("is sent on an optimistic write, an opted-out one and a keepalive flush alike", async () => {
+    await send(PATCH(1), AFFECTS_COVER);
+    await send({ path: "/api/a", method: "POST" }, { ...WRITE, keepalive: true });
+    expect(keyOf(0)).toBeTruthy();
+    expect(keyOf(1)).toBeTruthy();
+  });
+
+  it("is still minted where crypto.randomUUID does not exist (a page over plain http), not thrown over", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    await send({ path: "/api/a", method: "POST" }, WRITE);
+    expect(keyOf(0)).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("leaves the caller's own key alone, whatever its case", async () => {
+    await send({ path: "/api/a", method: "POST", headers: { "idempotency-key": "mine" } }, WRITE);
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).headers).toEqual({ "idempotency-key": "mine" });
+  });
+
+  it("is not minted for the board's units, which carry the queue's own key or none (ADR-066)", async () => {
+    await send({ path: "/api/a", method: "POST" }, { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE });
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).headers).toBeUndefined();
+  });
+
+  it("is not sent on a read", async () => {
+    await send({ path: "/api/a" });
+    expect(fetchMock.mock.calls[0]).toEqual([apiUrl("/api/a")]);
   });
 });
 

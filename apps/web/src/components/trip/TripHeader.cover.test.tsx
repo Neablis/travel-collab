@@ -162,13 +162,16 @@ describe("TripHeader — the cover band", () => {
   });
 
   // Review of PR 585: a failed Remove's alert outlived the cover it was about,
-  // and still showed over a reframed or a new photo.
-  it("drops a failed Remove's alert once a later save succeeds", async () => {
+  // and still showed over a reframed or a new photo. Since M69 a Remove is optimistic: the band
+  // goes the moment it is sent, a refusal brings the same cover back, and the save light (not the
+  // band) says it was not removed, so there is no alert on the band left to outlive anything.
+  it("brings the cover back when a Remove is refused, and a later save works with no alert over it", async () => {
     server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
     server.use(http.delete(`/api/trips/${TRIP}/cover`, () => HttpResponse.json({ error: "internal error" }, { status: 500 })));
     await renderHeader();
     await choose("Remove");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn’t remove/);
+    expect(await screen.findByRole("img", { name: "Lake roofs" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
 
     await choose("Reposition");
     await userEvent.keyboard("{ArrowUp}{Enter}");
@@ -246,6 +249,31 @@ describe("TripHeader — the cover band", () => {
       expect(sent).toEqual([{ position: 39 }]);
       expect(photo("Lake roofs").style.objectPosition).toBe("center 39%");
       expect(band()).not.toBeNull();
+    });
+
+    // M69 part 6: `send()` has moved the cached cover, so the mode closes on Enter and the band
+    // sits at the new position while the server is still thinking.
+    it("closes on Enter at the new position before the server has answered", async () => {
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 50 }) }));
+      server.use(
+        http.patch(`/api/trips/${TRIP}/cover`, async () => {
+          await gate;
+          return HttpResponse.json({ error: "no" }, { status: 500 });
+        }),
+      );
+      await renderHeader();
+      await choose("Reposition");
+      await userEvent.keyboard("{ArrowDown}{Enter}");
+
+      await waitFor(() => expect(screen.queryByRole("slider", { name: "Cover position" })).toBeNull());
+      expect(photo("Lake roofs").style.objectPosition).toBe("center 49%");
+      answer();
+      // Refused: the band goes back to where it was.
+      await waitFor(() => expect(photo("Lake roofs").style.objectPosition).toBe("center 50%"));
     });
 
     it("puts the photo back on Esc, sending nothing", async () => {

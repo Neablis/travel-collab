@@ -1,5 +1,6 @@
 import { BASE_URL } from "@/config";
-import { beginWrite, endWrite } from "@/lib/queryCache";
+import { PAGE_CHANGED_CODE } from "@tc/contracts";
+import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
 // writes, polls and keepalive flushes all go through `send()`; the fetch wall
@@ -13,8 +14,16 @@ import { beginWrite, endWrite } from "@/lib/queryCache";
 // That is safe: the server has committed before it sends headers, so a read begun
 // in the gap sees post-write data, and one begun earlier is kept out of the cache
 // by the `invalidate` stamped at `endWrite`. `net.test.ts` pins the ordering.
-// Offline (ADR-098) and optimism (part 6) will hang off the same function, which
-// is the reason a write names its family now and must say why it is not optimistic.
+//
+// **A write is optimistic unless it opts out** (ADR-099 decisions 3 to 5, M69
+// part 6). It names the cached reads it changes (`affects`); `send()` shows the
+// change on them at once (`queryCache.applyOptimistic`), confirms in the
+// background, and on a refusal or a lost connection takes the change back by
+// REPLAYING the writes still pending, never by restoring a snapshot. The failure
+// goes to the shared save light (`SaveLight.tsx`) with Retry, which sends the same
+// request again. Every write carries an `Idempotency-Key`. Offline (ADR-098) hangs
+// off the same function, which is the reason a write names its family and must
+// say why it is not optimistic.
 
 export type ApiError = { status: number; message: string; code?: string };
 export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
@@ -46,11 +55,15 @@ export type Family =
 
 /**
  * Why a write is not optimistic. The list only shrinks (ADR-099 decision 4):
- * `NOT_YET_CONVERTED` leaves it when part 6 converts the write, and the rest are
- * permanent. `net.optOuts.test.ts` pins every use.
+ * `NOT_YET_CONVERTED` is a write nobody has converted yet, `NO_CACHED_READ` one
+ * with no cached read to show its effect on, and the rest are permanent.
+ * `net.optOuts.test.ts` pins every use.
  */
 export const OPT_OUT_REASON = {
   NOT_YET_CONVERTED: "not yet converted (M69 part 6)",
+  NO_CACHED_READ: "no cached read to apply it to: the screen holds the state itself",
+  SERVER_RESULT: "never optimistic here: the server computes the result, which no cached read can show in advance",
+  UNLOAD_FLUSH: "never optimistic: an unload flush, sent as the page goes",
   NEEDS_SERVER_ID: "never optimistic: it needs an id from the server",
   OWN_QUEUE: "never optimistic here: the board's units keep their own queue (ADR-066)",
   ASSISTANT: "never optimistic: an assistant call",
@@ -66,15 +79,49 @@ export type SendRequest = RequestInit & {
   path: string;
 };
 
+/**
+ * One cached read a write changes. `apply` turns the value stored under `key`
+ * into the value the write will leave there; without it the fields the write
+ * sent (its JSON body) are merged over the stored value, which is right for a
+ * write that is "set these fields". A write whose result is anything else
+ * (a removal, a changed list) must pass its own, or the screen shows a wrong
+ * state until the server answers (ADR-099 Consequences).
+ */
+export type Affect = {
+  key: CacheKey;
+  apply?: (current: unknown, sent: unknown) => unknown;
+};
+
+/**
+ * An `Affect` whose `apply` is typed for the value it expects. The cast lives
+ * here once: the cache stores `unknown`, and a key names its own shape.
+ */
+export function affect<T>(key: CacheKey, apply: (current: T, sent: unknown) => T): Affect {
+  return { key, apply: apply as (current: unknown, sent: unknown) => unknown };
+}
+
 export type SendOptions = {
   /** What the request is about, for the offline policy. A read may leave it out; a write must name it. */
   family?: Family;
-  /** A write waits for the server until part 6 brings in the optimistic default. */
+  /**
+   * The cached reads this write changes. A write that names some is optimistic:
+   * `send()` shows its effect on them before the server answers, and takes it back
+   * if the server refuses. A write names these or opts out; it never does neither.
+   */
+  affects?: readonly Affect[];
+  /** The write waits for the server: it is not optimistic, and the `reason` says why. */
   optimistic?: false;
   /** Required with `optimistic: false`: an opt-out is never silent. */
   reason?: string;
-  /** Send with `keepalive`, so the request outlives the page (an unload flush). Never an outbox. */
+  /** Send with `keepalive`, so the request outlives the page (an unload flush). Never optimistic, never an outbox. */
   keepalive?: boolean;
+  /**
+   * The caller reports this write's failure to the person and retries it itself
+   * (a page save: `PageScreen` keeps the person's text and offers it again), so
+   * the save light must not count it a second time. The change still comes back
+   * off the cached reads.
+   */
+  selfReported?: true;
   /**
    * A write scope to hold open around the request (`queryCache.beginWrite`), so
    * the cached reads under it are cleared on the way out, whatever the outcome.
@@ -97,31 +144,167 @@ export function apiUrl(path: string): string {
   return new URL(path, origin).toString();
 }
 
+/** A write `send()` could not confirm, held for the save light's Retry. */
+export type SentFailure = { id: number; at: string; message: string };
+
+type Failed = SentFailure & { request: SendRequest; options: SendOptions };
+
+let failed: readonly Failed[] = [];
+let nextFailureId = 0;
+const failureListeners = new Set<() => void>();
+
+function setFailed(next: readonly Failed[]): void {
+  failed = next;
+  failureListeners.forEach((listener) => listener());
+}
+
+/** Calls `listener` when a write fails or a retry takes one off the list; returns the unsubscribe. */
+export function subscribeSendFailures(listener: () => void): () => void {
+  failureListeners.add(listener);
+  return () => {
+    failureListeners.delete(listener);
+  };
+}
+
+/** The writes that failed and have not been retried: the same array until it changes. */
+export function getSendFailures(): readonly SentFailure[] {
+  return failed;
+}
+
+/** Send every failed write again, with the key it first carried. One that fails again is listed again. */
+export function retryFailedSends(): void {
+  const batch = failed;
+  setFailed([]);
+  for (const { request, options } of batch) void send(request, options).catch(() => {});
+}
+
+/** Forget the failed writes without sending them. For tests. */
+export function clearSendFailures(): void {
+  setFailed([]);
+}
+
+function recordFailure(request: SendRequest, options: SendOptions, message: string): void {
+  setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options }]);
+}
+
+/** The request's own JSON body, for the default merge; `undefined` when it has none. */
+function sentFields(body: BodyInit | null | undefined): unknown {
+  if (typeof body !== "string") return undefined;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The default `apply`: the sent fields over the stored value, shallowly. */
+function mergeSent(current: unknown, sent: unknown): unknown {
+  return isRecord(current) && isRecord(sent) ? { ...current, ...sent } : current;
+}
+
+const IDEMPOTENCY_KEY = "Idempotency-Key";
+
+// `crypto.randomUUID` exists only in a secure context, and a preview opened by a LAN
+// address over plain http is not one: there a write that threw here would never be sent.
+// `getRandomValues` is available everywhere, so it is the fallback.
+function mint(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** `headers` with an `Idempotency-Key`, unless the caller already set one. */
+function withIdempotencyKey(headers: HeadersInit | undefined): HeadersInit {
+  if (headers === undefined) return { [IDEMPOTENCY_KEY]: mint() };
+  if (headers instanceof Headers || Array.isArray(headers)) {
+    const all = new Headers(headers);
+    if (!all.has(IDEMPOTENCY_KEY)) all.set(IDEMPOTENCY_KEY, mint());
+    return all;
+  }
+  const has = Object.keys(headers).some((name) => name.toLowerCase() === IDEMPOTENCY_KEY.toLowerCase());
+  return has ? headers : { ...headers, [IDEMPOTENCY_KEY]: mint() };
+}
+
+/**
+ * A refused save the page is already handling as data (a stale page, 409
+ * `page-changed`: `PageScreen` offers the person's own text back). It undoes the
+ * optimistic change but is not a failure for the save light to retry: sending the
+ * same stale write again would only be refused again.
+ */
+async function isHandledConflict(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  try {
+    const body = (await res.clone().json()) as { code?: unknown };
+    return body.code === PAGE_CHANGED_CODE;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Make one request to the app. Resolves the `Response`, whatever its status, and
  * REJECTS only for a request that never produced one (offline, DNS) or a write
- * that names no opt-out; the client modules turn both into an `ApiResult`.
+ * that names neither `affects` nor an opt-out; the client modules turn both into
+ * an `ApiResult`.
  *
- * A write must carry a `family`, `optimistic: false` and a `reason` until part 6, so no
- * write is added without its place in `net.optOuts.test.ts`.
+ * An optimistic write has its effect on the cached reads from the moment this is
+ * called. It still resolves when the server answers, so a caller that wants the
+ * server's own answer (to prime a cache entry with it, to learn a refusal's
+ * reason) reads it as before.
  */
 export async function send(request: SendRequest, options: SendOptions = {}): Promise<Response> {
   const { path, ...init } = request;
   const method = (init.method ?? "GET").toUpperCase();
-  if (!READ_METHODS.has(method) && (!options.family || options.optimistic !== false || !options.reason)) {
+  const isWrite = !READ_METHODS.has(method);
+  const affects = options.affects ?? [];
+  const optedOut = options.optimistic === false && Boolean(options.reason);
+  if (isWrite && (!options.family || (!optedOut && affects.length === 0))) {
     throw new TypeError(
-      `send(): a ${method} to ${path} needs { family, optimistic: false, reason } until writes are optimistic (ADR-099)`,
+      `send(): a ${method} to ${path} needs a family and either affects or { optimistic: false, reason } (ADR-099)`,
     );
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
+  // The board's units carry the queue's own key (ADR-066), or none by design.
+  if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   const { scope } = options;
+  // An unload flush has no page left to show anything on, and must not have
+  // anything to roll back that would need one.
+  const optimistic = isWrite && options.optimistic !== false && affects.length > 0 && options.keepalive !== true;
+  const sent = optimistic ? sentFields(init.body) : undefined;
+  // Applied BEFORE the scope opens: `beginWrite` clears the scope's entries, and
+  // an entry with a layer on it is kept (and cleared once the layer settles), so
+  // the layer must exist first.
+  const write = optimistic
+    ? applyOptimistic(
+        affects.map(({ key, apply }) => ({ key, apply: (current: unknown) => (apply ?? mergeSent)(current, sent) })),
+      )
+    : null;
   if (scope !== undefined) beginWrite(scope);
+  let res: Response;
   try {
     // A bare read keeps the one-argument call it always made.
-    return await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
+    res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
+    // Settled before the scope closes, so the entries it clears are the ones the
+    // surviving writes' layers no longer sit on.
+    if (res.ok) write?.confirm();
+    else write?.rollback();
+  } catch (err) {
+    write?.rollback();
+    if (write && !options.selfReported) {
+      recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error");
+    }
+    throw err;
   } finally {
     if (scope !== undefined) endWrite(scope);
   }
+  if (write && !res.ok && !options.selfReported && !(await isHandledConflict(res))) {
+    recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`);
+  }
+  return res;
 }
 
 // The two failure shapes every client module resolves to, shared so

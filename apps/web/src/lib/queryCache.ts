@@ -87,6 +87,110 @@ function emitChange(): void {
   listeners.forEach((listener) => listener());
 }
 
+/**
+ * **Optimistic writes, as a layer over `entries`** (ADR-099 decision 3, M69).
+ * A write that has been sent and not yet answered is a LAYER: a function from
+ * a cached value to the value it will have once the server agrees. The stored
+ * entry is never touched by it, so what a reader sees is `entries` folded
+ * through the layers in the order they were applied.
+ *
+ * That is what makes a rollback exact. Two writes land on one read, the first
+ * is refused: removing its layer and folding the rest again leaves the second
+ * write's effect on the read as it was. A snapshot taken before the first and
+ * restored on its failure would erase the second, which the user also made.
+ */
+type Layer = { id: number; applies: Map<CacheKey, (current: unknown) => unknown> };
+
+const layers: Layer[] = [];
+let nextLayerId = 0;
+
+/**
+ * Keys `invalidate` was asked to drop while a layer sat on them. Dropping the
+ * entry then would leave the layer nothing to fold over (the screen would lose
+ * the write it just showed, and a surviving write would lose its base when an
+ * earlier one failed), so the entry stays and goes the moment its last layer
+ * settles. The invalidation is deferred, never lost.
+ */
+const staleWhileLayered = new Set<CacheKey>();
+
+/** What a reader sees for a key, memoised: `useSyncExternalStore` needs the same object until something changes. */
+const shown = new Map<CacheKey, { base: Entry["result"]; ids: string; result: Entry["result"] }>();
+
+function layersOn(key: CacheKey): Layer[] {
+  return layers.filter((layer) => layer.applies.has(key));
+}
+
+/** The stored result for `key` with every layer on it folded in, or `undefined` when nothing is stored. */
+function view(key: CacheKey): Entry["result"] | undefined {
+  const entry = entries.get(key);
+  if (entry === undefined) return undefined;
+  const mine = layersOn(key);
+  if (mine.length === 0 || !entry.result.ok) return entry.result;
+  const ids = mine.map((layer) => layer.id).join(",");
+  const memo = shown.get(key);
+  if (memo !== undefined && memo.base === entry.result && memo.ids === ids) return memo.result;
+  let value = entry.result.value;
+  for (const layer of mine) value = applySafely(layer.applies.get(key)!, value);
+  const result: Entry["result"] = { ok: true, value };
+  shown.set(key, { base: entry.result, ids, result });
+  return result;
+}
+
+// A write's own `apply` runs on whatever shape the cache holds, which another
+// reader may have stored differently than the write expected. A throw must cost
+// the screen the optimistic change, not the whole read.
+function applySafely(apply: (current: unknown) => unknown, value: unknown): unknown {
+  try {
+    return apply(value);
+  } catch {
+    return value;
+  }
+}
+
+/** An optimistic write in flight: settle it exactly once, one way or the other. */
+export type OptimisticWrite = {
+  /** The server agreed: the change becomes part of the stored entry. */
+  confirm: () => void;
+  /** The server refused or never answered: the change leaves, and the surviving writes are replayed over the read. */
+  rollback: () => void;
+};
+
+/**
+ * Show a write's effect on the cached reads at once. `applies` is the write's
+ * `affects`: for each key, the function that turns the stored value into the
+ * one the write will leave. A key with nothing stored shows nothing until a
+ * read lands, and then shows it with the write applied.
+ */
+export function applyOptimistic(applies: { key: CacheKey; apply: (current: unknown) => unknown }[]): OptimisticWrite {
+  const layer: Layer = { id: ++nextLayerId, applies: new Map(applies.map(({ key, apply }) => [key, apply])) };
+  layers.push(layer);
+  emitChange();
+  let settled = false;
+  const remove = (commit: boolean) => {
+    if (settled) return;
+    settled = true;
+    // Gone already when `clearQueryCache` emptied the layers under it.
+    const at = layers.indexOf(layer);
+    if (at >= 0) layers.splice(at, 1);
+    for (const [key, apply] of layer.applies) {
+      const entry = entries.get(key);
+      const dropNow = staleWhileLayered.has(key) && layersOn(key).length === 0;
+      if (dropNow) {
+        staleWhileLayered.delete(key);
+        entries.delete(key);
+      } else if (commit && entry?.result.ok) {
+        // The write is now the stored truth, so the screen does not step back
+        // to the pre-write value between the headers and the caller's `prime`
+        // of the server's own answer.
+        entries.set(key, { ...entry, result: { ok: true, value: applySafely(apply, entry.result.value) } });
+      }
+      if (layersOn(key).length === 0) shown.delete(key);
+    }
+    emitChange();
+  };
+  return { confirm: () => remove(true), rollback: () => remove(false) };
+}
+
 /** Calls `listener` whenever any stored answer changes; returns the unsubscribe. */
 export function subscribeQueryCache(listener: () => void): () => void {
   listeners.add(listener);
@@ -268,7 +372,7 @@ export function cachedRead<T>(
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
-    return Promise.resolve(hit.result as ApiResult<T>);
+    return Promise.resolve(view(key) as ApiResult<T>);
   }
 
   // Only a read that is still current may be joined. `invalidate` and
@@ -285,6 +389,7 @@ export function cachedRead<T>(
       // write-scope check is re-read HERE rather than reused from above,
       // because a write can open after this read started.
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
+        staleWhileLayered.delete(key);
         entries.set(key, { result, storedAt: Date.now() });
         emitChange();
       }
@@ -325,8 +430,8 @@ export function cachedRead<T>(
  * revalidation it is followed by takes.
  */
 export function peekCached<T>(key: CacheKey): T | undefined {
-  const hit = entries.get(key);
-  return hit?.result.ok ? (hit.result.value as T) : undefined;
+  const shownResult = view(key);
+  return shownResult?.ok ? (shownResult.value as T) : undefined;
 }
 
 /**
@@ -346,6 +451,8 @@ export function peekCached<T>(key: CacheKey): T | undefined {
 export function primeCached<T>(key: CacheKey, value: T, { silent = false }: { silent?: boolean } = {}): void {
   invalidatedAt.set(key, ++clock);
   inFlight.delete(key);
+  // A prime is the server's own answer, so it is fresh: nothing left to drop later.
+  staleWhileLayered.delete(key);
   entries.set(key, { result: { ok: true, value }, storedAt: Date.now() });
   if (!silent) emitChange();
 }
@@ -363,6 +470,10 @@ export function invalidate(prefix: string): void {
   let dropped = false;
   for (const key of entries.keys()) {
     if (!key.startsWith(prefix)) continue;
+    if (layersOn(key).length > 0) {
+      staleWhileLayered.add(key);
+      continue;
+    }
     entries.delete(key);
     dropped = true;
   }
@@ -397,6 +508,9 @@ export function clearQueryCache(): void {
   // can store.
   clearedAt = ++clock;
   entries.clear();
+  layers.length = 0;
+  staleWhileLayered.clear();
+  shown.clear();
   inFlight.clear();
   invalidatedAt.clear();
   writing.clear();

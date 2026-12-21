@@ -9,7 +9,7 @@ import {
   RestorePageInput,
   type UpdatePageInput,
 } from "@tc/contracts";
-import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
+import { affect, networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
 import { tripKeys } from "@/lib/queryKeys";
@@ -228,6 +228,16 @@ export async function createPage(tripId: string, input: CreatePageInput): Promis
   }
 }
 
+/** `page` as an edit leaves it: the fields the patch names, and nothing else (`expectedUpdatedAt` is a guard, not a field). */
+const pageWithPatch =
+  (patch: UpdatePageInput) =>
+  (page: Page): Page => ({
+    ...page,
+    ...(patch.title !== undefined && { title: patch.title }),
+    ...(patch.context !== undefined && { context: patch.context }),
+    ...(patch.content !== undefined && { content: patch.content as Page["content"] }),
+  });
+
 export async function updatePage(
   tripId: string,
   pageId: string,
@@ -248,13 +258,17 @@ export async function updatePage(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       },
-      {
-        family: "page",
-        optimistic: false,
-        reason: OPT_OUT_REASON.NOT_YET_CONVERTED,
-        scope,
-        keepalive: options.keepalive === true && fitsKeepalive(patch),
-      },
+      // A flush from `pagehide` has no page left to show anything on, so it is
+      // not optimistic; any other save shows on the cached page at once.
+      options.keepalive === true
+        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch) }
+        : {
+            family: "page",
+            affects: [affect<Page>(tripKeys.page(tripId, pageId), pageWithPatch(patch))],
+            scope,
+            // `PageScreen` shows a refused save itself and offers the person's text again.
+            selfReported: true,
+          },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
@@ -269,7 +283,16 @@ export async function deletePage(tripId: string, pageId: string): Promise<ApiRes
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}`, method: "DELETE" },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      {
+        family: "page",
+        affects: [
+          affect<NotebookList>(tripKeys.pages(tripId), (list) => ({
+            ...list,
+            pages: list.pages.filter((entry) => entry.id !== pageId),
+          })),
+        ],
+        scope,
+      },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };
@@ -327,7 +350,7 @@ async function pageWrite<T>(tripId: string, path: string, body: unknown, read: (
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.SERVER_RESULT, scope },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: read(await res.json()) };

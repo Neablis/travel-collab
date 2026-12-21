@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearSendFailures, send } from "@/lib/net";
+import { clearQueryCache, peekCached, primeCached } from "@/lib/queryCache";
 import { SaveLightMark, SaveLightProvider, usePublishSaveState, type SaveState } from "./SaveLight";
 
 afterEach(cleanup);
@@ -224,5 +227,64 @@ describe("SaveLightMark", () => {
     // should lose the light, not the header.
     render(<SaveLightMark />);
     expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  });
+});
+
+// ADR-099 decision 3: an optimistic write `send()` could not confirm has left the screen,
+// and what the person did is still unsent, so the one light says so and Retry sends it again.
+describe("a write send() could not confirm", () => {
+  const key = "cover:trip:t1";
+  const COVER = { source: "url", url: "https://x.test/a.jpg", position: 50 };
+  const WRITE = {
+    request: { path: "/api/trips/t1/cover", method: "PATCH", body: JSON.stringify({ position: 80 }) },
+    options: { family: "cover", affects: [{ key }] },
+  } as const;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearSendFailures();
+    clearQueryCache();
+  });
+
+  it("reports Couldn't save, with Retry, and Retry sends the write again", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    renderLight(null);
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+
+    await act(async () => {
+      await send(WRITE.request, WRITE.options);
+    });
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change not sent");
+    // The screen already lost the change: the light is what says it was not saved.
+    expect(peekCached(key)).toEqual(COVER);
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 1 change" }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("link", { name: "Caesura" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  });
+
+  it("adds to what the screen itself reports, and Retry sends both", async () => {
+    const screenRetry = vi.fn();
+    primeCached(key, COVER);
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    renderLight({ unsent: 2, failure: null, retry: screenRetry });
+
+    await act(async () => {
+      await send(WRITE.request, WRITE.options).catch(() => {});
+    });
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 3 changes not sent");
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 3 changes" }));
+    expect(screenRetry).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

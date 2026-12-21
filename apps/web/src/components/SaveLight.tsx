@@ -1,12 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Button, PHONE_TOUCH } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { BrandMark } from "@/components/BrandMark";
 import type { SendFailure } from "@/components/trip/context/optimistic";
 import { HOME_PATH } from "@/lib/homePath";
+import { getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
 
 // RULES.md 1 says the top bar is account scope only, and SPEC §"The logo is
 // the save light" answers the objection head-on rather than leaving it to be
@@ -41,9 +42,29 @@ type SaveLightContext = {
 
 const Context = createContext<SaveLightContext | null>(null);
 
+// The second source of failures is `send()` (ADR-099): an optimistic write it
+// could not confirm was taken back off the screen, and what the person tried is
+// still unsent. Those writes belong to no screen, so they are read here from
+// `net.ts` rather than published, and added to whatever the screen reports;
+// Retry sends both again.
+const NO_FAILURES: readonly never[] = [];
+
 export function SaveLightProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<SaveState | null>(null);
+  const [published, setState] = useState<SaveState | null>(null);
   const publish = useCallback((next: SaveState | null) => setState(next), []);
+  const sendFailures = useSyncExternalStore(subscribeSendFailures, getSendFailures, () => NO_FAILURES);
+  const state = useMemo<SaveState | null>(() => {
+    if (sendFailures.length === 0) return published;
+    const screen = published ?? REST;
+    return {
+      unsent: screen.unsent + sendFailures.length,
+      failure: screen.failure ?? sendFailures[0]!,
+      retry: () => {
+        screen.retry();
+        retryFailedSends();
+      },
+    };
+  }, [published, sendFailures]);
   const value = useMemo(() => ({ state: state ?? REST, publish }), [state, publish]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
