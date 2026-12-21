@@ -39,7 +39,10 @@ test("a trip under way reads offline: board, notebook list, a page, and back", a
   // Started yesterday and three days long, so today is inside it wherever the clock's day rolls over.
   const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
 
-  await page.goto(`/trips/${tripId}`);
+  // In by a click from the trip list, as a person gets there: Next's own history listener is then already on the
+  // page when the trip's router mounts, which a first load of the trip's address does not reproduce.
+  await page.goto("/home");
+  await page.getByRole("link", { name: tripName }).click();
   await boardHydrated(page);
   await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
 
@@ -63,18 +66,26 @@ test("a trip under way reads offline: board, notebook list, a page, and back", a
   await expect(page.getByRole("heading", { name: /^Overview/, level: 1 })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/trips/${tripId}/pages/[^/]+`));
 
-  // Back through the same entries, drawn the same way, to the board itself.
+  // Back through the same entries, drawn the same way, to the board itself, and forward to the notebook list.
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Notebooks", exact: true, level: 1 })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
   await expect(bar).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "Notebooks", exact: true, level: 1 })).toBeVisible();
   expect(page.url()).not.toContain("chrome-error");
 
-  // The signal returns: the router lets go of what it drew and asks the server (`router.refresh()`) for the address.
-  const refreshed = page.waitForRequest((request) => new URL(request.url()).searchParams.has("_rsc"));
+  // The signal returns while on the notebook list, a screen the board under it is not: the router asks the server
+  // for this address (`router.refresh()`, a navigation request, not a prefetch) and ends on the same screen.
+  const refreshed = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    const headers = request.headers();
+    return url.pathname === `/trips/${tripId}/pages` && headers["rsc"] === "1" && headers["next-router-prefetch"] === undefined;
+  });
   await context.setOffline(false);
   await refreshed;
   await expect(bar).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notebooks", exact: true, level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/trips/${tripId}/pages$`));
 });

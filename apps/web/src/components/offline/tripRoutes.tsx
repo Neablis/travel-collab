@@ -7,6 +7,15 @@ import { EditorHost } from "@/components/trip/context/EditorHost";
 import { FocusProvider } from "@/components/trip/context/FocusProvider";
 import { LensRouter } from "@/components/trip/context/LensRouter";
 import { TripProvider } from "@/components/trip/context/TripProvider";
+import { SITE_NAME } from "@/lib/siteMetadata";
+
+/** A screen of the trip the router can draw: what to put on screen, what identifies it, and the tab's title. */
+export type DrawnRoute = {
+  screen: ReactElement;
+  /** The screen's identity: the path only, so a `?view=` or `?day=` change keeps the screen mounted. */
+  key: string;
+  title: string;
+};
 
 /**
  * **The trip's client screens, as the offline router draws them** (ADR-098
@@ -20,15 +29,20 @@ import { TripProvider } from "@/components/trip/context/TripProvider";
  * always did with it. Keep each row beside its `page.tsx`: a screen added there
  * and not here simply stays online-only.
  */
-export function drawTripRoute(tripId: string, url: URL): ReactElement | null {
+export function drawTripRoute(tripId: string, url: URL): DrawnRoute | null {
   const base = `/trips/${tripId}`;
   const path = url.pathname.replace(/\/+$/, "");
-  if (path === base) return board(tripId);
-  if (path === `${base}/pages`) return <NotebookScreen tripId={tripId} />;
+  // The titles are what each route's `metadata` gives online (the board's own; the root's default for the rest).
+  if (path === base) return { screen: board(tripId), key: path, title: `Trip plan — ${SITE_NAME}` };
+  if (path === `${base}/pages`) return { screen: <NotebookScreen tripId={tripId} />, key: path, title: SITE_NAME };
   const page = new RegExp(`^${base}/pages/([^/]+)$`).exec(path);
   if (page !== null) {
     const from = url.searchParams.get("from") === "overview" ? "overview" : null;
-    return <PageScreen tripId={tripId} pageId={decodeURIComponent(page[1] ?? "")} from={from} />;
+    return {
+      screen: <PageScreen tripId={tripId} pageId={decodeURIComponent(page[1] ?? "")} from={from} />,
+      key: path,
+      title: SITE_NAME,
+    };
   }
   return null;
 }

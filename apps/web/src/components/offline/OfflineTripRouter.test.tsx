@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -8,7 +9,16 @@ const refresh = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 // The screens are the route table's concern only as far as which one is drawn, with what.
-vi.mock("@/components/board/TripBoardScreen", () => ({ TripBoardScreen: () => <p>board screen</p> }));
+// `mounts` counts how often the board is built from nothing, which is what a needless remount costs.
+const mounts = vi.hoisted(() => ({ board: 0 }));
+vi.mock("@/components/board/TripBoardScreen", () => ({
+  TripBoardScreen: () => {
+    useEffect(() => {
+      mounts.board += 1;
+    }, []);
+    return <p>board screen</p>;
+  },
+}));
 vi.mock("@/components/pages/NotebookScreen", () => ({ NotebookScreen: () => <p>notebook list</p> }));
 vi.mock("@/components/pages/PageScreen", () => ({
   PageScreen: ({ pageId, from }: { pageId: string; from: string | null }) => <p>{`page ${pageId} from ${from}`}</p>,
@@ -53,6 +63,9 @@ function mount() {
       <a href={`/trips/${TRIP}`}>Board</a>
       <a href={`/trips/${TRIP}/pages`}>Notebook</a>
       <a href={`/trips/${TRIP}/pages/p-1?from=overview`}>A page</a>
+      <a href={`/trips/${TRIP}?view=map`}>Board map</a>
+      <a href={`/trips/${TRIP}#top`}>Board top</a>
+      <a href={`/trips/${TRIP}/pages`} download>Download</a>
       <a href={`/trips/${TRIP}/settings`}>Settings</a>
       <a href={`/trips/${OTHER}/pages`}>Other trip</a>
       <a href="https://example.com/trips/x">Away</a>
@@ -66,6 +79,7 @@ function mount() {
 
 beforeEach(() => {
   refresh.mockReset();
+  mounts.board = 0;
   setOnLine(true);
   window.history.replaceState(null, "", `/trips/${TRIP}`);
 });
@@ -123,15 +137,84 @@ describe("OfflineTripRouter", () => {
     expect(screen.getByText("server screen")).toBeTruthy();
   });
 
-  it("draws the screen of the entry back and forward land on", () => {
+  it("leaves a download link to the browser", () => {
+    mount();
+    act(() => setOnLine(false));
+    expect(click(screen.getByRole("link", { name: "Download" }))).toBe(false);
+    expect(screen.getByText("server screen")).toBeTruthy();
+  });
+
+  it("leaves a #fragment link on the screen already shown to the browser", () => {
+    mount();
+    act(() => setOnLine(false));
+    expect(click(screen.getByRole("link", { name: "Board top" }))).toBe(false);
+    expect(screen.getByText("server screen")).toBeTruthy();
+  });
+
+  it("takes a link to the address already shown without pushing or remounting", () => {
+    window.history.replaceState(null, "", `/trips/${TRIP}/pages`);
+    mount();
+    act(() => setOnLine(false));
+    click(screen.getByRole("link", { name: "Board" }));
+    const length = window.history.length;
+    expect(click(screen.getByRole("link", { name: "Board" }))).toBe(true);
+    expect(window.history.length).toBe(length);
+    expect(mounts.board).toBe(1);
+  });
+
+  it("keeps the board mounted when only its query changes", () => {
+    window.history.replaceState(null, "", `/trips/${TRIP}/pages`);
+    mount();
+    act(() => setOnLine(false));
+    click(screen.getByRole("link", { name: "Board" }));
+    expect(click(screen.getByRole("link", { name: "Board map" }))).toBe(true);
+    expect(window.location.search).toBe("?view=map");
+    expect(mounts.board).toBe(1);
+  });
+
+  it("sets the tab's title to the screen drawn", () => {
     mount();
     act(() => setOnLine(false));
     click(screen.getByRole("link", { name: "Notebook" }));
-    act(() => {
-      window.history.replaceState(null, "", `/trips/${TRIP}`);
-      window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(document.title).toBe("Caesura");
+    click(screen.getByRole("link", { name: "Board" }));
+    expect(document.title).toBe("Trip plan — Caesura");
+  });
+
+  describe("back and forward", () => {
+    // Next adds its popstate listener once, when the app mounts, so on a client navigation into the trip it is
+    // registered before the router's. `next` stands for it, added before the router mounts.
+    const next = vi.fn();
+    beforeEach(() => {
+      next.mockReset();
+      window.addEventListener("popstate", next);
     });
-    expect(screen.getByText("board screen")).toBeTruthy();
+    afterEach(() => window.removeEventListener("popstate", next));
+
+    const back = () =>
+      act(() => {
+        window.history.replaceState(null, "", `/trips/${TRIP}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+
+    it("draws the screen of the entry it lands on, and keeps Next's earlier listener from fetching it", () => {
+      mount();
+      act(() => setOnLine(false));
+      click(screen.getByRole("link", { name: "Notebook" }));
+      back();
+      expect(screen.getByText("board screen")).toBeTruthy();
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("leaves a traversal to Next while there is a signal", () => {
+      mount();
+      act(() => setOnLine(false));
+      click(screen.getByRole("link", { name: "Notebook" }));
+      act(() => setOnLine(true));
+      next.mockReset();
+      back();
+      expect(next).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("drops what it drew and refreshes when the signal returns", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import { drawTripRoute } from "@/components/offline/tripRoutes";
 import { useOnline } from "@/lib/useOnline";
 
@@ -18,14 +18,22 @@ import { useOnline } from "@/lib/useOnline";
  * This is the one place a client screen is drawn offline. No screen and no data
  * handler carries an offline branch of its own: they read through the cache,
  * which answers from the device. Online it renders `children` and does nothing.
- * When the signal returns it drops what it drew and `router.refresh()`es, so the
- * server's version of the address replaces it.
+ * When the signal returns it `router.refresh()`es and keeps what it drew on
+ * screen until that lands, so the server's version replaces it with no wrong
+ * screen between.
+ *
+ * Links to the screen already shown (and `#hash` links) are left alone, and a
+ * screen is keyed by its path, so `?view=` / `?day=` changes do not remount it.
+ * The tab title is set from the route table; the pages' own `metadata` is not run.
  */
 export function OfflineTripRouter({ tripId, children }: { tripId: string; children: React.ReactNode }) {
   const router = useRouter();
   const online = useOnline();
   // The address being drawn from the table, or null while Next's own tree is on screen.
   const [drawn, setDrawn] = useState<string | null>(null);
+  // True from the refresh being asked for until the server's tree has landed.
+  const [settling, setSettling] = useState(false);
+  const [refreshPending, startTransition] = useTransition();
 
   useEffect(() => {
     const draw = (url: URL) => drawTripRoute(tripId, url) !== null;
@@ -37,11 +45,16 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       if (link.target !== "" && link.target !== "_self") return;
       const url = new URL(link.href, window.location.href);
       if (url.origin !== window.location.origin || !draw(url)) return;
+      const next = url.pathname + url.search;
+      const here = next === window.location.pathname + window.location.search;
+      // A fragment link scrolls the screen already shown; the browser and Next do that without a fetch.
+      if (here && url.hash !== "") return;
       event.preventDefault();
       // Next's Link handler sits below this on the way down; it would push and fetch.
       event.stopPropagation();
-      const next = url.pathname + url.search;
-      if (next !== window.location.pathname + window.location.search) window.history.pushState(null, "", next);
+      // The address already on screen: nothing to push, and nothing to remount.
+      if (here) return;
+      window.history.pushState(null, "", next);
       setDrawn(next);
     };
     const onPopState = (event: PopStateEvent) => {
@@ -53,21 +66,34 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       setDrawn(url.pathname + url.search);
     };
     document.addEventListener("click", onClick, true);
-    window.addEventListener("popstate", onPopState);
+    // Capture: when the trip is entered by client navigation Next's own listener is already on `window`,
+    // and a bubble-phase one added now would run after it, too late to stop it.
+    window.addEventListener("popstate", onPopState, true);
     return () => {
       document.removeEventListener("click", onClick, true);
-      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("popstate", onPopState, true);
     };
   }, [tripId]);
 
   useEffect(() => {
-    if (!online || drawn === null) return;
-    setDrawn(null);
+    if (!online || drawn === null || settling) return;
+    setSettling(true);
     // A traversal drawn here never reached Next, so its idea of the address is stale; a null state has it adopt this one.
     window.history.replaceState(null, "", window.location.href);
-    router.refresh();
-  }, [online, drawn, router]);
+    startTransition(() => router.refresh());
+  }, [online, drawn, settling, router]);
 
-  const screen = drawn === null ? null : drawTripRoute(tripId, new URL(drawn, window.location.origin));
-  return screen === null ? children : <Fragment key={drawn}>{screen}</Fragment>;
+  useEffect(() => {
+    if (!settling || refreshPending) return;
+    setSettling(false);
+    setDrawn(null);
+  }, [settling, refreshPending]);
+
+  const route = drawn === null ? null : drawTripRoute(tripId, new URL(drawn, window.location.origin));
+  const title = route?.title;
+  useEffect(() => {
+    if (title !== undefined) document.title = title;
+  }, [title]);
+
+  return route === null ? children : <Fragment key={route.key}>{route.screen}</Fragment>;
 }
