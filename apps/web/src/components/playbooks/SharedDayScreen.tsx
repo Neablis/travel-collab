@@ -44,6 +44,8 @@ import {
   unpublishSavedDay,
   type ApiResult,
 } from "@/lib/apiClient";
+import { useCachedValue } from "@/lib/useCachedValue";
+import { coverKeys } from "@/lib/queryKeys";
 import type { SharedDayView } from "@/lib/sharedDayView";
 import { takePlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { addDayToNewTrip, type NewTripLatch } from "@/lib/addDayToNewTrip";
@@ -295,6 +297,8 @@ export function SharedDayScreen({
   // one that opened it is gone when it closes, and focus would fall to `<body>`.
   const coverControl = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
+  // The page's cover, with the writes still on their way to it applied.
+  const cover = useCachedValue(coverKeys.savedDay(savedDayId), feed.data?.cover) ?? null;
   const coverApi = useMemo<CoverApi>(
     () => ({
       read: () => fetchSavedDayCover(savedDayId),
@@ -536,7 +540,7 @@ export function SharedDayScreen({
     );
   }
 
-  const { day, isAuthor, author, moderation, cover, description, tags, linkedTags } = feed.data;
+  const { day, isAuthor, author, moderation, description, tags, linkedTags } = feed.data;
   // The title's description to a screen reader, as on a Discover card.
   const describedBy = description === null ? undefined : descriptionId;
   const facts = savedDayFacts(day.stops, day.dayCount);

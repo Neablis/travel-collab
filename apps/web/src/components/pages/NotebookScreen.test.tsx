@@ -36,6 +36,7 @@ import { fetchTripAccess } from "@/lib/apiClient";
 import { fetchSavedNotebooks } from "@/lib/savedNotebooksClient";
 import { cachedRead } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
+import { clearSendFailures, getSendFailures } from "@/lib/net";
 
 /**
  * ⌘K's *Ask:* row as the palette reads it: the mounted screen's entry, and its
@@ -281,6 +282,33 @@ describe("NotebookScreen", () => {
 
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith(page.id));
     await waitFor(() => expect(within(list).queryByText(page.title)).toBeNull());
+  });
+
+  // M69 part 6 (ADR-099): the row goes before the server answers, and comes
+  // back with the reason when it refuses.
+  it("takes a deleted notebook off the list before the answer, and puts it back on a refusal", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // Apart, so the held refusal is the handler that answers.
+    server.use(...makePagesHandlers([page]));
+    server.use(
+      http.delete("/api/trips/:tripId/pages/:pageId", async () => {
+        await gate;
+        return HttpResponse.json({ error: "the server said no" }, { status: 500 });
+      }),
+    );
+
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    const list = await screen.findByRole("region", { name: "Your notebooks" });
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${page.title}` }));
+
+    await waitFor(() => expect(within(list).queryByText(page.title)).toBeNull());
+    release();
+    expect((await screen.findByRole("alert")).textContent).toContain("the server said no");
+    expect(within(list).getByText(page.title)).toBeTruthy();
+    expect(getSendFailures()).toHaveLength(1);
+    clearSendFailures();
   });
 
   // **A viewer reads the notebooks and writes none of them** (Mitchell,

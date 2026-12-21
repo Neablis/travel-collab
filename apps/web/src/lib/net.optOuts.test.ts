@@ -9,8 +9,8 @@ import { OPT_OUT_REASON } from "@/lib/net";
 // one cannot be converted back unnoticed. Adding an opt-out means adding a row
 // here, which is the review moment; converting a write means deleting its row and
 // adding it to OPTIMISTIC; an `optimistic: false` that is not in the list, or one
-// whose reason changed, fails. M69 part 6 converted the trip's cover writes and opted out
-// the member, invite and notebook-page writes, whose screens hold the state they show; what stays opted out is never-optimistic, a write
+// whose reason changed, fails. M69 part 6 converted the cover writes (a trip's and a playbook
+// day's), the member and invite writes and a notebook's delete; what stays opted out is never-optimistic, a write
 // with no cached read, one whose result only the server can compute, or one of the
 // "other" kinds (chat, polls, snapshots, reviews, publish, preferences) that
 // M69 leaves for later.
@@ -40,9 +40,6 @@ const PINNED = [
   `apiClient.ts:callPoll poll ${NYC}`,
   // members, invites, guests
   `apiClient.ts:createTripInvite trip ${ID}`,
-  // (People keeps the access it shows in its own state, so a member or invite write has no cached read to show on)
-  `apiClient.ts:revokeTripInvite trip ${NOREAD}`,
-  `apiClient.ts:writeMember trip ${NOREAD}`,
   `apiClient.ts:createGuest trip ${ID}`,
   `apiClient.ts:updateGuest trip ${NOREAD}`,
   `apiClient.ts:removeGuest trip ${NOREAD}`,
@@ -54,11 +51,7 @@ const PINNED = [
   `apiClient.ts:resolveSuggestionChange trip ${SERVER}`,
   `apiClient.ts:acceptSuggestionChanges trip ${SERVER}`,
   // covers
-  // (a playbook day's cover is held in the screen's own state, so it has no cached read to show on)
-  `apiClient.ts:putCover cover ${NOREAD}`,
   `apiClient.ts:putCoverUrl cover COVER_LINK`,
-  `apiClient.ts:deleteCover cover ${NOREAD}`,
-  `apiClient.ts:setSavedDayCoverPosition cover ${NOREAD}`,
   // snapshots and shares. A family is the resource a write changes (net.ts): restoring a snapshot
   // reverts the TRIP, so it is `trip` where saving, renaming and deleting one are `snapshot`; a
   // share's create and revoke are both `share`.
@@ -89,10 +82,9 @@ const PINNED = [
   `pagesClient.ts:createPageShare page ${ID}`,
   `pagesClient.ts:revokePageShare page ${NYC}`,
   `pagesClient.ts:createPage page ${ID}`,
-  // (PageScreen and NotebookScreen hold the page and the list they show, so a save or a delete has no cached read to show on)
+  // (PageScreen's editor already shows what was typed, so a save has nothing left to show early)
   `pagesClient.ts:updatePage page UNLOAD_FLUSH`,
   `pagesClient.ts:updatePage page ${NOREAD}`,
-  `pagesClient.ts:deletePage page ${NOREAD}`,
   `pagesClient.ts:pageWrite page ${SERVER}`,
   // savedNotebooksClient.ts
   `savedNotebooksClient.ts:saveNotebookAsTemplate notebook ${NYC}`,
@@ -125,9 +117,13 @@ const PINNED = [
  * before the server answers, so it is reviewed.
  */
 const OPTIMISTIC = [
+  `apiClient.ts:revokeTripInvite trip`,
+  `apiClient.ts:writeMember trip`,
   `apiClient.ts:putCover cover`,
   `apiClient.ts:deleteCover cover`,
   `apiClient.ts:setTripCoverPosition cover`,
+  `apiClient.ts:setSavedDayCoverPosition cover`,
+  `pagesClient.ts:deletePage page`,
 ];
 
 /**
