@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Guest } from "@tc/contracts";
-import { tripDetailFixture } from "@tc/factories";
+import { tripAccessFixture, tripDetailFixture } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
 import {
   changeMemberRole,
@@ -16,7 +17,7 @@ import {
   updateGuest,
   type ApiResult,
 } from "@/lib/apiClient";
-import { apiUrl } from "@/lib/net";
+import { apiUrl, clearSendFailures, getSendFailures, retryFailedSends } from "@/lib/net";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 // Mutable so a suite can read as someone other than the owner — the guest
@@ -25,6 +26,7 @@ let sessionUserId: string | null = "dev-alice";
 vi.mock("@/components/account/useSessionUser", () => ({ useSessionUser: () => ({ id: sessionUserId }) }));
 
 import { PeopleSection } from "./PeopleSection";
+import { inviteMenuLabel } from "./InviteRow";
 
 // Against the hand-written MSW handlers and the real `apiClient`, not a mocked
 // one: `PATCH`/`DELETE /members/:userId` are routes a UI agent works against
@@ -309,5 +311,119 @@ describe("the mock's guest writes refuse as the v1 routes do", () => {
     expect(await status(updateGuest(guestDetail.tripId, "guest_nope", { travelling: false }))).toBe(404);
     expect(await status(removeGuest(guestDetail.tripId, "guest_nope"))).toBe(404);
     expect(await status(createGuest(guestDetail.tripId, "   "))).toBe(400);
+  });
+});
+
+// M69 part 6 (ADR-099): a member or invite write shows before the server
+// answers, and is taken back with the server's reason when it refuses. The
+// write is held at the wire, so what is on screen meanwhile is the optimism.
+describe("member and invite writes are optimistic", () => {
+  afterEach(() => clearSendFailures());
+
+  /** Holds `method` on `path` until released, then refuses it with a 500. */
+  function heldRefusal(method: "patch" | "delete", path: string): () => void {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http[method](path, async () => {
+        await gate;
+        return HttpResponse.json({ error: "the server said no" }, { status: 500 });
+      }),
+    );
+    return release;
+  }
+
+  const MEMBER = "/api/trips/:tripId/members/:userId";
+
+  /** The section on the trip's list, with the write on `path` held. */
+  async function open(method: "patch" | "delete", path: string) {
+    server.use(...makeTripHandlers(detail));
+    const release = heldRefusal(method, path);
+    render(<PeopleSection tripId={detail.tripId} />);
+    await screen.findByRole("list", { name: "Travelling · 2" });
+    return release;
+  }
+
+  /** The refusal shows its reason, and the write is held for the save light's Retry. */
+  async function expectFailureShown() {
+    expect(await screen.findByText("the server said no")).toBeTruthy();
+    expect(getSendFailures()).toHaveLength(1);
+  }
+
+  // By id rather than by role: an open dialog takes the list out of the accessibility tree.
+  const bob = () => screen.getAllByTestId("person-row").find((row) => row.getAttribute("data-user-id") === "dev-bob")!;
+
+  it("shows Not travelling before the answer, and moves them back on a refusal", async () => {
+    const release = await open("patch", MEMBER);
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Bob" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+
+    expect(await screen.findByRole("list", { name: "Not travelling · 1" })).toBeTruthy();
+    release();
+    await expectFailureShown();
+    expect(await screen.findByRole("list", { name: "Travelling · 2" })).toBeTruthy();
+
+    // The save light's Retry, with no handler of the section's own left to adopt the answer.
+    server.use(http.patch(MEMBER, () => HttpResponse.json({})));
+    act(() => retryFailedSends());
+    expect(await screen.findByRole("list", { name: "Not travelling · 1" })).toBeTruthy();
+    await waitFor(() => expect(getSendFailures()).toEqual([]));
+    expect(screen.getByRole("list", { name: "Not travelling · 1" })).toBeTruthy();
+  });
+
+  it("shows the new role before the answer, and puts the old one back on a refusal", async () => {
+    const release = await open("patch", MEMBER);
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Bob" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Change role…" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Can view" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change role" }));
+
+    await waitFor(() => expect(bob().textContent).toContain("Can view"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    release();
+    await expectFailureShown();
+    await waitFor(() => expect(bob().textContent).toContain("Can edit"));
+  });
+
+  it("takes a member off before the answer, and puts them back on a refusal", async () => {
+    const release = await open("delete", MEMBER);
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Bob" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from trip…" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+
+    expect(await screen.findByText("People · 1")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    release();
+    await expectFailureShown();
+    expect(await screen.findByText("People · 2")).toBeTruthy();
+  });
+
+  it("takes a revoked invite off before the answer, and puts it back on a refusal", async () => {
+    const access = tripAccessFixture({ tripId: detail.tripId });
+    server.use(...makeTripHandlers(detail));
+    server.use(http.get("/api/trips/:tripId/access", () => HttpResponse.json({ access })));
+    const release = heldRefusal("delete", "/api/trips/:tripId/invites/:inviteId");
+    render(<PeopleSection tripId={detail.tripId} />);
+    await screen.findByRole("list", { name: "Invited · 1" });
+    // The section re-reads after a revoke. Held too, so that what puts the row back is the rollback.
+    let reread!: () => void;
+    const rereading = new Promise<void>((resolve) => (reread = resolve));
+    server.use(
+      http.get("/api/trips/:tripId/access", async () => {
+        await rereading;
+        return HttpResponse.json({ access });
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${inviteMenuLabel(access.invites[0]!)}` }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Revoke invite…" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke" }));
+
+    // By test id: the closing dialog hides the list from the accessibility tree whether or not the row went.
+    await waitFor(() => expect(screen.queryByTestId("invite-row")).toBeNull());
+    release();
+    expect(await screen.findByRole("list", { name: "Invited · 1" })).toBeTruthy();
+    reread();
+    await expectFailureShown();
   });
 });

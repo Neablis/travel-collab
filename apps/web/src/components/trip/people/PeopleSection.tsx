@@ -40,6 +40,8 @@ import {
   type ApiResult,
 } from "@/lib/apiClient";
 import { displayNameFor } from "@/lib/displayName";
+import { useCachedValue } from "@/lib/useCachedValue";
+import { tripKeys } from "@/lib/queryKeys";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { GuestLinkDialog } from "./GuestLinkDialog";
 import { InviteDialog } from "./InviteDialog";
@@ -193,7 +195,9 @@ export function PeopleSection({
   // Who has the trip open (M46 D7), from the board's own poll: this section
   // runs none, and outside a trip there is nobody to mark.
   const online = useOptionalTrip()?.online;
-  const [access, setAccess] = useState<TripAccess | null>(provided ?? null);
+  // What this section read or was answered; `access` below is that with the writes still on their way.
+  const [read, setAccess] = useState<TripAccess | null>(provided ?? null);
+  const access = useCachedValue(tripKeys.access(tripId), read ?? undefined) ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -403,6 +407,8 @@ export function PeopleSection({
 
   async function confirm(action: Confirming) {
     setBusy(true);
+    // These two show at once, so their dialog does not stay over the list while the server answers.
+    if (action.kind === "revoke" || action.kind === "remove") setConfirming(null);
     try {
       if (action.kind === "revoke") {
         const result = await revokeTripInvite(tripId, action.invite.inviteId);
@@ -439,7 +445,9 @@ export function PeopleSection({
   }
 
   async function changeRole(member: TripMemberProfile, role: InviteRole) {
-    if (await writeMember(() => changeMemberRole(tripId, member.userId, role))) setChangingRole(null);
+    // Closed at once: the row shows the new role before the answer, and a refusal is said under the list.
+    setChangingRole(null);
+    await writeMember(() => changeMemberRole(tripId, member.userId, role));
   }
 
   const isOwner = access?.myRole === "owner";

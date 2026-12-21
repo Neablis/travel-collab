@@ -88,6 +88,14 @@ export type SendRequest = RequestInit & {
  */
 export type Affect = {
   key: CacheKey;
+  /**
+   * Which part of the value this write changes, for a key that holds many things
+   * (a member list, a notebook list): `member:<id>:role`. A landed write makes
+   * an older failed one out of date only where its part is a prefix of the
+   * failed one's, so removing a member (`member:<id>:`) covers their role. Left
+   * out, the write is the whole key.
+   */
+  part?: string;
   apply?: (current: unknown, sent: unknown) => unknown;
 };
 
@@ -151,16 +159,16 @@ export function apiUrl(path: string): string {
 /** A write `send()` could not confirm, held for the save light's Retry. */
 export type SentFailure = { id: number; at: string; message: string };
 
-type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number; keys: readonly CacheKey[] };
+type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number };
 
 let failed: readonly Failed[] = [];
 let nextFailureId = 0;
 // The order writes were sent in. A failed write is a stale one once a later write
 // to the same key has landed, and this is how that is told.
 let nextOrder = 0;
-// Per key, the latest-sent write that has landed: a write that fails after one
-// sent later than it landed is already out of date, however late it answers.
-const confirmedOrder = new Map<CacheKey, number>();
+// Per key and part, the latest-sent write that has landed: a write that fails after
+// one sent later than it landed is already out of date, however late it answers.
+const confirmedOrder = new Map<CacheKey, Map<string, number>>();
 const failureListeners = new Set<() => void>();
 // Per key, the newest write queued on it, settled once that write has its answer. A key with no
 // entry has nothing queued, and a write to it goes at once.
@@ -238,26 +246,29 @@ function recordFailure(
   status: number | null,
 ): void {
   if (!retryable(status)) return;
-  const keys = (options.affects ?? []).map(({ key }) => key);
-  if (keys.some((key) => (confirmedOrder.get(key) ?? 0) > order)) return;
-  setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order, keys }]);
+  const overtaken = (options.affects ?? []).some(({ key, part = "" }) =>
+    [...(confirmedOrder.get(key) ?? [])].some(([landed, at]) => at > order && part.startsWith(landed)),
+  );
+  if (overtaken) return;
+  setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order }]);
 }
 
 /**
- * A write to `keys` has landed, so a failed one sent before it that touched the
- * same keys is out of date: sending it again would put the older value over the
- * newer one, on the server and on the screen. Also remembered, for one that has
- * not failed yet (`recordFailure`).
+ * A write has landed, so a failed one sent before it that touched the same part
+ * of the same key is out of date: sending it again would put the older value
+ * over the newer one, on the server and on the screen. Also remembered, for one
+ * that has not failed yet (`recordFailure`).
  *
- * This works per key, not per field: any later write landing on a key drops every
- * older failure on it. A family that writes one field or item at a time under a
- * shared key (a member's role under the whole-trip access key) must give its
- * `affects` a finer key before its writes are converted, or one member's landed
- * write would silently drop another's failure.
+ * This works per key and `Affect.part`, not per field of the request body.
  */
-function dropSuperseded(keys: readonly CacheKey[], order: number): void {
-  for (const key of keys) confirmedOrder.set(key, Math.max(confirmedOrder.get(key) ?? 0, order));
-  const next = failed.filter((entry) => !(entry.order < order && entry.keys.some((key) => keys.includes(key))));
+function dropSuperseded(affects: readonly Affect[], order: number): void {
+  for (const { key, part = "" } of affects) {
+    const parts = confirmedOrder.get(key) ?? new Map<string, number>();
+    confirmedOrder.set(key, parts.set(part, Math.max(parts.get(part) ?? 0, order)));
+  }
+  const covers = (older: Affect) =>
+    affects.some(({ key, part = "" }) => older.key === key && (older.part ?? "").startsWith(part));
+  const next = failed.filter((entry) => !(entry.order < order && (entry.options.affects ?? []).some(covers)));
   if (next.length !== failed.length) setFailed(next);
 }
 
@@ -355,7 +366,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     // surviving writes' layers no longer sit on.
     if (res.ok) {
       write?.confirm();
-      if (write) dropSuperseded(keys, order);
+      if (write) dropSuperseded(affects, order);
     } else write?.rollback();
   } catch (err) {
     write?.rollback();
