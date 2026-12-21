@@ -5,6 +5,7 @@ import { tripFirstDataFixture } from "@/test-support/tripFirstData";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { memoryAdapter, openDeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import type { ApiResult } from "@/lib/net";
+import { offlineStatus } from "@/lib/offline/status";
 import { cachedRead, clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 
@@ -114,6 +115,21 @@ describe("attachAccount: the retention sweep (D3)", () => {
     attachAccount("acct-a", (key) => openDeviceStore(key, adapter));
     await deviceStore();
     expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(OTHER), tripKeys.globals(OTHER), tripKeys.pages(OTHER)].sort());
+  });
+
+  it("forgets when a swept trip was saved, and everything on a detach", async () => {
+    vi.setSystemTime(new Date("2027-06-16T12:00:00Z"));
+    const adapter = memoryAdapter();
+    const mine = await openDeviceStore("acct-a", adapter);
+    await mine.write(tripKeys.detail(TRIP), endingOn(TRIP, "2027-06-12"));
+    await mine.write(tripKeys.globals(TRIP), GLOBALS);
+    offlineStatus.noteSaved(TRIP, 1);
+    offlineStatus.noteSaved(OTHER, 1);
+    attachAccount("acct-a", (key) => openDeviceStore(key, adapter));
+    await deviceStore();
+    expect(offlineStatus.getSnapshot().savedAt).toEqual({ [OTHER]: 1 });
+    detachAccount();
+    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
   });
 
   // Edit the board online, lose signal before the re-read lands, close the app: a board write drops

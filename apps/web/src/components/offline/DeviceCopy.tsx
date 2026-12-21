@@ -3,6 +3,8 @@
 import { useEffect } from "react";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { attachAccount, detachAccount } from "@/lib/offline/device";
+import { wipeDeviceStore } from "@/lib/offline/store";
+import { useOnline } from "@/lib/useOnline";
 
 /**
  * Opens the copy of trips this browser keeps for whoever is signed in
@@ -15,10 +17,17 @@ import { attachAccount, detachAccount } from "@/lib/offline/device";
 export function DeviceCopy() {
   const user = useSessionUser();
   const accountKey = user?.id ?? null;
+  const online = useOnline();
   useEffect(() => {
     if (accountKey !== null) attachAccount(accountKey);
     // `undefined` is "not known yet": leave whatever is attached alone. A confirmed sign-out is `null`.
-    else if (user === null) detachAccount();
-  }, [accountKey, user]);
+    else if (user === null) {
+      detachAccount();
+      // A session that ended without this page's Sign out (it expired, the account was closed on
+      // another device, an admin reset its second step) leaves the copy readable on the disk, so it
+      // is emptied. Only while online: offline, a session that could not be confirmed is not one that ended.
+      if (online) void wipeDeviceStore().catch(() => undefined);
+    }
+  }, [accountKey, user, online]);
   return null;
 }

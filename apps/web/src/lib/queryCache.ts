@@ -545,6 +545,12 @@ export type CachedReadOptions<T = unknown> = {
   // overlapped, so a stale read is not kept under a fresh time. The read does
   // not write it a second time. Must not throw.
   keepWith?: (value: T) => Promise<void>;
+  /**
+   * False for a read whose answer is only being kept on the device (the warm's
+   * notebook pages): it is handed to `keepWith` and not held in memory, which
+   * would otherwise grow with every page of every trip opened. Default true.
+   */
+  inMemory?: boolean;
 };
 
 /**
@@ -568,12 +574,18 @@ export type CachedReadOptions<T = unknown> = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith }: CachedReadOptions<T> = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true }: CachedReadOptions<T> = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
     const shown = view(key) as ApiResult<T>;
-    return keepWith !== undefined && shown.ok ? keepWith(shown.value).then(() => shown) : Promise.resolve(shown);
+    // What is kept is the stored answer, never the optimistic layers over it, and nothing while a
+    // write could still move it: a value the server then refuses must not be kept under a fresh time.
+    const stored = hit.result;
+    if (keepWith !== undefined && stored.ok && layersOn(key).length === 0 && !writeOutstandingFor(key)) {
+      return keepWith(stored.value as T).then(() => shown);
+    }
+    return Promise.resolve(shown);
   }
 
   // Only a read that is still current may be joined. `invalidate` and
@@ -590,9 +602,9 @@ export function cachedRead<T>(
       const result = await read();
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
-        entries.set(key, { result, storedAt: Date.now() });
+        if (inMemory) entries.set(key, { result, storedAt: Date.now() });
         if (keepWith === undefined) keepOnDevice(key, result.value);
-        emitChange();
+        if (inMemory) emitChange();
         if (keepWith !== undefined) await keepWith(result.value);
       }
       if (result.ok) {

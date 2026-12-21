@@ -1,5 +1,6 @@
 import type { TripDetail, TripGlobals } from "@tc/contracts";
 import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { offlineStatus } from "@/lib/offline/status";
 import { tripKeys } from "@/lib/queryKeys";
 
 /**
@@ -200,7 +201,10 @@ export async function sweepExpired(store: DeviceStore, clock: { at: number; devi
     const detail = await store.read(tripKeys.detail(tripId));
     const globals = await store.read(tripKeys.globals(tripId));
     if (detail === null || globals === null) continue;
-    if (!keepsTrip(detail.value as TripDetail, globals.value as TripGlobals, clock)) await store.dropTrip(tripId);
+    if (!keepsTrip(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
+      await store.dropTrip(tripId);
+      offlineStatus.forget(tripId);
+    }
   }
 }
 

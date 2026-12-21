@@ -2,7 +2,6 @@ import { signOut } from "next-auth/react";
 import { forgetAskConversationsOf } from "@/lib/askOwnership";
 import { forgetActivity } from "@/lib/pwaLock";
 import { clearSignedInHint } from "@/lib/sessionHint";
-import { offlineStatus } from "@/lib/offline/status";
 import { wipeDeviceStore } from "@/lib/offline/store";
 import { detachAccount } from "@/lib/offline/device";
 
@@ -37,7 +36,6 @@ export function signOutHere(userId: string | null | undefined): void {
   const wipe = withinWait(wipeDeviceStore());
   // Nothing may be answered from the copy from here on, wiped yet or not.
   detachAccount();
-  offlineStatus.reset();
   void wipe.then(() => signOut({ callbackUrl: "/" }));
 }
 

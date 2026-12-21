@@ -45,7 +45,7 @@ export type WarmOptions = {
 };
 
 /** What a warm step does for one read: read it through the cache, keep it on the device, hand the answer back. */
-type Keep = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) => Promise<ApiResult<T>>;
+type Keep = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number, inMemory?: boolean) => Promise<ApiResult<T>>;
 
 class DeviceRefused extends Error {}
 /** The copy was detached (sign-out, another account) while the warm was running. */
@@ -64,7 +64,8 @@ export const warmSteps: Record<string, (tripId: string, keep: Keep) => Promise<v
     const list = await keep(tripKeys.pages(tripId), () => fetchPages(tripId), DEDUPE.DOCUMENT);
     if (!list.ok) return;
     for (const entry of list.value.pages) {
-      await keep(tripKeys.pageView(tripId, entry.id), () => fetchPageView(tripId, entry.id), DEDUPE.DOCUMENT);
+      // Not held in memory: the whole notebook of every trip opened would otherwise stay until a reload.
+      await keep(tripKeys.pageView(tripId, entry.id), () => fetchPageView(tripId, entry.id), DEDUPE.DOCUMENT, false);
     }
   },
 };
@@ -107,10 +108,11 @@ async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date
   const state: { abort: Error | null; incomplete: boolean } = { abort: null, incomplete: false };
   const read = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) =>
     cachedRead(key, fetcher, { dedupeMs, authoritative: true, keepWith: async () => undefined });
-  const keep: Keep = async (key, fetcher, dedupeMs) => {
+  const keep: Keep = async (key, fetcher, dedupeMs, inMemory = true) => {
     const result = await cachedRead(key, fetcher, {
       dedupeMs,
       authoritative: true,
+      inMemory,
       keepWith: async (value) => {
         if (written.has(key) || state.abort !== null) return;
         if (!stillAttached()) {
@@ -141,6 +143,7 @@ async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date
     if (!stillAttached()) return "skipped";
     if (!keepsTrip(detail.value, globals.value, clock)) {
       await device.dropTrip(tripId);
+      offlineStatus.forget(tripId);
       return "dropped";
     }
     // So the browser does not clear the copy when the disk is short. A request, not a demand: it may be refused.

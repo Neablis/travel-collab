@@ -6,7 +6,7 @@ import type { ApiResult } from "@/lib/net";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
-import { attachDeviceStore, beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
+import { attachDeviceStore, beginWrite, clearQueryCache, endWrite, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { warmSteps, warmTrip } from "@/lib/offline/warm";
@@ -83,6 +83,25 @@ describe("warmTrip", () => {
     // The board's history is outside the policy: not kept, not even read.
     expect(await kept(tripKeys.history(TRIP))).toBeUndefined();
     expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBe(Date.now());
+  });
+
+  // The notebook is the large part of a trip, and a warm reads all of it: holding every page body in
+  // memory for the life of the tab would grow with every trip opened.
+  it("does not hold the notebook's pages in memory, only on the device", async () => {
+    today("2027-06-11");
+    await warmTrip(TRIP, { store });
+    expect(peekCached(tripKeys.pageView(TRIP, FIRST_DATA_OVERVIEW_ID))).toBeUndefined();
+    expect(await store.read(tripKeys.pageView(TRIP, FIRST_DATA_OVERVIEW_ID))).not.toBeNull();
+  });
+
+  it("forgets when the trip was saved once its copy is dropped for being outside the window", async () => {
+    today("2027-06-11");
+    await warmTrip(TRIP, { store });
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeDefined();
+    clearQueryCache();
+    today("2027-06-20");
+    expect(await warmTrip(TRIP, { store })).toBe("dropped");
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
   });
 
   it("asks the browser to keep the copy through a short disk", async () => {
