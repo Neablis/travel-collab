@@ -123,26 +123,39 @@ let nextLayerId = 0;
  */
 const staleWhileLayered = new Set<CacheKey>();
 
+/**
+ * The newest value anyone gave a key: a read, a prime, a confirmed write, or a
+ * screen's own state (`holdLatest`). Unlike `entries` an invalidation leaves it,
+ * because it is only what a screen already on show paints over its own state
+ * (`useCachedValue`): dropping it would put the screen back on the value from
+ * before a write it has just shown, until the server's answer is parsed. It is
+ * also what a write's layer folds over once the write scope has cleared the entry.
+ */
+const latest = new Map<CacheKey, Entry["result"]>();
+
+type Memo = Map<CacheKey, { base: Entry["result"]; ids: string; result: Entry["result"] }>;
+
 /** What a reader sees for a key, memoised: `useSyncExternalStore` needs the same object until something changes. */
-const shown = new Map<CacheKey, { base: Entry["result"]; ids: string; result: Entry["result"] }>();
+const shown: Memo = new Map();
+/** The same for `peekLatest`, apart so the two cannot evict each other's object on every call. */
+const shownLatest: Memo = new Map();
 
 function layersOn(key: CacheKey): Layer[] {
   return layers.filter((layer) => layer.applies.has(key));
 }
 
-/** The stored result for `key` with every layer on it folded in, or `undefined` when nothing is stored. */
-function view(key: CacheKey): Entry["result"] | undefined {
-  const entry = entries.get(key);
-  if (entry === undefined) return undefined;
+/** `base` (the stored result, unless given) with every layer on `key` folded in, or `undefined` with no base. */
+function view(key: CacheKey, base = entries.get(key)?.result, memos: Memo = shown): Entry["result"] | undefined {
+  if (base === undefined) return undefined;
   const mine = layersOn(key);
-  if (mine.length === 0 || !entry.result.ok) return entry.result;
+  if (mine.length === 0 || !base.ok) return base;
   const ids = mine.map((layer) => layer.id).join(",");
-  const memo = shown.get(key);
-  if (memo !== undefined && memo.base === entry.result && memo.ids === ids) return memo.result;
-  let value = entry.result.value;
+  const memo = memos.get(key);
+  if (memo !== undefined && memo.base === base && memo.ids === ids) return memo.result;
+  let value = base.value;
   for (const layer of mine) value = applySafely(layer.applies.get(key)!, value);
   const result: Entry["result"] = { ok: true, value };
-  shown.set(key, { base: entry.result, ids, result });
+  memos.set(key, { base, ids, result });
   return result;
 }
 
@@ -208,6 +221,8 @@ function settleKey(key: CacheKey): void {
     first.applies.delete(key);
     first.confirmed.delete(key);
     if (first.applies.size === 0) layers.splice(layers.indexOf(first), 1);
+    const newest = latest.get(key);
+    if (newest?.ok) latest.set(key, { ok: true, value: applySafely(apply, newest.value) });
     const entry = entries.get(key);
     if (staleWhileLayered.has(key) && layersOn(key).length === 0) {
       staleWhileLayered.delete(key);
@@ -222,6 +237,7 @@ function settleKey(key: CacheKey): void {
   if (layersOn(key).length === 0) {
     if (staleWhileLayered.delete(key)) entries.delete(key);
     shown.delete(key);
+    shownLatest.delete(key);
   }
 }
 
@@ -645,6 +661,7 @@ export function cachedRead<T>(
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
         if (inMemory) entries.set(key, { result, storedAt: Date.now() });
+        if (inMemory) latest.set(key, result);
         if (keepWith === undefined) keepOnDevice(key, result.value);
         if (inMemory) emitChange();
         if (keepWith !== undefined) await keepWith(result.value);
@@ -714,9 +731,31 @@ export function primeCached<T>(key: CacheKey, value: T, { silent = false }: { si
   inFlight.delete(key);
   // A prime is the server's own answer, so it is fresh: nothing left to drop later.
   staleWhileLayered.delete(key);
-  entries.set(key, { result: { ok: true, value }, storedAt: Date.now() });
+  const result = { ok: true, value } as const;
+  entries.set(key, { result, storedAt: Date.now() });
+  latest.set(key, result);
   keepOnDevice(key, value);
   if (!silent) emitChange();
+}
+
+/**
+ * `peekCached`, but never taken away by an invalidation: the newest value the
+ * key was given, with the writes still pending on it applied.
+ */
+export function peekLatest<T>(key: CacheKey): T | undefined {
+  const result = view(key, latest.get(key), shownLatest);
+  return result?.ok ? (result.value as T) : undefined;
+}
+
+/**
+ * A screen's own state is the newest value of `key`: it read it, or adopted a
+ * write's answer. Only `peekLatest` sees it; no read is answered from it.
+ */
+export function holdLatest<T>(key: CacheKey, value: T): void {
+  const held = latest.get(key);
+  if (held?.ok && held.value === value) return;
+  latest.set(key, { ok: true, value });
+  emitChange();
 }
 
 /**
@@ -781,6 +820,8 @@ export function clearQueryCache(): void {
   layers.length = 0;
   staleWhileLayered.clear();
   shown.clear();
+  latest.clear();
+  shownLatest.clear();
   inFlight.clear();
   invalidatedAt.clear();
   writing.clear();

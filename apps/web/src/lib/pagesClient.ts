@@ -9,7 +9,7 @@ import {
   RestorePageInput,
   type UpdatePageInput,
 } from "@tc/contracts";
-import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
+import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult, affect } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
 import { cachedRead, type CachedReadOptions } from "@/lib/queryCache";
@@ -281,11 +281,17 @@ export async function deletePage(tripId: string, pageId: string): Promise<ApiRes
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}`, method: "DELETE" },
-      // `NotebookScreen` keeps the list it shows in its own state and drops the page once the delete lands.
       {
         family: "page",
-        optimistic: false,
-        reason: OPT_OUT_REASON.NO_CACHED_READ,
+        affects: [
+          {
+            ...affect<NotebookList>(tripKeys.pages(tripId), (list) => ({
+              ...list,
+              pages: list.pages.filter((p) => p.id !== pageId),
+            })),
+            part: `page:${pageId}:`,
+          },
+        ],
         scope,
         removes: [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)],
       },

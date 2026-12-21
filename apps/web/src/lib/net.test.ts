@@ -324,6 +324,22 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toHaveLength(1);
   });
 
+  // Members, invites and notebooks share one key each, so a write says which part of it it
+  // changes: one person's landed write must not drop another's failure (M69 part 6).
+  it.each([
+    ["another item's", "member:bob:role", "member:carol:role", 1],
+    ["another field's", "member:bob:role", "member:bob:travelling", 1],
+    ["the same field's", "member:bob:role", "member:bob:role", 0],
+    ["the whole item's (a removal)", "member:bob:role", "member:bob:", 0],
+  ])("after a failure, a later write landing on %s part of the key (%s, then %s)", async (_name, failing, landing, left) => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), { family: "cover", affects: [{ key, part: failing }] });
+    fetchMock.mockResolvedValueOnce(ok());
+    await send(PATCH(70), { family: "cover", affects: [{ key, part: landing }] });
+    expect(getSendFailures()).toHaveLength(left);
+  });
+
   // PR 897 re-review: the other order. The 30 was sent first and answers last, with a 503, after
   // the 70 has already landed: listing it would let Retry put the 30 over the 70.
   it.each([

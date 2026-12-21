@@ -678,6 +678,8 @@ describe("PeopleSection", () => {
         openMenu("cara@example.com");
         fireEvent.click(screen.getByRole("menuitem", { name: "Copy invite link" }));
         expect(await within(inviteRow(invite.inviteId)).findByText("Copied")).toBeTruthy();
+        // The timer is started by an effect, which may not have run when the word appears.
+        await act(async () => vi.advanceTimersByTime(0));
 
         await act(async () => vi.advanceTimersByTime(5_000));
         expect(within(inviteRow(invite.inviteId)).queryByText("Copied")).toBeNull();

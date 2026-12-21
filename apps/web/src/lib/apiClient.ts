@@ -80,6 +80,7 @@ import { z } from "zod";
 import { PollResults, type PollVoteBody } from "@tc/pages/macros/primitives/poll";
 import {
   affect,
+  type Affect,
   apiUrl,
   networkError,
   OPT_OUT_REASON,
@@ -621,12 +622,14 @@ export async function revokeTripInvite(
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/invites/${inviteId}`, method: "DELETE" },
-      // `PeopleSection` keeps the access it shows in its own state and adopts the answer, so
-      // an effect applied to the cached read would show on nothing (and be undone by `scope`).
       {
         family: "trip",
-        optimistic: false,
-        reason: OPT_OUT_REASON.NO_CACHED_READ,
+        affects: [
+          accessAffect(tripId, `invite:${inviteId}:`, (access) => ({
+            ...access,
+            invites: access.invites.map((i) => (i.inviteId === inviteId ? { ...i, status: "revoked" } : i)),
+          })),
+        ],
         scope,
         removes: [tripKeys.accessInvite(tripId, inviteId)],
       },
@@ -648,13 +651,13 @@ async function writeMember(
   tripId: string,
   userId: string,
   init: RequestInit,
+  change: Affect,
 ): Promise<ApiResult<TripAccess>> {
   const scope = tripKeys.all(tripId);
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/members/${encodeURIComponent(userId)}`, ...init },
-      // As `revokeTripInvite`: `PeopleSection` holds the list itself, so there is no cached read to show it on.
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
+      { family: "trip", affects: [change], scope },
     );
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
@@ -662,12 +665,22 @@ async function writeMember(
   }
 }
 
+/** A write to the trip's cached `TripAccess`, on the part of it `part` names (`Affect.part`). */
+const accessAffect = (tripId: string, part: string, apply: (access: TripAccess) => TripAccess): Affect => ({
+  ...affect(tripKeys.access(tripId), apply),
+  part,
+});
+
 const patchMember = (tripId: string, userId: string, body: SetTravellingInput | ChangeRoleInput) =>
-  writeMember(tripId, userId, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  writeMember(
+    tripId,
+    userId,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    accessAffect(tripId, `member:${userId}:${Object.keys(body).join()}`, (access) => ({
+      ...access,
+      members: access.members.map((m) => (m.userId === userId ? { ...m, ...body } : m)),
+    })),
+  );
 
 /** Travellers spec D4: the owner for anyone, a member for themselves. */
 export function setTravelling(tripId: string, userId: string, travelling: boolean): Promise<ApiResult<TripAccess>> {
@@ -685,7 +698,15 @@ export function changeMemberRole(
 
 /** KI-65's owner-only removal. Leaving a trip yourself is `leaveTrip`. */
 export function removeMember(tripId: string, userId: string): Promise<ApiResult<TripAccess>> {
-  return writeMember(tripId, userId, { method: "DELETE" });
+  return writeMember(
+    tripId,
+    userId,
+    { method: "DELETE" },
+    accessAffect(tripId, `member:${userId}:`, (access) => ({
+      ...access,
+      members: access.members.filter((m) => m.userId !== userId),
+    })),
+  );
 }
 
 // ── Trip guests (guests spec P1) ─────────────────────────────────────────────
@@ -1036,11 +1057,10 @@ function coverFromCandidate(candidate: CoverCandidate): TripCover {
 }
 
 /**
- * PUT `candidate` to a cover route, answering the cover as stored. `key` is the
- * cached read the cover is shown from; a cover held in a screen's own state has
- * none (a playbook day's), and its write waits for the server.
+ * PUT `candidate` to a cover route, answering the cover as stored. `key` names
+ * the cover being changed (`coverKeys`), which is shown from it.
  */
-async function putCover(path: string, candidate: CoverCandidate, key: string | null): Promise<CoverResult<TripCover>> {
+async function putCover(path: string, candidate: CoverCandidate, key: string): Promise<CoverResult<TripCover>> {
   try {
     const res = await send(
       {
@@ -1049,9 +1069,7 @@ async function putCover(path: string, candidate: CoverCandidate, key: string | n
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ candidate }),
       },
-      key === null
-        ? { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ }
-        : { family: "cover", affects: [affect<TripCover | null>(key, () => coverFromCandidate(candidate))], selfReported: true },
+      { family: "cover", affects: [affect<TripCover | null>(key, () => coverFromCandidate(candidate))], selfReported: true },
     );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
@@ -1080,13 +1098,11 @@ async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverRe
 }
 
 /** DELETE a cover route's cover. `key` is as for `putCover`. */
-async function deleteCover(path: string, key: string | null): Promise<ApiResult<null>> {
+async function deleteCover(path: string, key: string): Promise<ApiResult<null>> {
   try {
     const res = await send(
       { path: path, method: "DELETE" },
-      key === null
-        ? { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ }
-        : { family: "cover", affects: [affect<TripCover | null>(key, () => null)], selfReported: true },
+      { family: "cover", affects: [affect<TripCover | null>(key, () => null)], selfReported: true },
     );
     return await readJson(res, () => null);
   } catch (err) {
@@ -1154,7 +1170,7 @@ export function searchSavedDayCovers(
 
 /** Makes `candidate` the day's cover (its author only), and answers the stored cover. */
 export function setSavedDayCover(savedDayId: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
-  return putCover(savedDayCoverPath(savedDayId), candidate, null);
+  return putCover(savedDayCoverPath(savedDayId), candidate, coverKeys.savedDay(savedDayId));
 }
 
 /** Makes the image at a link the day's cover (its author only); the server checks it is one. Spends the link quota. */
@@ -1172,7 +1188,8 @@ export async function setSavedDayCoverPosition(savedDayId: string, position: num
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ position }),
       },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ },
+      // As the trip's: the band says a refused position was not saved.
+      { family: "cover", affects: [{ key: coverKeys.savedDay(savedDayId) }], selfReported: true },
     );
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
@@ -1182,7 +1199,7 @@ export async function setSavedDayCoverPosition(savedDayId: string, position: num
 
 /** Removes the day's cover (its author only). */
 export function clearSavedDayCover(savedDayId: string): Promise<ApiResult<null>> {
-  return deleteCover(savedDayCoverPath(savedDayId), null);
+  return deleteCover(savedDayCoverPath(savedDayId), coverKeys.savedDay(savedDayId));
 }
 
 // ── Named snapshots (M40 part 2) ─────────────────────────────────────────────
