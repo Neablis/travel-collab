@@ -114,7 +114,7 @@ Red first: a fixture with a raw `fetch` in `lib/apiClient.ts` (no longer exempt)
 
 ## Part 4 — Account, sign-in, the app lock and analytics onto `send()` (~14 source files)
 
-**Theme.** D12. Mechanical; behaviour unchanged. Each call loses its `eslint-disable` line, and each write carries `optimistic: false` with a never-optimistic reason (money, auth, tokens, account). The wall's disable count falls by 19.
+**Theme.** D12. Mechanical; behaviour unchanged. Each call loses its `eslint-disable` line, and each write carries `optimistic: false` with a never-optimistic reason (money, auth, tokens, account). The wall's disable count falls by 20, leaving 13.
 
 | File | Entry point (call) | Test |
 |---|---|---|
@@ -138,7 +138,7 @@ Red first: the disable-count check's new ceiling, seen red with one disable left
 
 ## Part 5 — Admin, plans, OAuth consent and the rest onto `send()`; the wall at zero (~11 source files)
 
-**Theme.** D12, D13. Mechanical; behaviour unchanged. The last 14 disables go. `lib/linkPreview.ts` gains `import "server-only"`, since it is not a browser call. `check-lint-wall.mjs` now refuses **any** wall disable, so the count is zero.
+**Theme.** D12, D13. Mechanical; behaviour unchanged. The last 13 disables go. `lib/linkPreview.ts` gains `import "server-only"`, since it is not a browser call. `check-lint-wall.mjs` now refuses **any** wall disable, so the count is zero.
 
 | File | Entry point (call) | Test |
 |---|---|---|

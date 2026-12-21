@@ -54,27 +54,67 @@ sets take part. No screen and no data handler carries offline code of its own.
 3. **One conflict record and one bar.** A replay the server refuses as stale (the base version
    moved) becomes one conflict record. One shared `ConflictBar` shows it: *See both* / *Keep mine*
    / *Keep theirs*, with Undo for 10 seconds. A queued write is never overwritten without asking.
-4. **One policy table** (`lib/offline/policy.ts`). Each row names a key family and says whether it
-   is kept on the device, whether it is filled when a trip opens online, and its write mode.
-   Adding a data set to offline is one row. The data set must already follow the conventions:
-   keys in `queryKeys`, reads through `cachedRead`, writes through `send()`.
+4. **One policy table** (`lib/offline/policy.ts`). Each row names a key family (`family`,
+   `matches`) and says:
+   - `persist`: whether it is kept on the device.
+   - `warm`: whether it is filled when a trip opens online.
+   - `writes`: its write mode.
+   - `parse`: how a stored value is re-checked when read.
+   - `refusal`: what a 403 or 404 on a read of the key says is gone. `trip` (the default) drops the
+     trip's whole copy; `key` drops that entry alone (a page another member deleted).
+   - `refill` (optional): the family's new value, taken from the answer to a write that went
+     through.
+   - `gone` (optional): whether a value says its whole trip is gone (a detail with status
+     `deleted`).
+
+   A write never drops a copy in order to refresh it. `send()` calls `refillFromWrite`, which
+   rewrites the copies under the write's scope by each row's `refill`. A copy whose new value the
+   answer does not carry stays as last seen. Entries are removed only for what was deleted, left or
+   revoked: the write names those keys in `removes`, or a refilled value is `gone`. A refill never
+   starts a new copy.
+
+   So a data set that only reads is one row, plus a warm step if the row says `warm`. If writes
+   change it, the row also needs `refill`. If writes delete it, those writes need `removes`. It must
+   already follow the conventions: keys in `queryKeys`, reads through `cachedRead`, writes through
+   `send()`.
+
+   The warm steps are not in the rows. They live in a `warmSteps` map in `lib/offline/warm.ts`,
+   because a step holds a fetcher, the fetchers (`apiClient`, `pagesClient`) import the cache, and
+   the cache imports the table: a row carrying its fetcher would close an import cycle.
+   `warm.test.ts` fails if the warm rows and the steps differ, in either direction.
+
+   `cachedRead` takes two options that bear on the copy. `authoritative` is for a read that must be
+   the server's own answer (the warm step, a conflict check): with no network it fails instead of
+   answering from the device. `keepWith` is for a caller that writes what it reads to the device
+   itself (the warm step, which must learn of a refused write): it is called with each answer the
+   cache takes as current, never one a write overlapped, and the cache does not write it again.
 5. **One offline router for a trip's screens.** A trip-level client layout serves its child
    routes as usual while online. Offline, it handles links within the same trip itself, and draws
    the matching client screen from a small route table. A new trip screen is one row in that
    table. When the signal returns, it calls `router.refresh()`.
 6. **What is kept, and for how long.** Kept: the whole trip and every notebook page, for trips
-   under way or starting within 3 days. Each is dropped 3 days after its trip ends, and dropped at
-   once on a 403 or 404. The store is named after the signed-in account and wiped on sign-out,
-   and also at start-up when a different account is signed in. Cover photos and map tiles are not
-   kept.
+   under way or starting within 3 days. A trip's copy is dropped 3 days after the trip ends. A 403
+   or 404 on a read drops at once what the row's `refusal` names, and a write that deletes, leaves
+   or revokes something removes it. The store is marked with the signed-in account. Cover photos
+   and map tiles are not kept. When the store is emptied:
+   - **An explicit sign-out** wipes it, whether or not the page had the copy attached.
+   - **Another account taking the device** wipes it, when that account's copy is opened.
+   - **A session confirmed ended while online** (expired, or ended from elsewhere) removes
+     everything that was read, but keeps unsent writes and conflict records, which are sent only
+     under the same account. Keeping them lands with the outbox (part 10); until then the whole
+     store is wiped.
+   - **Offline, or while the session is not yet known**, nothing is wiped.
+
+   A second tab that is still open is not covered: the wipe does not detach that tab's copy.
 7. **The unload flush stays outside the outbox.** The board's `pagehide` keepalive batch and the
    notebook's keepalive PATCH keep their own paths (KI-20261009-e), and there is still no fetch
    listener.
 
 ## Consequences
 
-- **A future data set gets offline without new code.** Trip chat, polls or bookings need one policy
-  row, provided they keep the conventions above.
+- **A future data set gets offline with no code of its own on any screen.** Trip chat, polls or
+  bookings need a policy row (and what decision 4 lists beside it for warming, changing and
+  deleting), provided they keep the conventions above.
 - **The board can become editable offline later** by switching its family to `queue`. Its units are
   already keyed (ADR-066), so a replayed unit applies once. Conflicting edits would feed the same
   conflict bar. M69 leaves it as `refuse`.
@@ -82,7 +122,7 @@ sets take part. No screen and no data handler carries offline code of its own.
   fetch listener, and Mitchell accepted it (M69 D2). An offline launcher page with its own narrowly
   scoped worker remains possible later, without touching the main app's worker.
 - **Data on the device is not encrypted.** M62's lock covers the screen, not storage. The short
-  retention window and the sign-out wipe are the mitigation.
+  retention window and the wipes of decision 6 are the mitigation.
 - **Safari can evict the store** after 7 days without a visit in a browser tab (installed apps are
   exempt). The app calls `navigator.storage.persist()`, says *Saved on this device* only while it
   is true, and keeps the `localStorage` page draft as a second copy.
