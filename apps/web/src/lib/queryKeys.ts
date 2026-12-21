@@ -65,4 +65,6 @@ export const tripKeys = {
  */
 export const coverKeys = {
   trip: (tripId: string) => `cover:trip:${tripId}`,
+  /** A playbook day's cover, which only its own writes move. */
+  savedDay: (savedDayId: string) => `cover:saved-day:${savedDayId}`,
 } as const;
