@@ -1,0 +1,96 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Banner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import type { ConflictRecord } from "@/lib/offline/conflicts";
+
+/** How long a choice can be taken back before it is acted on. */
+export const CONFLICT_UNDO_MS = 10_000;
+
+/**
+ * **The one conflict bar** (ADR-098 decision 3, invariant 3). A write the
+ * server refused as typed against an older page, or refused for another reason,
+ * is a record (`conflicts.ts`), and this is how it is shown: the person's words
+ * and the server's, side by side on request, and a choice of which to keep.
+ *
+ * It draws a record and calls back; what keeping either means is the screen's
+ * (it holds the editor). A choice is not acted on at once: for
+ * `CONFLICT_UNDO_MS` the bar says what it is about to do and offers Undo, and
+ * the screen's callback runs when that passes. **Leaving before choosing, or
+ * during the wait, keeps the draft**: the unmount cancels the pending choice
+ * and the record stays for the next visit.
+ */
+export function ConflictBar({
+  conflict,
+  mineText,
+  theirsText,
+  onKeepMine,
+  onKeepTheirs,
+}: {
+  conflict: ConflictRecord;
+  /** The person's words as plain text, for See both. */
+  mineText: string;
+  /** What the server holds now, as plain text. */
+  theirsText: string;
+  onKeepMine: () => void;
+  onKeepTheirs: () => void;
+}) {
+  const [seeing, setSeeing] = useState(false);
+  const [choice, setChoice] = useState<"mine" | "theirs" | null>(null);
+  // The latest callbacks, so the timer does not close over the ones from the render that started it.
+  const keep = useRef({ onKeepMine, onKeepTheirs });
+  keep.current = { onKeepMine, onKeepTheirs };
+
+  useEffect(() => {
+    if (choice === null) return;
+    const timer = setTimeout(() => (choice === "mine" ? keep.current.onKeepMine() : keep.current.onKeepTheirs()), CONFLICT_UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [choice]);
+
+  const why =
+    conflict.kind === "changed"
+      ? "This page changed while your edits were waiting. Both versions are kept."
+      : `Your edits couldn't be saved: ${conflict.message} They're kept on this device.`;
+
+  return (
+    <Banner
+      variant="warning"
+      className="mb-3"
+      data-testid="conflict-bar"
+      actions={
+        choice === null ? (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setSeeing((open) => !open)} aria-expanded={seeing}>
+              See both
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setChoice("mine")}>
+              Keep mine
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setChoice("theirs")}>
+              Keep theirs
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" size="sm" onClick={() => setChoice(null)}>
+            Undo
+          </Button>
+        )
+      }
+    >
+      {choice === null ? why : choice === "mine" ? "Keeping yours. Theirs is replaced." : "Keeping theirs. Yours is discarded."}
+      {seeing && choice === null ? (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <section aria-label="Yours">
+            <h3 className="font-semibold">Yours</h3>
+            <p className="whitespace-pre-wrap break-words">{mineText}</p>
+          </section>
+          <section aria-label="Theirs">
+            <h3 className="font-semibold">Theirs</h3>
+            <p className="whitespace-pre-wrap break-words">{theirsText}</p>
+          </section>
+        </div>
+      ) : null}
+    </Banner>
+  );
+}

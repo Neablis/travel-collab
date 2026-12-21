@@ -75,3 +75,21 @@ export function readPageDraft(pageId: string): PageDraft | null {
   }
   return { base: base as string, doc: stored };
 }
+
+/**
+ * A document's words as plain lines, for showing two versions side by side
+ * (`ConflictBar`'s See both). Only the text: a list's bullets, a widget's
+ * settings and a link's address are not what a person compares.
+ */
+export function pageDocText(doc: unknown): string {
+  const lines: string[] = [];
+  const walk = (node: unknown) => {
+    const kids = (node as { content?: unknown } | null)?.content;
+    if (!Array.isArray(kids)) return;
+    const isText = (kid: unknown) => (kid as { type?: unknown } | null)?.type === "text";
+    if (kids.some(isText)) lines.push(kids.map((kid) => (isText(kid) ? String((kid as { text?: unknown }).text ?? "") : "")).join(""));
+    else kids.forEach(walk);
+  };
+  walk(doc);
+  return lines.join("\n");
+}

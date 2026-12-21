@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { tripDetailFixture, uuidFrom } from "@tc/factories";
-import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, staleAfterWrite, tripIdOf } from "@/lib/offline/policy";
+import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, staleAfterWrite, tripIdOf, writeModeFor } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -36,6 +36,26 @@ describe("policyFor", () => {
     const row = policyFor(tripKeys.detail(TRIP))!;
     expect(() => row.parse({ nonsense: true })).toThrow();
     expect(row.parse(tripDetailFixture({ tripId: TRIP }))).toMatchObject({ tripId: TRIP });
+  });
+});
+
+describe("writeModeFor: what a write does with no signal", () => {
+  it("queues a write that makes a notebook page stale, under that page's key", () => {
+    expect(writeModeFor("page", [tripKeys.page(TRIP, PAGE), tripKeys.pageView(TRIP, PAGE)])).toEqual({
+      mode: "queue",
+      key: tripKeys.page(TRIP, PAGE),
+    });
+  });
+
+  it("refuses a write that makes only board keys stale, and the board's units, which name none", () => {
+    expect(writeModeFor("trip", [tripKeys.detail(TRIP)])).toEqual({ mode: "refuse", key: tripKeys.detail(TRIP) });
+    expect(writeModeFor("units", [])).toEqual({ mode: "refuse", key: null });
+  });
+
+  it("says nothing of a write the table has no row for: it fails as it always did", () => {
+    expect(writeModeFor("account", [])).toBeNull();
+    expect(writeModeFor("page", [tripKeys.history(TRIP)])).toBeNull();
+    expect(writeModeFor(undefined, [])).toBeNull();
   });
 });
 

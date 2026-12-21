@@ -23,6 +23,11 @@ export const EDIT_SESSION_IDLE_MS = 60_000;
  * of it: the same send would be refused again, and the caller has already put
  * it where the author can choose it back.
  *
+ * Resolving `"queued"` says there is no signal and the device took it (the
+ * outbox, ADR-098 decision 2). That is neither a failure nor a retry: it is sent
+ * when the signal returns, whatever this screen is doing by then, so the session
+ * lets go of it and reports `queued` for the screen to say *Saved on this device*.
+ *
  * `overtaking` is set on a keepalive commit sent past an ordinary one still in
  * flight. The page revision the caller last saw is about to be moved by that
  * commit, so this one cannot name it (CodeRabbit, PR #222).
@@ -30,7 +35,7 @@ export const EDIT_SESSION_IDLE_MS = 60_000;
 export type CommitSession = (
   doc: PageDoc,
   options: { keepalive: boolean; overtaking: boolean },
-) => void | Promise<boolean | "superseded">;
+) => void | Promise<boolean | "superseded" | "queued">;
 
 /**
  * One write per editing session (ADR-036 decisions 3 and 5, M14 link 9).
@@ -99,6 +104,8 @@ export function useEditSession(
   change: (doc: PageDoc) => void;
   flush: (maxWaitMs?: number) => Promise<boolean>;
   failed: boolean;
+  /** The latest commit was kept on this device to be sent later, and nothing has been typed since. */
+  queued: boolean;
 } {
   const pending = useRef<{ doc: PageDoc; commit: CommitSession } | null>(null);
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -108,6 +115,7 @@ export function useEditSession(
   holdRef.current = hold;
   const mounted = useRef(true);
   const [failed, setFailed] = useState(false);
+  const [onDevice, setOnDevice] = useState(false);
   // `failed` as the latest commit left it, readable from an async `flush`.
   const failedRef = useRef(false);
   const waiters = useRef<(() => void)[]>([]);
@@ -161,6 +169,7 @@ export function useEditSession(
       if (seq === started.current) failedRef.current = taken === false;
       if (seq === started.current && mounted.current) {
         setFailed(taken === false);
+        setOnDevice(taken === "queued");
         if (taken === false && pending.current === null) {
           pending.current = session;
           idle.current = setTimeout(() => settle(false), EDIT_SESSION_IDLE_MS);
@@ -188,6 +197,8 @@ export function useEditSession(
     (doc: PageDoc) => {
       if (idle.current !== null) clearTimeout(idle.current);
       pending.current = { doc, commit: commitRef.current };
+      // What was typed since is not on the device yet.
+      setOnDevice(false);
       idle.current = setTimeout(() => settle(false), EDIT_SESSION_IDLE_MS);
     },
     [settle],
@@ -238,5 +249,5 @@ export function useEditSession(
     };
   }, [settle]);
 
-  return { change, flush, failed };
+  return { change, flush, failed, queued: onDevice };
 }

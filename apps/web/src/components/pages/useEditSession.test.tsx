@@ -423,4 +423,32 @@ describe("useEditSession", () => {
     act(() => void result.current.flush());
     expect(commit.mock.calls).toEqual([[doc("a"), { keepalive: false, overtaking: false }]]);
   });
+
+  // ADR-098 decision 2: with no signal the commit is kept on the device. It is
+  // not a failure (no Retry banner, no idle retry: the outbox sends it), and the
+  // screen says where it is.
+  it("reports a queued commit as queued, not failed, and does not send it again on idle", async () => {
+    const commit = vi.fn<CommitSession>().mockResolvedValue("queued");
+    const { result } = mount(true, commit);
+    act(() => result.current.change(doc("a")));
+    await act(async () => void result.current.flush());
+    expect(result.current.queued).toBe(true);
+    expect(result.current.failed).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(EDIT_SESSION_IDLE_MS * 2);
+    });
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops saying queued once something is typed, and after a commit that was taken", async () => {
+    const commit = vi.fn<CommitSession>().mockResolvedValueOnce("queued").mockResolvedValue(true);
+    const { result } = mount(true, commit);
+    act(() => result.current.change(doc("a")));
+    await act(async () => void result.current.flush());
+    expect(result.current.queued).toBe(true);
+    act(() => result.current.change(doc("ab")));
+    expect(result.current.queued).toBe(false);
+    await act(async () => void result.current.flush());
+    expect(result.current.queued).toBe(false);
+  });
 });

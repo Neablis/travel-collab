@@ -1,5 +1,10 @@
+import { PAGE_CHANGED_CODE } from "@tc/contracts";
 import { BASE_URL } from "@/config";
 import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
+import { conflicts } from "@/lib/offline/conflicts";
+import { deviceCopy } from "@/lib/offline/device";
+import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { writeModeFor } from "@/lib/offline/policy";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
 // writes, polls and keepalive flushes all go through `send()`; the fetch wall
@@ -23,8 +28,38 @@ import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/quer
 // request again. Every write carries an `Idempotency-Key`. Offline (ADR-098) hangs
 // off the same function, which is the reason a write names its family and must
 // say why it is not optimistic.
+//
+// **With no signal** (ADR-098 decisions 2 and 3, M69 part 10) `send()` asks the
+// policy table what the write does (`writeModeFor`): a `queue` write is kept in
+// the outbox and the caller hears `QUEUED_CODE`; a `refuse` write is not sent
+// and the caller hears `OFFLINE_REFUSED_CODE`. Both arrive as a failed
+// `ApiResult` with that `code`, the shape every caller already handles, so no
+// data handler and no screen needs an offline branch to be correct. The replay
+// of the outbox is also here, since this is the one place a request is made.
+// A keepalive flush is never queued or refused: it goes as it always did.
 
 export type ApiError = { status: number; message: string; code?: string };
+
+/** The write was not sent because there is no signal, and the policy table says this family waits (`outbox.ts`). */
+export const QUEUED_CODE = "queued-offline";
+/** The write was not sent because there is no signal, and the policy table says this family needs one: the board. */
+export const OFFLINE_REFUSED_CODE = "offline-refused";
+export const RECONNECT_TO_EDIT = "Reconnect to edit";
+
+/**
+ * A write `send()` did not send for want of signal, and says why through `code`.
+ * Thrown rather than resolved so the client modules turn it into the failed
+ * `ApiResult` they turn any request that produced no response into
+ * (`networkError`), which is why none of them changed.
+ */
+export class WriteNotSent extends Error {
+  readonly code: typeof QUEUED_CODE | typeof OFFLINE_REFUSED_CODE;
+  constructor(code: typeof QUEUED_CODE | typeof OFFLINE_REFUSED_CODE, message: string) {
+    super(message);
+    this.name = "WriteNotSent";
+    this.code = code;
+  }
+}
 export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
 /**
@@ -112,6 +147,8 @@ export type SendOptions = {
   optimistic?: false;
   /** Required with `optimistic: false`: an opt-out is never silent. */
   reason?: string;
+  /** Set by the outbox's own replay: the write was queued once and is being sent now, so it is not queued again. */
+  replay?: true;
   /** Send with `keepalive`, so the request outlives the page (an unload flush). Never optimistic, never an outbox. */
   keepalive?: boolean;
   /**
@@ -147,6 +184,45 @@ export function apiUrl(path: string): string {
       ? window.location.origin
       : BASE_URL;
   return new URL(path, origin).toString();
+}
+
+/** `navigator.onLine`'s `false` is reliable; its `true` only means not known to be offline. */
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function plainHeaders(headers: HeadersInit | undefined): Record<string, string> {
+  return Object.fromEntries(new Headers(headers).entries());
+}
+
+/** The newer document replaces the older, and still names the revision the older was typed against: those words were typed on that page. */
+function mergeBodies(older: QueuedRequest, newer: QueuedRequest): QueuedRequest {
+  try {
+    const was = JSON.parse(older.body) as Record<string, unknown>;
+    const now = JSON.parse(newer.body) as Record<string, unknown>;
+    if (!("expectedUpdatedAt" in was)) return newer;
+    return { ...newer, body: JSON.stringify({ ...now, expectedUpdatedAt: was.expectedUpdatedAt }) };
+  } catch {
+    return newer;
+  }
+}
+
+/** Throws `WriteNotSent` for a write that must not go to the network now; returns for one the table says nothing of. */
+async function holdOrRefuse(request: SendRequest, options: SendOptions): Promise<void> {
+  const mode = writeModeFor(options.family, options.stale ?? []);
+  if (mode === null) return;
+  if (mode.mode === "refuse") throw new WriteNotSent(OFFLINE_REFUSED_CODE, RECONNECT_TO_EDIT);
+  const { path, body, method = "POST", headers } = request;
+  if (mode.key === null || typeof body !== "string") return;
+  const kept = await outbox.enqueue(
+    mode.key,
+    { path, method, headers: plainHeaders(headers), body },
+    { scope: options.scope, family: options.family, stale: options.stale },
+    mergeBodies,
+  );
+  // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
+  if (!kept) return;
+  throw new WriteNotSent(QUEUED_CODE, "Saved on this device");
 }
 
 /** A write `send()` could not confirm, held for the save light's Retry. */
@@ -303,6 +379,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
   // The board's units carry the queue's own key (ADR-066), or none by design.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
+  if (isWrite && !options.keepalive && !options.replay && isOffline()) await holdOrRefuse({ path, ...init }, options);
   const { scope } = options;
   // An unload flush has no page left to show anything on, and must not have
   // anything to roll back that would need one.
@@ -351,7 +428,8 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
 
 /** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
 export function networkError(err: unknown): { ok: false; error: ApiError } {
-  return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  const code = err instanceof WriteNotSent ? { code: err.code } : {};
+  return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error", ...code } };
 }
 
 /**
@@ -369,4 +447,69 @@ export async function refusal<E extends object = object>(
   const code = typeof data.code === "string" ? { code: data.code } : {};
   const more = extra?.(data as Record<string, unknown>) ?? ({} as E);
   return { ok: false, error: { status: res.status, message: data.error ?? res.statusText, ...code, ...more } };
+}
+
+// ---- the outbox's replay (ADR-098 decision 2) ---------------------------------
+
+/** Sends one queued write, as `send()` would, and says what it came to. */
+async function deliver(entry: OutboxEntry): Promise<Delivery> {
+  const { path, method, headers, body } = entry.request;
+  try {
+    const res = await send(
+      { path, method, headers, body },
+      // The key is already on `headers` and is kept: a write that did land before the signal dropped is not made twice.
+      { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, stale: entry.stale, replay: true },
+    );
+    if (res.ok) return { kind: "sent", body: await res.json().catch(() => null) };
+    if (retryable(res.status)) return { kind: "retry" };
+    const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+    return {
+      kind: "refused",
+      status: res.status,
+      ...(typeof data.code === "string" ? { code: data.code } : {}),
+      message: typeof data.error === "string" ? data.error : res.statusText || `Refused (${res.status})`,
+    };
+  } catch {
+    return { kind: "retry" };
+  }
+}
+
+/** A permanent refusal becomes a conflict record, which is what the person sees and chooses from (invariant 3). */
+async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>): Promise<boolean> {
+  let mine: unknown = null;
+  try {
+    mine = JSON.parse(entry.request.body);
+  } catch {
+    // Kept as null: the record still says what was refused.
+  }
+  const base = (mine as { expectedUpdatedAt?: unknown } | null)?.expectedUpdatedAt;
+  return conflicts.record({
+    key: entry.key,
+    kind: refused.code === PAGE_CHANGED_CODE ? "changed" : "refused",
+    mine,
+    base: typeof base === "string" ? base : null,
+    message: refused.message,
+    at: new Date().toISOString(),
+    adopted: false,
+  });
+}
+
+/** Sends the outbox, in this tab if no other is. Called on `online`, at start and when a device copy attaches. */
+export async function replayOutbox(): Promise<void> {
+  if (isOffline()) return;
+  try {
+    await outbox.hydrate();
+    await conflicts.hydrate();
+    await outbox.replay(deliver, keepRefusal);
+  } catch {
+    // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
+    // the next `online`, start or attached copy tries again.
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => void replayOutbox());
+  // A copy attaching is the start of a visit to the account's queue, and also its end of a sign-out (nothing then).
+  deviceCopy.subscribe(() => void replayOutbox());
+  void replayOutbox();
 }

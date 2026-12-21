@@ -123,6 +123,12 @@ export function defaultAdapter(): StoreAdapter {
 }
 
 export interface DeviceStore {
+  /**
+   * The bytes under the policy's reads and writes, for what is not a cache entry but still belongs to this
+   * account's copy: the outbox and the conflict records. Being in the same store, they are wiped with it
+   * (sign-out, a wrong account) and never outlive the person they were typed by. Absent on a test's stand-in, which holds none.
+   */
+  readonly adapter?: StoreAdapter;
   /** What was kept under `key` and when, or `null`: nothing, another schema version, or a value that no longer parses (and it is dropped). */
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
   /** Keeps `value` if the policy table keeps `key`'s family; otherwise does nothing. */
@@ -152,6 +158,7 @@ export async function openDeviceStore(
     await adapter.setAccount(accountKey);
   }
   return {
+    adapter,
     async read(key) {
       const row = policyFor(key);
       const entry = row?.persist ? await adapter.get(key) : undefined;

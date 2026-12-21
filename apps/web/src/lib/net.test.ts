@@ -1,7 +1,13 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import {
   apiUrl,
   clearSendFailures,
+  networkError as toResult,
+  OFFLINE_REFUSED_CODE,
+  QUEUED_CODE,
+  replayOutbox,
+  WriteNotSent,
   getSendFailures,
   networkError,
   OPT_OUT_REASON,
@@ -11,6 +17,10 @@ import {
 } from "@/lib/net";
 import { attachDeviceStore, cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
+import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
+import { conflicts } from "@/lib/offline/conflicts";
+import { outbox } from "@/lib/offline/outbox";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const WRITE = { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED } as const;
@@ -460,5 +470,139 @@ describe("networkError", () => {
   it("is status 0 with the error's message, or a stock one for a non-error", () => {
     expect(networkError(new Error("offline"))).toEqual({ ok: false, error: { status: 0, message: "offline" } });
     expect(networkError("x")).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
+  });
+});
+
+// ADR-098 decisions 2 and 3: with no signal, `send()` asks the policy table.
+describe("send with no signal", () => {
+  const PAGE = "33333333-3333-4333-8333-333333333333";
+  const pageKey = tripKeys.page(TRIP, PAGE);
+  const patch = (body: object, extra: Partial<Parameters<typeof send>[1]> = {}) =>
+    send(
+      { path: `/api/trips/${TRIP}/pages/${PAGE}`, method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, stale: [pageKey, tripKeys.pageView(TRIP, PAGE)], ...extra },
+    );
+  const setOnline = (on: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value: on });
+  let adapter = memoryAdapter();
+
+  beforeEach(async () => {
+    adapter = memoryAdapter();
+    attachAccount("acct", (key) => openDeviceStore(key, adapter));
+    await deviceStore();
+    await outbox.hydrate();
+    setOnline(false);
+  });
+  afterEach(async () => {
+    setOnline(true);
+    detachAccount();
+    await outbox.hydrate();
+    conflicts.forget();
+  });
+
+  async function caught(work: Promise<unknown>): Promise<unknown> {
+    return work.then(() => null, (err: unknown) => err);
+  }
+
+  it("keeps a queue write in the outbox, sends nothing, and tells the caller it was kept", async () => {
+    const err = await caught(patch({ content: "typed", expectedUpdatedAt: "rev-1" }));
+    expect(err).toBeInstanceOf(WriteNotSent);
+    expect(toResult(err).error).toMatchObject({ status: 0, code: QUEUED_CODE });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  it("merges a second write to the same page into the first, naming the revision the first was typed against", async () => {
+    await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
+    await caught(patch({ content: "two", expectedUpdatedAt: "rev-2" }));
+    setOnline(true);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ page: {} }), { status: 200 }));
+    await replayOutbox();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body))).toEqual({ content: "two", expectedUpdatedAt: "rev-1" });
+  });
+
+  it("refuses a board write with a typed refusal, sends nothing, and leaves no failure to retry", async () => {
+    const err = await caught(send({ path: "/api/trips/x/units", method: "POST", body: "{}" }, { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE }));
+    expect(toResult(err).error).toMatchObject({ status: 0, code: OFFLINE_REFUSED_CODE, message: "Reconnect to edit" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  it("leaves a write the table says nothing of to fail as it always did", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(send({ path: "/api/account", method: "POST", body: "{}" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT })).rejects.toThrow("Failed to fetch");
+    expect(outbox.getSnapshot().pending).toEqual([]);
+  });
+
+  it("keeps the unload flush outside the outbox and the refusal", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(patch({ content: "x" }, { keepalive: true })).rejects.toThrow("Failed to fetch");
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(send({ path: "/api/trips/x/units", method: "POST", body: "{}" }, { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE, keepalive: true })).rejects.toThrow("Failed to fetch");
+    expect(outbox.getSnapshot().pending).toEqual([]);
+  });
+
+  it("replays on `online`, with the key the write first carried", async () => {
+    await caught(patch({ content: "typed" }));
+    const keyQueued = Object.values((await adapter.get(`outbox:${pageKey}`))!.value as { request: { headers: Record<string, string> } }).length;
+    expect(keyQueued).toBeGreaterThan(0);
+    const queuedKey = ((await adapter.get(`outbox:${pageKey}`))!.value as { request: { headers: Record<string, string> } }).request.headers["idempotency-key"];
+    expect(queuedKey).toEqual(expect.any(String));
+
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ page: {} }), { status: 200 }));
+    setOnline(true);
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new Headers((fetchMock.mock.calls[0]![1] as RequestInit).headers).get("Idempotency-Key")).toBe(queuedKey);
+  });
+
+  it("replays at start: a copy that attaches holding a queued write sends it", async () => {
+    await caught(patch({ content: "typed" }));
+    detachAccount();
+    await outbox.hydrate();
+    setOnline(true);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ page: {} }), { status: 200 }));
+    attachAccount("acct", (key) => openDeviceStore(key, adapter));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+  });
+
+  it("holds the write when the signal is still down at replay", async () => {
+    await caught(patch({ content: "typed" }));
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    setOnline(true);
+    await replayOutbox();
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+  });
+
+  it("turns a 409 page-changed on replay into one conflict record holding what was typed", async () => {
+    await caught(patch({ content: "mine", expectedUpdatedAt: "rev-1" }));
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "This page changed", code: "page-changed" }), { status: 409 }));
+    setOnline(true);
+    await replayOutbox();
+    expect(outbox.getSnapshot().pending).toEqual([]);
+    expect(conflicts.getSnapshot()).toEqual([
+      expect.objectContaining({ key: pageKey, kind: "changed", base: "rev-1", mine: { content: "mine", expectedUpdatedAt: "rev-1" }, adopted: false }),
+    ]);
+  });
+
+  it("turns any other permanent refusal on replay into a record too, never a silent drop", async () => {
+    await caught(patch({ content: "mine" }));
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
+    setOnline(true);
+    await replayOutbox();
+    expect(outbox.getSnapshot().pending).toEqual([]);
+    expect(conflicts.getSnapshot()).toEqual([expect.objectContaining({ key: pageKey, kind: "refused", message: "forbidden" })]);
+  });
+
+  it("keeps the write queued through a server fault, to try again", async () => {
+    await caught(patch({ content: "mine" }));
+    fetchMock.mockResolvedValue(new Response("{}", { status: 503 }));
+    setOnline(true);
+    await replayOutbox();
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+    expect(conflicts.getSnapshot()).toEqual([]);
   });
 });

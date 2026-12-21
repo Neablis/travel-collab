@@ -1,8 +1,12 @@
 "use client";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { PAGE_CHANGED_CODE, type Page, type PageDoc, type ResetPageResult, type TripDetail, type TripGlobals, type TripMemberProfile, type TripRole } from "@tc/contracts";
+import { Page as PageShape, PAGE_CHANGED_CODE, type Page, type PageDoc, type ResetPageResult, type TripDetail, type TripGlobals, type TripMemberProfile, type TripRole } from "@tc/contracts";
 import { readPageView, restorePageVersion, updatePage } from "@/lib/pagesClient";
+import { QUEUED_CODE } from "@/lib/net";
+import { conflicts, useConflict } from "@/lib/offline/conflicts";
+import { outbox, useOutboxWaiting } from "@/lib/offline/outbox";
+import { ConflictBar } from "@/components/offline/ConflictBar";
 import { fetchTripAccess, fetchTripDetail, fetchTripGlobals, fetchTripHistory } from "@/lib/apiClient";
 import { cachedRead, DEDUPE, invalidate } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
@@ -46,7 +50,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { useIsPhone } from "@/lib/useIsPhone";
 import { useAskThread } from "@/components/assistant/useAskThread";
 import { useEditSession } from "./useEditSession";
-import { forgetPageDraft, readPageDraft, rememberPageDraft, type PageDraft } from "./pageDraft";
+import { forgetPageDraft, pageDocText, readPageDraft, rememberPageDraft, type PageDraft } from "./pageDraft";
 import type { ApiError } from "@/lib/apiClient";
 import { usePublishSaveState } from "@/components/SaveLight";
 import { boardMode, canEditNotebook } from "@/lib/tripRole";
@@ -582,7 +586,7 @@ export function PageScreen({
   // A draft that cannot simply be applied, because the page has been written
   // since it was typed: from an earlier visit, or `refused` by the server just
   // now. Offered, never applied unasked.
-  const [offeredDraft, setOfferedDraft] = useState<(PageDraft & { refused?: boolean; demoted?: boolean }) | null>(null);
+  const [offeredDraft, setOfferedDraft] = useState<(PageDraft & { demoted?: boolean }) | null>(null);
   // A draft the load found, held until the role is known (Copilot, PR #280).
   // See the effect after `restoreDraft`.
   const heldDraft = useRef<PageDraft | null>(null);
@@ -730,15 +734,24 @@ export function PageScreen({
   // argument). The server answers a no-op before it looks at the revision, so
   // a commit repeating what a keepalive already landed is not a conflict.
   const commitSeq = useRef(0);
+  const pageKey = tripKeys.page(tripId, pageId);
+  const conflict = useConflict(pageKey);
+  const waiting = useOutboxWaiting(pageKey);
   const session = useEditSession(editing, (content, { keepalive, overtaking }) => {
     const seq = ++commitSeq.current;
     const draft = { base: baseRef.current ?? "", doc: content };
     if (keepalive) rememberPageDraft(pageId, draft);
-    const send = (attempt: number): Promise<boolean | "superseded"> => {
+    const send = (attempt: number): Promise<boolean | "superseded" | "queued"> => {
       const expected = overtaking ? null : baseRef.current;
       const patch = expected === null ? { content } : { content, expectedUpdatedAt: expected };
       return updatePage(tripId, pageId, patch, { keepalive }).then(async (result) => {
         if (seq !== commitSeq.current) return result.ok;
+        // No signal, and the shared write path kept it on the device (the outbox): not a failure, and
+        // not for this screen to retry. The draft stays as the second copy until the server takes it.
+        if (!result.ok && result.error.code === QUEUED_CODE) {
+          rememberPageDraft(pageId, draft);
+          return "queued";
+        }
         if (!result.ok && result.error.code === PAGE_CHANGED_CODE) {
           const next = await pageChanged(seq, draft);
           return next === "rebased" ? (attempt < 3 ? send(attempt + 1) : false) : next;
@@ -803,14 +816,32 @@ export function PageScreen({
       return "rebased";
     }
     rememberPageDraft(pageId, mine);
-    const inspected = inspectStoredPageDoc(fresh.value.content);
-    setStored(inspected);
-    setPage(fresh.value);
-    editorRef.current?.commands.setContent(fresh.value.content as never, { emitUpdate: false });
-    latestDocRef.current = null;
-    // As on load: a draft only ever meets an editable page.
-    if (inspected.status === "mountable") setOfferedDraft({ ...mine, refused: true });
+    const inspected = adoptTheirs(fresh.value);
+    // As on load: a draft only ever meets an editable page. The same record, and the same bar, a replay
+    // from the outbox raises: what the person typed is data, and they choose.
+    if (inspected.status === "mountable") {
+      void conflicts.record({
+        key: pageKey,
+        kind: "changed",
+        mine: { content: mine.doc, expectedUpdatedAt: mine.base },
+        base: mine.base,
+        message: "This page changed since you opened it.",
+        at: new Date().toISOString(),
+        adopted: true,
+      });
+    }
     return "superseded";
+  };
+
+  // The page as the server now has it takes the screen, and what the person typed is kept beside it
+  // (the conflict record), never over it.
+  const adoptTheirs = (theirs: Page) => {
+    const inspected = inspectStoredPageDoc(theirs.content);
+    setStored(inspected);
+    setPage(theirs);
+    editorRef.current?.commands.setContent(theirs.content as never, { emitUpdate: false });
+    latestDocRef.current = null;
+    return inspected;
   };
 
   // The preview is the stored page, so an edit still being saved (leaving
@@ -867,6 +898,51 @@ export function PageScreen({
   }, [status, editRole]);
   const discardDraft = () => {
     setOfferedDraft(null);
+    forgetPageDraft(pageId);
+  };
+
+  // **A write kept on the device lands** (the outbox replayed it): the server now holds the person's words
+  // at a new revision, which is the one the next save must name, and the second copy has done its job.
+  useEffect(
+    () =>
+      outbox.onDelivered(pageKey, (body) => {
+        const delivered = PageShape.safeParse((body as { page?: unknown } | null)?.page);
+        if (!delivered.success) return;
+        baseRef.current = delivered.data.updatedAt;
+        baseDocRef.current = delivered.data.content;
+        forgetPageDraft(pageId);
+      }),
+    [pageKey, pageId],
+  );
+
+  // **One conflict record, one bar** (ADR-098 decision 3). The record is raised by a refusal made here
+  // (`pageChanged`) or by the outbox replaying one made with no signal; the screen shows the server's
+  // version beside the words it kept, once, and then the bar offers the choice.
+  useEffect(() => void conflicts.hydrate(), []);
+  useEffect(() => {
+    if (conflict === null || conflict.adopted || status !== "ready") return;
+    let live = true;
+    void readPageView(tripId, pageId, { dedupeMs: 0, authoritative: true }).then((read) => {
+      if (!live || !read.ok) return;
+      baseRef.current = read.value.page.updatedAt;
+      baseDocRef.current = read.value.page.content;
+      adoptTheirs(read.value.page);
+      void conflicts.markAdopted(pageKey);
+    });
+    return () => {
+      live = false;
+    };
+    // `adoptTheirs` is recreated every render and reads only refs and setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conflict, status, tripId, pageId, pageKey]);
+  const conflictMine = (conflict?.mine as { content?: unknown } | null)?.content;
+  const keepMine = () => {
+    const mine = toStoredPageDoc(conflictMine);
+    void conflicts.resolve(pageKey);
+    if (mine !== null) restoreDraft({ base: baseRef.current ?? "", doc: mine });
+  };
+  const keepTheirs = () => {
+    void conflicts.resolve(pageKey);
     forgetPageDraft(pageId);
   };
 
@@ -1621,6 +1697,13 @@ export function PageScreen({
         </Banner>
       ) : null}
       <PublishRenameRefusal refusal={renameRefusal} retry={retryRename} />
+      {/* Where the last save is: on this device (no signal; the outbox sends it) or, once it has gone, saved.
+          Both are UI of the shared record, `session.queued` and the outbox's, not an offline branch of a handler. */}
+      {session.queued ? (
+        <p role="status" data-testid="page-save-state" className="mb-3 text-sm">
+          {waiting ? "Saved on this device" : "Saved"}
+        </p>
+      ) : null}
       {session.failed ? (
         <Banner
           variant="warning"
@@ -1658,10 +1741,17 @@ export function PageScreen({
         >
           {offeredDraft.demoted
             ? "Your latest changes weren't saved while you couldn't edit this page."
-            : offeredDraft.refused
-              ? "Your latest changes weren't saved: this page changed since you opened it. It now shows the saved version."
-              : "Changes you made here last time didn't reach the server, and the page has changed since."}
+            : "Changes you made here last time didn't reach the server, and the page has changed since."}
         </Banner>
+      ) : null}
+      {conflict !== null && mayToggleEditing ? (
+        <ConflictBar
+          conflict={conflict}
+          mineText={pageDocText(conflictMine)}
+          theirsText={pageDocText(page?.content)}
+          onKeepMine={keepMine}
+          onKeepTheirs={keepTheirs}
+        />
       ) : null}
       {/* The same draft while its holder is a viewer: nothing to restore yet,
           so only why Editing closed and where their words are. */}

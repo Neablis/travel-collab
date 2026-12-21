@@ -169,6 +169,56 @@ describe("TripProvider dispatch — no-op command results (#7HuQy)", () => {
   });
 });
 
+// ADR-098 decision 2 and D4: with no signal the board is read-only, and the one
+// answer a board control gives is the table's: Reconnect to edit.
+describe("TripProvider — offline", () => {
+  const setOnLine = (value: boolean) => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+    act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
+  };
+  function ReadOnlyProbe() {
+    const { readOnly, canEditBoard, error, dispatch } = useTrip();
+    return (
+      <div>
+        <span data-testid="readOnly">{String(readOnly)}</span>
+        <span data-testid="canEdit">{String(canEditBoard)}</span>
+        <span data-testid="error">{error ?? "none"}</span>
+        <button onClick={() => void dispatch({ type: "AddDay", tripId: "x", dayId: "d9" } as never)}>dispatch</button>
+      </div>
+    );
+  }
+  afterEach(() => setOnLine(true));
+
+  it("folds into readOnly and refuses a board edit with Reconnect to edit, sending nothing", async () => {
+    render(
+      <TripProvider tripId="x">
+        <ReadOnlyProbe />
+      </TripProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("readOnly").textContent).toBe("false"));
+    setOnLine(false);
+    expect(screen.getByTestId("readOnly").textContent).toBe("true");
+    expect(screen.getByTestId("canEdit").textContent).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "dispatch" }));
+    expect(screen.getByTestId("error").textContent).toBe("Reconnect to edit");
+    expect(sendTripCommandMock).not.toHaveBeenCalled();
+    expect(sendTripUnitsMock).not.toHaveBeenCalled();
+  });
+
+  it("is editable again when the signal returns", async () => {
+    render(
+      <TripProvider tripId="x">
+        <ReadOnlyProbe />
+      </TripProvider>,
+    );
+    setOnLine(false);
+    setOnLine(true);
+    await waitFor(() => expect(screen.getByTestId("readOnly").textContent).toBe("false"));
+    expect(screen.getByTestId("canEdit").textContent).toBe("true");
+  });
+});
+
 function OptimisticProbe() {
   const { activeTrip, error, dispatch } = useTrip();
   return (

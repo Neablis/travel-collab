@@ -12,7 +12,7 @@ import type { NotebookList, PageView } from "@/lib/pagesClient";
  * code of its own.
  */
 
-/** `queue`: the write waits on the device and is sent later. `refuse`: the screen says *Reconnect to edit*. Part 10 acts on it. */
+/** `queue`: the write waits on the device and is sent later (`outbox.ts`). `refuse`: the write is not sent, and the screen says *Reconnect to edit*. `send()` acts on it. */
 export type WriteMode = "queue" | "refuse";
 
 export type PolicyRow = {
@@ -118,6 +118,22 @@ export function staleAfterWrite(family: string | undefined, key: string): boolea
   if (family === undefined || family === "assistant") return true;
   const side = policyFor(key)?.side ?? "board";
   return (family === "page" || family === "notebook") === (side === "notebook");
+}
+
+/**
+ * What a write does with no signal (ADR-098 decision 2), asked of the table and
+ * of nothing else. A write names the device keys it makes stale; the first with
+ * a row says it (`key` is then what the outbox merges on). A write that names
+ * none is judged by its family: the board's units are the one family refused
+ * here, since the board is read-only offline (D4). `null` is a write the table
+ * says nothing about, which fails as it always did.
+ */
+export function writeModeFor(family: string | undefined, keys: readonly string[]): { mode: WriteMode; key: string | null } | null {
+  for (const key of keys) {
+    const row = policyFor(key);
+    if (row?.persist) return { mode: row.writes, key };
+  }
+  return family === "units" ? { mode: "refuse", key: null } : null;
 }
 
 /** The trip a key belongs to, or `null` for a key outside any trip's family. */
