@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { setupServer } from "msw/node";
 import { HttpResponse, http } from "msw";
 import * as apiClientModule from "@/lib/apiClient";
+import { apiUrl } from "@/lib/net";
 import {
   acceptInvite,
   applyAssistantProposal,
@@ -214,6 +215,22 @@ describe("apiClient", () => {
     expect(body).toEqual({ units: [{ key: "unit-1", commands }] });
   });
 
+  // The unload flush rides `send()` with `keepalive`, never an outbox (ADR-099).
+  it("sendTripUnits sends with keepalive only when asked", async () => {
+    const fixture = tripDetailFixture();
+    const seen: boolean[] = [];
+    server.use(
+      http.post("/api/trips/:tripId/commands/batch", ({ request }) => {
+        seen.push(request.keepalive);
+        return HttpResponse.json({ ok: true, tripId: fixture.tripId, detail: fixture, history: historyFixture(fixture.tripId) });
+      }),
+    );
+    const units = [{ key: "unit-1", commands: [{ type: "AddDay", tripId: fixture.tripId, dayId: "44444444-4444-4444-8444-444444444444" } as const] }];
+    await sendTripUnits(fixture.tripId, units, { keepalive: true });
+    await sendTripUnits(fixture.tripId, units);
+    expect(seen).toEqual([true, false]);
+  });
+
   it("surfaces HTTP errors as typed results", async () => {
     const fixture = tripDetailFixture();
     server.use(...makeTripHandlers(fixture));
@@ -392,11 +409,11 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
   stopAsk: () => stopAsk(TRIP_ID, UUID),
 };
 
-// Pure URL builders, and the two failure-shape builders every client module
-// shares — they touch no network, so totality is not a claim about them.
+// Pure link and frame builders — they touch no network, so totality is not a
+// claim about them.
 // Anything else exported as a function has to be in the table above.
 const NON_FETCHING_EXPORTS = new Set([
-  "apiUrl", "inviteLink", "shareLink", "askEventsFromFrame", "withoutRetracted", "networkError", "refusal",
+  "inviteLink", "shareLink", "askEventsFromFrame", "withoutRetracted",
 ]);
 
 // **The screen→client seam was covered; the client→URL seam was not.**
@@ -776,7 +793,7 @@ describe("apiClient totality — no helper ever rejects", () => {
   // nothing would say so.
   it("HttpResponse.error() makes a bare fetch reject, not resolve", async () => {
     server.use(http.all("*", () => HttpResponse.error()));
-    await expect(fetch(apiClientModule.apiUrl("/api/trips"))).rejects.toThrow();
+    await expect(fetch(apiUrl("/api/trips"))).rejects.toThrow();
   });
 
   it.each(Object.keys(FETCHING_HELPERS))(

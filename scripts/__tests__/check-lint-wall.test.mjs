@@ -165,7 +165,13 @@ test("passes against the checked-in config, and every rejection names the rule t
   // and `src/app/m/e/route.ts`, may import `@/server/*`, still may not import
   // `@tc/domain` or build an Auth.js instance, and another route under
   // `src/app/m` gets no exemption.
-  assert.equal(stdout.trim().split("\n").length, 87,`the wall's assertion count changed:\n${stdout}`);
+  //
+  // **87 → 95 on 2026-12-21**: M69 part 3's tightened fetch wall — a raw fetch in
+  // `lib/apiClient.ts` rejected (the client modules lost their exemption) and one
+  // in `lib/net.ts` left clean; `XMLHttpRequest`, `EventSource`, `WebSocket`,
+  // `navigator.sendBeacon` and `window.fetch` rejected; and the line that counts
+  // the `eslint-disable`s switching the wall off against its ceiling of 33.
+  assert.equal(stdout.trim().split("\n").length, 95,`the wall's assertion count changed:\n${stdout}`);
 });
 
 // THE REGRESSION THIS ENTRY EXISTS FOR. Both fixtures below trip a second, unrelated rule
@@ -278,4 +284,22 @@ test("goes red when the packages' config stops reaching package tests", () => {
   );
   // The web lane is untouched by the packages' seam.
   assert.match(output, /lint wall OK: test-quality wall: a toHaveClass assertion correctly rejected/);
+});
+
+// ADR-099: the fetch wall's disables may only fall. The ceiling is a number in the wall, and
+// nothing else would notice a thirty-fourth `eslint-disable` going in: each one is, on its own,
+// a plausible exception with a plausible reason.
+test("goes red when one more eslint-disable switches the fetch wall off than the ceiling allows", () => {
+  const probe = join(WEB, "src", "lib", `__fetch_wall_disable_probe_${process.pid}__.ts`);
+  try {
+    writeFileSync(
+      probe,
+      "// eslint-disable-next-line no-restricted-globals -- probe\nexport const probe = () => fetch(\"/api/x\");\n",
+    );
+    const { status, stderr } = runWall();
+    assert.equal(status, 1, "expected the wall to fail with one disable over the ceiling");
+    assert.match(stderr, /34 eslint-disable lines switch the fetch wall off, above the ceiling of 33/);
+  } finally {
+    rmSync(probe, { force: true });
+  }
 });

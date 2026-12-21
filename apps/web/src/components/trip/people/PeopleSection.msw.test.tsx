@@ -5,7 +5,6 @@ import type { Guest } from "@tc/contracts";
 import { tripDetailFixture } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
 import {
-  apiUrl,
   changeMemberRole,
   createGuest,
   fetchTripAccess,
@@ -17,6 +16,7 @@ import {
   updateGuest,
   type ApiResult,
 } from "@/lib/apiClient";
+import { apiUrl } from "@/lib/net";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 // Mutable so a suite can read as someone other than the owner — the guest

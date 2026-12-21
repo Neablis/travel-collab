@@ -9,9 +9,8 @@ import {
   RestorePageInput,
   type UpdatePageInput,
 } from "@tc/contracts";
-import { apiUrl, networkError, refusal, type ApiResult } from "@/lib/apiClient";
+import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
-import { beginWrite, endWrite } from "@/lib/queryCache";
 import { fitsKeepalive } from "@/lib/keepalive";
 import { tripKeys } from "@/lib/queryKeys";
 
@@ -34,11 +33,11 @@ import { tripKeys } from "@/lib/queryKeys";
 // `status: 0` is the shape for "the request never produced a response" — a
 // rejected fetch, or a schema `.parse` throw on a 200, which is why the parse
 // happens inside the `try` rather than after it. Both failure shapes,
-// `networkError` and `refusal`, live in `apiClient.ts`.
+// `networkError` and `refusal`, live in `net.ts`.
 
 // SECOND INVARIANT, added with the read cache (ADR-046): every WRITE below
-// opens a write SCOPE around itself — `beginWrite` before, `endWrite` in a
-// `finally` — whatever the outcome.
+// opens a write SCOPE around itself — `send()` does it for the `scope` it is
+// given: `beginWrite` before, `endWrite` in a `finally` — whatever the outcome.
 //
 // **In a `finally`, i.e. on the way OUT, and that is the whole of it.**
 // Invalidating before the request looks equivalent and is not: a read that
@@ -73,7 +72,7 @@ export interface NotebookList {
 
 export async function fetchPages(tripId: string): Promise<ApiResult<NotebookList>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages`));
+    const res = await send({ path: `/api/trips/${tripId}/pages` });
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { pages: unknown[]; viewerId?: unknown };
     return {
@@ -102,7 +101,7 @@ export interface PageView {
  */
 export async function fetchPageView(tripId: string, pageId: string): Promise<ApiResult<PageView>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}`));
+    const res = await send({ path: `/api/trips/${tripId}/pages/${pageId}` });
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown; publicToken?: unknown; publishable?: unknown };
     // A server from before the link existed sends none: not public.
@@ -143,7 +142,7 @@ export interface PublishPreview {
  */
 export async function fetchPublishPreview(tripId: string, pageId: string): Promise<ApiResult<PublishPreview>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}/public-preview`));
+    const res = await send({ path: `/api/trips/${tripId}/pages/${pageId}/public-preview` });
     if (!res.ok) return await refusal(res);
     return { ok: true, value: ((await res.json()) as { preview: PublishPreview }).preview };
   } catch (err) {
@@ -154,7 +153,7 @@ export async function fetchPublishPreview(tripId: string, pageId: string): Promi
 /** The page's links, newest first, revoked ones included. Editor only. */
 export async function fetchPageShares(tripId: string, pageId: string): Promise<ApiResult<PageShare[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}/shares`));
+    const res = await send({ path: `/api/trips/${tripId}/pages/${pageId}/shares` });
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { shares: unknown[] };
     return { ok: true, value: data.shares.map((s) => PageShare.parse(s)) };
@@ -166,7 +165,7 @@ export async function fetchPageShares(tripId: string, pageId: string): Promise<A
 /** Every public notebook's links on the trip, for the Share panel. Editor only. */
 export async function fetchTripPageShares(tripId: string): Promise<ApiResult<PageShare[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/shares`));
+    const res = await send({ path: `/api/trips/${tripId}/shares` });
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { pageShares?: unknown[] };
     return { ok: true, value: (data.pageShares ?? []).map((s) => PageShare.parse(s)) };
@@ -178,7 +177,10 @@ export async function fetchTripPageShares(tripId: string): Promise<ApiResult<Pag
 /** Makes a page public, or answers the link it already has (the server never mints a second). */
 export async function createPageShare(tripId: string, pageId: string): Promise<ApiResult<PageShare>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}/shares`), { method: "POST" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/pages/${pageId}/shares`, method: "POST" },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: PageShare.parse(((await res.json()) as { share: unknown }).share) };
   } catch (err) {
@@ -192,7 +194,10 @@ export async function createPageShare(tripId: string, pageId: string): Promise<A
  */
 export async function revokePageShare(tripId: string, pageId: string, shareId: string): Promise<ApiResult<PageShare>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}/shares/${shareId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/pages/${pageId}/shares/${shareId}`, method: "DELETE" },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: PageShare.parse(((await res.json()) as { share: unknown }).share) };
   } catch (err) {
@@ -202,20 +207,21 @@ export async function revokePageShare(tripId: string, pageId: string, shareId: s
 
 export async function createPage(tripId: string, input: CreatePageInput): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(CreatePageInput.parse(input)),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/pages`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(CreatePageInput.parse(input)),
+      },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID, scope },
+    );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
     return { ok: true, value: Page.parse(data.page) };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -231,35 +237,41 @@ export async function updatePage(
   options: { keepalive?: boolean } = {},
 ): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}`), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-      keepalive: options.keepalive === true && fitsKeepalive(patch),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/pages/${pageId}`,
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      },
+      {
+        family: "page",
+        optimistic: false,
+        reason: OPT_OUT_REASON.NOT_YET_CONVERTED,
+        scope,
+        keepalive: options.keepalive === true && fitsKeepalive(patch),
+      },
+    );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
     return { ok: true, value: Page.parse(data.page) };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
 
 export async function deletePage(tripId: string, pageId: string): Promise<ApiResult<{ ok: true }>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/pages/${pageId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/pages/${pageId}`, method: "DELETE" },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -304,18 +316,19 @@ export async function restorePageVersion(
 // rather than a rejection (the first invariant above).
 async function pageWrite<T>(tripId: string, path: string, body: unknown, read: (data: unknown) => T): Promise<ApiResult<T>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(path), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const res = await send(
+      {
+        path: path,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: read(await res.json()) };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
