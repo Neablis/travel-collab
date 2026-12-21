@@ -53,6 +53,7 @@ async function lateAnswerErrors(release: () => void): Promise<unknown[]> {
 const deviceStoreMock = vi.fn();
 vi.mock("@/lib/offline/device", () => ({
   deviceStore: () => deviceStoreMock(),
+  attachedAccount: () => null,
   deviceCopy: { subscribe: () => () => undefined, getVersion: () => 0 },
 }));
 
@@ -2303,6 +2304,7 @@ describe("TripProvider fills the device copy", () => {
       read: vi.fn(async () => null),
       write: vi.fn(async () => undefined),
       tripIds: vi.fn(async () => []),
+      keys: vi.fn(async () => []),
       dropTrip: vi.fn(async () => undefined),
       dropUnder: vi.fn(async () => undefined),
     };

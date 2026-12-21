@@ -31,6 +31,7 @@ export interface StoreAdapter {
   clear(): Promise<void>;
 }
 
+/** A `StoreAdapter` that lasts as long as the page: for tests, and for a browser with no IndexedDB. */
 export function memoryAdapter(): StoreAdapter {
   const entries = new Map<string, StoredEntry>();
   let owner: string | null = null;
@@ -144,8 +145,10 @@ export interface DeviceStore {
   tripIds(): Promise<string[]>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
   dropTrip(tripId: string): Promise<void>;
-  /** Everything kept under a key prefix, or only what `stale` picks of it: one entry (a page the server no longer has) or the part of a write's scope the write changed. */
-  dropUnder(prefix: string, stale?: (key: string) => boolean): Promise<void>;
+  /** Everything kept under a key prefix: one entry the server no longer has, say. Never what waits to be sent (`UNSENT`). */
+  dropUnder(prefix: string): Promise<void>;
+  /** The keys kept under a prefix. */
+  keys(prefix: string): Promise<string[]>;
 }
 
 /**
@@ -187,8 +190,11 @@ export async function openDeviceStore(
     async dropTrip(tripId) {
       await adapter.remove((await adapter.keys()).filter((key) => tripIdOf(key) === tripId));
     },
-    async dropUnder(prefix, stale = () => true) {
-      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix) && stale(key)));
+    async dropUnder(prefix) {
+      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix) && !UNSENT.test(key)));
+    },
+    async keys(prefix) {
+      return (await adapter.keys()).filter((key) => key.startsWith(prefix));
     },
   };
 }
@@ -198,10 +204,10 @@ export async function openDeviceStore(
  * closed. `warmTrip` drops a trip when it is opened online; this is for the one
  * that never is again, which would otherwise stay on the disk until sign-out.
  *
- * A trip with no stored detail or no stored globals is left: both are what a
- * board write drops until the re-read lands, so their absence can mean the
- * person edited and lost signal, and the notebook beside them is the copy they
- * need. An orphan costs a few KB, and the next warm or sign-out removes it.
+ * A trip with no stored detail or no stored globals is left: the window cannot
+ * be judged without both, and the notebook beside them may be the copy someone
+ * with no signal needs. An orphan costs a few KB, and the next warm or
+ * sign-out removes it.
  */
 export async function sweepExpired(store: DeviceStore, clock: { at: number; deviceZone: string }): Promise<void> {
   for (const tripId of await store.tripIds()) {

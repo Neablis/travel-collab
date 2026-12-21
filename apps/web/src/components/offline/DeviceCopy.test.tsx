@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionUserProvider } from "@/components/account/useSessionUser";
 
@@ -85,6 +85,21 @@ describe("DeviceCopy", () => {
     expect(detachAccountMock).toHaveBeenCalled();
     expect(wipeMock).not.toHaveBeenCalled();
     expect(shedMock).not.toHaveBeenCalled();
+  });
+
+  // Another tab may have signed in since: its copy is not this signed-out tab's to empty on every blip.
+  it("empties the copy once, not again each time the signal comes and goes", async () => {
+    render(
+      <SessionUserProvider noSessionCookie>
+        <DeviceCopy />
+      </SessionUserProvider>,
+    );
+    await vi.waitFor(() => expect(shedMock).toHaveBeenCalledTimes(1));
+    for (const value of [false, true]) {
+      setOnLine(value);
+      act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
+    }
+    expect(shedMock).toHaveBeenCalledTimes(1);
   });
 
   it("never empties the copy while the session is still being asked, or for a signed-in account", () => {

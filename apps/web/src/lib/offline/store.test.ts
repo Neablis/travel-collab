@@ -108,6 +108,19 @@ describe("the IndexedDB adapter and a newer version", () => {
   });
 });
 
+// The demo reset removes every key (`ALL_KEYS`), by way of `dropUnder`.
+describe("dropping everything a write removed", () => {
+  it("keeps words still waiting to be sent, and the refusals", async () => {
+    const adapter = memoryAdapter();
+    const store = await openDeviceStore("acct", adapter);
+    for (const key of ["trip:t:detail", "outbox:trip:t:page:p#1", "conflict:trip:t:page:p"]) {
+      await adapter.put({ key, value: {}, savedAt: 0, schemaVersion: SCHEMA_VERSION });
+    }
+    await store.dropUnder("");
+    expect(await adapter.keys()).toEqual(["outbox:trip:t:page:p#1", "conflict:trip:t:page:p"]);
+  });
+});
+
 describe("a session that ended without a sign-out", () => {
   const row = (key: string) => ({ key, value: {}, savedAt: 1, schemaVersion: SCHEMA_VERSION });
 

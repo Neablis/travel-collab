@@ -1,6 +1,6 @@
 import { PAGE_CHANGED_CODE } from "@tc/contracts";
 import { BASE_URL } from "@/config";
-import { amendFromAnswer, applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
+import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
 import { conflicts } from "@/lib/offline/conflicts";
 import { attachedAccount, deviceCopy } from "@/lib/offline/device";
 import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
@@ -166,20 +166,24 @@ export type SendOptions = {
    */
   selfReported?: true;
   /**
+   * Queue on this write's keys: it goes on the wire after the writes already queued there, and later
+   * writes to those keys queue behind it. The change still shows at once. Retry's (`retryFailedSends`).
+   */
+  inOrder?: true;
+  /**
    * A write scope to hold open around the request (`queryCache.beginWrite`), so
    * the cached reads under it are cleared on the way out, whatever the outcome.
    */
   scope?: string;
   /**
-   * The device keys this write makes stale, when that is fewer than its family's
-   * side of the scope: a page autosave changes its own page, not the other pages
-   * nor the list. Without it a write drops everything on its side (`staleAfterWrite`).
+   * The cached entries this write deletes (key prefixes). Their device copies go when it lands; every
+   * other copy under `scope` stays, rewritten from the answer where the policy table can.
    */
-  stale?: readonly string[];
+  removes?: readonly CacheKey[];
   /**
    * The device keys of the one thing this write changes. A write that names them
    * can wait in the outbox, if their policy row queues: the first is what the
-   * outbox merges on, and the server's answer is kept under them.
+   * outbox merges on.
    */
   target?: readonly string[];
   /**
@@ -258,7 +262,7 @@ function rebaseBody(newer: QueuedRequest, answer: unknown, delivered: QueuedRequ
  * write must show on the cached reads the moment `send()` is called.
  */
 function heldBy(options: SendOptions): ReturnType<typeof writeModeFor> {
-  const mode = writeModeFor(options.family, [...(options.target ?? []), ...(options.stale ?? [])]);
+  const mode = writeModeFor(options.family, options.target ?? []);
   if (mode === null || isOffline()) return mode;
   return mode.key !== null && outbox.getSnapshot().pending.includes(mode.key) ? mode : null;
 }
@@ -276,7 +280,7 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
   const kept = await outbox.enqueue(
     mode.key,
     { path, method, headers: plainHeaders(headers), body },
-    { scope: options.scope, family: options.family, stale: options.stale, target: options.target, account, lineage, was },
+    { scope: options.scope, family: options.family, target: options.target, account, lineage, was },
     mergeBodies,
   );
   // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
@@ -299,6 +303,24 @@ let nextOrder = 0;
 // sent later than it landed is already out of date, however late it answers.
 const confirmedOrder = new Map<CacheKey, number>();
 const failureListeners = new Set<() => void>();
+// Per key, the newest write queued on it, settled once that write has its answer. A key with no
+// entry has nothing queued, and a write to it goes at once.
+const queued = new Map<CacheKey, Promise<void>>();
+
+/** Takes a place at the back of the queue on `keys`: wait for `before`, then call `done` once answered. */
+function enqueue(keys: readonly CacheKey[]): { before: Promise<unknown> | undefined; done: () => void } {
+  const earlier = keys.flatMap((key) => queued.get(key) ?? []);
+  let done!: () => void;
+  const answered = new Promise<void>((resolve) => (done = resolve));
+  for (const key of keys) queued.set(key, answered);
+  return {
+    before: earlier.length > 0 ? Promise.all(earlier) : undefined,
+    done: () => {
+      for (const key of keys) if (queued.get(key) === answered) queued.delete(key);
+      done();
+    },
+  };
+}
 
 function setFailed(next: readonly Failed[]): void {
   failed = next;
@@ -318,16 +340,24 @@ export function getSendFailures(): readonly SentFailure[] {
   return failed;
 }
 
-/** Send every failed write again, with the key it first carried. One that fails again is listed again. */
+/**
+ * Send every failed write again, with the key it first carried. One that fails again is listed again.
+ * Writes that share a key go one at a time, in the order they were first sent: at once, the server
+ * could apply the newer first and leave the older value on top. A write made while they wait queues
+ * behind them, or it would be overtaken the same way.
+ */
 export function retryFailedSends(): void {
-  const batch = failed;
+  const batch = [...failed].sort((a, b) => a.order - b.order);
   setFailed([]);
-  for (const { request, options } of batch) void send(request, options).catch(() => {});
+  for (const { request, options } of batch) {
+    void send(request, { ...options, inOrder: true }).catch(() => {});
+  }
 }
 
 /** Forget the failed writes without sending them. For tests. */
 export function clearSendFailures(): void {
   confirmedOrder.clear();
+  queued.clear();
   setFailed([]);
 }
 
@@ -468,17 +498,19 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
       )
     : null;
   if (scope !== undefined) beginWrite(scope);
+  // Taken now, before anything is awaited, so the queue is in call order.
+  const keys = affects.map(({ key }) => key);
+  const turn = optimistic && (options.inOrder === true || keys.some((key) => queued.has(key))) ? enqueue(keys) : null;
   let res: Response;
-  let applied = false;
   try {
+    if (turn?.before !== undefined) await turn.before;
     // A bare read keeps the one-argument call it always made.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // Settled before the scope closes, so the entries it clears are the ones the
     // surviving writes' layers no longer sit on.
-    applied = res.ok;
     if (res.ok) {
       write?.confirm();
-      if (write) dropSuperseded(affects.map(({ key }) => key), order);
+      if (write) dropSuperseded(keys, order);
     } else write?.rollback();
   } catch (err) {
     write?.rollback();
@@ -487,8 +519,10 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
-    if (scope !== undefined) endWrite(scope, { applied, family: options.family, stale: options.stale });
+    turn?.done();
+    if (scope !== undefined) endWrite(scope);
   }
+  if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
   if (write && !res.ok && !options.selfReported) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);
   }
@@ -583,12 +617,10 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     const res = await send(
       { path, method, headers, body },
       // The key is already on `headers` and is kept: a write that did land before the signal dropped is not made twice.
-      { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, stale: entry.stale, replay: true },
+      { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, replay: true },
     );
     if (res.ok) {
-      const answer: unknown = await res.json().catch(() => null);
-      if ((answer as { page?: unknown } | null)?.page !== undefined) amendFromAnswer(entry.target ?? [], answer);
-      return { kind: "sent", body: answer };
+      return { kind: "sent", body: await res.json().catch(() => null) };
     }
     // Signed out between the two, or too many requests: everything waits, as for no signal.
     if (res.status === 401 || res.status === 429) return { kind: "retry" };

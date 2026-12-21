@@ -26,7 +26,7 @@ import { replayOutbox } from "@/lib/net";
 import { findPaletteCommand, runPaletteCommand } from "@/components/palette/paletteRegistry";
 import { POLL_INTERVAL_MS } from "@/components/trip/context/broadcast";
 import { EDIT_SESSION_IDLE_MS } from "./useEditSession";
-import { CONFLICT_UNDO_MS } from "@/components/offline/ConflictBar";
+import { CONFLICT_UNDO_MS } from "@/components/pages/ConflictBar";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),

@@ -1,5 +1,5 @@
 import type { ApiResult } from "@/lib/net";
-import { keepsTrip, policyFor, staleAfterWrite, tripIdOf } from "@/lib/offline/policy";
+import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
@@ -323,23 +323,12 @@ export function beginWrite(prefix: string): void {
   writing.set(prefix, (writing.get(prefix) ?? 0) + 1);
 }
 
-/**
- * Close a write scope, and clear anything cached while it was open.
- *
- * `applied` says the server took the write: what the device kept under the scope
- * is then out of date (the page as it was before the save, a deleted page still
- * in the list) and goes, only the side of the trip the write's `family` changes (or the keys it names in `stale`), to be kept again by the next read. A write that failed
- * leaves it, which is what an offline reader has.
- */
-export function endWrite(
-  prefix: string,
-  { applied = false, family, stale }: { applied?: boolean; family?: string; stale?: readonly string[] } = {},
-): void {
+/** Close a write scope, and clear anything cached while it was open. The device copy is `refillFromWrite`'s. */
+export function endWrite(prefix: string): void {
   const left = (writing.get(prefix) ?? 1) - 1;
   if (left <= 0) writing.delete(prefix);
   else writing.set(prefix, left);
   invalidate(prefix);
-  if (applied) dropFromDevice(prefix, family, stale);
   for (const waiter of [...settleWaiters]) {
     if (writesOverlapping(waiter.prefix)) continue;
     settleWaiters.delete(waiter);
@@ -403,6 +392,7 @@ export const ALL_KEYS = "";
  */
 let device: DeviceStore | null = null;
 
+/** Attaches the signed-in account's device copy to the read path, or detaches it with `null`. */
 export function attachDeviceStore(store: DeviceStore | null): void {
   device = store;
   awaitingDetail.clear();
@@ -422,6 +412,27 @@ export function isDeviceStore(store: DeviceStore): boolean {
  */
 const awaitingDetail = new Map<string, Map<CacheKey, unknown>>();
 
+/**
+ * Every change to the device copy, one at a time and in the order it was asked for. A refill is a
+ * read and then a write, so two running at once would each put back what the other removed.
+ */
+let deviceWork: Promise<void> = Promise.resolve();
+
+function queueDevice(work: () => Promise<void>): void {
+  deviceWork = deviceWork.then(() => quietly(work));
+}
+
+/** Drops a whole trip from the copy, and what the offline bar was told about it. */
+function forgetTrip(store: DeviceStore, tripId: string): void {
+  awaitingDetail.delete(tripId);
+  offlineStatus.forget(tripId);
+  queueDevice(async () => {
+    await store.dropTrip(tripId);
+    // Again: a write queued ahead of this one says when it saved.
+    offlineStatus.forget(tripId);
+  });
+}
+
 /** Every device call is best effort: a full disk or a blocked database costs the copy, never the read. */
 async function quietly(work: () => Promise<void>): Promise<void> {
   try {
@@ -433,37 +444,57 @@ async function quietly(work: () => Promise<void>): Promise<void> {
 
 /**
  * Write `value` to the device copy, if the policy keeps its family and the trip
- * is in the window (D3). The window is read off the trip's detail, from memory:
- * until that is known the trip is not, and the page reading it has asked for
- * the detail beside it.
+ * is in the window (D3). The window is read off the trip's detail: from memory,
+ * and when a write has cleared that (or it has not landed yet), from the detail
+ * already on the device, whose window was decided when it was kept. With neither
+ * the value waits: the page reading it has asked for the detail beside it.
  */
 function keepOnDevice(key: CacheKey, value: unknown): void {
   const store = device;
   const tripId = tripIdOf(key);
-  if (store === null || !policyFor(key)?.persist) return;
+  const row = policyFor(key);
+  if (store === null || !row?.persist) return;
   if (tripId !== null) {
+    if (row.gone?.(value)) return forgetTrip(store, tripId);
     const isDetail = key === tripKeys.detail(tripId);
     const detail = isDetail ? (value as TripDetail) : okValue<TripDetail>(tripKeys.detail(tripId));
     if (detail === undefined) {
       const waiting = awaitingDetail.get(tripId) ?? new Map<CacheKey, unknown>();
       waiting.set(key, value);
       awaitingDetail.set(tripId, waiting);
+      queueDevice(async () => {
+        const kept = await store.read(tripKeys.detail(tripId));
+        if (kept === null) return;
+        const globals = await store.read(tripKeys.globals(tripId));
+        if (inWindow(kept.value as TripDetail, (globals?.value ?? null) as TripGlobals | null)) {
+          await write(store, tripId, key, value);
+        }
+      });
       return;
     }
-    const globals = okValue<TripGlobals>(tripKeys.globals(tripId)) ?? null;
-    const inWindow = keepsTrip(detail, globals, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    // A trip a read has just said is gone keeps nothing more.
+    if (!isDetail && policyFor(tripKeys.detail(tripId))?.gone?.(detail)) return;
+    const keeps = inWindow(detail, okValue<TripGlobals>(tripKeys.globals(tripId)) ?? null);
     if (isDetail) {
       // The window is now known, for what waited on it as well.
       const waiting = awaitingDetail.get(tripId);
       awaitingDetail.delete(tripId);
-      if (inWindow) for (const [waitingKey, waitingValue] of waiting ?? []) keepOnDevice(waitingKey, waitingValue);
+      if (keeps) for (const [waitingKey, waitingValue] of waiting ?? []) keepOnDevice(waitingKey, waitingValue);
     }
-    if (!inWindow) return;
+    if (!keeps) return;
   }
-  void quietly(async () => {
-    await store.write(key, value);
-    if (tripId !== null) offlineStatus.noteSaved(tripId, Date.now());
-  });
+  queueDevice(() => write(store, tripId, key, value));
+}
+
+function inWindow(detail: TripDetail, globals: TripGlobals | null): boolean {
+  return keepsTrip(detail, globals, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+}
+
+/** Puts one value into the copy, unless it was detached while this waited its turn: nothing goes back into a wiped one. */
+async function write(store: DeviceStore, tripId: string | null, key: CacheKey, value: unknown): Promise<void> {
+  if (device !== store) return;
+  await store.write(key, value);
+  if (tripId !== null) offlineStatus.noteSaved(tripId, Date.now());
 }
 
 function okValue<T>(key: CacheKey): T | undefined {
@@ -496,48 +527,51 @@ function forgetOnDevice(key: CacheKey): void {
   const store = device;
   const tripId = tripIdOf(key);
   if (store === null || tripId === null) return;
-  if (policyFor(key)?.refusal === "key") void quietly(() => store.dropUnder(key));
-  else {
-    void quietly(() => store.dropTrip(tripId));
-    offlineStatus.forget(tripId);
-  }
+  if (policyFor(key)?.refusal === "key") queueDevice(() => store.dropUnder(key));
+  else forgetTrip(store, tripId);
 }
 
 /**
- * Rewrites what the device kept under `key` from the answer to a write that
- * changed it (a saved page), when the device keeps one. Nothing kept, nothing
- * written: this refills a copy, it does not start one, so the window (D3) was
- * already decided when the copy was made.
+ * **What a write that went through does to the device copy** (`send()` calls it for a write with a
+ * scope). The entries it deleted go, a whole trip's with what the offline bar knew of it. Every other
+ * copy stays readable, "as last seen", and is rewritten where the policy table finds its new value in
+ * the write's answer: nothing is dropped that nothing would put back. It refills and never starts a
+ * copy, so the window (D3) was already decided when the copy was made. Call it before the answer's
+ * body is read.
  */
-export function amendKept(key: CacheKey, amend: (kept: unknown) => unknown): void {
+export function refillFromWrite(prefix: string, response: Response, removed: readonly string[] = []): void {
   const store = device;
   if (store === null) return;
-  void quietly(async () => {
-    const kept = await store.read(key);
-    if (kept !== null) await store.write(key, amend(kept.value));
+  let answer: Promise<unknown>;
+  try {
+    // A body can be read once, and the caller reads it.
+    answer = response.clone().json().catch(() => undefined);
+  } catch {
+    answer = Promise.resolve(undefined);
+  }
+  queueDevice(async () => {
+    const applied = { answer: await answer, removed };
+    for (const gone of removed) {
+      await store.dropUnder(gone);
+      const tripId = tripIdOf(gone);
+      if (gone === ALL_KEYS) offlineStatus.reset();
+      else if (tripId !== null && gone === tripKeys.all(tripId)) offlineStatus.forget(tripId);
+    }
+    for (const key of await store.keys(prefix)) {
+      const row = policyFor(key);
+      if (row?.refill === undefined) continue;
+      const kept = await store.read(key);
+      if (kept === null) continue;
+      const next = row.refill(kept.value, applied, key);
+      // Checked after the read, which a sign-out can overtake: nothing goes back into a wiped copy.
+      if (next === undefined || device !== store) continue;
+      const tripId = tripIdOf(key);
+      if (tripId !== null && row.gone?.(next)) {
+        await store.dropTrip(tripId);
+        offlineStatus.forget(tripId);
+      } else await store.write(key, row.parse(next));
+    }
   });
-}
-
-/** Brings the device's copies of what a write changed up to the server's answer, as each key's policy row says. */
-export function amendFromAnswer(keys: readonly CacheKey[], answer: unknown): void {
-  for (const key of keys) {
-    const amend = policyFor(key)?.amend;
-    if (amend !== undefined) amendKept(key, (kept) => amend(kept, answer));
-  }
-}
-
-/**
- * What a write that went through has made stale on the device: what it changed
- * under its scope (`staleAfterWrite`). The rest of the trip is still true, and an
- * autosave must not take the board, the access list and every other page off
- * the device with it.
- */
-function dropFromDevice(prefix: string, family: string | undefined, stale: readonly string[] | undefined): void {
-  const store = device;
-  if (store === null) return;
-  // A write that names its own keys (a page autosave) leaves the rest of its side readable.
-  const isStale = stale === undefined ? (key: string) => staleAfterWrite(family, key) : (key: string) => stale.includes(key);
-  void quietly(() => store.dropUnder(prefix, isStale));
 }
 
 export type CachedReadOptions<T = unknown> = {

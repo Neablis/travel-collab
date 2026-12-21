@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { tripDetailFixture, uuidFrom } from "@tc/factories";
-import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, staleAfterWrite, tripIdOf, writeModeFor } from "@/lib/offline/policy";
+import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -40,7 +40,7 @@ describe("policyFor", () => {
 });
 
 describe("writeModeFor: what a write does with no signal", () => {
-  it("queues a write that makes a notebook page stale, under that page's key", () => {
+  it("queues a write that changes a notebook page, under that page's key", () => {
     expect(writeModeFor("page", [tripKeys.page(TRIP, PAGE), tripKeys.pageView(TRIP, PAGE)])).toEqual({
       mode: "queue",
       key: tripKeys.page(TRIP, PAGE),
@@ -58,7 +58,7 @@ describe("writeModeFor: what a write does with no signal", () => {
     }
   });
 
-  it("refuses a write that makes only board keys stale, and the board's units, which name none", () => {
+  it("refuses a write that names only board keys, and the board's units, which name none", () => {
     expect(writeModeFor("trip", [tripKeys.detail(TRIP)])).toEqual({ mode: "refuse", key: tripKeys.detail(TRIP) });
     expect(writeModeFor("units", [])).toEqual({ mode: "refuse", key: null });
   });
@@ -67,40 +67,6 @@ describe("writeModeFor: what a write does with no signal", () => {
     expect(writeModeFor("account", [])).toBeNull();
     expect(writeModeFor("page", [tripKeys.history(TRIP)])).toBeNull();
     expect(writeModeFor(undefined, [])).toBeNull();
-  });
-});
-
-describe("staleAfterWrite: which side of the trip a write changes", () => {
-  const KEYS = {
-    detail: tripKeys.detail(TRIP),
-    globals: tripKeys.globals(TRIP),
-    access: tripKeys.access(TRIP),
-    pages: tripKeys.pages(TRIP),
-    page: tripKeys.page(TRIP, PAGE),
-    pageView: tripKeys.pageView(TRIP, PAGE),
-  };
-  const board = [KEYS.detail, KEYS.globals, KEYS.access];
-  const notebook = [KEYS.pages, KEYS.page, KEYS.pageView];
-  const staleOf = (family: string | undefined) => Object.values(KEYS).filter((key) => staleAfterWrite(family, key)).sort();
-
-  it("makes the notebook stale for a page or notebook write, and nothing of the board", () => {
-    expect(staleOf("page")).toEqual([...notebook].sort());
-    expect(staleOf("notebook")).toEqual([...notebook].sort());
-  });
-
-  it("makes the board stale for any other write, and nothing of the notebook", () => {
-    expect(staleOf("trip")).toEqual([...board].sort());
-    expect(staleOf("units")).toEqual([...board].sort());
-  });
-
-  it("makes both stale for the assistant, which can do either, and for a write that does not say", () => {
-    expect(staleOf("assistant")).toEqual(Object.values(KEYS).sort());
-    expect(staleOf(undefined)).toEqual(Object.values(KEYS).sort());
-  });
-
-  it("puts every persisted row on a side, so a new family is judged rather than defaulted", () => {
-    const sides = Object.fromEntries(offlinePolicy.filter((row) => row.persist).map((row) => [row.family, row.side]));
-    expect(sides).toEqual({ pageView: "notebook", page: "notebook", pages: "notebook", detail: "board", globals: "board", access: "board" });
   });
 });
 
@@ -156,5 +122,11 @@ describe("keepsTrip: the window of D3", () => {
     expect(keepsTrip(trip, null, clockOn("2027-06-06"))).toBe(false); // 4 days to go
     expect(keepsTrip(trip, null, clockOn(`2027-06-${12 + KEEP_DAYS_AFTER_END + 1}`))).toBe(false);
     expect(keepsTrip(tripDetailFixture(), null, clockOn("2027-06-11"))).toBe(false);
+  });
+
+  // The warm and the sweep ask this and nothing else, so a deleted trip opened again is not copied again.
+  it("leaves a deleted trip, though its dates are under way", () => {
+    const trip = { ...dated("2027-06-10", "2027-06-12"), status: "deleted" as const };
+    expect(keepsTrip(trip, null, clockOn("2027-06-11"))).toBe(false);
   });
 });

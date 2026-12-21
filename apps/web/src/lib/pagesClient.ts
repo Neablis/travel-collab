@@ -12,7 +12,7 @@ import {
 import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
-import { amendFromAnswer, cachedRead, type CachedReadOptions } from "@/lib/queryCache";
+import { cachedRead, type CachedReadOptions } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 
 // INVARIANT: every helper below RESOLVES an ApiResult and never rejects —
@@ -252,11 +252,8 @@ export async function updatePage(
   options: { keepalive?: boolean; lineage?: string; was?: unknown } = {},
 ): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
-  const keys = [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
-  // A flush from `pagehide` may never read its answer, so what it changed is dropped. Any other
-  // autosave names no stale key: it rewrites this page's copy from the answer below, so the page
-  // just edited stays readable offline instead of being the one page with no copy.
-  const stale = options.keepalive === true ? keys : [];
+  // What a write with no signal waits under (`outbox.ts`).
+  const target = [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
   try {
     const res = await send(
       {
@@ -268,14 +265,12 @@ export async function updatePage(
       // `PageScreen` holds the page it shows and offers the person's text again on a refusal, so
       // there is no cached read to show a save on. A flush from `pagehide` is never optimistic.
       options.keepalive === true
-        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch), stale, target: keys, lineage: options.lineage }
-        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, stale, target: keys, lineage: options.lineage, was: options.was },
+        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch), target, lineage: options.lineage }
+        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, target, lineage: options.lineage, was: options.was },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
-    const saved = Page.parse(data.page);
-    amendFromAnswer(keys, { page: saved });
-    return { ok: true, value: saved };
+    return { ok: true, value: Page.parse(data.page) };
   } catch (err) {
     return networkError(err);
   }
@@ -287,7 +282,13 @@ export async function deletePage(tripId: string, pageId: string): Promise<ApiRes
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}`, method: "DELETE" },
       // `NotebookScreen` keeps the list it shows in its own state and drops the page once the delete lands.
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
+      {
+        family: "page",
+        optimistic: false,
+        reason: OPT_OUT_REASON.NO_CACHED_READ,
+        scope,
+        removes: [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)],
+      },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };

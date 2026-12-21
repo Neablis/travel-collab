@@ -1,4 +1,4 @@
-### KI-2026-12-21 — a `router.push` to another screen of the trip, made with no signal, falls to the browser's offline page
+### KI-2026-12-21-b — a `router.push` to another screen of the trip, made with no signal, falls to the browser's offline page
 - **Severity:** reliability (offline read, M69 D2: the one outcome the offline router exists to prevent, on a path it does not see).
 - **Area:** `apps/web/src/components/offline/OfflineTripRouter.tsx`; callers include `TripBoardScreen.tsx:562` (the command palette's go-to-notebook) and any other in-app move to a trip route made with `router.push`/`router.replace`.
 - **Symptom / What happens:** `OfflineTripRouter` takes link clicks (capture phase) and `popstate`. A navigation made in code never passes through either, so Next fetches the screen's server payload, the fetch fails and the browser shows its own offline page. The same goes for any in-app "Back" that calls `router.back()` into an entry the router did not draw.

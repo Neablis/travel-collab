@@ -50,11 +50,10 @@ export type OutboxEntry = {
   /** Bumped by a merge, so a delivery of an older version does not remove a newer one. */
   rev: number;
   request: QueuedRequest;
-  /** What `send()` needs to close the write's scope and make its device keys stale once it lands. */
+  /** What `send()` needs to close the write's scope, once it is sent. */
   scope?: string;
   family?: string;
-  stale?: readonly string[];
-  /** The device keys of the thing written, which the server's answer is kept under once it lands. */
+  /** The device keys of the thing written. */
   target?: readonly string[];
   /** Who typed it. It is only ever sent under this account's session. */
   account?: string;
@@ -75,7 +74,7 @@ export type OnRefused = (entry: OutboxEntry, refusal: Extract<Delivery, { kind: 
 export type Merge = (older: QueuedRequest, newer: QueuedRequest) => QueuedRequest;
 /** Moves a request that was merged in while the one before it was in flight on to what that one left behind (`answer`). */
 export type Rebase = (newer: QueuedRequest, answer: unknown, delivered: QueuedRequest) => QueuedRequest;
-export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "stale" | "target" | "account" | "lineage" | "was">;
+export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "target" | "account" | "lineage" | "was">;
 /** What was delivered: the request body as it went, and whose words it carried. */
 export type Delivered = { body: string; lineage?: string };
 export type DeliveredListener = (answer: unknown, sent: Delivered) => void;

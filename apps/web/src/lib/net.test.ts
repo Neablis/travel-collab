@@ -121,30 +121,6 @@ describe("send", () => {
       expect(writesOpen(scope)).toBe(false);
     });
 
-    it("tells the cache whether the write went through, so the device copy is dropped only for one that did", async () => {
-      const dropped = async (response: Response) => {
-        const store = { read: vi.fn(), write: vi.fn(), tripIds: vi.fn(async () => []), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string) => undefined) };
-        attachDeviceStore(store);
-        fetchMock.mockResolvedValueOnce(response);
-        await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });
-        attachDeviceStore(null);
-        return store.dropUnder.mock.calls.map(([prefix]) => prefix);
-      };
-      expect(await dropped(new Response("{}", { status: 200 }))).toEqual([scope]);
-      expect(await dropped(new Response("{}", { status: 500 }))).toEqual([]);
-    });
-
-    it("names the write's family, so the device drops only what that write changes", async () => {
-      const store = { read: vi.fn(), write: vi.fn(), tripIds: vi.fn(async () => []), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
-      attachDeviceStore(store);
-      fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
-      await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });
-      attachDeviceStore(null);
-      const stale = store.dropUnder.mock.calls[0]?.[1];
-      expect(stale?.(tripKeys.detail(TRIP))).toBe(true);
-      expect(stale?.(tripKeys.pages(TRIP))).toBe(false);
-    });
-
     it("clears what was cached under it, so the next read asks the server again", async () => {
       const key = tripKeys.detail(TRIP);
       const read = vi.fn(async () => ({ ok: true as const, value: 1 }));
@@ -414,6 +390,46 @@ describe("a failed optimistic write", () => {
     );
     await vi.waitFor(() => expect(peekCached(key)).toEqual({ ...COVER, position: 80 }));
     expect(getSendFailures()).toEqual([]);
+  });
+
+  // M69 re-review: two failures on one key, resent at once, can be applied in either order.
+  it("resends two failures on one key one at a time, in the order they were first sent", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), AFFECTS_COVER);
+    await send(PATCH(70), AFFECTS_COVER);
+    const older = held();
+    fetchMock.mockReturnValueOnce(older.promise);
+    retryFailedSends();
+    const bodies = () => fetchMock.mock.calls.slice(2).map((call) => (call[1] as RequestInit).body);
+    // Both changes show at once; only the older is on the wire.
+    expect(peekCached(key)).toEqual({ ...COVER, position: 70 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bodies()).toEqual([JSON.stringify({ position: 30 })]);
+    older.answer(ok());
+    await vi.waitFor(() => expect(bodies()).toEqual([JSON.stringify({ position: 30 }), JSON.stringify({ position: 70 })]));
+  });
+
+  // M69 re-review 2: a write made while a retry still waited its turn overtook it.
+  it("holds a new write to a key behind the retries still queued on it", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), AFFECTS_COVER);
+    await send(PATCH(70), AFFECTS_COVER);
+    const older = held();
+    const newer = held();
+    fetchMock.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    retryFailedSends();
+    const made = send(PATCH(90), AFFECTS_COVER);
+    const bodies = () => fetchMock.mock.calls.slice(2).map((call) => (call[1] as RequestInit).body);
+    const sent = (...positions: number[]) => positions.map((position) => JSON.stringify({ position }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bodies()).toEqual(sent(30));
+    older.answer(ok());
+    await vi.waitFor(() => expect(bodies()).toEqual(sent(30, 70)));
+    newer.answer(ok());
+    await made;
+    expect(bodies()).toEqual(sent(30, 70, 90));
   });
 
   it("is listed again when the retry fails too", async () => {
@@ -725,7 +741,7 @@ describe("send with no signal", () => {
     await device.write(pageKey, before);
     const kept = await device.read(pageKey);
     expect(kept).not.toBeNull();
-    await caught(patch({ title: "New" }));
+    await caught(patch({ title: "New" }, { scope: tripKeys.all(TRIP) }));
     answer(() => new Response(JSON.stringify({ page: { ...before, title: "New" } })));
     setOnline(true);
     await replayOutbox();

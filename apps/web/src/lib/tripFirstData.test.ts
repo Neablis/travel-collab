@@ -84,13 +84,17 @@ describe("primeTripSeed with a device copy attached", () => {
     primeTripSeed(tripId, seed);
     vi.unstubAllGlobals();
 
-    await vi.waitFor(async () => expect(await store.read(tripKeys.globals(tripId))).not.toBeNull());
+    // Device writes go one at a time, so wait for all four rather than for one of them.
+    const keys = [tripKeys.detail, tripKeys.globals, tripKeys.access, tripKeys.pages].map((key) => key(tripId));
+    const entries = () => Promise.all(keys.map((key) => store.read(key)));
+    await vi.waitFor(async () => expect(await entries()).not.toContain(null));
     expect((await store.read(tripKeys.detail(tripId)))?.value).toEqual(seed.detail);
     expect((await store.read(tripKeys.access(tripId)))?.value).toEqual(seed.access);
     expect((await store.read(tripKeys.pages(tripId)))?.value).toEqual(seed.pages);
     // The history is outside the policy: on the board, not on the device.
     expect(await store.read(tripKeys.history(tripId))).toBeNull();
-    expect(offlineStatus.getSnapshot().savedAt[tripId]).toBe(Date.now());
+    const saved = (await entries()).map((entry) => entry!.savedAt);
+    expect(offlineStatus.getSnapshot().savedAt[tripId]).toBe(Math.max(...saved));
   });
 
   it("keeps nothing of a trip outside the window", async () => {
