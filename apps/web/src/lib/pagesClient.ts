@@ -12,7 +12,7 @@ import {
 import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
-import { cachedRead, type CachedReadOptions } from "@/lib/queryCache";
+import { amendKept, cachedRead, type CachedReadOptions } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 
 // INVARIANT: every helper below RESOLVES an ApiResult and never rejects —
@@ -251,8 +251,11 @@ export async function updatePage(
   options: { keepalive?: boolean } = {},
 ): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
-  // An autosave changes this page's copy only: the other pages and the list stay readable offline.
-  const stale = [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
+  const keys = [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
+  // A flush from `pagehide` may never read its answer, so what it changed is dropped. Any other
+  // autosave names no stale key: it rewrites this page's copy from the answer below, so the page
+  // just edited stays readable offline instead of being the one page with no copy.
+  const stale = options.keepalive === true ? keys : [];
   try {
     const res = await send(
       {
@@ -269,7 +272,10 @@ export async function updatePage(
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
-    return { ok: true, value: Page.parse(data.page) };
+    const saved = Page.parse(data.page);
+    amendKept(keys[0]!, () => saved);
+    amendKept(keys[1]!, (kept) => ({ ...(kept as PageView), page: saved }));
+    return { ok: true, value: saved };
   } catch (err) {
     return networkError(err);
   }

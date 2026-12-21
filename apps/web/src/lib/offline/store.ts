@@ -79,7 +79,13 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
       request.result.createObjectStore(ENTRIES, { keyPath: "key" });
       request.result.createObjectStore(META);
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      // Another tab opening a newer version waits on every connection to this one; closing lets
+      // it through. This tab's later calls then fail and are swallowed, and it reads from the network.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(failure(request.error));
   });
   // A failed open reaches the caller through the first call; this only stops it also being an unhandled rejection.

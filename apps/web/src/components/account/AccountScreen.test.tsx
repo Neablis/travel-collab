@@ -1,7 +1,6 @@
 import "fake-indexeddb/auto";
 import { tripDetailFixture } from "@tc/factories";
 import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
-import { attachDeviceStore } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,11 +26,11 @@ vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock
 
 // Sign-out must go through `signOutHere`, which wipes the device copy first
 // (ADR-098 decision 6): a path that calls next-auth directly leaves it behind.
+// The copy is on disk and attached to nothing, as on a page with no AppShell.
 async function keepATripOnDevice() {
   const adapter = openIndexedDbAdapter();
   const store = await openDeviceStore("acct-a", adapter);
   await store.write(tripKeys.detail("11111111-1111-4111-8111-111111111111"), tripDetailFixture());
-  attachDeviceStore(store);
   return adapter;
 }
 
@@ -89,7 +88,6 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
 });
 afterEach(() => {
-  attachDeviceStore(null);
   cleanup();
   vi.unstubAllGlobals();
 });
