@@ -8,6 +8,7 @@ import { BrandMark } from "@/components/BrandMark";
 import type { SendFailure } from "@/components/trip/context/optimistic";
 import { HOME_PATH } from "@/lib/homePath";
 import { getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
+import { outbox } from "@/lib/offline/outbox";
 
 // RULES.md 1 says the top bar is account scope only, and SPEC §"The logo is
 // the save light" answers the objection head-on rather than leaving it to be
@@ -41,6 +42,7 @@ type SaveLightContext = {
 };
 
 const Context = createContext<SaveLightContext | null>(null);
+const noneQueued = () => false;
 
 // The second source of failures is `send()` (ADR-099): an optimistic write it
 // could not confirm was taken back off the screen, and what the person tried is
@@ -112,6 +114,8 @@ function useSaveLight(): SaveState {
 // button *only* while there is a failure to clear.
 export function SaveLightMark() {
   const { unsent, failure, retry } = useSaveLight();
+  // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
+  const onDevice = useSyncExternalStore(outbox.subscribe, () => outbox.getSnapshot().pending.length > 0, noneQueued);
   const failed = Boolean(failure);
   const saving = !failed && unsent > 0;
   const changes = `${unsent} ${unsent === 1 ? "change" : "changes"}`;
@@ -141,7 +145,7 @@ export function SaveLightMark() {
   // carried on `aria-label` as well as in the text: it is the same string
   // either way, and m6-optimistic/m8-make-it-real both assert the state by
   // that attribute, a contract that predates this move and still holds.
-  const name = failed ? `Couldn't save — ${changes} not sent` : saving ? "Saving…" : "All changes saved";
+  const name = failed ? `Couldn't save — ${changes} not sent` : saving ? "Saving…" : onDevice ? "Saved on this device" : "All changes saved";
   const status = (
     <span role="status" aria-label={name} title={name} className="sr-only">
       {name}

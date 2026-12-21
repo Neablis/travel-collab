@@ -27,6 +27,15 @@ describe("enqueue: one entry a key", () => {
     expect(order).toEqual(["page:a=a1>a2", "page:b=b1"]);
   });
 
+  it("loses neither of two writes queued under one key at the same moment", async () => {
+    const { box } = outboxOver();
+    const join = (older: QueuedRequest, newer: QueuedRequest) => ({ ...newer, body: `${older.body}+${newer.body}` });
+    await Promise.all([box.enqueue("page:a", request("content"), extra, join), box.enqueue("page:a", request("title"), extra, join)]);
+    const bodies: string[] = [];
+    await box.replay(async (entry) => (bodies.push(entry.request.body), sent()), async () => true);
+    expect(bodies).toEqual(["content+title"]);
+  });
+
   it("says it could not keep a write when there is no copy to keep it in", async () => {
     const box = createOutbox(async () => null);
     expect(await box.enqueue("page:a", request("a"), extra)).toBe(false);

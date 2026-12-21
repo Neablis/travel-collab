@@ -926,23 +926,36 @@ export function PageScreen({
       if (!live || !read.ok) return;
       baseRef.current = read.value.page.updatedAt;
       baseDocRef.current = read.value.page.content;
+      // Typed since the words the record holds, and not yet sent: they join the record, and the
+      // session lets them go, so they are not saved over theirs without being asked for.
+      const typed = latestDocRef.current;
+      if (typed !== null) {
+        session.discard();
+        rememberPageDraft(pageId, { base: conflict.base ?? "", doc: typed });
+        void conflicts.record({ ...conflict, mine: { ...(conflict.mine as object), content: typed }, adopted: true });
+      } else void conflicts.markAdopted(pageKey);
       adoptTheirs(read.value.page);
-      void conflicts.markAdopted(pageKey);
     });
     return () => {
       live = false;
     };
-    // `adoptTheirs` is recreated every render and reads only refs and setters.
+    // `adoptTheirs` and `session` are recreated every render; the first reads only refs and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conflict, status, tripId, pageId, pageKey]);
-  const conflictMine = (conflict?.mine as { content?: unknown } | null)?.content;
+  const conflictMine = (conflict?.mine ?? {}) as { content?: unknown; title?: unknown };
+  const mineTitle = typeof conflictMine.title === "string" ? conflictMine.title : null;
+  const sideText = (title: string | null | undefined, content: unknown) =>
+    [mineTitle === null ? "" : (title ?? ""), pageDocText(content)].filter((line) => line !== "").join("\n");
   const keepMine = () => {
-    const mine = toStoredPageDoc(conflictMine);
+    const mine = conflictMine.content === undefined ? null : toStoredPageDoc(conflictMine.content);
     void conflicts.resolve(pageKey);
+    setOfferedDraft(null);
     if (mine !== null) restoreDraft({ base: baseRef.current ?? "", doc: mine });
+    if (mineTitle !== null) handleRename(mineTitle);
   };
   const keepTheirs = () => {
     void conflicts.resolve(pageKey);
+    setOfferedDraft(null);
     forgetPageDraft(pageId);
   };
 
@@ -1300,6 +1313,8 @@ export function PageScreen({
     setPage((prev) => (prev === null ? prev : { ...prev, title }));
     void updatePage(tripId, pageId, { title }).then((result) => {
       if (seq !== renameSeq.current) return;
+      // No signal, and the outbox has it: the new name stands, and is sent when the signal returns.
+      if (!result.ok && result.error.code === QUEUED_CODE) return;
       if (!result.ok) {
         // Put the old name back rather than leaving the screen showing a name
         // the server never took — what a save refused as stale does too: the
@@ -1699,7 +1714,7 @@ export function PageScreen({
       <PublishRenameRefusal refusal={renameRefusal} retry={retryRename} />
       {/* Where the last save is: on this device (no signal; the outbox sends it) or, once it has gone, saved.
           Both are UI of the shared record, `session.queued` and the outbox's, not an offline branch of a handler. */}
-      {session.queued ? (
+      {session.queued || (waiting && !editing) ? (
         <p role="status" data-testid="page-save-state" className="mb-3 text-sm">
           {waiting ? "Saved on this device" : "Saved"}
         </p>
@@ -1723,7 +1738,8 @@ export function PageScreen({
           viewer holds is one left from when they could edit. The load effect
           already declines to offer a viewer one; this covers the moment
           before `editRole` lands and any offer made later (a refused save). */}
-      {offeredDraft !== null && mayToggleEditing ? (
+      {/* A draft the conflict bar already holds is not offered twice. */}
+      {offeredDraft !== null && mayToggleEditing && (conflict === null || offeredDraft.demoted) ? (
         <Banner
           variant="info"
           className="mb-3"
@@ -1747,8 +1763,8 @@ export function PageScreen({
       {conflict !== null && mayToggleEditing ? (
         <ConflictBar
           conflict={conflict}
-          mineText={pageDocText(conflictMine)}
-          theirsText={pageDocText(page?.content)}
+          mineText={sideText(mineTitle, conflictMine.content)}
+          theirsText={sideText(page?.title, page?.content)}
           onKeepMine={keepMine}
           onKeepTheirs={keepTheirs}
         />

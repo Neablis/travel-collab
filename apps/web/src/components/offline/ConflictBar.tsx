@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { Heading } from "@/components/ui/heading";
 import type { ConflictRecord } from "@/lib/offline/conflicts";
 
 /** How long a choice can be taken back before it is acted on. */
@@ -82,11 +83,11 @@ export function ConflictBar({
       {seeing && choice === null ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <section aria-label="Yours">
-            <h3 className="font-semibold">Yours</h3>
+            <Heading level={4}>Yours</Heading>
             <p className="whitespace-pre-wrap break-words">{mineText}</p>
           </section>
           <section aria-label="Theirs">
-            <h3 className="font-semibold">Theirs</h3>
+            <Heading level={4}>Theirs</Heading>
             <p className="whitespace-pre-wrap break-words">{theirsText}</p>
           </section>
         </div>

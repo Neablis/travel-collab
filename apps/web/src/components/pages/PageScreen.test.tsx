@@ -18,9 +18,14 @@ import { fetchTripGlobals } from "@/lib/apiClient";
 import { attachDeviceStore, cachedRead, DEDUPE, peekCached } from "@/lib/queryCache";
 import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
+import { conflicts } from "@/lib/offline/conflicts";
+import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
+import { outbox } from "@/lib/offline/outbox";
+import { replayOutbox } from "@/lib/net";
 import { findPaletteCommand, runPaletteCommand } from "@/components/palette/paletteRegistry";
 import { POLL_INTERVAL_MS } from "@/components/trip/context/broadcast";
 import { EDIT_SESSION_IDLE_MS } from "./useEditSession";
+import { CONFLICT_UNDO_MS } from "@/components/offline/ConflictBar";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -126,6 +131,8 @@ afterEach(() => {
   server.resetHandlers();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  conflicts.forget();
 });
 afterAll(() => server.close());
 
@@ -1934,6 +1941,84 @@ describe("PageScreen — a draft kept in the browser", () => {
   const editableBox = () =>
     screen.queryAllByRole("textbox").find((el) => el.getAttribute("contenteditable") === "true")!;
 
+  // M69 part 10: typing with no signal is kept on the device and sent later.
+  describe("with no signal", () => {
+    const setOnline = (on: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value: on });
+    beforeEach(async () => {
+      attachAccount("acct", (key) => openDeviceStore(key, memoryAdapter()));
+      await deviceStore();
+      await outbox.hydrate();
+      server.use(http.get("/api/auth/session", () => HttpResponse.json({ user: { id: "acct" } })));
+    });
+    afterEach(async () => {
+      setOnline(true);
+      detachAccount();
+      await outbox.hydrate();
+    });
+
+    it("says Saved on this device, then Saved once the queued write lands, and names the new revision next", async () => {
+      const store = serveRevisions(paragraph("base"));
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit page" }));
+      setOnline(false);
+      await userEvent.type(editableBox(), "Q");
+      await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
+      await vi.waitFor(() => expect(screen.getByTestId("page-save-state").textContent).toBe("Saved on this device"));
+      expect(store.bodies).toEqual([]);
+
+      setOnline(true);
+      await act(() => replayOutbox());
+      await vi.waitFor(() => expect(screen.getByTestId("page-save-state").textContent).toBe("Saved"));
+      expect(store.bodies).toHaveLength(1);
+      const landed = store.current().updatedAt;
+
+      await userEvent.click(screen.getByRole("button", { name: "Edit page" }));
+      await userEvent.type(editableBox(), "Z");
+      await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
+      await vi.waitFor(() => expect(store.bodies).toHaveLength(2));
+      expect(store.bodies[1]!.expectedUpdatedAt).toBe(landed);
+    });
+
+    it("keeps a new title on screen and reports no refusal when the rename is queued", async () => {
+      const store = serveRevisions(paragraph("base"));
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit page" }));
+      setOnline(false);
+      const heading = screen.getByRole("heading", { level: 1 });
+      heading.textContent = "Money";
+      await act(async () => void heading.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+
+      await vi.waitFor(() => expect(outbox.getSnapshot().pending).toHaveLength(1));
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Money");
+      expect(screen.queryByTestId("page-rename-failure")).toBeNull();
+    });
+
+    // The refusal comes from the outbox while this screen is open and being typed in: the server's
+    // page takes the screen, and nothing typed meanwhile may be sent over it unasked.
+    it("keeps what was typed beside a replayed conflict, and does not send it over theirs", async () => {
+      const store = serveRevisions(paragraph("base"));
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit page" }));
+      await userEvent.type(editableBox(), "Q");
+      store.moveTo({ content: paragraph("theirs") as never });
+      await act(async () => void (await conflicts.record({
+        key: tripKeys.page(store.trip.tripId, store.page.id),
+        kind: "changed",
+        mine: { content: paragraph("queued") },
+        base: store.page.updatedAt,
+        message: "This page changed since you opened it.",
+        at: new Date().toISOString(),
+        adopted: false,
+      })));
+
+      expect(await screen.findByText("theirs")).toBeTruthy();
+      await vi.waitFor(() => expect(conflicts.getSnapshot()[0]?.adopted).toBe(true));
+      expect(JSON.stringify(conflicts.getSnapshot()[0]?.mine)).toContain("Q");
+      await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
+      expect(store.bodies).toEqual([]);
+    });
+  });
+
   it("names the revision it last read on every ordinary commit", async () => {
     const store = serveRevisions(paragraph("small"));
     render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
@@ -1999,14 +2084,17 @@ describe("PageScreen — a draft kept in the browser", () => {
     store.onPatch = () => pageChanged();
     await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
 
-    const offer = await screen.findByTestId("page-draft-offer");
+    const bar = await screen.findByTestId("conflict-bar");
     expect(await screen.findByText("theirs")).toBeTruthy();
     expect(draftText(store.page.id)).toContain("Q");
     expect(screen.queryByTestId("page-save-failure")).toBeNull();
     expect(store.bodies).toHaveLength(1);
 
     store.onPatch = store.answer;
-    await userEvent.click(within(offer).getByRole("button", { name: "Restore mine" }));
+    // Keep mine holds for ten seconds, with Undo, before it acts.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    fireEvent.click(within(bar).getByRole("button", { name: "Keep mine" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(CONFLICT_UNDO_MS)));
     await vi.waitFor(() => expect(store.bodies).toHaveLength(2));
     expect(JSON.stringify(store.bodies[1]!.content)).toContain("Q");
     expect(store.bodies[1]!.expectedUpdatedAt).toBe(theirs.updatedAt);
@@ -2068,7 +2156,7 @@ describe("PageScreen — a draft kept in the browser", () => {
     await userEvent.type(editableBox(), "Z");
     reread();
 
-    await screen.findByTestId("page-draft-offer");
+    await screen.findByTestId("conflict-bar");
     expect(draftText(store.page.id)).toContain("Z");
   });
 

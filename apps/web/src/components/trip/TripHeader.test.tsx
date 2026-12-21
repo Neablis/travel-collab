@@ -886,3 +886,19 @@ describe("TripHeader — a change in People re-reads the trip", () => {
     await waitFor(() => expect(vi.mocked(fetchTripDetail).mock.calls.length).toBe(detailReads + 1));
   });
 });
+
+// M69 part 10 (D4): with no signal the board is read-only, and the header says why.
+describe("TripHeader with no signal", () => {
+  const setOnLine = (value: boolean) => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+    act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
+  };
+  afterEach(() => setOnLine(true));
+
+  it("says Reconnect to edit to an editor, not that they are a viewer", async () => {
+    await renderHeader();
+    setOnLine(false);
+    expect(screen.getByText("Reconnect to edit")).toBeTruthy();
+    expect(screen.queryByText("Viewer")).toBeNull();
+  });
+});

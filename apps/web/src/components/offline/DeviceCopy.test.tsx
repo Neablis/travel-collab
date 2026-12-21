@@ -7,6 +7,10 @@ const detachAccountMock = vi.fn();
 vi.mock("@/lib/offline/device", () => ({
   attachAccount: (...args: unknown[]) => attachAccountMock(...args),
   detachAccount: () => detachAccountMock(),
+  // What `net.ts`'s outbox asks of the same module as it loads: no copy, so nothing to replay.
+  deviceCopy: { subscribe: () => () => {} },
+  deviceStore: async () => null,
+  attachedAccount: () => null,
 }));
 
 const wipeMock = vi.fn(async () => undefined);

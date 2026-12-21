@@ -177,11 +177,12 @@ describe("TripProvider — offline", () => {
     act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
   };
   function ReadOnlyProbe() {
-    const { readOnly, canEditBoard, error, dispatch } = useTrip();
+    const { readOnly, canEditBoard, offline, error, dispatch } = useTrip();
     return (
       <div>
         <span data-testid="readOnly">{String(readOnly)}</span>
         <span data-testid="canEdit">{String(canEditBoard)}</span>
+        <span data-testid="offline">{String(offline)}</span>
         <span data-testid="error">{error ?? "none"}</span>
         <button onClick={() => void dispatch({ type: "AddDay", tripId: "x", dayId: "d9" } as never)}>dispatch</button>
       </div>
@@ -199,6 +200,7 @@ describe("TripProvider — offline", () => {
     setOnLine(false);
     expect(screen.getByTestId("readOnly").textContent).toBe("true");
     expect(screen.getByTestId("canEdit").textContent).toBe("false");
+    expect(screen.getByTestId("offline").textContent).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "dispatch" }));
     expect(screen.getByTestId("error").textContent).toBe("Reconnect to edit");

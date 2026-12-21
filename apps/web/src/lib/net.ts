@@ -1,8 +1,8 @@
 import { PAGE_CHANGED_CODE } from "@tc/contracts";
 import { BASE_URL } from "@/config";
-import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
+import { amendFromAnswer, applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
 import { conflicts } from "@/lib/offline/conflicts";
-import { deviceCopy } from "@/lib/offline/device";
+import { attachedAccount, deviceCopy } from "@/lib/offline/device";
 import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { writeModeFor } from "@/lib/offline/policy";
 
@@ -11,8 +11,8 @@ import { writeModeFor } from "@/lib/offline/policy";
 // (`apps/web/eslint.config.mjs`) exempts this file and nothing else, so a
 // request that goes around it fails `pnpm lint`.
 //
-// It is a choke point and nothing more yet: what the client modules sent with a
-// bare `fetch`, `send()` sends, with one honest difference. A write scope used to
+// What the client modules once sent with a bare `fetch`, `send()` sends, with
+// one honest difference. A write scope used to
 // be closed (`endWrite`) after the caller had read and parsed the body; `send()`
 // closes it when the response HEADERS arrive and the caller reads the body after.
 // That is safe: the server has committed before it sends headers, so a read begun
@@ -169,6 +169,12 @@ export type SendOptions = {
    * nor the list. Without it a write drops everything on its side (`staleAfterWrite`).
    */
   stale?: readonly string[];
+  /**
+   * The device keys of the one thing this write changes. A write that names them
+   * can wait in the outbox, if their policy row queues: the first is what the
+   * outbox merges on, and the server's answer is kept under them.
+   */
+  target?: readonly string[];
 };
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
@@ -195,33 +201,63 @@ function plainHeaders(headers: HeadersInit | undefined): Record<string, string> 
   return Object.fromEntries(new Headers(headers).entries());
 }
 
-/** The newer document replaces the older, and still names the revision the older was typed against: those words were typed on that page. */
-function mergeBodies(older: QueuedRequest, newer: QueuedRequest): QueuedRequest {
+function parseBody(body: string): Record<string, unknown> | null {
   try {
-    const was = JSON.parse(older.body) as Record<string, unknown>;
-    const now = JSON.parse(newer.body) as Record<string, unknown>;
-    if (!("expectedUpdatedAt" in was)) return newer;
-    return { ...newer, body: JSON.stringify({ ...now, expectedUpdatedAt: was.expectedUpdatedAt }) };
+    return JSON.parse(body) as Record<string, unknown>;
   } catch {
-    return newer;
+    return null;
   }
 }
 
-/** Throws `WriteNotSent` for a write that must not go to the network now; returns for one the table says nothing of. */
-async function holdOrRefuse(request: SendRequest, options: SendOptions): Promise<void> {
-  const mode = writeModeFor(options.family, options.stale ?? []);
-  if (mode === null) return;
+/**
+ * The newer write's fields over the older's, so a rename does not take a typed
+ * document with it, and still naming the revision the older was typed against:
+ * those words were typed on that page.
+ */
+function mergeBodies(older: QueuedRequest, newer: QueuedRequest): QueuedRequest {
+  const was = parseBody(older.body);
+  const now = parseBody(newer.body);
+  if (was === null || now === null) return newer;
+  const base = "expectedUpdatedAt" in was ? { expectedUpdatedAt: was.expectedUpdatedAt } : {};
+  return { ...newer, body: JSON.stringify({ ...was, ...now, ...base }) };
+}
+
+/** A write merged in while the one before it was being sent was typed over that one: it names the revision that one made. */
+function rebaseBody(newer: QueuedRequest, answer: unknown): QueuedRequest {
+  const body = parseBody(newer.body);
+  const at = (answer as { page?: { updatedAt?: unknown } } | null)?.page?.updatedAt;
+  if (body === null || !("expectedUpdatedAt" in body) || typeof at !== "string") return newer;
+  return { ...newer, body: JSON.stringify({ ...body, expectedUpdatedAt: at }) };
+}
+
+/**
+ * Whether a write must be held back from the network now, and what the table
+ * says of it. With no signal that is the policy table's say. With one, a write to
+ * something that still has a write waiting joins the queue behind it: sent past
+ * it, the older words would land second. Synchronous, because an optimistic
+ * write must show on the cached reads the moment `send()` is called.
+ */
+function heldBy(options: SendOptions): ReturnType<typeof writeModeFor> {
+  const mode = writeModeFor(options.family, [...(options.target ?? []), ...(options.stale ?? [])]);
+  if (mode === null || isOffline()) return mode;
+  return mode.key !== null && outbox.getSnapshot().pending.includes(mode.key) ? mode : null;
+}
+
+/** Throws `WriteNotSent` for a write that was refused or kept; returns when neither could be done, and it goes to the network. */
+async function hold(request: SendRequest, options: SendOptions, mode: NonNullable<ReturnType<typeof writeModeFor>>): Promise<void> {
   if (mode.mode === "refuse") throw new WriteNotSent(OFFLINE_REFUSED_CODE, RECONNECT_TO_EDIT);
   const { path, body, method = "POST", headers } = request;
-  if (mode.key === null || typeof body !== "string") return;
+  const account = attachedAccount();
+  if (mode.key === null || account === null || typeof body !== "string") return;
   const kept = await outbox.enqueue(
     mode.key,
     { path, method, headers: plainHeaders(headers), body },
-    { scope: options.scope, family: options.family, stale: options.stale },
+    { scope: options.scope, family: options.family, stale: options.stale, target: options.target, account },
     mergeBodies,
   );
   // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
   if (!kept) return;
+  if (!isOffline()) void replayOutbox();
   throw new WriteNotSent(QUEUED_CODE, "Saved on this device");
 }
 
@@ -379,7 +415,8 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
   // The board's units carry the queue's own key (ADR-066), or none by design.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
-  if (isWrite && !options.keepalive && !options.replay && isOffline()) await holdOrRefuse({ path, ...init }, options);
+  const mode = isWrite && !options.keepalive && !options.replay ? heldBy(options) : null;
+  if (mode !== null) await hold({ path, ...init }, options, mode);
   const { scope } = options;
   // An unload flush has no page left to show anything on, and must not have
   // anything to roll back that would need one.
@@ -451,17 +488,32 @@ export async function refusal<E extends object = object>(
 
 // ---- the outbox's replay (ADR-098 decision 2) ---------------------------------
 
+/** Whose session a request made now would carry, or `null` for nobody or for no answer. */
+async function sessionAccount(): Promise<string | null> {
+  const res = await send({ path: "/api/auth/session", credentials: "same-origin" });
+  if (!res.ok) return null;
+  return ((await res.json()) as { user?: { id?: string } } | null)?.user?.id ?? null;
+}
+
 /** Sends one queued write, as `send()` would, and says what it came to. */
 async function deliver(entry: OutboxEntry): Promise<Delivery> {
   const { path, method, headers, body } = entry.request;
   try {
+    // Another tab can have signed in as someone else: this person's words wait for their own session.
+    const account = await sessionAccount();
+    if (account === null || account !== entry.account) return { kind: "retry" };
     const res = await send(
       { path, method, headers, body },
       // The key is already on `headers` and is kept: a write that did land before the signal dropped is not made twice.
       { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, stale: entry.stale, replay: true },
     );
-    if (res.ok) return { kind: "sent", body: await res.json().catch(() => null) };
-    if (retryable(res.status)) return { kind: "retry" };
+    if (res.ok) {
+      const answer: unknown = await res.json().catch(() => null);
+      if ((answer as { page?: unknown } | null)?.page !== undefined) amendFromAnswer(entry.target ?? [], answer);
+      return { kind: "sent", body: answer };
+    }
+    // Signed out between the two: it waits, as for no signal.
+    if (res.status === 401 || retryable(res.status)) return { kind: "retry" };
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
     return {
       kind: "refused",
@@ -500,7 +552,7 @@ export async function replayOutbox(): Promise<void> {
   try {
     await outbox.hydrate();
     await conflicts.hydrate();
-    await outbox.replay(deliver, keepRefusal);
+    await outbox.replay(deliver, keepRefusal, rebaseBody);
   } catch {
     // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
     // the next `online`, start or attached copy tries again.
@@ -509,7 +561,11 @@ export async function replayOutbox(): Promise<void> {
 
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => void replayOutbox());
-  // A copy attaching is the start of a visit to the account's queue, and also its end of a sign-out (nothing then).
-  deviceCopy.subscribe(() => void replayOutbox());
+  // A copy attaching is the start of a visit to the account's queue; detaching is a sign-out or another
+  // account, whose conflicts must not stay on the screen.
+  deviceCopy.subscribe(() => {
+    conflicts.forget();
+    void replayOutbox();
+  });
   void replayOutbox();
 }

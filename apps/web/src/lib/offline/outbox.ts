@@ -41,6 +41,10 @@ export type OutboxEntry = {
   scope?: string;
   family?: string;
   stale?: readonly string[];
+  /** The device keys of the thing written, which the server's answer is kept under once it lands. */
+  target?: readonly string[];
+  /** Who typed it. It is only ever sent under this account's session. */
+  account?: string;
   queuedAt: number;
 };
 
@@ -55,9 +59,13 @@ export type Deliver = (entry: OutboxEntry) => Promise<Delivery>;
 export type OnRefused = (entry: OutboxEntry, refusal: Extract<Delivery, { kind: "refused" }>) => Promise<boolean>;
 /** Combines the entry already queued under a key with a newer request for it. */
 export type Merge = (older: QueuedRequest, newer: QueuedRequest) => QueuedRequest;
+/** Moves a request that was merged in while the one before it was in flight on to what that one left behind (`answer`). */
+export type Rebase = (newer: QueuedRequest, answer: unknown) => QueuedRequest;
+export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "stale" | "target" | "account">;
 
 const PREFIX = "outbox:";
 const LOCK = "tc-outbox-replay";
+const WRITE_LOCK = "tc-outbox-write";
 const CHANNEL = "tc-outbox";
 
 export type OutboxSnapshot = { readonly pending: readonly string[] };
@@ -70,6 +78,8 @@ export function createOutbox(source: Source) {
   const listeners = new Set<() => void>();
   const deliveredListeners = new Map<string, Set<(body: unknown) => void>>();
   let replaying = false;
+  let again = false;
+  let writing: Promise<unknown> = Promise.resolve();
   let channel: BroadcastChannel | null = null;
 
   const set = (pending: readonly string[]) => {
@@ -89,6 +99,17 @@ export function createOutbox(source: Source) {
   }
 
   const store = (entry: OutboxEntry): StoredEntry => ({ key: PREFIX + entry.key, value: entry, savedAt: entry.queuedAt, schemaVersion: SCHEMA_VERSION });
+
+  // A change to the queue reads it, then writes it. Two at once (a page's autosave and its rename)
+  // would each read the queue without the other and one would be lost, so they take turns, in this
+  // tab and, with Web Locks, across tabs.
+  function exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    const locked = () => (locks === undefined ? work() : (locks.request(WRITE_LOCK, {}, work) as Promise<T>));
+    const next = writing.then(locked, locked);
+    writing = next.catch(() => undefined);
+    return next;
+  }
 
   function announce(): void {
     try {
@@ -142,22 +163,26 @@ export function createOutbox(source: Source) {
     async enqueue(
       key: string,
       request: QueuedRequest,
-      extra: Pick<OutboxEntry, "scope" | "family" | "stale">,
+      extra: OutboxExtra,
       merge: Merge = (_older, newer) => newer,
       now: number = Date.now(),
     ): Promise<boolean> {
       try {
-        const adapter = await source();
-        if (adapter === null) return false;
-        const queued = await load(adapter);
-        const older = queued.find((entry) => entry.key === key);
-        const entry: OutboxEntry = older
-          ? { ...older, ...extra, request: merge(older.request, request), rev: older.rev + 1 }
-          : { key, seq: (queued.at(-1)?.seq ?? 0) + 1, rev: 1, request, ...extra, queuedAt: now };
-        await adapter.put(store(entry));
-        set([...queued.filter((e) => e.key !== key), entry].sort((a, b) => a.seq - b.seq).map((e) => e.key));
-        announce();
-        return true;
+        return await exclusive(async () => {
+          const adapter = await source();
+          if (adapter === null) return false;
+          // Another tab may have signed in as someone else and taken the copy: these words are not theirs.
+          if (extra.account !== undefined && (await adapter.account()) !== extra.account) return false;
+          const queued = await load(adapter);
+          const older = queued.find((entry) => entry.key === key);
+          const entry: OutboxEntry = older
+            ? { ...older, ...extra, request: merge(older.request, request), rev: older.rev + 1 }
+            : { key, seq: (queued.at(-1)?.seq ?? 0) + 1, rev: 1, request, ...extra, queuedAt: now };
+          await adapter.put(store(entry));
+          set([...queued.filter((e) => e.key !== key), entry].sort((a, b) => a.seq - b.seq).map((e) => e.key));
+          announce();
+          return true;
+        });
       } catch {
         return false;
       }
@@ -165,17 +190,25 @@ export function createOutbox(source: Source) {
 
     /**
      * Sends what is queued, oldest first, in this tab only. Stops at the first
-     * entry that cannot be sent yet; a later `online` or start tries again.
+     * entry that cannot be sent yet; a later `online` or start tries again. A
+     * call made while one is running makes that one go round once more.
      */
-    async replay(deliver: Deliver, onRefused: OnRefused): Promise<void> {
-      if (replaying) return;
+    async replay(deliver: Deliver, onRefused: OnRefused, rebase: Rebase = (newer) => newer): Promise<void> {
+      if (replaying) {
+        again = true;
+        return;
+      }
       replaying = true;
       try {
-        const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-        if (locks === undefined) return await drain();
-        await locks.request(LOCK, { ifAvailable: true }, async (lock) => {
-          if (lock !== null) await drain();
-        });
+        do {
+          again = false;
+          const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+          if (locks === undefined) await drain();
+          else
+            await locks.request(LOCK, { ifAvailable: true }, async (lock) => {
+              if (lock !== null) await drain();
+            });
+        } while (again);
       } finally {
         replaying = false;
       }
@@ -193,9 +226,13 @@ export function createOutbox(source: Source) {
             const kept = await onRefused(entry, outcome).catch(() => false);
             if (!kept) break;
           }
-          // A newer write merged into this entry while it was in flight is not the one that was sent.
-          const now = await adapter.get(PREFIX + entry.key);
-          if ((now?.value as OutboxEntry | undefined)?.rev === entry.rev) await adapter.remove([PREFIX + entry.key]);
+          await exclusive(async () => {
+            const now = (await adapter.get(PREFIX + entry.key))?.value as OutboxEntry | undefined;
+            if (now === undefined) return;
+            // A newer write merged into this entry while it was in flight is not the one that was sent.
+            if (now.rev === entry.rev) await adapter.remove([PREFIX + entry.key]);
+            else if (outcome.kind === "sent") await adapter.put(store({ ...now, request: rebase(now.request, outcome.body) }));
+          });
           if (outcome.kind === "sent") deliveredListeners.get(entry.key)?.forEach((listener) => listener(outcome.body));
           set((await load(adapter)).map((e) => e.key));
           announce();

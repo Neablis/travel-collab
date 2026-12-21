@@ -14,6 +14,7 @@ import { Popover } from "@/components/ui/popover";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { useTrip } from "@/components/trip/context/TripProvider";
 import { useEditor } from "@/components/trip/context/EditorHost";
+import { RECONNECT_TO_EDIT } from "@/lib/net";
 import { tripSpend } from "@/lib/cost";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { cn } from "@/lib/cn";
@@ -115,6 +116,7 @@ export function TripHeader({
     preview,
     readOnly,
     canEditBoard,
+    offline,
     boardMode,
     accessUnknown,
     draft,
@@ -293,7 +295,8 @@ export function TripHeader({
           the invite flow already uses. */}
       {/* A suggester is `readOnly` too (W8) but not a viewer: their
           badge is their role word (W24). */}
-      {readOnly && <Badge variant="info">{boardMode === "suggest" ? "Suggester" : "Viewer"}</Badge>}
+      {/* With no signal an editor is read-only too, and it is the signal they lack, not the role. */}
+      {readOnly && <Badge variant="info">{offline ? RECONNECT_TO_EDIT : boardMode === "suggest" ? "Suggester" : "Viewer"}</Badge>}
       {/* A suggester's unsent draft, said where it is seen from anywhere
           on the board (W70; Mitchell's production test, 2026-10-04). The
           save light cannot say it: it counts a draft as nothing (W38),

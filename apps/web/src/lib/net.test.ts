@@ -20,6 +20,7 @@ import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { conflicts } from "@/lib/offline/conflicts";
 import { outbox } from "@/lib/offline/outbox";
+import { updatePage } from "@/lib/pagesClient";
 import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -480,16 +481,25 @@ describe("send with no signal", () => {
   const patch = (body: object, extra: Partial<Parameters<typeof send>[1]> = {}) =>
     send(
       { path: `/api/trips/${TRIP}/pages/${PAGE}`, method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, stale: [pageKey, tripKeys.pageView(TRIP, PAGE)], ...extra },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, target: [pageKey, tripKeys.pageView(TRIP, PAGE)], ...extra },
     );
   const setOnline = (on: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value: on });
   let adapter = memoryAdapter();
+  let signedInAs: string | null = "acct";
+  /** Every request but the session check the replay makes first. */
+  const writes = () => fetchMock.mock.calls.filter(([url]) => !String(url).includes("/api/auth/session"));
+  const answer = (make: () => Response | Promise<Response>) =>
+    fetchMock.mockImplementation(async (url: unknown) =>
+      String(url).includes("/api/auth/session") ? new Response(JSON.stringify({ user: signedInAs === null ? undefined : { id: signedInAs } })) : make(),
+    );
+  const page = { id: PAGE, tripId: TRIP, updatedAt: "rev-after" };
 
   beforeEach(async () => {
     adapter = memoryAdapter();
     attachAccount("acct", (key) => openDeviceStore(key, adapter));
     await deviceStore();
     await outbox.hydrate();
+    signedInAs = "acct";
     setOnline(false);
   });
   afterEach(async () => {
@@ -516,10 +526,10 @@ describe("send with no signal", () => {
     await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
     await caught(patch({ content: "two", expectedUpdatedAt: "rev-2" }));
     setOnline(true);
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ page: {} }), { status: 200 }));
+    answer(() => new Response(JSON.stringify({ page: {} })));
     await replayOutbox();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body))).toEqual({ content: "two", expectedUpdatedAt: "rev-1" });
+    expect(writes()).toHaveLength(1);
+    expect(JSON.parse(String((writes()[0]![1] as RequestInit).body))).toEqual({ content: "two", expectedUpdatedAt: "rev-1" });
   });
 
   it("refuses a board write with a typed refusal, sends nothing, and leaves no failure to retry", async () => {
@@ -550,12 +560,12 @@ describe("send with no signal", () => {
     const queuedKey = ((await adapter.get(`outbox:${pageKey}`))!.value as { request: { headers: Record<string, string> } }).request.headers["idempotency-key"];
     expect(queuedKey).toEqual(expect.any(String));
 
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ page: {} }), { status: 200 }));
+    answer(() => new Response(JSON.stringify({ page: {} })));
     setOnline(true);
     window.dispatchEvent(new Event("online"));
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(new Headers((fetchMock.mock.calls[0]![1] as RequestInit).headers).get("Idempotency-Key")).toBe(queuedKey);
+    expect(writes()).toHaveLength(1);
+    expect(new Headers((writes()[0]![1] as RequestInit).headers).get("Idempotency-Key")).toBe(queuedKey);
   });
 
   it("replays at start: a copy that attaches holding a queued write sends it", async () => {
@@ -563,9 +573,9 @@ describe("send with no signal", () => {
     detachAccount();
     await outbox.hydrate();
     setOnline(true);
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ page: {} }), { status: 200 }));
+    answer(() => new Response(JSON.stringify({ page: {} })));
     attachAccount("acct", (key) => openDeviceStore(key, adapter));
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
   });
 
@@ -579,7 +589,7 @@ describe("send with no signal", () => {
 
   it("turns a 409 page-changed on replay into one conflict record holding what was typed", async () => {
     await caught(patch({ content: "mine", expectedUpdatedAt: "rev-1" }));
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "This page changed", code: "page-changed" }), { status: 409 }));
+    answer(() => new Response(JSON.stringify({ error: "This page changed", code: "page-changed" }), { status: 409 }));
     setOnline(true);
     await replayOutbox();
     expect(outbox.getSnapshot().pending).toEqual([]);
@@ -590,7 +600,7 @@ describe("send with no signal", () => {
 
   it("turns any other permanent refusal on replay into a record too, never a silent drop", async () => {
     await caught(patch({ content: "mine" }));
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
+    answer(() => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
     setOnline(true);
     await replayOutbox();
     expect(outbox.getSnapshot().pending).toEqual([]);
@@ -599,10 +609,93 @@ describe("send with no signal", () => {
 
   it("keeps the write queued through a server fault, to try again", async () => {
     await caught(patch({ content: "mine" }));
-    fetchMock.mockResolvedValue(new Response("{}", { status: 503 }));
+    answer(() => new Response("{}", { status: 503 }));
     setOnline(true);
     await replayOutbox();
     expect(outbox.getSnapshot().pending).toEqual([pageKey]);
     expect(conflicts.getSnapshot()).toEqual([]);
+  });
+
+  // The real caller, not a hand-built option set: an autosave names no stale key.
+  it("queues the notebook's own autosave and rename", async () => {
+    const saved = await updatePage(TRIP, PAGE, { content: { v: 1, type: "doc", content: [] } as never });
+    expect(saved).toMatchObject({ ok: false, error: { code: QUEUED_CODE } });
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+  });
+
+  it("keeps the typed document when a rename of the same page is queued after it", async () => {
+    await caught(patch({ content: "typed", expectedUpdatedAt: "rev-1" }));
+    await caught(patch({ title: "Renamed" }));
+    answer(() => new Response(JSON.stringify({ page: {} })));
+    setOnline(true);
+    await replayOutbox();
+    expect(JSON.parse(String((writes()[0]![1] as RequestInit).body))).toEqual({ content: "typed", title: "Renamed", expectedUpdatedAt: "rev-1" });
+  });
+
+  it("moves a write merged while the older one was in flight on to the revision that one made", async () => {
+    await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
+    let merged = false;
+    answer(async () => {
+      if (!merged) {
+        merged = true;
+        setOnline(false);
+        await caught(patch({ content: "two", expectedUpdatedAt: "rev-1" }));
+        setOnline(true);
+      }
+      return new Response(JSON.stringify({ page }));
+    });
+    setOnline(true);
+    await replayOutbox();
+    expect(JSON.parse(String((writes()[1]![1] as RequestInit).body))).toEqual({ content: "two", expectedUpdatedAt: "rev-after" });
+  });
+
+  // Sent straight to the server it would land before the older words, which the replay would then bring back.
+  it("joins the queue for a page that still has a write waiting, though the signal is back", async () => {
+    await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
+    answer(() => new Response(JSON.stringify({ page })));
+    setOnline(true);
+    const err = await caught(patch({ content: "two", expectedUpdatedAt: "rev-1" }));
+    expect(toResult(err).error.code).toBe(QUEUED_CODE);
+    await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+    expect(writes()).toHaveLength(1);
+    expect(JSON.parse(String((writes()[0]![1] as RequestInit).body))).toMatchObject({ content: "two" });
+  });
+
+  it.each([["another account", "someone-else"], ["nobody", null]])("sends nothing while the session is %s", async (_who, id) => {
+    await caught(patch({ content: "mine" }));
+    signedInAs = id;
+    answer(() => new Response(JSON.stringify({ page: {} })));
+    setOnline(true);
+    await replayOutbox();
+    expect(writes()).toEqual([]);
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+  });
+
+  it("keeps nothing for later once another tab has taken the device copy for another account", async () => {
+    await adapter.setAccount("someone-else");
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const err = await caught(patch({ content: "mine" }));
+    expect(err).toBeInstanceOf(TypeError);
+    expect((await adapter.keys()).filter((key) => key.startsWith("outbox:"))).toEqual([]);
+  });
+
+  it("writes the server's answer to the device copy once a queued write lands", async () => {
+    const device = await openDeviceStore("acct", adapter);
+    attachDeviceStore(device);
+    const before = { id: PAGE, tripId: TRIP, title: "T", context: { tripId: TRIP }, content: { v: 1, type: "doc", content: [] }, actorId: "a", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" };
+    await device.write(pageKey, before);
+    const kept = await device.read(pageKey);
+    expect(kept).not.toBeNull();
+    await caught(patch({ title: "New" }));
+    answer(() => new Response(JSON.stringify({ page: { ...before, title: "New" } })));
+    setOnline(true);
+    await replayOutbox();
+    await vi.waitFor(async () => expect((await device.read(pageKey))?.value).toMatchObject({ title: "New" }));
+  });
+
+  it("drops another account's conflicts from memory when the copy changes hands", async () => {
+    await conflicts.record({ key: pageKey, kind: "changed", mine: {}, base: null, message: "m", at: "2026-12-20T10:00:00.000Z", adopted: true });
+    detachAccount();
+    await vi.waitFor(() => expect(conflicts.getSnapshot()).toEqual([]));
   });
 });

@@ -367,7 +367,8 @@ export function TripProvider({
   // With no signal the board reads and does not edit (D4): whether it may is the policy table's say, the
   // same row `send()` consults, so this folds into `readOnly` rather than adding a second rule.
   const hasSignal = useOnline();
-  const offline = !hasSignal && writeModeFor("units", [])?.mode === "refuse";
+  // A viewer is read-only either way, and is told that rather than to reconnect.
+  const offline = !hasSignal && mode !== "read" && writeModeFor("units", [])?.mode === "refuse";
   const readOnly = mode !== "write" || offline;
   const canEditBoard = mode !== "read" && !offline;
   // Read by the unload paths below, which are registered once and must see the
@@ -1058,6 +1059,7 @@ export function TripProvider({
         readOnly,
         boardMode: mode,
         canEditBoard,
+        offline,
         draft,
         noteInvites,
         access,

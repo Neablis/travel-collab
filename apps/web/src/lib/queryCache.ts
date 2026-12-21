@@ -518,6 +518,14 @@ export function amendKept(key: CacheKey, amend: (kept: unknown) => unknown): voi
   });
 }
 
+/** Brings the device's copies of what a write changed up to the server's answer, as each key's policy row says. */
+export function amendFromAnswer(keys: readonly CacheKey[], answer: unknown): void {
+  for (const key of keys) {
+    const amend = policyFor(key)?.amend;
+    if (amend !== undefined) amendKept(key, (kept) => amend(kept, answer));
+  }
+}
+
 /**
  * What a write that went through has made stale on the device: what it changed
  * under its scope (`staleAfterWrite`). The rest of the trip is still true, and an

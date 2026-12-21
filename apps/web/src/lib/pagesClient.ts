@@ -12,7 +12,7 @@ import {
 import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
-import { amendKept, cachedRead, type CachedReadOptions } from "@/lib/queryCache";
+import { amendFromAnswer, cachedRead, type CachedReadOptions } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 
 // INVARIANT: every helper below RESOLVES an ApiResult and never rejects —
@@ -268,13 +268,12 @@ export async function updatePage(
       // there is no cached read to show a save on. A flush from `pagehide` is never optimistic.
       options.keepalive === true
         ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch), stale }
-        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, stale },
+        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, stale, target: keys },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
     const saved = Page.parse(data.page);
-    amendKept(keys[0]!, () => saved);
-    amendKept(keys[1]!, (kept) => ({ ...(kept as PageView), page: saved }));
+    amendFromAnswer(keys, { page: saved });
     return { ok: true, value: saved };
   } catch (err) {
     return networkError(err);

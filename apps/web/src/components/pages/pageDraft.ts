@@ -86,8 +86,11 @@ export function pageDocText(doc: unknown): string {
   const walk = (node: unknown) => {
     const kids = (node as { content?: unknown } | null)?.content;
     if (!Array.isArray(kids)) return;
-    const isText = (kid: unknown) => (kid as { type?: unknown } | null)?.type === "text";
-    if (kids.some(isText)) lines.push(kids.map((kid) => (isText(kid) ? String((kid as { text?: unknown }).text ?? "") : "")).join(""));
+    const textOf = (kid: unknown) => {
+      const { type, text } = (kid ?? {}) as { type?: unknown; text?: unknown };
+      return type === "text" && typeof text === "string" ? text : null;
+    };
+    if (kids.some((kid) => textOf(kid) !== null)) lines.push(kids.map((kid) => textOf(kid) ?? "").join(""));
     else kids.forEach(walk);
   };
   walk(doc);

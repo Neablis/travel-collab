@@ -97,6 +97,8 @@ export type TripCtx = {
   // suggester's edit as a suggestion (W8) — the board, the activity editor and
   // the trip fields in Settings.
   canEditBoard: boolean;
+  /** No signal, and someone who could otherwise edit: the board reads only until it returns (M69 D4). */
+  offline?: boolean;
   // Present in suggest mode only.
   draft: SuggestionDraft | null;
   /**

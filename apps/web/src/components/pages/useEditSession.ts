@@ -106,6 +106,8 @@ export function useEditSession(
   failed: boolean;
   /** The latest commit was kept on this device to be sent later, and nothing has been typed since. */
   queued: boolean;
+  /** Let go of what is pending, unsent: the caller has kept it elsewhere and put something else on screen. */
+  discard: () => void;
 } {
   const pending = useRef<{ doc: PageDoc; commit: CommitSession } | null>(null);
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -204,6 +206,11 @@ export function useEditSession(
     [settle],
   );
 
+  const discard = useCallback(() => {
+    if (idle.current !== null) clearTimeout(idle.current);
+    pending.current = null;
+  }, []);
+
   const flush = useCallback(
     (maxWaitMs?: number): Promise<boolean> => {
       settle(false);
@@ -249,5 +256,5 @@ export function useEditSession(
     };
   }, [settle]);
 
-  return { change, flush, failed, queued: onDevice };
+  return { change, flush, failed, queued: onDevice, discard };
 }

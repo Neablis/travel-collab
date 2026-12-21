@@ -38,6 +38,12 @@ export type PolicyRow = {
   side?: "board" | "notebook";
   /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
   parse: (value: unknown) => unknown;
+  /**
+   * How the server's answer to a write of this key changes the copy already
+   * kept, so the thing just written stays readable offline rather than being
+   * the one with no copy. A family without one is left to its next read.
+   */
+  amend?: (kept: unknown, answer: unknown) => unknown;
 };
 
 const NotebookListShape = z.object({
@@ -59,8 +65,14 @@ const keep = (
   tail: string,
   shape: z.ZodType,
   writes: WriteMode,
-  { warm = true, refusal = "trip", side = "board" }: { warm?: boolean; refusal?: "trip" | "key"; side?: "board" | "notebook" } = {},
+  {
+    warm = true,
+    refusal = "trip",
+    side = "board",
+    amend,
+  }: { warm?: boolean; refusal?: "trip" | "key"; side?: "board" | "notebook"; amend?: PolicyRow["amend"] } = {},
 ): PolicyRow => ({
+  amend,
   family,
   matches: under(tail),
   persist: true,
@@ -85,8 +97,12 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
  * notebook page's queue (its text is typed on, and kept, offline).
  */
 export const offlinePolicy: PolicyRow[] = [
-  keep("pageView", "pageView:", PageViewShape, "queue", { refusal: "key", side: "notebook" }),
-  keep("page", "page:", Page, "queue", { warm: false, refusal: "key", side: "notebook" }),
+  keep("pageView", "pageView:", PageViewShape, "queue", {
+    refusal: "key",
+    side: "notebook",
+    amend: (kept, answer) => ({ ...(kept as PageView), page: (answer as { page: unknown }).page }),
+  }),
+  keep("page", "page:", Page, "queue", { warm: false, refusal: "key", side: "notebook", amend: (_kept, answer) => (answer as { page: unknown }).page }),
   keep("pages", "pages", NotebookListShape, "refuse", { side: "notebook" }),
   keep("detail", "detail", TripDetail, "refuse"),
   keep("globals", "globals", TripGlobals, "refuse"),
