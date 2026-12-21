@@ -30,6 +30,12 @@ export type PolicyRow = {
    * can vanish (a page another member deleted) while the trip is healthy.
    */
   refusal?: "trip" | "key";
+  /**
+   * Which writes change this family: `"board"` (the trip's planning data, the
+   * default) or `"notebook"` (its pages). A write makes stale only the families
+   * on its side, so a page autosave does not take the board off the device.
+   */
+  side?: "board" | "notebook";
   /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
   parse: (value: unknown) => unknown;
 };
@@ -53,7 +59,7 @@ const keep = (
   tail: string,
   shape: z.ZodType,
   writes: WriteMode,
-  { warm = true, refusal = "trip" }: { warm?: boolean; refusal?: "trip" | "key" } = {},
+  { warm = true, refusal = "trip", side = "board" }: { warm?: boolean; refusal?: "trip" | "key"; side?: "board" | "notebook" } = {},
 ): PolicyRow => ({
   family,
   matches: under(tail),
@@ -61,6 +67,7 @@ const keep = (
   warm,
   writes,
   refusal,
+  side,
   parse: (value) => shape.parse(value),
 });
 
@@ -78,9 +85,9 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
  * notebook page's queue (its text is typed on, and kept, offline).
  */
 export const offlinePolicy: PolicyRow[] = [
-  keep("pageView", "pageView:", PageViewShape, "queue", { refusal: "key" }),
-  keep("page", "page:", Page, "queue", { warm: false, refusal: "key" }),
-  keep("pages", "pages", NotebookListShape, "refuse"),
+  keep("pageView", "pageView:", PageViewShape, "queue", { refusal: "key", side: "notebook" }),
+  keep("page", "page:", Page, "queue", { warm: false, refusal: "key", side: "notebook" }),
+  keep("pages", "pages", NotebookListShape, "refuse", { side: "notebook" }),
   keep("detail", "detail", TripDetail, "refuse"),
   keep("globals", "globals", TripGlobals, "refuse"),
   keep("access", "access", TripAccess, "refuse"),
@@ -99,6 +106,18 @@ export function registerPolicyRow(row: PolicyRow): () => void {
 
 export function policyFor(key: string): PolicyRow | null {
   return offlinePolicy.find((row) => row.matches(key)) ?? null;
+}
+
+/**
+ * Whether a write of `family` (`net.ts`'s `Family`: the resource it changes)
+ * makes the device's copy of `key` stale. A page write changes the notebook, the
+ * rest of the trip's writes change the board, and the assistant, which can do
+ * either, or a write that does not say, changes both.
+ */
+export function staleAfterWrite(family: string | undefined, key: string): boolean {
+  if (family === undefined || family === "assistant") return true;
+  const side = policyFor(key)?.side ?? "board";
+  return (family === "page" || family === "notebook") === (side === "notebook");
 }
 
 /** The trip a key belongs to, or `null` for a key outside any trip's family. */

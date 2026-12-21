@@ -1020,6 +1020,7 @@ describe("NotebookScreen's reads and what a trip's warm fills", () => {
         return null;
       },
       write: async () => undefined,
+      tripIds: async () => [],
       dropTrip: async () => undefined,
       dropUnder: async () => undefined,
     };

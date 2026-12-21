@@ -1,4 +1,6 @@
-import { policyFor, tripIdOf } from "@/lib/offline/policy";
+import type { TripDetail, TripGlobals } from "@tc/contracts";
+import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { tripKeys } from "@/lib/queryKeys";
 
 /**
  * **The device copy** (ADR-098 decision 1): what `cachedRead` keeps in
@@ -125,10 +127,12 @@ export interface DeviceStore {
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
   /** Keeps `value` if the policy table keeps `key`'s family; otherwise does nothing. */
   write(key: string, value: unknown): Promise<void>;
+  /** The trips that have anything kept, for the sweep of those past their window. */
+  tripIds(): Promise<string[]>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
   dropTrip(tripId: string): Promise<void>;
-  /** Everything kept under a key prefix: one entry (a page the server no longer has) or a write's whole scope. */
-  dropUnder(prefix: string): Promise<void>;
+  /** Everything kept under a key prefix, or only what `stale` picks of it: one entry (a page the server no longer has) or the part of a write's scope the write changed. */
+  dropUnder(prefix: string, stale?: (key: string) => boolean): Promise<void>;
 }
 
 /**
@@ -163,13 +167,32 @@ export async function openDeviceStore(
       if (!policyFor(key)?.persist) return;
       await adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION });
     },
+    async tripIds() {
+      return [...new Set((await adapter.keys()).map(tripIdOf).filter((id) => id !== null))];
+    },
     async dropTrip(tripId) {
       await adapter.remove((await adapter.keys()).filter((key) => tripIdOf(key) === tripId));
     },
-    async dropUnder(prefix) {
-      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix)));
+    async dropUnder(prefix, stale = () => true) {
+      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix) && stale(key)));
     },
   };
+}
+
+/**
+ * Drops every trip whose window (D3) has closed, and what a trip left with no
+ * detail to say whether it is open. `warmTrip` drops a trip when it is opened
+ * online; this is for the one that never is again, which would otherwise stay on
+ * the disk until sign-out. Asked of the stored detail and globals (the globals
+ * hold the zone the window's days are counted in), so it needs no network.
+ */
+export async function sweepExpired(store: DeviceStore, clock: { at: number; deviceZone: string }): Promise<void> {
+  for (const tripId of await store.tripIds()) {
+    const detail = await store.read(tripKeys.detail(tripId));
+    const globals = await store.read(tripKeys.globals(tripId));
+    const inWindow = detail !== null && keepsTrip(detail.value as TripDetail, (globals?.value as TripGlobals | undefined) ?? null, clock);
+    if (!inWindow) await store.dropTrip(tripId);
+  }
 }
 
 async function forget(adapter: StoreAdapter, key: string): Promise<null> {

@@ -1,12 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { fetchTripAccess, fetchTripDetail, fetchTripGlobals } from "@/lib/apiClient";
 import type { ApiResult } from "@/lib/net";
-import { deviceStore } from "@/lib/offline/device";
+import { deviceCopy, deviceStore } from "@/lib/offline/device";
 import { keepsTrip, offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { fetchPages, fetchPageView } from "@/lib/pagesClient";
-import { cachedRead, DEDUPE } from "@/lib/queryCache";
+import { cachedRead, DEDUPE, isDeviceStore } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { useOnline } from "@/lib/useOnline";
 
@@ -18,9 +18,14 @@ import { useOnline } from "@/lib/useOnline";
  *
  * Each step reads with the SAME key, fetcher and window as the screen that
  * reads it later (`NotebookScreen`, `PageScreen`), so a warmed key is exactly
- * the key that screen asks the device for. `warm.test.ts` holds the two to each
- * other. The window itself is the policy's (`keepsTrip`); nothing here knows a
- * screen.
+ * the key that screen asks the device for. `NotebookScreen.test.tsx` holds the
+ * keys to each other. The window itself is the policy's (`keepsTrip`); nothing
+ * here knows a screen.
+ *
+ * **Why the steps are not in the policy table.** A step holds a fetcher, the
+ * fetchers import the cache (`apiClient`, `pagesClient`), and the cache imports
+ * the table: a row carrying its fetcher would close a cycle. So a family is a
+ * row and a step, and `warm.test.ts` fails if the two lists ever differ.
  */
 
 export type WarmOutcome =
@@ -28,7 +33,7 @@ export type WarmOutcome =
   | "warmed"
   /** The trip is outside the window (not yet near, or ended long ago), so its copy was dropped. */
   | "dropped"
-  /** Nothing to do: no signal, no copy attached for this account, or the trip could not be read. */
+  /** Nothing to do: no signal, no copy attached for this account (or it was detached mid-warm), or the trip could not be read. */
   | "skipped"
   /** The device refused a write (full, blocked): warming stops rather than keep reading what cannot be kept. */
   | "stopped";
@@ -43,11 +48,12 @@ export type WarmOptions = {
 type Keep = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) => Promise<ApiResult<T>>;
 
 class DeviceRefused extends Error {}
+/** The copy was detached (sign-out, another account) while the warm was running. */
+class Detached extends Error {}
 
 /**
- * One step per policy row marked `warm`. A row with `warm: true` and no step
- * here is a mistake, and `warm.test.ts` says so; the step is the row's only
- * companion, and it names no screen.
+ * One step per policy row marked `warm`, and no other (`warm.test.ts` holds the
+ * two lists to each other); a step names no screen.
  */
 export const warmSteps: Record<string, (tripId: string, keep: Keep) => Promise<void>> = {
   pages: async (tripId, keep) => void (await keep(tripKeys.pages(tripId), () => fetchPages(tripId), DEDUPE.DOCUMENT)),
@@ -63,25 +69,42 @@ export const warmSteps: Record<string, (tripId: string, keep: Keep) => Promise<v
   },
 };
 
+/** Warms in flight, so a remount or an online flip mid-warm joins the one running rather than start a second. */
+const running = new Map<string, Promise<WarmOutcome>>();
+
 /** Never rejects: a trip that cannot be warmed is a trip read from the network, as before. */
-export async function warmTrip(tripId: string, { store, now = Date.now }: WarmOptions = {}): Promise<WarmOutcome> {
+export function warmTrip(tripId: string, options: WarmOptions = {}): Promise<WarmOutcome> {
+  const joined = running.get(tripId);
+  if (joined !== undefined) return joined;
+  const warm = warmOnce(tripId, options).finally(() => running.delete(tripId));
+  running.set(tripId, warm);
+  return warm;
+}
+
+async function warmOnce(tripId: string, { store, now = Date.now }: WarmOptions): Promise<WarmOutcome> {
   // Offline, a read is answered from the copy this would be writing: it would stamp old data with the time of now.
   if (typeof navigator !== "undefined" && navigator.onLine === false) return "skipped";
   const device = store ?? (await deviceStore());
   if (device === null) return "skipped";
+  // A sign-out wipes the copy this was filling; anything written after would sit on the disk with no owner.
+  // A store handed in by a caller is theirs, not the app's attached one.
+  const stillAttached = () => store !== undefined || isDeviceStore(device);
 
   // `authoritative`: warming is about what the SERVER says, never what the copy says.
+  // `keptByCaller`: `keep` writes it, once, and is the write that can fail the warm.
   const read = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) =>
-    cachedRead(key, fetcher, { dedupeMs, authoritative: true });
+    cachedRead(key, fetcher, { dedupeMs, authoritative: true, keptByCaller: true });
+  const written = new Set<string>();
   const keep: Keep = async (key, fetcher, dedupeMs) => {
     const result = await read(key, fetcher, dedupeMs);
-    if (!result.ok) return result;
+    if (!result.ok || written.has(key)) return result;
+    if (!stillAttached()) throw new Detached();
     try {
-      // The read cache keeps what it reads too, but quietly and later; this is the write that can fail the warm.
       await device.write(key, result.value);
     } catch {
       throw new DeviceRefused();
     }
+    written.add(key);
     return result;
   };
 
@@ -90,6 +113,7 @@ export async function warmTrip(tripId: string, { store, now = Date.now }: WarmOp
     if (!detail.ok) return "skipped";
     const globals = await read(tripKeys.globals(tripId), () => fetchTripGlobals(tripId), DEDUPE.DOCUMENT);
     const clock = { at: now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    if (!stillAttached()) return "skipped";
     if (!keepsTrip(detail.value, globals.ok ? globals.value : null, clock)) {
       await device.dropTrip(tripId);
       return "dropped";
@@ -97,10 +121,11 @@ export async function warmTrip(tripId: string, { store, now = Date.now }: WarmOp
     // So the browser does not clear the copy when the disk is short. A request, not a demand: it may be refused.
     requestPersistence();
     for (const row of offlinePolicy.filter((r) => r.warm)) await warmSteps[row.family]?.(tripId, keep);
+    if (!stillAttached()) return "skipped";
     offlineStatus.noteSaved(tripId, now());
     return "warmed";
-  } catch {
-    return "stopped";
+  } catch (error) {
+    return error instanceof Detached ? "skipped" : "stopped";
   }
 }
 
@@ -112,10 +137,15 @@ function requestPersistence(): void {
   }
 }
 
-/** Warms `tripId` once it is `ready`, and again when the signal comes back (D7: the trip refreshes). */
+/**
+ * Warms `tripId` once it is `ready`, and again when the signal comes back (D7:
+ * the trip refreshes) or when the copy attaches, so a visit that opened before
+ * the session was known is filled once it is.
+ */
 export function useWarmTrip(tripId: string, ready: boolean): void {
   const online = useOnline();
+  const copy = useSyncExternalStore(deviceCopy.subscribe, deviceCopy.getVersion, () => 0);
   useEffect(() => {
     if (ready && online) void warmTrip(tripId);
-  }, [tripId, ready, online]);
+  }, [tripId, ready, online, copy]);
 }

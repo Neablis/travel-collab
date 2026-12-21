@@ -51,7 +51,10 @@ async function lateAnswerErrors(release: () => void): Promise<unknown[]> {
 
 // The device copy `warmTrip` fills, in place of the one the app shell opens.
 const deviceStoreMock = vi.fn();
-vi.mock("@/lib/offline/device", () => ({ deviceStore: () => deviceStoreMock() }));
+vi.mock("@/lib/offline/device", () => ({
+  deviceStore: () => deviceStoreMock(),
+  deviceCopy: { subscribe: () => () => undefined, getVersion: () => 0 },
+}));
 
 vi.mock("@/lib/apiClient", async (orig) => {
   const actual = await orig<typeof import("@/lib/apiClient")>();
@@ -2232,7 +2235,18 @@ describe("TripProvider fills the device copy", () => {
       tripId: "x",
       days: [{ dayId: "d1", activityIds: [], date: "2027-06-11", costSubtotal: 0 }],
     });
-  const copy = () => ({ read: vi.fn(), write: vi.fn(async () => undefined), dropTrip: vi.fn(async () => undefined), dropUnder: vi.fn(async () => undefined) });
+  // Attached as well as handed to the warm, as the app shell's is: the warm stops writing to a copy that is no longer the attached one.
+  const copy = () => {
+    const store = {
+      read: vi.fn(async () => null),
+      write: vi.fn(async () => undefined),
+      tripIds: vi.fn(async () => []),
+      dropTrip: vi.fn(async () => undefined),
+      dropUnder: vi.fn(async () => undefined),
+    };
+    attachDeviceStore(store);
+    return store;
+  };
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -2243,6 +2257,7 @@ describe("TripProvider fills the device copy", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
   });
   afterEach(() => {
+    attachDeviceStore(null);
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });

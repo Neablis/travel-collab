@@ -1,4 +1,4 @@
-import { openDeviceStore, type DeviceStore } from "@/lib/offline/store";
+import { openDeviceStore, sweepExpired, type DeviceStore } from "@/lib/offline/store";
 import { attachDeviceStore } from "@/lib/queryCache";
 
 /**
@@ -12,6 +12,24 @@ import { attachDeviceStore } from "@/lib/queryCache";
  * very copy the read cache answers from.
  */
 type Open = (accountKey: string) => Promise<DeviceStore>;
+
+/** Bumped when a copy attaches or detaches, so what skipped for want of one can run again (`useWarmTrip`). */
+let version = 0;
+const listeners = new Set<() => void>();
+function changed(): void {
+  version += 1;
+  listeners.forEach((listener) => listener());
+}
+
+export const deviceCopy = {
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  getVersion: () => version,
+};
 
 let opening: Promise<DeviceStore | null> = Promise.resolve(null);
 let attachedFor: string | null = null;
@@ -29,9 +47,13 @@ export function attachAccount(accountKey: string, open: Open = (key) => openDevi
   const mine = ++generation;
   attachDeviceStore(null);
   opening = open(accountKey).then(
-    (store) => {
+    async (store) => {
+      if (mine !== generation) return null;
+      // Before it is handed out, so a warm never races it. A failed sweep costs a stale copy, not the open.
+      await sweepExpired(store, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined);
       if (mine !== generation) return null;
       attachDeviceStore(store);
+      changed();
       return store;
     },
     () => null,
@@ -44,6 +66,7 @@ export function detachAccount(): void {
   generation += 1;
   attachDeviceStore(null);
   opening = Promise.resolve(null);
+  changed();
 }
 
 /** The attached copy, waiting for an open still running; `null` with none. */

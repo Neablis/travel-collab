@@ -1,5 +1,5 @@
 import type { ApiResult } from "@/lib/net";
-import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { keepsTrip, policyFor, staleAfterWrite, tripIdOf } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
@@ -328,15 +328,15 @@ export function beginWrite(prefix: string): void {
  *
  * `applied` says the server took the write: what the device kept under the scope
  * is then out of date (the page as it was before the save, a deleted page still
- * in the list) and goes, to be kept again by the next read. A write that failed
+ * in the list) and goes, only the side of the trip the write's `family` changes, to be kept again by the next read. A write that failed
  * leaves it, which is what an offline reader has.
  */
-export function endWrite(prefix: string, { applied = false }: { applied?: boolean } = {}): void {
+export function endWrite(prefix: string, { applied = false, family }: { applied?: boolean; family?: string } = {}): void {
   const left = (writing.get(prefix) ?? 1) - 1;
   if (left <= 0) writing.delete(prefix);
   else writing.set(prefix, left);
   invalidate(prefix);
-  if (applied) dropFromDevice(prefix);
+  if (applied) dropFromDevice(prefix, family);
   for (const waiter of [...settleWaiters]) {
     if (writesOverlapping(waiter.prefix)) continue;
     settleWaiters.delete(waiter);
@@ -403,6 +403,11 @@ let device: DeviceStore | null = null;
 export function attachDeviceStore(store: DeviceStore | null): void {
   device = store;
   awaitingDetail.clear();
+}
+
+/** Whether `store` is still the attached copy: false after a sign-out or an account change detached it. */
+export function isDeviceStore(store: DeviceStore): boolean {
+  return device === store;
 }
 
 /** Whether a copy is attached: sign-out wipes only one that is, rather than opening a database to find it empty. */
@@ -497,11 +502,16 @@ function forgetOnDevice(key: CacheKey): void {
   else void quietly(() => store.dropTrip(tripId));
 }
 
-/** What a write that went through has made stale on the device: everything kept under its scope. */
-function dropFromDevice(prefix: string): void {
+/**
+ * What a write that went through has made stale on the device: what it changed
+ * under its scope (`staleAfterWrite`). The rest of the trip is still true, and an
+ * autosave must not take the board, the access list and every other page off
+ * the device with it.
+ */
+function dropFromDevice(prefix: string, family: string | undefined): void {
   const store = device;
   if (store === null) return;
-  void quietly(() => store.dropUnder(prefix));
+  void quietly(() => store.dropUnder(prefix, (key) => staleAfterWrite(family, key)));
 }
 
 export type CachedReadOptions = {
@@ -511,6 +521,10 @@ export type CachedReadOptions = {
   // no network it fails, rather than answering from the device copy. Stated as
   // what the read IS so a caller names no offline machinery (ADR-098).
   authoritative?: boolean;
+  // True for a caller that writes what it reads to the device itself (the warm
+  // step, which must learn of a refused write), so the read does not write it
+  // a second time. Also said as what the caller IS, not as a mechanism.
+  keptByCaller?: boolean;
 };
 
 /**
@@ -534,7 +548,7 @@ export type CachedReadOptions = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false }: CachedReadOptions = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keptByCaller = false }: CachedReadOptions = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
@@ -557,7 +571,7 @@ export function cachedRead<T>(
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
         entries.set(key, { result, storedAt: Date.now() });
-        keepOnDevice(key, result.value);
+        if (!keptByCaller) keepOnDevice(key, result.value);
         emitChange();
       }
       if (result.ok) {
