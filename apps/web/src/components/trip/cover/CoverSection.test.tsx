@@ -184,6 +184,23 @@ describe("CoverSection — an editor", () => {
     expect(sent).toEqual({ url: "https://photos.example.com/a.jpg", alt: "Boats", credit: { name: "Ana", url: null } });
   });
 
+  // The picker keeps its own copy of the cover, so only a fresh mount sees
+  // whether the answer was stored in the shared entry the trip banner reads.
+  // The mock's GET answers no cover: the link can only come from the cache.
+  it("stores the link cover in the entry the banner reads, so the next open has it", async () => {
+    const stored = { source: "url", url: "https://photos.example.com/a.jpg", alt: "Boats", credit: null, position: 50, proxySrc: "/api/cover-proxy?u=a" };
+    server.use(http.put("/api/trips/:tripId/cover", () => HttpResponse.json({ cover: stored })), ...makeCoverHandlers());
+    const first = render(<CoverSection tripId={TRIP} canEdit />);
+    await userEvent.click(await screen.findByRole("button", { name: "Use an image link" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), "https://photos.example.com/a.jpg");
+    await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
+    await screen.findByRole("img", { name: "Boats" });
+    first.unmount();
+
+    render(<CoverSection tripId={TRIP} canEdit />);
+    expect(await screen.findByRole("img", { name: "Boats" })).toBeTruthy();
+  });
+
   it("says plainly when nothing matched", async () => {
     server.use(...makeCoverHandlers({ pages: [[]] }));
     render(<CoverSection tripId={TRIP} canEdit />);

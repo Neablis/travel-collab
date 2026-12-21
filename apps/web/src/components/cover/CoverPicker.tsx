@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { UNSPLASH_HOME, unsplashCreditHref, type CoverCandidate, type TripCover } from "@tc/contracts";
 import { CoverCredit } from "@/components/cover/CoverCredit";
@@ -106,13 +106,16 @@ const LINK_REFUSALS: Record<string, string> = {
   timeout: "That link took too long to answer.",
   "upstream-status": "That link didn't give us an image.",
   "too-many-redirects": "That link sends us around in circles.",
+  // The server's fetcher is switched off: nothing the person typed was wrong.
+  offline: "We can't fetch images right now. Try again later.",
 };
 
 /** The line a refused link shows. */
 function linkFailureCopy(error: CoverRefusal): string {
   if (error.status === 422 && error.reason !== undefined) return LINK_REFUSALS[error.reason] ?? "That link can't be used.";
   const kind = failureOf(error);
-  return kind === "quota" ? failureCopy(kind, "pick") : "That didn't work. Try again.";
+  // Not the pick copy: a refused link counts against the quota too, and "cover changes" would blame the person.
+  return kind === "quota" ? "That's a lot of image links for now. Give it a few minutes and try again." : "That didn't work. Try again.";
 }
 
 // The 44px phone floor on an inline link, released at `md` (§13.1, as the
@@ -550,12 +553,21 @@ function LinkMode({
     toggle.current?.focus();
   }
 
-  function onKeyDown(e: KeyboardEvent<HTMLFormElement>) {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    // Not while a check is out: closing then would hide the answer.
-    if (!checking) close();
-  }
+  // Escape closes this mode and nothing around it. A listener on `window`, in
+  // the capture phase, because the host dialog's own Escape (Radix) is a
+  // capture listener on `document` and runs before any React handler: it
+  // skips its dismiss when the event is already `defaultPrevented`. Not while
+  // a check is out: closing then would hide the answer.
+  useEffect(() => {
+    if (!open) return;
+    const onEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (!checking) close();
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  });
 
   return (
     <div className="flex flex-col gap-2">
@@ -574,7 +586,6 @@ function LinkMode({
         <form
           id={fieldsId}
           className="flex flex-col gap-2"
-          onKeyDown={onKeyDown}
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
