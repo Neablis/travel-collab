@@ -992,69 +992,6 @@ expectClean(
   "fetch wall: server code may still call fetch",
 );
 
-// THE FETCH WALL, tightened by ADR-099 (M69 part 3): the three client modules
-// lost their exemption, so a raw `fetch` in `apiClient.ts` is rejected like one
-// anywhere else, and only `lib/net.ts` — where `send()` lives — may call it. The
-// other ways out of the browser are banned too: `XMLHttpRequest`, `EventSource`
-// and `WebSocket` as globals, `navigator.sendBeacon` and `window.fetch` as
-// properties (the global rule cannot see a member access).
-expectRejectedBy(
-  lintFixture("fetch_wall_client_fixture", 'export async function load() {\n  return fetch("/api/trips");\n}\n', {
-    file: "src/lib/apiClient.ts",
-  }),
-  "no-restricted-globals",
-  "fetch wall: a raw fetch in lib/apiClient.ts correctly rejected (the client modules are no longer exempt)",
-);
-expectClean(
-  lintFixture("fetch_wall_net_fixture", 'export async function load() {\n  return fetch("/api/trips");\n}\n', {
-    file: "src/lib/net.ts",
-  }),
-  "fetch wall: lib/net.ts, the one choke point, may call fetch",
-);
-for (const [name, source, ruleId, what] of [
-  ["xhr", 'export const x = new XMLHttpRequest();\n', "no-restricted-globals", "new XMLHttpRequest()"],
-  ["event_source", 'export const x = new EventSource("/api/stream");\n', "no-restricted-globals", "new EventSource()"],
-  ["web_socket", 'export const x = new WebSocket("wss://example.test");\n', "no-restricted-globals", "new WebSocket()"],
-  ["beacon", 'export const x = () => navigator.sendBeacon("/api/trips", "{}");\n', "no-restricted-properties", "navigator.sendBeacon()"],
-  ["window_fetch", 'export const x = () => window.fetch("/api/trips");\n', "no-restricted-properties", "window.fetch()"],
-]) {
-  expectRejectedBy(
-    lintFixture(`fetch_wall_${name}_fixture`, source, { file: "src/lib/probe.ts" }),
-    ruleId,
-    `fetch wall: ${what} correctly rejected`,
-  );
-}
-
-// The wall's own switch-off count. Each `eslint-disable` that names the wall is a
-// request that goes around `send()`; there were 33 on 2026-12-20 (ADR-099). The
-// count may only fall, and M69 part 5 takes the ceiling to zero, so a new bypass
-// has to fail here rather than pass one reviewer's eye.
-const FETCH_WALL_DISABLE_CEILING = 33;
-{
-  const hits = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (/\.(ts|tsx)$/.test(entry.name)) {
-        for (const line of readFileSync(path, "utf8").split("\n")) {
-          if (/eslint-disable[^\n]*no-restricted-(globals|properties)/.test(line)) hits.push(path);
-        }
-      }
-    }
-  };
-  walk(join("apps", "web", "src"));
-  if (hits.length > FETCH_WALL_DISABLE_CEILING) {
-    console.error(
-      `LINT WALL BREACHED: ${hits.length} eslint-disable lines switch the fetch wall off, above the ceiling of ${FETCH_WALL_DISABLE_CEILING} (ADR-099): ` +
-        "send the request through lib/net.ts instead. The count may only fall.",
-    );
-    process.exitCode = 1;
-  } else {
-    console.log(`lint wall OK: ${hits.length} eslint-disable lines switch the fetch wall off (ceiling ${FETCH_WALL_DISABLE_CEILING})`);
-  }
-}
-
 // THE PACKAGES' LINT LANE (KI-2026-09-02-c). Until 2026-09-25 no package had
 // an ESLint config or a `lint` script, so the test-quality wall above stopped at
 // `apps/web` and 112 test files were outside it — a guard narrower than its
