@@ -25,6 +25,7 @@ import {
   AcceptSuggestionChangesInput,
   RestorePageInput,
   SetCoverBody,
+  SetUrlCoverBody,
   SetCoverPositionBody,
   SetTravellingInput,
   SYSTEM_ACTOR_ID,
@@ -1118,8 +1119,8 @@ const UPSTREAM_429 = () =>
 /**
  * The cover routes (M37): `GET`, `PUT`, `PATCH` and `DELETE /api/trips/:tripId/cover`
  * and `GET …/cover/search` — or a saved day's, `/api/saved-days/:id/cover`,
- * with `at: "saved-day"`, which has no `PATCH` — over one in-memory cover. Search answers `pages[n-1]`
- * for `?page=n` and nothing past the last. `search: "unavailable"` answers the
+ * with `at: "saved-day"` — over one in-memory cover. Search answers `pages[n-1]`
+ * for `?page=n` and nothing past the last. A `PUT` takes a candidate or an image link (M69). `search: "unavailable"` answers the
  * route's 503 (no Unsplash key here), `"quota"` our quota's 429 and
  * `"upstream-limit"` Unsplash's — the refusals the picker words differently.
  * As the real route does, an empty query is answered before any quota, so
@@ -1160,7 +1161,15 @@ export function makeCoverHandlers(
       return HttpResponse.json({ cover });
     }),
     http.put(base, async ({ request }) => {
-      const { candidate } = SetCoverBody.parse(await request.json());
+      const body: unknown = await request.json();
+      // An image link (M69): stored as the route stores it, the proxy path included.
+      if (typeof body === "object" && body !== null && "url" in body) {
+        if (options.pick === "quota") return QUOTA_429();
+        const link = SetUrlCoverBody.parse(body);
+        cover = { source: "url", ...link, proxySrc: `/api/cover-proxy?u=${encodeURIComponent(link.url)}` };
+        return HttpResponse.json({ cover });
+      }
+      const { candidate } = SetCoverBody.parse(body);
       if (options.pick === "quota") return QUOTA_429();
       options.onSet?.(candidate);
       // What the route stores: everything but the ping URL (D2).
@@ -1176,16 +1185,12 @@ export function makeCoverHandlers(
       };
       return HttpResponse.json({ cover });
     }),
-    ...(options.at === "saved-day"
-      ? []
-      : [
-          http.patch(base, async ({ request }) => {
-            const { position } = SetCoverPositionBody.parse(await request.json());
-            if (cover === null) return HttpResponse.json({ error: "no-cover" }, { status: 404 });
-            cover = { ...cover, position };
-            return HttpResponse.json({ cover });
-          }),
-        ]),
+    http.patch(base, async ({ request }) => {
+      const { position } = SetCoverPositionBody.parse(await request.json());
+      if (cover === null) return HttpResponse.json({ error: "no-cover" }, { status: 404 });
+      cover = { ...cover, position };
+      return HttpResponse.json({ cover });
+    }),
     http.delete(base, () => {
       options.onClear?.();
       cover = null;

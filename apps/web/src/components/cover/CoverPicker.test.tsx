@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { TripCover } from "@tc/contracts";
 import { tripCoverFactory } from "@tc/factories";
 import type { CoverResult } from "@/lib/apiClient";
+import { Dialog } from "@/components/ui/dialog";
 import { CoverPicker, type CoverApi } from "./CoverPicker";
 
 // The picker's *Use an image link* mode (M69 D9-D11). The picker's search and
@@ -105,7 +106,7 @@ describe("CoverPicker — Use an image link", () => {
     await openMode();
     await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), LINK);
     await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/a lot of cover changes/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/a lot of image links/);
   });
 
   it("submits on Enter and closes on Escape without sending anything", async () => {
@@ -120,6 +121,84 @@ describe("CoverPicker — Use an image link", () => {
     await openMode();
     await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), `${LINK}{Enter}`);
     expect(setUrl).toHaveBeenCalledTimes(1);
+  });
+
+  // Both hosts (the trip settings sheet, the day's cover dialog) are Radix
+  // layers, whose Escape listener runs before any React handler. Bare, the
+  // picker's own Esc looked right and the dialog still closed under it.
+  it("closes only the link mode on Escape inside a dialog, and keeps what was typed", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange} title="Cover photo">
+        <CoverPicker api={apiWith(vi.fn(ok))} canEdit initial={null} heading={false} />
+      </Dialog>,
+    );
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), LINK);
+    await userEvent.type(screen.getByRole("textbox", { name: "Credit name (optional)" }), "Ana Reis");
+    await userEvent.type(screen.getByRole("textbox", { name: "Description (optional)" }), "Boats");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Image link" })).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: "Cover photo" });
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use an image link" }));
+    expect((screen.getByRole("textbox", { name: "Image link" }) as HTMLInputElement).value).toBe(LINK);
+    expect((screen.getByRole("textbox", { name: "Credit name (optional)" }) as HTMLInputElement).value).toBe("Ana Reis");
+    expect((screen.getByRole("textbox", { name: "Description (optional)" }) as HTMLInputElement).value).toBe("Boats");
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Image link" })).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Use an image link" }).matches(":focus")).toBe(true);
+
+    // With the link mode closed again, one Escape is the dialog's own.
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("leaves an Escape from outside the picker to the dialog, link mode still open", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange} title="Cover photo">
+        <button type="button">Elsewhere in the dialog</button>
+        <CoverPicker api={apiWith(vi.fn(ok))} canEdit initial={null} heading={false} />
+      </Dialog>,
+    );
+    await openMode();
+    screen.getByRole("button", { name: "Elsewhere in the dialog" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.getByRole("textbox", { name: "Image link" })).toBeTruthy();
+  });
+
+  it("lets Escape dismiss the dialog while the link is being checked", async () => {
+    const onOpenChange = vi.fn();
+    const setUrl = vi.fn(() => new Promise<CoverResult<TripCover>>(() => {}));
+    render(
+      <Dialog open onOpenChange={onOpenChange} title="Cover photo">
+        <CoverPicker api={apiWith(setUrl)} canEdit initial={null} heading={false} />
+      </Dialog>,
+    );
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), `${LINK}{Enter}`);
+    expect(setUrl).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("words the server's own refusal to fetch (reason offline) as no fault of the link", async () => {
+    const setUrl = vi.fn(
+      async (): Promise<CoverResult<TripCover>> => ({
+        ok: false,
+        error: { status: 422, message: "refused", reason: "offline" },
+      }),
+    );
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), LINK);
+    await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("We can't fetch images right now. Try again later.");
   });
 
   it("offers no link mode to someone who may not change the cover, and none that sends an empty link", async () => {
