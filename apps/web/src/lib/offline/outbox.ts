@@ -8,14 +8,17 @@ import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offli
  * **The outbox** (ADR-098 decision 2): a write the policy table says to `queue`,
  * made with no signal, waits here on the device and is sent when the signal
  * returns. It lives in the device copy's own store, so it belongs to that
- * account's copy and is wiped with it (sign-out, a wrong account).
+ * account's copy and is wiped with it (sign-out, a wrong account). A session
+ * that merely expired leaves it (`shedDeviceCopy`).
  *
- * - **Merge by key.** One entry per key (a notebook page): the person's newer
- *   document replaces the older, and keeps the older's place in the order and
- *   the revision it was typed against (`merge`), since the words were typed on
- *   that page.
- * - **Ordered replay**, oldest first, one at a time, stopping at the first that
- *   cannot be sent yet.
+ * - **Merge by key, within one lineage.** A newer document replaces the one
+ *   queued under its key (a notebook page) only when it was typed on top of it:
+ *   same `lineage`. It keeps the older's place in the order and the revision it
+ *   was typed against (`merge`). Words from another lineage (another tab, or a
+ *   page loaded without them) get an entry of their own, so neither is lost.
+ *   A write with no words (a rename) merges into whatever is last.
+ * - **Ordered replay**, oldest first, one at a time. No signal stops it; a
+ *   fault that is one key's own (a 5xx) passes that key over and sends the rest.
  * - **One tab replays.** Web Locks, where the browser has them; every tab hears
  *   `online`, one holds the lock.
  * - **Never drops silently.** An entry leaves the outbox only when the server
@@ -30,8 +33,18 @@ import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offli
 
 export type QueuedRequest = { path: string; method: string; headers: Record<string, string>; body: string };
 export type OutboxEntry = {
+  /** Which entry this is: a key can hold several, of different lineages. */
+  id: string;
   /** The merge key: the device key of the thing written (a page). */
   key: string;
+  /** Whose words these are: writes of one lineage were typed on top of each other. None for a write with no words. */
+  lineage?: string;
+  /** The document the words were typed on. */
+  was?: unknown;
+  /** The request bodies this entry has been sent as, latest last: one may have landed with its answer lost. */
+  tried?: readonly string[];
+  /** Newer request bodies of the same lineage sent past this entry (an unload flush). */
+  passed?: readonly string[];
   /** Order of first queueing; a merged write keeps its place. */
   seq: number;
   /** Bumped by a merge, so a delivery of an older version does not remove a newer one. */
@@ -51,7 +64,8 @@ export type OutboxEntry = {
 /** What delivering one entry came to. `retry`: no signal or a fault that may pass; try later. */
 export type Delivery =
   | { kind: "sent"; body: unknown }
-  | { kind: "retry" }
+  /** `only: "key"`: the fault is this write's own, so the other keys are still sent. */
+  | { kind: "retry"; only?: "key" }
   | { kind: "refused"; status: number; code?: string; message: string };
 
 export type Deliver = (entry: OutboxEntry) => Promise<Delivery>;
@@ -60,13 +74,20 @@ export type OnRefused = (entry: OutboxEntry, refusal: Extract<Delivery, { kind: 
 /** Combines the entry already queued under a key with a newer request for it. */
 export type Merge = (older: QueuedRequest, newer: QueuedRequest) => QueuedRequest;
 /** Moves a request that was merged in while the one before it was in flight on to what that one left behind (`answer`). */
-export type Rebase = (newer: QueuedRequest, answer: unknown) => QueuedRequest;
-export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "stale" | "target" | "account">;
+export type Rebase = (newer: QueuedRequest, answer: unknown, delivered: QueuedRequest) => QueuedRequest;
+export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "stale" | "target" | "account" | "lineage" | "was">;
+/** What was delivered: the request body as it went, and whose words it carried. */
+export type Delivered = { body: string; lineage?: string };
+export type DeliveredListener = (answer: unknown, sent: Delivered) => void;
 
 const PREFIX = "outbox:";
 const LOCK = "tc-outbox-replay";
 const WRITE_LOCK = "tc-outbox-write";
 const CHANNEL = "tc-outbox";
+/** How many bodies an entry remembers of what was sent: enough for a few lost answers in a row. */
+const REMEMBERED = 5;
+
+type Message = { delivered?: { key: string; answer: unknown; sent: Delivered } };
 
 export type OutboxSnapshot = { readonly pending: readonly string[] };
 const NONE: OutboxSnapshot = { pending: [] };
@@ -77,13 +98,15 @@ type Source = () => Promise<StoreAdapter | null>;
 export function createOutbox(source: Source) {
   let snapshot: OutboxSnapshot = NONE;
   const listeners = new Set<() => void>();
-  const deliveredListeners = new Map<string, Set<(body: unknown) => void>>();
+  const deliveredListeners = new Map<string, Set<DeliveredListener>>();
+  let hydrated = false;
   let replaying = false;
   let again = false;
   let writing: Promise<unknown> = Promise.resolve();
   let channel: BroadcastChannel | null = null;
 
-  const set = (pending: readonly string[]) => {
+  const set = (keys: readonly string[]) => {
+    const pending = [...new Set(keys)];
     const same = pending.length === snapshot.pending.length && pending.every((key, i) => key === snapshot.pending[i]);
     if (same) return;
     snapshot = pending.length === 0 ? NONE : { pending };
@@ -95,11 +118,20 @@ export function createOutbox(source: Source) {
     const rows = await Promise.all(keys.map((key) => adapter.get(key)));
     return rows
       .filter((row): row is StoredEntry => row !== undefined && row.schemaVersion === SCHEMA_VERSION)
-      .map((row) => row.value as OutboxEntry)
+      .map((row) => ({ ...(row.value as OutboxEntry), id: row.key.slice(PREFIX.length) }))
       .sort((a, b) => a.seq - b.seq);
   }
 
-  const store = (entry: OutboxEntry): StoredEntry => ({ key: PREFIX + entry.key, value: entry, savedAt: entry.queuedAt, schemaVersion: SCHEMA_VERSION });
+  const store = (entry: OutboxEntry): StoredEntry => ({ key: PREFIX + entry.id, value: entry, savedAt: entry.queuedAt, schemaVersion: SCHEMA_VERSION });
+
+  /** Rewrites one entry, if it is still queued. Inside `exclusive`. */
+  async function amend(adapter: StoreAdapter, id: string, change: (entry: OutboxEntry) => OutboxEntry): Promise<OutboxEntry | undefined> {
+    const now = (await adapter.get(PREFIX + id))?.value as OutboxEntry | undefined;
+    if (now === undefined) return undefined;
+    const next = change({ ...now, id });
+    await adapter.put(store(next));
+    return next;
+  }
 
   // A change to the queue reads it, then writes it. Two at once (a page's autosave and its rename)
   // would each read the queue without the other and one would be lost, so they take turns, in this
@@ -112,10 +144,10 @@ export function createOutbox(source: Source) {
     return next;
   }
 
-  function announce(): void {
+  function announce(message: Message = {}): void {
     try {
       channel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(CHANNEL);
-      channel?.postMessage("changed");
+      channel?.postMessage(message);
     } catch {
       // A browser without it: the other tabs learn at their next replay.
     }
@@ -125,12 +157,20 @@ export function createOutbox(source: Source) {
   async function hydrate(): Promise<void> {
     const adapter = await source();
     set(adapter === null ? [] : (await load(adapter).catch(() => [])).map((entry) => entry.key));
+    hydrated = adapter !== null;
   }
+
+  const delivered = (key: string, answer: unknown, sent: Delivered) =>
+    deliveredListeners.get(key)?.forEach((listener) => listener(answer, sent));
 
   if (typeof BroadcastChannel !== "undefined") {
     try {
       channel = new BroadcastChannel(CHANNEL);
-      channel.onmessage = () => void hydrate();
+      // The tab that holds the lock delivers; the one that typed the words has to hear of it too.
+      channel.onmessage = ({ data }: MessageEvent<Message>) => {
+        if (data?.delivered) delivered(data.delivered.key, data.delivered.answer, data.delivered.sent);
+        void hydrate();
+      };
     } catch {
       channel = null;
     }
@@ -145,9 +185,15 @@ export function createOutbox(source: Source) {
     },
     getSnapshot: (): OutboxSnapshot => snapshot,
     hydrate,
+    /** Whether `getSnapshot` says what the attached copy holds, rather than nothing yet. */
+    isHydrated: () => hydrated,
+    /** The copy changed hands: what is in memory no longer speaks for it. */
+    stale(): void {
+      hydrated = false;
+    },
 
-    /** Calls `listener` with the server's answer each time the entry under `key` is delivered; returns the unsubscribe. */
-    onDelivered(key: string, listener: (body: unknown) => void): () => void {
+    /** Calls `listener` with the server's answer each time an entry under `key` is delivered, by this tab or another; returns the unsubscribe. */
+    onDelivered(key: string, listener: DeliveredListener): () => void {
       const set = deliveredListeners.get(key) ?? new Set();
       set.add(listener);
       deliveredListeners.set(key, set);
@@ -175,12 +221,22 @@ export function createOutbox(source: Source) {
           // Another tab may have signed in as someone else and taken the copy: these words are not theirs.
           if (extra.account !== undefined && (await adapter.account()) !== extra.account) return false;
           const queued = await load(adapter);
-          const older = queued.find((entry) => entry.key === key);
+          const last = queued.filter((entry) => entry.key === key).at(-1);
+          // Words that were not typed on top of the queued ones do not contain them.
+          const older = last?.lineage !== undefined && extra.lineage !== undefined && last.lineage !== extra.lineage ? undefined : last;
+          const seq = (queued.at(-1)?.seq ?? 0) + 1;
           const entry: OutboxEntry = older
-            ? { ...older, ...extra, request: merge(older.request, request), rev: older.rev + 1 }
-            : { key, seq: (queued.at(-1)?.seq ?? 0) + 1, rev: 1, request, ...extra, queuedAt: now };
+            ? {
+                ...older,
+                ...extra,
+                lineage: extra.lineage ?? older.lineage,
+                was: older.lineage === undefined ? extra.was : older.was,
+                request: merge(older.request, request),
+                rev: older.rev + 1,
+              }
+            : { id: `${key}#${seq}`, key, seq, rev: 1, request, ...extra, queuedAt: now };
           await adapter.put(store(entry));
-          set([...queued.filter((e) => e.key !== key), entry].sort((a, b) => a.seq - b.seq).map((e) => e.key));
+          set([...queued.filter((e) => e.id !== entry.id), entry].sort((a, b) => a.seq - b.seq).map((e) => e.key));
           announce();
           return true;
         });
@@ -190,9 +246,28 @@ export function createOutbox(source: Source) {
     },
 
     /**
-     * Sends what is queued, oldest first, in this tab only. Stops at the first
-     * entry that cannot be sent yet; a later `online` or start tries again. A
-     * call made while one is running makes that one go round once more.
+     * Notes on the entries of `lineage` under `key` that `body`, newer than what
+     * they hold, has been sent past them: if it lands, they are out of date.
+     */
+    async passed(key: string, lineage: string, body: string): Promise<void> {
+      try {
+        await exclusive(async () => {
+          const adapter = await source();
+          if (adapter === null) return;
+          for (const entry of await load(adapter)) {
+            if (entry.key !== key || entry.lineage !== lineage) continue;
+            await amend(adapter, entry.id, (now) => ({ ...now, passed: [...(now.passed ?? []), body].slice(-REMEMBERED) }));
+          }
+        });
+      } catch {
+        // The entry stands; at worst the person is asked which words to keep.
+      }
+    },
+
+    /**
+     * Sends what is queued, oldest first, in this tab only. Stops when nothing
+     * can be sent yet; a later `online` or start tries again. A call made while
+     * one is running makes that one go round once more.
      */
     async replay(deliver: Deliver, onRefused: OnRefused, rebase: Rebase = (newer) => newer): Promise<void> {
       if (replaying) {
@@ -217,24 +292,41 @@ export function createOutbox(source: Source) {
       async function drain(): Promise<void> {
         const adapter = await source();
         if (adapter === null) return;
+        // Keys with a fault of their own this round: what follows under them waits, in order.
+        const skipped = new Set<string>();
         for (;;) {
-          const entry = (await load(adapter))[0];
-          if (entry === undefined) break;
+          const next = (await load(adapter)).find((e) => !skipped.has(e.key));
+          if (next === undefined) break;
+          // Recorded before it goes: an answer that never arrives still leaves what was sent.
+          const entry = await exclusive(() =>
+            amend(adapter, next.id, (now) =>
+              now.tried?.at(-1) === now.request.body ? now : { ...now, tried: [...(now.tried ?? []), now.request.body].slice(-REMEMBERED) },
+            ),
+          );
+          if (entry === undefined) continue;
           const outcome = await deliver(entry).catch((): Delivery => ({ kind: "retry" }));
-          if (outcome.kind === "retry") break;
+          if (outcome.kind === "retry") {
+            if (outcome.only !== "key") break;
+            skipped.add(entry.key);
+            continue;
+          }
           if (outcome.kind === "refused") {
             // Kept before it is removed: a refusal that could not be kept leaves the entry where it is.
             const kept = await onRefused(entry, outcome).catch(() => false);
             if (!kept) break;
           }
           await exclusive(async () => {
-            const now = (await adapter.get(PREFIX + entry.key))?.value as OutboxEntry | undefined;
+            const now = (await adapter.get(PREFIX + entry.id))?.value as OutboxEntry | undefined;
             if (now === undefined) return;
             // A newer write merged into this entry while it was in flight is not the one that was sent.
-            if (now.rev === entry.rev) await adapter.remove([PREFIX + entry.key]);
-            else if (outcome.kind === "sent") await adapter.put(store({ ...now, request: rebase(now.request, outcome.body) }));
+            if (now.rev === entry.rev) await adapter.remove([PREFIX + entry.id]);
+            else if (outcome.kind === "sent") await adapter.put(store({ ...now, id: entry.id, request: rebase(now.request, outcome.body, entry.request) }));
           });
-          if (outcome.kind === "sent") deliveredListeners.get(entry.key)?.forEach((listener) => listener(outcome.body));
+          if (outcome.kind === "sent") {
+            const sent = { body: entry.request.body, lineage: entry.lineage };
+            delivered(entry.key, outcome.body, sent);
+            announce({ delivered: { key: entry.key, answer: outcome.body, sent } });
+          }
           set((await load(adapter)).map((e) => e.key));
           announce();
         }

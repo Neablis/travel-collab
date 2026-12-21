@@ -14,7 +14,8 @@ vi.mock("@/lib/offline/device", () => ({
 }));
 
 const wipeMock = vi.fn(async () => undefined);
-vi.mock("@/lib/offline/store", () => ({ wipeDeviceStore: () => wipeMock() }));
+const shedMock = vi.fn(async () => undefined);
+vi.mock("@/lib/offline/store", () => ({ wipeDeviceStore: () => wipeMock(), shedDeviceCopy: () => shedMock() }));
 
 import { DeviceCopy } from "./DeviceCopy";
 
@@ -23,6 +24,7 @@ afterEach(() => {
   attachAccountMock.mockReset();
   detachAccountMock.mockReset();
   wipeMock.mockClear();
+  shedMock.mockClear();
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => true });
 });
 
@@ -62,13 +64,15 @@ describe("DeviceCopy", () => {
 
   // A session that ended elsewhere (expired, the account closed on another device, an admin's MFA
   // reset) never reaches this page's Sign out, so the copy would stay on the disk, readable.
-  it("empties the copy, not only detaches it, once the session is confirmed gone while online", async () => {
+  // A session that expired is not a sign-out: what was typed and not sent stays for its author.
+  it("empties what was read, keeping unsent words, once the session is confirmed gone while online", async () => {
     render(
       <SessionUserProvider noSessionCookie>
         <DeviceCopy />
       </SessionUserProvider>,
     );
-    await vi.waitFor(() => expect(wipeMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(shedMock).toHaveBeenCalledTimes(1));
+    expect(wipeMock).not.toHaveBeenCalled();
   });
 
   it("never empties the copy offline: a session that could not be confirmed is not one that ended", () => {
@@ -80,6 +84,7 @@ describe("DeviceCopy", () => {
     );
     expect(detachAccountMock).toHaveBeenCalled();
     expect(wipeMock).not.toHaveBeenCalled();
+    expect(shedMock).not.toHaveBeenCalled();
   });
 
   it("never empties the copy while the session is still being asked, or for a signed-in account", () => {
@@ -91,6 +96,6 @@ describe("DeviceCopy", () => {
       </SessionUserProvider>,
     );
     vi.unstubAllGlobals();
-    expect(wipeMock).not.toHaveBeenCalled();
+    expect(shedMock).not.toHaveBeenCalled();
   });
 });

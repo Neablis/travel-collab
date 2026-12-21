@@ -36,7 +36,7 @@ import { writeModeFor } from "@/lib/offline/policy";
 // `ApiResult` with that `code`. No data handler or screen decides what a write
 // does with no signal, but a caller that shows its own result still reads the
 // code: a queued write is not a failed one, and there is no saved value to show
-// yet (`PageScreen`'s save and rename). `TripProvider` asks the same table row
+// yet (`useKeptDocument`'s save, `PageScreen`'s rename). `TripProvider` asks the same table row
 // ahead of time, so the board never predicts an edit that would be refused.
 // The replay of the outbox is also here, since this is the one place a request
 // is made. An unload flush is never queued or refused: it goes as it always did.
@@ -182,6 +182,14 @@ export type SendOptions = {
    * outbox merges on, and the server's answer is kept under them.
    */
   target?: readonly string[];
+  /**
+   * For a write that carries a document: whose words these are, and the document
+   * they were typed on. The outbox merges only one lineage's words
+   * (`outbox.ts`), and a replay refused as stale is sent again when the server
+   * still holds `was`.
+   */
+  lineage?: string;
+  was?: unknown;
 };
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
@@ -229,10 +237,15 @@ function mergeBodies(older: QueuedRequest, newer: QueuedRequest): QueuedRequest 
   return { ...newer, body: JSON.stringify({ ...was, ...now, ...base }) };
 }
 
-/** A write merged in while the one before it was being sent was typed over that one: it names the revision that one made. */
-function rebaseBody(newer: QueuedRequest, answer: unknown): QueuedRequest {
+/**
+ * A write merged in while the one before it was being sent was typed over that one: it names the
+ * revision that one made. Only when the one sent carried the document: a rename's answer may hold
+ * somebody else's words, and the queued document was not typed on those.
+ */
+function rebaseBody(newer: QueuedRequest, answer: unknown, delivered: QueuedRequest): QueuedRequest {
   const body = parseBody(newer.body);
   const at = (answer as { page?: { updatedAt?: unknown } } | null)?.page?.updatedAt;
+  if (parseBody(delivered.body)?.content === undefined) return newer;
   if (body === null || !("expectedUpdatedAt" in body) || typeof at !== "string") return newer;
   return { ...newer, body: JSON.stringify({ ...body, expectedUpdatedAt: at }) };
 }
@@ -256,10 +269,14 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
   const { path, body, method = "POST", headers } = request;
   const account = attachedAccount();
   if (mode.key === null || account === null || typeof body !== "string") return;
+  // A document whose lineage nobody says is not taken to contain the one queued before it.
+  const words = parseBody(body)?.content !== undefined;
+  const lineage = words ? (options.lineage ?? mint()) : undefined;
+  const was = words ? options.was : undefined;
   const kept = await outbox.enqueue(
     mode.key,
     { path, method, headers: plainHeaders(headers), body },
-    { scope: options.scope, family: options.family, stale: options.stale, target: options.target, account },
+    { scope: options.scope, family: options.family, stale: options.stale, target: options.target, account, lineage, was },
     mergeBodies,
   );
   // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
@@ -423,8 +440,19 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   // The board's units carry the queue's own key (ADR-066), or none by design.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
-  const mode = isWrite && options.keepalive === undefined && !options.replay ? heldBy(options) : null;
+  const holdable = isWrite && options.keepalive === undefined && !options.replay;
+  let mode = holdable ? heldBy(options) : null;
+  // Until the queue has been read from the device, "nothing is waiting" is not known.
+  if (holdable && mode === null && attachedAccount() !== null && !outbox.isHydrated() && writeModeFor(options.family, options.target ?? [])?.mode === "queue") {
+    await outbox.hydrate().catch(() => undefined);
+    mode = heldBy(options);
+  }
   if (mode !== null) await hold({ path, ...init }, options, mode);
+  // An unload flush goes past whatever is queued: the queued words are told, so they are not sent over it.
+  const key = options.target?.[0];
+  if (options.keepalive !== undefined && key !== undefined && options.lineage !== undefined && typeof init.body === "string") {
+    void outbox.passed(key, options.lineage, init.body);
+  }
   const { scope } = options;
   // An unload flush has no page left to show anything on, and must not have
   // anything to roll back that would need one.
@@ -503,8 +531,50 @@ async function sessionAccount(): Promise<string | null> {
   return ((await res.json()) as { user?: { id?: string } } | null)?.user?.id ?? null;
 }
 
+/** Whether two JSON values say the same, whatever order their keys are in. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && sameValue((a as never)[k], (b as never)[k]));
+}
+
+const documentOf = (body: string): unknown => parseBody(body)?.content;
+
+/**
+ * A queued write refused as typed against an older page may be refused by this
+ * device's own doing: an answer that was lost, a flush that went past it, a
+ * rename. What the page holds now says which. `null`: it is somebody else's.
+ */
+async function ownDoing(entry: OutboxEntry): Promise<Delivery | null> {
+  const res = await send({ path: entry.request.path, credentials: "same-origin" });
+  // A page that cannot be read at all (gone, no longer theirs) leaves the refusal to stand.
+  if (!res.ok) return retryable(res.status) || res.status === 401 ? { kind: "retry", only: "key" } : null;
+  const answer = (await res.json()) as { page?: { content?: unknown; updatedAt?: unknown } };
+  const now = answer.page;
+  const body = parseBody(entry.request.body);
+  if (now === undefined || body === null || typeof now.updatedAt !== "string") return null;
+  const holds = (sent: string) => documentOf(sent) !== undefined && sameValue(documentOf(sent), now.content);
+  const again = (next: Record<string, unknown>) =>
+    deliver(
+      { ...entry, request: { ...entry.request, headers: { ...entry.request.headers, [IDEMPOTENCY_KEY.toLowerCase()]: mint() }, body: JSON.stringify(next) } },
+      true,
+    );
+  // Newer words of this lineage are on the page already. A title queued with the older ones still goes.
+  if (entry.passed?.some(holds)) {
+    const rest = Object.fromEntries(Object.entries(body).filter(([k]) => k !== "content" && k !== "expectedUpdatedAt"));
+    return Object.keys(rest).length === 0 ? { kind: "sent", body: answer } : again(rest);
+  }
+  // Still the page the words were typed on (only its title moved), or words sent from here before.
+  if ((entry.was !== undefined && sameValue(entry.was, now.content)) || entry.tried?.some(holds)) {
+    return again({ ...body, expectedUpdatedAt: now.updatedAt });
+  }
+  return null;
+}
+
 /** Sends one queued write, as `send()` would, and says what it came to. */
-async function deliver(entry: OutboxEntry): Promise<Delivery> {
+async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
   const { path, method, headers, body } = entry.request;
   try {
     // Another tab can have signed in as someone else: this person's words wait for their own session.
@@ -520,9 +590,16 @@ async function deliver(entry: OutboxEntry): Promise<Delivery> {
       if ((answer as { page?: unknown } | null)?.page !== undefined) amendFromAnswer(entry.target ?? [], answer);
       return { kind: "sent", body: answer };
     }
-    // Signed out between the two: it waits, as for no signal.
-    if (res.status === 401 || retryable(res.status)) return { kind: "retry" };
+    // Signed out between the two, or too many requests: everything waits, as for no signal.
+    if (res.status === 401 || res.status === 429) return { kind: "retry" };
+    if (retryable(res.status)) return { kind: "retry", only: "key" };
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+    if (res.status === 409) {
+      // A 409 with no code is the trip moving under the request: the route asks for another try.
+      if (data.code !== PAGE_CHANGED_CODE) return { kind: "retry", only: "key" };
+      const own = rebased ? ({ kind: "retry", only: "key" } as const) : await ownDoing(entry);
+      if (own !== null) return own;
+    }
     return {
       kind: "refused",
       status: res.status,
@@ -553,17 +630,20 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
     message: refused.message,
     at: new Date().toISOString(),
     adopted: false,
+    account: entry.account,
+    lineage: entry.lineage,
   });
 }
 
 /** Sends the outbox, in this tab if no other is. Called on `online`, at start and when a device copy attaches. */
 export async function replayOutbox(): Promise<void> {
   clearTimeout(retryTimer);
-  if (isOffline()) return;
   try {
+    // Read even with no signal: a reload offline still shows what waits.
     await outbox.hydrate();
     await conflicts.hydrate();
-    await outbox.replay(deliver, keepRefusal, rebaseBody);
+    if (isOffline()) return;
+    await outbox.replay((entry) => deliver(entry), keepRefusal, rebaseBody);
   } catch {
     // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
     // the retry below, the next `online`, start or attached copy tries again.
@@ -600,6 +680,7 @@ if (typeof window !== "undefined") {
   // account, whose conflicts must not stay on the screen.
   deviceCopy.subscribe(() => {
     conflicts.forget();
+    outbox.stale();
     void replayOutbox();
   });
   void replayOutbox();

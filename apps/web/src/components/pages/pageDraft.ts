@@ -26,7 +26,12 @@ import { attachedAccount } from "@/lib/offline/device";
  * load it says whether anyone wrote since: if not, the draft is simply the
  * newer version; if so, it is offered rather than applied (invariant 3).
  */
-export type PageDraft = { base: string; doc: PageDoc };
+export type PageDraft = {
+  base: string;
+  doc: PageDoc;
+  /** Whose words these are (`OutboxEntry.lineage`): restoring them carries on from the write that holds them. */
+  writer?: string;
+};
 
 /** With no account, the key from before drafts carried one: whoever typed it cannot be told. */
 const key = (pageId: string, account: string | null) => (account === null ? `page_draft:${pageId}` : `page_draft:${pageId}:${account}`);
@@ -85,13 +90,13 @@ export function readPageDraft(pageId: string): PageDraft | null {
   } catch {
     return null;
   }
-  const { base, doc } = (raw ?? {}) as { base?: unknown; doc?: unknown };
+  const { base, doc, writer } = (raw ?? {}) as { base?: unknown; doc?: unknown; writer?: unknown };
   const stored = typeof base === "string" ? toStoredPageDoc(doc) : null;
   if (stored === null) {
     forgetPageDraft(pageId);
     return null;
   }
-  return { base: base as string, doc: stored };
+  return { base: base as string, doc: stored, ...(typeof writer === "string" ? { writer } : {}) };
 }
 
 /**

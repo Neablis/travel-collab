@@ -21,6 +21,12 @@ export const CONFLICT_UNDO_MS = 10_000;
  * the screen's callback runs when that passes. **Leaving before choosing, or
  * during the wait, keeps the draft**: the unmount cancels the pending choice
  * and the record stays for the next visit.
+ *
+ * **Nothing is chosen before the server's version is on screen**
+ * (`conflict.adopted`): until then "Theirs" would be the person's own copy.
+ * Without `onKeepMine` there is no version to put theirs beside (the page is
+ * gone, or this person may not edit it), so the words are shown, to be copied or
+ * discarded.
  */
 export function ConflictBar({
   conflict,
@@ -35,7 +41,7 @@ export function ConflictBar({
   /** What the server holds now, as plain text. */
   theirsText: string;
   /** `false`: the words could not be put back, and the record is still kept. */
-  onKeepMine: () => boolean | void;
+  onKeepMine?: () => boolean | void;
   onKeepTheirs: () => void;
 }) {
   const [seeing, setSeeing] = useState(false);
@@ -59,15 +65,19 @@ export function ConflictBar({
     if (choice === null) return;
     const timer = setTimeout(() => {
       if (choice === "theirs") return keep.current.onKeepTheirs();
-      if (keep.current.onKeepMine() !== false) return;
+      if (keep.current.onKeepMine?.() !== false) return;
       setStuck(true);
       setChoice(null);
     }, CONFLICT_UNDO_MS);
     return () => clearTimeout(timer);
   }, [choice]);
 
-  const why =
-    conflict.kind === "changed"
+  const canChoose = onKeepMine !== undefined;
+  const ready = !canChoose || conflict.adopted;
+  const copy = () => void navigator.clipboard?.writeText(mineText).catch(() => undefined);
+  const why = !canChoose
+    ? "Your edits couldn't be saved here. They're kept on this device until you discard them."
+    : conflict.kind === "changed"
       ? "This page changed while your edits were waiting. Both versions are kept."
       : `Your edits couldn't be saved: ${conflict.message} They're kept on this device.`;
 
@@ -77,19 +87,7 @@ export function ConflictBar({
       className="mb-3"
       data-testid="conflict-bar"
       actions={
-        choice === null ? (
-          <>
-            <Button variant="ghost" size="sm" onClick={() => setSeeing((open) => !open)} aria-expanded={seeing}>
-              See both
-            </Button>
-            <Button ref={mineRef} variant="secondary" size="sm" onClick={() => setChoice("mine")}>
-              Keep mine
-            </Button>
-            <Button ref={theirsRef} variant="secondary" size="sm" onClick={() => setChoice("theirs")}>
-              Keep theirs
-            </Button>
-          </>
-        ) : (
+        choice !== null ? (
           <Button
             ref={undoRef}
             variant="secondary"
@@ -101,10 +99,36 @@ export function ConflictBar({
           >
             Undo
           </Button>
+        ) : !canChoose ? (
+          <>
+            <Button variant="secondary" size="sm" onClick={copy}>
+              Copy mine
+            </Button>
+            <Button ref={theirsRef} variant="ghost" size="sm" onClick={() => setChoice("theirs")}>
+              Discard
+            </Button>
+          </>
+        ) : !ready ? (
+          <Button variant="secondary" size="sm" onClick={copy}>
+            Copy mine
+          </Button>
+        ) : (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setSeeing((open) => !open)} aria-expanded={seeing}>
+              See both
+            </Button>
+            <Button ref={mineRef} variant="secondary" size="sm" onClick={() => setChoice("mine")}>
+              Keep mine
+            </Button>
+            <Button ref={theirsRef} variant="secondary" size="sm" onClick={() => setChoice("theirs")}>
+              Keep theirs
+            </Button>
+          </>
         )
       }
     >
-      {choice === null ? (stuck ? "Yours can't be put back on this page. It is still kept on this device." : why) : choice === "mine" ? "Keeping yours. Theirs is replaced." : "Keeping theirs. Yours is discarded."}
+      {choice === null ? (stuck ? "Yours can't be put back on this page. It is still kept on this device." : why) : choice === "mine" ? "Keeping yours. Theirs is replaced." : canChoose ? "Keeping theirs. Yours is discarded." : "Discarding yours."}
+      {!canChoose && choice === null ? <p className="mt-2 whitespace-pre-wrap break-words">{mineText}</p> : null}
       {seeing && choice === null ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <section aria-label="Yours">

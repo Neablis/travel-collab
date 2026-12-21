@@ -84,7 +84,7 @@ describe("replay", () => {
     box.onDelivered("a", heard);
     await box.enqueue("a", request("a"), extra);
     await box.replay(async () => ({ kind: "sent", body: { page: 1 } }), async () => true);
-    expect(heard).toHaveBeenCalledWith({ page: 1 });
+    expect(heard).toHaveBeenCalledWith({ page: 1 }, { body: "a", lineage: undefined });
   });
 
   it("does not remove a newer write merged into an entry while the older one was in flight", async () => {
@@ -102,6 +102,19 @@ describe("replay", () => {
     }, async () => true);
     expect(bodies).toEqual(["first", "second"]);
     expect(box.getSnapshot().pending).toEqual([]);
+  });
+});
+
+describe("two tabs", () => {
+  it("tells the tab that did not send it that a write was delivered", async () => {
+    const adapter = memoryAdapter();
+    const typing = createOutbox(async () => adapter);
+    const sending = createOutbox(async () => adapter);
+    const heard = vi.fn();
+    typing.onDelivered("a", heard);
+    await typing.enqueue("a", request("words"), { lineage: "typing" });
+    await sending.replay(async () => ({ kind: "sent", body: { page: 1 } }), async () => true);
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledWith({ page: 1 }, { body: "words", lineage: "typing" }));
   });
 });
 

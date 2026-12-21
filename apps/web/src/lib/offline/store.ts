@@ -220,6 +220,19 @@ async function forget(adapter: StoreAdapter, key: string): Promise<null> {
   return null;
 }
 
+/** The rows that hold what a person typed and the server has not taken: the outbox and the conflict records. */
+const UNSENT = /^(outbox|conflict):/;
+
+/**
+ * Empties the copy of what was read, keeping what was typed and not yet sent, and
+ * the owner's mark: a session that ended without anyone signing out (ADR-098
+ * decision 6). Only that account is ever sent them; another account opening the
+ * copy wipes it, and so does sign-out (`wipeDeviceStore`).
+ */
+export async function shedDeviceCopy(adapter: StoreAdapter = defaultAdapter()): Promise<void> {
+  await adapter.remove((await adapter.keys()).filter((key) => !UNSENT.test(key)));
+}
+
 /** Empties the copy and its owner's mark: sign-out. Works on whichever store this browser holds, open here or not. */
 export async function wipeDeviceStore(adapter: StoreAdapter = defaultAdapter()): Promise<void> {
   await adapter.clear();

@@ -41,6 +41,22 @@ describe("ConflictBar", () => {
     expect(screen.getByText("their words")).toBeTruthy();
   });
 
+  it("offers no choice until theirs is on screen", () => {
+    mount({ adopted: false });
+    expect(screen.queryByRole("button", { name: "Keep theirs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+  });
+
+  it("shows the words to copy or discard where there is no page to put them on", async () => {
+    const onKeepTheirs = vi.fn();
+    render(<ConflictBar conflict={{ ...conflict, adopted: false }} mineText="my words" theirsText="" onKeepTheirs={onKeepTheirs} />);
+    expect(screen.getByText("my words")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+    await user().click(screen.getByRole("button", { name: "Discard" }));
+    act(() => void vi.advanceTimersByTime(CONFLICT_UNDO_MS + 500));
+    expect(onKeepTheirs).toHaveBeenCalledTimes(1);
+  });
+
   it("holds Keep mine for ten seconds, then acts on it", async () => {
     const { onKeepMine, onKeepTheirs } = mount();
     await user().click(screen.getByRole("button", { name: "Keep mine" }));

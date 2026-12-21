@@ -1,7 +1,7 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { deviceStore } from "@/lib/offline/device";
+import { useMemo, useSyncExternalStore } from "react";
+import { attachedAccount, deviceStore } from "@/lib/offline/device";
 import { SCHEMA_VERSION, type StoreAdapter } from "@/lib/offline/store";
 
 /**
@@ -14,9 +14,10 @@ import { SCHEMA_VERSION, type StoreAdapter } from "@/lib/offline/store";
  * refusal came from a save made online or from the outbox replaying one made
  * offline.
  *
- * Kept on the device with the rest of the account's copy, so a reload or a
- * wipe treats it as it treats the copy: it survives the one and goes with the
- * other.
+ * Kept on the device with the rest of the account's copy, under the account
+ * that typed it. It survives a reload and a session that expired
+ * (`shedDeviceCopy`), and goes with a sign-out or another account taking the
+ * copy.
  */
 
 export type ConflictRecord = {
@@ -34,9 +35,14 @@ export type ConflictRecord = {
   at: string;
   /** Whether the screen already shows the server's version beside these words. A replay's record is not adopted until a screen does. */
   adopted: boolean;
+  /** Who typed it: only that account's copy holds it. Filled by `record()`. */
+  account?: string;
+  /** Whose words these are (`OutboxEntry.lineage`), so later words typed on top of them replace them. */
+  lineage?: string;
 };
 
 const PREFIX = "conflict:";
+const CHANNEL = "tc-conflicts";
 type Source = () => Promise<StoreAdapter | null>;
 export type ConflictSnapshot = readonly ConflictRecord[];
 const NONE: ConflictSnapshot = [];
@@ -49,11 +55,28 @@ export function createConflicts(source: Source) {
     snapshot = next.length === 0 ? NONE : next;
     listeners.forEach((listener) => listener());
   };
+  // Ids in memory that the device does not hold yet. Anything else missing from disk was resolved in another tab.
+  const unwritten = new Set<string>();
+  // Ids written or resolved while a `hydrate` was reading, which that read may not show.
+  const reading = new Set<{ written: Set<string>; resolved: Set<string> }>();
+  let channel: BroadcastChannel | null = null;
+  const announce = () => {
+    try {
+      channel?.postMessage("changed");
+    } catch {
+      // A closed channel: the other tabs learn at their next read.
+    }
+  };
   const put = async (record: ConflictRecord): Promise<boolean> => {
     try {
       const adapter = await source();
       if (adapter === null) return false;
+      // Another tab may have signed in as someone else and taken the copy: these words are not theirs.
+      if ((await adapter.account()) !== (record.account ?? null)) return false;
       await adapter.put({ key: PREFIX + record.id, value: record, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION });
+      unwritten.delete(record.id!);
+      reading.forEach((read) => read.written.add(record.id!));
+      announce();
       return true;
     } catch {
       return false;
@@ -62,11 +85,11 @@ export function createConflicts(source: Source) {
   /** Its own id if it has one; else that of the record already holding the same words; else a new one. */
   const identify = (record: ConflictRecord): string => {
     if (record.id !== undefined) return record.id;
-    const same = snapshot.find((r) => r.key === record.key && JSON.stringify(r.mine) === JSON.stringify(record.mine));
+    const same = snapshot.find((r) => r.key === record.key && r.account === (record.account ?? attachedAccount() ?? undefined) && JSON.stringify(r.mine) === JSON.stringify(record.mine));
     return same?.id ?? `${record.key}#${record.at}#${Math.random().toString(36).slice(2, 8)}`;
   };
 
-  return {
+  const store = {
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return () => {
@@ -78,19 +101,27 @@ export function createConflicts(source: Source) {
 
     /** Reads the records the device holds, replacing what is in memory. A copy that cannot be read leaves memory as it is. */
     async hydrate(): Promise<void> {
+      const during = { written: new Set<string>(), resolved: new Set<string>() };
+      reading.add(during);
       try {
         const adapter = await source();
         if (adapter === null) return;
+        const owner = await adapter.account();
         const keys = (await adapter.keys()).filter((key) => key.startsWith(PREFIX));
         const rows = await Promise.all(keys.map((key) => adapter.get(key)));
         const kept = rows
           .filter((row) => row !== undefined && row.schemaVersion === SCHEMA_VERSION)
-          .map((row) => ({ ...(row!.value as ConflictRecord), id: row!.key.slice(PREFIX.length) }));
+          .map((row) => ({ ...(row!.value as ConflictRecord), id: row!.key.slice(PREFIX.length) }))
+          .filter((record) => (record.account ?? null) === owner && !during.resolved.has(record.id));
         // A record made in this tab and not yet written stays beside what was read.
-        const fresh = snapshot.filter((own) => !kept.some((record) => record.id === own.id));
+        const fresh = snapshot.filter(
+          (own) => (unwritten.has(own.id!) || during.written.has(own.id!)) && !kept.some((record) => record.id === own.id),
+        );
         set([...kept, ...fresh].sort((a, b) => a.at.localeCompare(b.at)));
       } catch {
         // Nothing read; what is in memory stands.
+      } finally {
+        reading.delete(during);
       }
     },
 
@@ -100,7 +131,8 @@ export function createConflicts(source: Source) {
      * a refused write only on `true`.
      */
     async record(record: ConflictRecord): Promise<boolean> {
-      const next = { ...record, id: identify(record) };
+      const next = { ...record, account: record.account ?? attachedAccount() ?? undefined, id: identify(record) };
+      unwritten.add(next.id);
       set(snapshot.some((r) => r.id === next.id) ? snapshot.map((r) => (r.id === next.id ? next : r)) : [...snapshot, next]);
       return put(next);
     },
@@ -109,7 +141,7 @@ export function createConflicts(source: Source) {
     async markAdopted(id: string): Promise<void> {
       const record = snapshot.find((r) => r.id === id);
       if (record === undefined || record.adopted) return;
-      await this.record({ ...record, adopted: true });
+      await store.record({ ...record, adopted: true });
     },
 
     /**
@@ -120,14 +152,27 @@ export function createConflicts(source: Source) {
       const key = snapshot.find((r) => r.id === id)?.key;
       const behind = snapshot.filter((r) => r.id !== id && r.key === key && !r.adopted).map((r) => ({ ...r, adopted: true }));
       set(snapshot.filter((r) => r.id !== id).map((r) => behind.find((b) => b.id === r.id) ?? r));
+      unwritten.delete(id);
+      reading.forEach((read) => read.resolved.add(id));
       try {
         await (await source())?.remove([PREFIX + id]);
+        announce();
       } catch {
         // A record that cannot be removed is shown again next time, not lost.
       }
       await Promise.all(behind.map(put));
     },
   };
+
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      channel = new BroadcastChannel(CHANNEL);
+      channel.onmessage = () => void store.hydrate();
+    } catch {
+      channel = null;
+    }
+  }
+  return store;
 }
 
 /** The conflicts of this browser's device copy. */
@@ -138,11 +183,8 @@ export function useConflictCount(): number {
   return useSyncExternalStore(conflicts.subscribe, () => conflicts.getSnapshot().length, () => 0);
 }
 
-/** The oldest conflict record for `key`, or `null`. */
-export function useConflict(key: string): ConflictRecord | null {
-  return useSyncExternalStore(
-    conflicts.subscribe,
-    () => conflicts.getSnapshot().find((record) => record.key === key) ?? null,
-    () => null,
-  );
+/** The conflict records for `key`, oldest first. */
+export function useConflicts(key: string): ConflictSnapshot {
+  const all = useSyncExternalStore(conflicts.subscribe, conflicts.getSnapshot, () => NONE);
+  return useMemo(() => all.filter((record) => record.key === key), [all, key]);
 }

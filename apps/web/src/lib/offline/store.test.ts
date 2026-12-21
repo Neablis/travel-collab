@@ -6,6 +6,7 @@ import {
   memoryAdapter,
   openDeviceStore,
   openIndexedDbAdapter,
+  shedDeviceCopy,
   wipeDeviceStore,
   type StoreAdapter,
 } from "@/lib/offline/store";
@@ -104,5 +105,23 @@ describe("the IndexedDB adapter and a newer version", () => {
       request.onblocked = () => resolve("blocked");
     });
     expect(upgraded).toBe("upgraded");
+  });
+});
+
+describe("a session that ended without a sign-out", () => {
+  const row = (key: string) => ({ key, value: {}, savedAt: 1, schemaVersion: SCHEMA_VERSION });
+
+  it("keeps unsent words for their author, and another account opening the copy removes them", async () => {
+    const adapter = memoryAdapter();
+    await openDeviceStore("acct-a", adapter);
+    for (const key of [tripKeys.detail(TRIP), "outbox:k#1", "conflict:c"]) await adapter.put(row(key));
+
+    await shedDeviceCopy(adapter);
+    expect((await adapter.keys()).sort()).toEqual(["conflict:c", "outbox:k#1"]);
+    await openDeviceStore("acct-a", adapter);
+    expect(await adapter.keys()).toHaveLength(2);
+
+    await openDeviceStore("acct-b", adapter);
+    expect(await adapter.keys()).toEqual([]);
   });
 });

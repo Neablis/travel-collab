@@ -21,7 +21,7 @@ import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device"
 import { conflicts } from "@/lib/offline/conflicts";
 import { outbox } from "@/lib/offline/outbox";
 import { updatePage } from "@/lib/pagesClient";
-import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
+import { memoryAdapter, openDeviceStore, SCHEMA_VERSION } from "@/lib/offline/store";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const WRITE = { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED } as const;
@@ -493,6 +493,8 @@ describe("send with no signal", () => {
       String(url).includes("/api/auth/session") ? new Response(JSON.stringify({ user: signedInAs === null ? undefined : { id: signedInAs } })) : make(),
     );
   const page = { id: PAGE, tripId: TRIP, updatedAt: "rev-after" };
+  /** A write from one editing session, as the screen sends it. */
+  const typed = (body: object) => patch(body, { lineage: "tab-a" });
 
   beforeEach(async () => {
     adapter = memoryAdapter();
@@ -522,9 +524,9 @@ describe("send with no signal", () => {
     expect(getSendFailures()).toEqual([]);
   });
 
-  it("merges a second write to the same page into the first, naming the revision the first was typed against", async () => {
-    await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
-    await caught(patch({ content: "two", expectedUpdatedAt: "rev-2" }));
+  it("merges a second write of one session into the first, naming the revision the first was typed against", async () => {
+    await caught(typed({ content: "one", expectedUpdatedAt: "rev-1" }));
+    await caught(typed({ content: "two", expectedUpdatedAt: "rev-2" }));
     setOnline(true);
     answer(() => new Response(JSON.stringify({ page: {} })));
     await replayOutbox();
@@ -594,7 +596,7 @@ describe("send with no signal", () => {
 
   it("replays on `online`, with the key the write first carried", async () => {
     await caught(patch({ content: "typed" }));
-    const queuedKey = ((await adapter.get(`outbox:${pageKey}`))!.value as { request: { headers: Record<string, string> } }).request.headers["idempotency-key"];
+    const queuedKey = ((await adapter.get(`outbox:${pageKey}#1`))!.value as { request: { headers: Record<string, string> } }).request.headers["idempotency-key"];
     expect(queuedKey).toEqual(expect.any(String));
 
     answer(() => new Response(JSON.stringify({ page: {} })));
@@ -670,13 +672,13 @@ describe("send with no signal", () => {
   });
 
   it("moves a write merged while the older one was in flight on to the revision that one made", async () => {
-    await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
+    await caught(typed({ content: "one", expectedUpdatedAt: "rev-1" }));
     let merged = false;
     answer(async () => {
       if (!merged) {
         merged = true;
         setOnline(false);
-        await caught(patch({ content: "two", expectedUpdatedAt: "rev-1" }));
+        await caught(typed({ content: "two", expectedUpdatedAt: "rev-1" }));
         setOnline(true);
       }
       return new Response(JSON.stringify({ page }));
@@ -688,10 +690,10 @@ describe("send with no signal", () => {
 
   // Sent straight to the server it would land before the older words, which the replay would then bring back.
   it("joins the queue for a page that still has a write waiting, though the signal is back", async () => {
-    await caught(patch({ content: "one", expectedUpdatedAt: "rev-1" }));
+    await caught(typed({ content: "one", expectedUpdatedAt: "rev-1" }));
     answer(() => new Response(JSON.stringify({ page })));
     setOnline(true);
-    const err = await caught(patch({ content: "two", expectedUpdatedAt: "rev-1" }));
+    const err = await caught(typed({ content: "two", expectedUpdatedAt: "rev-1" }));
     expect(toResult(err).error.code).toBe(QUEUED_CODE);
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
     expect(writes()).toHaveLength(1);
@@ -728,6 +730,137 @@ describe("send with no signal", () => {
     setOnline(true);
     await replayOutbox();
     await vi.waitFor(async () => expect((await device.read(pageKey))?.value).toMatchObject({ title: "New" }));
+  });
+
+  const PATCHED = () => writes().filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
+  const sentBody = (i: number) => JSON.parse(String((PATCHED()[i]![1] as RequestInit).body)) as Record<string, unknown>;
+  const changedPage = () => new Response(JSON.stringify({ error: "This page changed", code: "page-changed" }), { status: 409 });
+  /** A server holding one page: a PATCH naming another revision than the current one is refused. */
+  function server(content: unknown) {
+    const held = { content, updatedAt: "rev-1" };
+    let rev = 1;
+    const apply = (body: Record<string, unknown>) => {
+      if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== held.updatedAt) return changedPage();
+      if (body.content !== undefined) held.content = body.content;
+      held.updatedAt = `rev-${++rev}`;
+      return new Response(JSON.stringify({ page: { ...page, ...held } }));
+    };
+    let lose = false;
+    fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
+      if (String(url).includes("/api/auth/session")) return new Response(JSON.stringify({ user: { id: "acct" } }));
+      if (init?.method !== "PATCH") return new Response(JSON.stringify({ page: { ...page, ...held } }));
+      const answered = apply(JSON.parse(String(init.body)) as Record<string, unknown>);
+      if (!lose) return answered;
+      lose = false;
+      throw new TypeError("Failed to fetch");
+    });
+    return { held, apply, loseNextAnswer: () => (lose = true) };
+  }
+
+  // Two tabs on one page with no signal: neither document holds the other's words.
+  it("keeps both documents when two sessions write the same page, and asks about the second", async () => {
+    await caught(patch({ content: "tab A words", expectedUpdatedAt: "rev-1" }, { lineage: "tab-a" }));
+    await caught(patch({ content: "tab B words", expectedUpdatedAt: "rev-1" }, { lineage: "tab-b" }));
+    const at = server("base");
+    setOnline(true);
+    await replayOutbox();
+    expect(at.held.content).toBe("tab A words");
+    expect(conflicts.getSnapshot().map((r) => (r.mine as { content: string }).content)).toEqual(["tab B words"]);
+  });
+
+  it("leaves a write queued on a 409 with no code, which asks for another try", async () => {
+    await caught(typed({ content: "mine", expectedUpdatedAt: "rev-1" }));
+    answer(() => new Response(JSON.stringify({ error: "Someone else changed this trip. Retry." }), { status: 409 }));
+    setOnline(true);
+    await replayOutbox();
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+    expect(conflicts.getSnapshot()).toEqual([]);
+  });
+
+  it("sends the other pages while one keeps faulting", async () => {
+    const other = tripKeys.page(TRIP, "44444444-4444-4444-8444-444444444444");
+    await caught(typed({ content: "first" }));
+    await caught(patch({ content: "second" }, { lineage: "tab-a", target: [other] }));
+    let tries = 0;
+    answer(() => (++tries === 1 ? new Response("{}", { status: 503 }) : new Response(JSON.stringify({ page }))));
+    setOnline(true);
+    await replayOutbox();
+    expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+  });
+
+  it("does not move a document queued during a rename onto the revision the rename's answer names", async () => {
+    await caught(patch({ title: "New" }));
+    let merged = false;
+    answer(async () => {
+      if (!merged) {
+        merged = true;
+        setOnline(false);
+        await caught(typed({ content: "typed", expectedUpdatedAt: "rev-1" }));
+        setOnline(true);
+      }
+      return new Response(JSON.stringify({ page: { ...page, content: "a co-traveller's" } }));
+    });
+    setOnline(true);
+    await replayOutbox();
+    expect(sentBody(1).expectedUpdatedAt).toBe("rev-1");
+  });
+
+  // The write landed and its answer was lost; the person typed on, offline.
+  it("does not raise a conflict against its own words when an answer was lost", async () => {
+    await caught(typed({ content: "one", expectedUpdatedAt: "rev-1" }));
+    const at = server("base");
+    at.loseNextAnswer();
+    setOnline(true);
+    await replayOutbox();
+    setOnline(false);
+    await caught(typed({ content: "one two", expectedUpdatedAt: "rev-1" }));
+    setOnline(true);
+    await replayOutbox();
+    expect(conflicts.getSnapshot()).toEqual([]);
+    expect(at.held.content).toBe("one two");
+  });
+
+  it("sends a queued document again when only the title moved since it was typed", async () => {
+    await caught(patch({ content: "typed", expectedUpdatedAt: "rev-1" }, { lineage: "tab-a", was: "base" }));
+    const at = server("base");
+    at.apply({ title: "Renamed elsewhere" });
+    setOnline(true);
+    await replayOutbox();
+    expect(conflicts.getSnapshot()).toEqual([]);
+    expect(at.held.content).toBe("typed");
+  });
+
+  // The hidden tab's flush went past an entry waiting on a backoff, and landed first.
+  it("drops a queued document an unload flush has overtaken, rather than offering the older words", async () => {
+    await caught(typed({ content: "one", expectedUpdatedAt: "rev-1" }));
+    const at = server("base");
+    setOnline(true);
+    await send(
+      { path: `/api/trips/${TRIP}/pages/${PAGE}`, method: "PATCH", body: JSON.stringify({ content: "one two", expectedUpdatedAt: "rev-1" }) },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, keepalive: true, target: [pageKey], lineage: "tab-a" },
+    );
+    await replayOutbox();
+    expect(at.held.content).toBe("one two");
+    expect(conflicts.getSnapshot()).toEqual([]);
+    expect(outbox.getSnapshot().pending).toEqual([]);
+  });
+
+  // A restored draft saves as the page opens, before the queue has been read from the device.
+  it("does not send a write past one queued before the queue was read", async () => {
+    detachAccount();
+    await outbox.hydrate();
+    await adapter.put({
+      key: `outbox:${pageKey}#1`,
+      value: { key: pageKey, seq: 1, rev: 1, account: "acct", family: "page", request: { path: `/api/trips/${TRIP}/pages/${PAGE}`, method: "PATCH", headers: {}, body: "{}" }, queuedAt: 1 },
+      savedAt: 1,
+      schemaVersion: SCHEMA_VERSION,
+    });
+    answer(() => new Response(JSON.stringify({ page })));
+    setOnline(true);
+    attachAccount("acct", (key) => openDeviceStore(key, adapter));
+    const err = await caught(typed({ content: "two" }));
+    expect(toResult(err)?.error.code).toBe(QUEUED_CODE);
+    await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
   });
 
   it("drops another account's conflicts from memory when the copy changes hands", async () => {

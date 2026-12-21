@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createConflicts, type ConflictRecord } from "@/lib/offline/conflicts";
-import { memoryAdapter } from "@/lib/offline/store";
+import { memoryAdapter, SCHEMA_VERSION } from "@/lib/offline/store";
 
 const record = (key: string, mine: unknown = { content: "mine" }): ConflictRecord => ({
   key,
@@ -41,6 +41,36 @@ describe("the conflict record", () => {
     await store.record(record("page:a", { content: "first" }));
     await store.record(record("page:a", { content: "first" }));
     expect(store.getSnapshot()).toHaveLength(1);
+  });
+
+  // Another tab signed in as someone else and took the copy: these words are not written into it.
+  it("never writes a record into another account's copy, nor reads one from it", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct-a");
+    const tabA = createConflicts(async () => adapter);
+    expect(await tabA.record({ ...record("page:a"), account: "acct-a" })).toBe(true);
+    await adapter.clear();
+    await adapter.setAccount("acct-b");
+
+    await tabA.markAdopted(tabA.getSnapshot()[0]!.id!);
+    expect(await tabA.record({ ...record("page:a", { content: "more" }), account: "acct-a" })).toBe(false);
+    expect(await adapter.keys()).toEqual([]);
+
+    await adapter.put({ key: "conflict:left", value: { ...record("page:a"), account: "acct-a" }, savedAt: 1, schemaVersion: SCHEMA_VERSION });
+    const tabB = createConflicts(async () => adapter);
+    await tabB.hydrate();
+    expect(tabB.getSnapshot()).toEqual([]);
+  });
+
+  it("lets go of a record that was resolved in another tab", async () => {
+    const adapter = memoryAdapter();
+    const one = createConflicts(async () => adapter);
+    const two = createConflicts(async () => adapter);
+    await one.record(record("page:a"));
+    await two.hydrate();
+    await two.resolve(two.getSnapshot()[0]!.id!);
+    await one.hydrate();
+    expect(one.getSnapshot()).toEqual([]);
   });
 
   it("shows at once, and says plainly when the device could not keep it", async () => {
