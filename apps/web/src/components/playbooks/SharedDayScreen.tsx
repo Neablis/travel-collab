@@ -40,6 +40,7 @@ import {
   publishSavedDay,
   searchSavedDayCovers,
   setSavedDayCover,
+  setSavedDayCoverFromUrl,
   unpublishSavedDay,
   type ApiResult,
 } from "@/lib/apiClient";
@@ -299,6 +300,7 @@ export function SharedDayScreen({
       read: () => fetchSavedDayCover(savedDayId),
       search: (q, page) => searchSavedDayCovers(savedDayId, q, page),
       set: (candidate) => setSavedDayCover(savedDayId, candidate),
+      setUrl: (input) => setSavedDayCoverFromUrl(savedDayId, input),
       clear: () => clearSavedDayCover(savedDayId),
     }),
     [savedDayId],

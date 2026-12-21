@@ -75,8 +75,10 @@ import {
   searchSavedDayCovers,
   searchTripCovers,
   setSavedDayCover,
+  setSavedDayCoverFromUrl,
   setSavedDayCoverPosition,
   setTripCover,
+  setTripCoverFromUrl,
   setTripCoverPosition,
   unlinkGuest,
   updateGuest,
@@ -333,6 +335,7 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
       photoPageUrl: "https://unsplash.com/photos/p1",
       downloadLocation: "https://api.unsplash.com/photos/p1/download",
     }),
+  setTripCoverFromUrl: () => setTripCoverFromUrl(TRIP_ID, { url: "https://example.com/a.jpg" }),
   setTripCoverPosition: () => setTripCoverPosition(TRIP_ID, 40),
   clearTripCover: () => clearTripCover(TRIP_ID),
   fetchSavedDayCover: () => fetchSavedDayCover(UUID),
@@ -347,6 +350,7 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
       photoPageUrl: "https://unsplash.com/photos/p1",
       downloadLocation: "https://api.unsplash.com/photos/p1/download",
     }),
+  setSavedDayCoverFromUrl: () => setSavedDayCoverFromUrl(UUID, { url: "https://example.com/a.jpg" }),
   setSavedDayCoverPosition: () => setSavedDayCoverPosition(UUID, 40),
   clearSavedDayCover: () => clearSavedDayCover(UUID),
   fetchSharedTrip: () => fetchSharedTrip("tok"),
@@ -702,6 +706,48 @@ describe("setSavedDayCoverPosition", () => {
     const result = await setSavedDayCoverPosition(UUID, 40);
     expect(sent).toEqual({ id: UUID, body: { position: 40 } });
     expect(result).toMatchObject({ ok: true, value: { position: 40 } });
+  });
+});
+
+describe("setTripCoverFromUrl and setSavedDayCoverFromUrl", () => {
+  const input = { url: "https://example.com/a.jpg", alt: "A harbour", credit: { name: "Ana", url: null } };
+  const stored = { source: "url", url: input.url, alt: "A harbour", credit: input.credit, position: 50 };
+
+  it.each([
+    ["trip", "*/api/trips/:id/cover", (id: string) => setTripCoverFromUrl(id, input)],
+    ["saved day", "*/api/saved-days/:id/cover", (id: string) => setSavedDayCoverFromUrl(id, input)],
+  ] as const)("PUTs the %s's cover route the link and answers the stored cover", async (_what, path, call) => {
+    let sent: unknown = null;
+    server.use(
+      http.put(path, async ({ request, params }) => {
+        sent = { id: params["id"], body: await request.json() };
+        return HttpResponse.json({ cover: stored });
+      }),
+    );
+    const result = await call(UUID);
+    expect(sent).toEqual({ id: UUID, body: input });
+    expect(result).toMatchObject({ ok: true, value: { source: "url", url: input.url } });
+  });
+
+  it("surfaces a refused link's reason, and a quota's retry hint", async () => {
+    server.use(
+      http.put("*/api/trips/:id/cover", () =>
+        HttpResponse.json({ error: "cover-url-rejected", reason: "not-an-image" }, { status: 422 }),
+      ),
+    );
+    expect(await setTripCoverFromUrl(UUID, input)).toEqual({
+      ok: false,
+      error: { status: 422, message: "cover-url-rejected", reason: "not-an-image" },
+    });
+    server.use(
+      http.put("*/api/saved-days/:id/cover", () =>
+        HttpResponse.json({ error: "slow down", reason: "user", retryAfterSeconds: 90 }, { status: 429 }),
+      ),
+    );
+    expect(await setSavedDayCoverFromUrl(UUID, input)).toMatchObject({
+      ok: false,
+      error: { status: 429, retryAfterSeconds: 90 },
+    });
   });
 });
 

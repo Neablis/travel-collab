@@ -7,6 +7,8 @@ import { executeTripCommand } from "@/server/commands";
 import { serverConfig } from "@/server/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, tripCovers } from "@/server/db/schema";
+import { fetchRemoteImage } from "@/server/external/remoteImage/fetchImage";
+import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { offlineCoverPhotos } from "@/server/external/unsplash/offline";
 import { rebuildProjections } from "@/server/projections";
 import { setTripCoverPosition } from "@/server/tripCovers";
@@ -36,6 +38,10 @@ let currentUserId = "";
 vi.mock("@/server/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
+
+// The guarded fetcher is stubbed: a link is checked by fetching it, and no
+// test here reaches the internet. Each test says what the "remote" answers.
+vi.mock("@/server/external/remoteImage/fetchImage", () => ({ fetchRemoteImage: vi.fn() }));
 
 const portCalls = vi.fn();
 vi.mock("@/server/external/unsplash", async (importOriginal) => {
@@ -78,6 +84,15 @@ const pick = (tripId: string, candidate: CoverCandidate) =>
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ candidate }),
+    }),
+    at(tripId),
+  );
+const putLink = (tripId: string, body: unknown) =>
+  PUT(
+    new Request(`http://test/api/trips/${tripId}/cover`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
     }),
     at(tripId),
   );
@@ -371,6 +386,69 @@ describe("PUT, PATCH and DELETE /api/trips/:id/cover", () => {
     expect((await clear(tripId)).status).toBe(400);
     await settle();
     expect(offlineCoverPhotos.pings).toEqual([]);
+  });
+});
+
+// M69 D9-D11: an image link, for whoever may change the cover.
+describe("PUT /api/trips/:id/cover with an image link", () => {
+  const LINK = "https://photos.example.com/harbour.jpg";
+
+  beforeEach(async () => {
+    vi.mocked(fetchRemoteImage).mockReset();
+    vi.mocked(fetchRemoteImage).mockResolvedValue(undefined as never);
+    vi.stubEnv("COVER_PROXY_SECRET", "test-proxy-secret");
+    await db.delete(rateLimitCounters).where(like(rateLimitCounters.bucket, "cover-link-%"));
+  });
+
+  it("stores a checked link with its credit and alt for an editor, centred, and pings nobody", async () => {
+    const tripId = await seedTrip();
+    currentUserId = EDITOR;
+    const res = await putLink(tripId, {
+      url: LINK,
+      alt: "Boats in the harbour",
+      credit: { name: "Ana Reis", url: "https://photos.example.com/ana" },
+    });
+    expect(res.status).toBe(200);
+    const { cover } = TripCoverResponse.parse(await res.json());
+    expect(cover).toMatchObject({
+      source: "url",
+      url: LINK,
+      alt: "Boats in the harbour",
+      credit: { name: "Ana Reis", url: "https://photos.example.com/ana" },
+      position: 50,
+    });
+    expect(fetchRemoteImage).toHaveBeenCalledWith(LINK);
+    expect(await coverOf(tripId)).toMatchObject({ source: "url", url: LINK });
+    await settle();
+    expect(offlineCoverPhotos.pings).toEqual([]);
+  });
+
+  it("answers a refused link with 422 and its reason, storing nothing", async () => {
+    vi.mocked(fetchRemoteImage).mockRejectedValue(new RemoteImageRefused("not-an-image", "text/html"));
+    const tripId = await seedTrip();
+    const res = await putLink(tripId, { url: "https://photos.example.com/page.html" });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "cover-url-rejected", reason: "not-an-image" });
+    expect(await coverOf(tripId)).toBeNull();
+  });
+
+  it("refuses the 31st link of the hour with a 429, and a viewer with a 403 before the fetch", async () => {
+    const tripId = await seedTrip();
+    for (let i = 0; i < 30; i += 1) expect((await putLink(tripId, { url: `${LINK}?n=${i}` })).status).toBe(200);
+    const refused = await putLink(tripId, { url: `${LINK}?n=30` });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ reason: "user" });
+    expect(fetchRemoteImage).toHaveBeenCalledTimes(30);
+
+    currentUserId = VIEWER;
+    expect((await putLink(tripId, { url: LINK })).status).toBe(403);
+    expect(fetchRemoteImage).toHaveBeenCalledTimes(30);
+  });
+
+  it("400s a body that is neither a candidate nor a link", async () => {
+    const tripId = await seedTrip();
+    expect((await putLink(tripId, { url: "" })).status).toBe(400);
+    expect((await putLink(tripId, {})).status).toBe(400);
   });
 });
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SetCoverPositionBody, TripCover, TripCoverResponse } from "@tc/contracts";
+import { SetCoverPositionBody, SetUrlCoverBody, TripCoverResponse } from "@tc/contracts";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route, type HandlerContext } from "@/server/public-api/route";
@@ -9,9 +9,6 @@ import { clearTripCover, getTripCover, setTripCoverFromUrl, setTripCoverPosition
 // URL cover can be set here: picking from Unsplash stays in the app, whose
 // search would spend Caesura's quota on another program's behalf. Moving and
 // clearing work on either kind, on the editor's terms the app's routes use.
-
-/** What `PUT` takes: the URL cover's own fields, without the path we mint. */
-const SetUrlCoverBody = TripCover.options[1].pick({ url: true, alt: true, credit: true, position: true });
 
 /** The app's cover routes refuse a deleted trip's cover the same way. */
 function notDeleted({ trip }: HandlerContext): void {

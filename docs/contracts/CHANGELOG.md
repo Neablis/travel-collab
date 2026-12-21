@@ -13,6 +13,13 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-21 — `SetUrlCoverBody` moves into contracts; the app's cover `PUT` takes a link (M69 part 2)
+- New exported `SetUrlCoverBody` (`url`, `alt`, `credit`, `position`) in `packages/contracts/src/cover.ts`, the shape both `/api/v1` cover routes each defined locally. Unchanged on the wire for them.
+- `PUT /api/trips/{tripId}/cover` (an editor) and `PUT /api/saved-days/{savedDayId}/cover` (the author) accept either `{ candidate }` (as before) or a `SetUrlCoverBody`. A link the guarded fetcher refuses answers 422 `{ error: "cover-url-rejected", reason }`; each person may set 30 covers from links an hour (429, as every quota refusal).
+- Why: M69 D9-D11, the picker's *Use an image link*.
+- Consumers updated: `apps/web` (both v1 cover routes, both app cover routes, `coverRoutes`, `quota`, `apiClient`, `CoverPicker`, `CoverSection`, `SharedDayScreen`).
+- Breaking? no: a new accepted body shape.
+
 ## 2026-12-12 — `AskStreamMetadata` gains `missingDays` (M68 part 7)
 - `AskStreamMetadata` gains the optional sibling `missingDays: number[]` (`WITH_SIBLINGS`, `packages/contracts/src/assistant.ts`), beside a `proposal` or `suggested`: the 1-based days a plan turn was asked to plan that still have no timed activity once its draft and its own changes are counted. Absent when none, and on every turn that is not a plan. An older client ignores it, as it ignores any unknown key.
 - A message of the form `Continue with days 12–14` classifies as `plan` by rule, without a classifier call; the card's *Continue with days…* sends it.

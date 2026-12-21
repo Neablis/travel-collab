@@ -1,8 +1,17 @@
 import { after } from "next/server";
-import { CoverSearchResponse, SetCoverBody, TripCoverResponse, type CoverCandidate, type TripCover } from "@tc/contracts";
+import { z } from "zod";
+import {
+  CoverSearchResponse,
+  SetCoverBody,
+  SetUrlCoverBody,
+  TripCoverResponse,
+  type CoverCandidate,
+  type TripCover,
+} from "@tc/contracts";
 import { drawsOnPricedPlan, entitlementsFor } from "./entitlements/resolver";
+import { RemoteImageRefused } from "./external/remoteImage/guard";
 import { UpstreamError } from "./external/upstream";
-import { consumeQuota, quotaRefusal, unsplashPickQuota, unsplashSearchQuota } from "./quota";
+import { consumeQuota, coverLinkQuota, quotaRefusal, unsplashPickQuota, unsplashSearchQuota } from "./quota";
 import { readBody } from "./readBody";
 
 // What a trip's cover routes and a playbook day's share once each has decided
@@ -83,21 +92,27 @@ export async function coverSearch(request: Request, userId: string, photos: Cove
   }
 }
 
+// A body is a picked candidate or an image link; the two share no field.
+const PutCoverBody = z.union([SetCoverBody, SetUrlCoverBody]);
+
 /**
  * A pick: the body's candidate, re-checked against the cover source, charged
  * to the pick quota (its own, so searching cannot spend it), handed to
  * `store`, and then reported to Unsplash as a download after the response —
  * once per pick, a re-pick of the same photo included (guideline 2). Answers
- * `{ cover }`.
+ * `{ cover }`. A body with an image link instead goes to `coverFromUrl`.
  */
 export async function coverPick(
   request: Request,
   userId: string,
   photos: CoverSource | null,
   store: (candidate: CoverCandidate) => Promise<TripCover>,
+  storeUrl: (input: SetUrlCoverBody) => Promise<TripCover>,
 ): Promise<Response> {
-  const body = await readBody(request, SetCoverBody, "candidate is required");
+  const body = await readBody(request, PutCoverBody, "a candidate or an image link is required");
   if ("error" in body) return body.error;
+  if ("url" in body.data) return coverFromUrl(body.data, userId, storeUrl);
+  // Only a pick needs the Unsplash key: a link works on a deployment without one.
   if (photos === null) return coversUnavailable();
   const { candidate } = body.data;
   // The pick comes from the browser and its links are then shown to everyone
@@ -119,4 +134,28 @@ export async function coverPick(
     }
   });
   return Response.json(TripCoverResponse.parse({ cover }));
+}
+
+/**
+ * A link (M69 D9-D11): charged to the person's link quota before anything is
+ * fetched, then handed to `store`, which fetches it once through the guarded
+ * fetcher and saves nothing if it is refused. A refusal is a 422 with the
+ * reason only: its message can name the address a host resolved to, and a
+ * caller is not told what is inside our network (as `/api/v1` answers).
+ */
+export async function coverFromUrl(
+  input: SetUrlCoverBody,
+  userId: string,
+  store: (input: SetUrlCoverBody) => Promise<TripCover>,
+): Promise<Response> {
+  const quota = await consumeQuota(coverLinkQuota(), userId);
+  if (!quota.allowed) return quotaRefusal(quota);
+  try {
+    return Response.json(TripCoverResponse.parse({ cover: await store(input) }));
+  } catch (error) {
+    if (error instanceof RemoteImageRefused) {
+      return Response.json({ error: "cover-url-rejected", reason: error.reason }, { status: 422 });
+    }
+    throw error;
+  }
 }

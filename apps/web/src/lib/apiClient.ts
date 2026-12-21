@@ -24,6 +24,7 @@ import {
   SavedDay,
   SavedDayModeration,
   SharedTripView,
+  SetUrlCoverBody,
   SuggestionChange,
   TripAccess,
   TripCover,
@@ -938,17 +939,25 @@ export async function acceptSuggestionChanges(
 // day's speak the same schemas, so each pair below is one call at two
 // addresses.
 
-/** A cover route's refusal: `retryAfterSeconds` when it was a 429 that said. */
-export type CoverRefusal = ApiError & { retryAfterSeconds?: number };
+/**
+ * A cover route's refusal: `retryAfterSeconds` when it was a 429 that said, and
+ * `reason` when the body named one (a refused link's 422, why it cannot be a
+ * cover; a quota's 429 names who is over, `user` or `global`).
+ */
+export type CoverRefusal = ApiError & { retryAfterSeconds?: number; reason?: string };
 /** A cover call's outcome: `ApiResult` with the 429's `retryAfterSeconds` on a refusal. */
 export type CoverResult<T> = { ok: true; value: T } | { ok: false; error: CoverRefusal };
 
 /** The refusal with the 429's `retryAfterSeconds`, which both quotas and Unsplash's limit send. */
 function coverRefusal(res: Response) {
-  return refusal(res, (body) =>
-    typeof body.retryAfterSeconds === "number" ? { retryAfterSeconds: body.retryAfterSeconds } : {},
-  );
+  return refusal(res, (body) => ({
+    ...(typeof body.retryAfterSeconds === "number" ? { retryAfterSeconds: body.retryAfterSeconds } : {}),
+    ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+  }));
 }
+
+/** What the picker sends for a link: the contract's `SetUrlCoverBody`, less the framing a new cover never carries. */
+export type CoverLinkInput = Pick<z.input<typeof SetUrlCoverBody>, "url" | "alt" | "credit">;
 
 const tripCoverPath = (tripId: string) => `/api/trips/${tripId}/cover`;
 const savedDayCoverPath = (savedDayId: string) => `/api/saved-days/${savedDayId}/cover`;
@@ -990,6 +999,21 @@ async function putCover(path: string, candidate: CoverCandidate): Promise<CoverR
   }
 }
 
+/** PUT an image link to a cover route, answering the cover as stored, or the refusal with its reason. */
+async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
+  try {
+    const res = await fetch(apiUrl(path), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) return await coverRefusal(res);
+    return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
+  } catch (err) {
+    return networkError(err);
+  }
+}
+
 /** DELETE a cover route's cover. */
 async function deleteCover(path: string): Promise<ApiResult<null>> {
   try {
@@ -1013,6 +1037,11 @@ export function searchTripCovers(tripId: string, q: string, page = 1): Promise<C
 /** Makes `candidate` the trip's cover, and answers the stored cover. */
 export function setTripCover(tripId: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
   return putCover(tripCoverPath(tripId), candidate);
+}
+
+/** Makes the image at a link the trip's cover (an editor); the server checks it is one. Spends the link quota. */
+export function setTripCoverFromUrl(tripId: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
+  return putCoverUrl(tripCoverPath(tripId), input);
 }
 
 /** Moves the trip's cover to `position` (0–100), and answers the stored cover. */
@@ -1051,6 +1080,11 @@ export function searchSavedDayCovers(
 /** Makes `candidate` the day's cover (its author only), and answers the stored cover. */
 export function setSavedDayCover(savedDayId: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
   return putCover(savedDayCoverPath(savedDayId), candidate);
+}
+
+/** Makes the image at a link the day's cover (its author only); the server checks it is one. Spends the link quota. */
+export function setSavedDayCoverFromUrl(savedDayId: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
+  return putCoverUrl(savedDayCoverPath(savedDayId), input);
 }
 
 /** Moves the day's cover to `position` (0–100; its author only), and answers the stored cover. */

@@ -4,7 +4,7 @@ import { coverPick } from "@/server/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
 import { publicLibraryReader } from "@/server/publicLibraryLimit";
 import { readBody } from "@/server/readBody";
-import { clearSavedDayCover, getSavedDayCover, setSavedDayCover, setSavedDayCoverPosition } from "@/server/savedDayCovers";
+import { clearSavedDayCover, getSavedDayCover, setSavedDayCover, setSavedDayCoverFromUrl, setSavedDayCoverPosition } from "@/server/savedDayCovers";
 import { readableSavedDay } from "@/server/savedDays";
 
 // A playbook day's cover photo (M37 part 5): Community CRUD on
@@ -28,13 +28,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ save
   return Response.json(TripCoverResponse.parse({ cover: await getSavedDayCover(savedDayId) }));
 }
 
-/** Makes the picked candidate the day's cover and answers `{ cover }`, with one download ping per pick. */
+/** Makes the picked candidate, or the image at a link, the day's cover and answers `{ cover }`, with one download ping per pick. */
 export async function PUT(request: Request, { params }: { params: Promise<{ savedDayId: string }> }) {
   const { savedDayId } = await params;
   const author = await requireSavedDayAuthor(savedDayId);
   if ("error" in author) return author.error;
   return coverPick(request, author.readerId, getCoverPhotos(), (candidate) =>
     setSavedDayCover(savedDayId, candidate, author.readerId),
+  (link) => setSavedDayCoverFromUrl(savedDayId, link, author.readerId),
   );
 }
 

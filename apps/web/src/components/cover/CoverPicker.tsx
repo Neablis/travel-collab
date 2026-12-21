@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check } from "lucide-react";
 import { UNSPLASH_HOME, unsplashCreditHref, type CoverCandidate, type TripCover } from "@tc/contracts";
 import { CoverCredit } from "@/components/cover/CoverCredit";
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
-import type { ApiResult, CoverRefusal, CoverResult } from "@/lib/apiClient";
+import type { ApiResult, CoverLinkInput, CoverRefusal, CoverResult } from "@/lib/apiClient";
 import { cn } from "@/lib/cn";
 
 // The cover picker (M37, the approved `CoverPicker` artboard): Trip settings
@@ -39,6 +39,8 @@ export type CoverApi = {
   peek?(): TripCover | null | undefined;
   search(q: string, page: number): Promise<CoverResult<CoverCandidate[]>>;
   set(candidate: CoverCandidate): Promise<CoverResult<TripCover>>;
+  /** Makes the image at a link the cover (M69): the server fetches it once to check it is one. */
+  setUrl(input: CoverLinkInput): Promise<CoverResult<TripCover>>;
   clear(): Promise<ApiResult<null>>;
 };
 
@@ -85,6 +87,32 @@ function failureCopy(failure: Exclude<Failure, "unavailable">, call: Call, retry
       : "That's a lot of photo searches for now. Give it a few minutes and try again.";
   }
   return "That didn't work. Try again.";
+}
+
+// Why the server refused a link (`RemoteImageRefusalReason`), in a sentence
+// that says what to do. Anything not listed is the generic line: a new reason
+// on the server must not leave the person with nothing.
+const LINK_REFUSALS: Record<string, string> = {
+  "invalid-url": "That doesn't look like a link.",
+  "url-too-long": "That link is too long to use.",
+  "not-https": "The link has to start with https://.",
+  "not-an-image": "That link isn't an image.",
+  svg: "That image type can't be used. Try a JPEG, PNG or WebP.",
+  "too-large": "That image is too large. Try a smaller one.",
+  "not-renderable": "That image can't be used as a cover.",
+  "private-address": "We couldn't reach that link.",
+  unresolvable: "We couldn't find that address.",
+  unreachable: "We couldn't reach that link.",
+  timeout: "That link took too long to answer.",
+  "upstream-status": "That link didn't give us an image.",
+  "too-many-redirects": "That link sends us around in circles.",
+};
+
+/** The line a refused link shows. */
+function linkFailureCopy(error: CoverRefusal): string {
+  if (error.status === 422 && error.reason !== undefined) return LINK_REFUSALS[error.reason] ?? "That link can't be used.";
+  const kind = failureOf(error);
+  return kind === "quota" ? failureCopy(kind, "pick") : "That didn't work. Try again.";
 }
 
 // The 44px phone floor on an inline link, released at `md` (§13.1, as the
@@ -444,7 +472,169 @@ export function CoverPicker({
             )}
           </>
         ))}
+
+      {/* Not behind the Unsplash probe: a link needs no key, so it still works where the search says "not here yet". */}
+      {canEdit && (
+        <LinkMode
+          setUrl={api.setUrl}
+          disabled={busy}
+          onSet={(next) => {
+            setCover(next);
+            setReadFailed(false);
+            onChange?.(next);
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+/**
+ * *Use an image link* (M69 D9-D11): a disclosure under the search that asks for
+ * the link, an optional credit (a name, and where it links) and an optional
+ * description, and says out loud that the image must be one the person may
+ * share. The server checks the link by fetching it (`Checking the image…`) and
+ * refuses what is not a public image, with a reason shown here; a refusal
+ * changes nothing and keeps what was typed. `Enter` submits, `Esc` closes.
+ */
+function LinkMode({
+  setUrl,
+  disabled,
+  onSet,
+}: {
+  setUrl: CoverApi["setUrl"];
+  disabled: boolean;
+  onSet: (cover: TripCover) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState("");
+  const [creditName, setCreditName] = useState("");
+  const [creditLink, setCreditLink] = useState("");
+  const [alt, setAlt] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const linkRef = useRef<HTMLInputElement>(null);
+  const fieldsId = useId();
+
+  useEffect(() => {
+    if (open) linkRef.current?.focus();
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    setError(null);
+    // The field that had focus is about to unmount; its button is the way back.
+    toggle.current?.focus();
+  }
+
+  async function submit() {
+    const url = link.trim();
+    if (url === "" || checking) return;
+    setChecking(true);
+    setError(null);
+    const name = creditName.trim();
+    const result = await setUrl({
+      url,
+      alt: alt.trim() || null,
+      credit: name === "" ? null : { name, url: creditLink.trim() || null },
+    });
+    setChecking(false);
+    if (!result.ok) return setError(linkFailureCopy(result.error));
+    onSet(result.value);
+    setOpen(false);
+    setLink("");
+    setCreditName("");
+    setCreditLink("");
+    setAlt("");
+    toggle.current?.focus();
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLFormElement>) {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    // Not while a check is out: closing then would hide the answer.
+    if (!checking) close();
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Button
+        ref={toggle}
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={fieldsId}
+        onClick={() => (open ? close() : setOpen(true))}
+        className="self-start font-semibold text-ink"
+      >
+        Use an image link
+      </Button>
+      {open && (
+        <form
+          id={fieldsId}
+          className="flex flex-col gap-2"
+          onKeyDown={onKeyDown}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <Input
+            ref={linkRef}
+            aria-label="Image link"
+            type="url"
+            value={link}
+            onChange={(e) => setLink(e.currentTarget.value)}
+            placeholder="https://"
+            maxLength={2048}
+          />
+          <Text variant="muted">Use an image you have the right to share.</Text>
+          <div className="flex gap-2">
+            <Input
+              aria-label="Credit name (optional)"
+              value={creditName}
+              onChange={(e) => setCreditName(e.currentTarget.value)}
+              placeholder="Credit name (optional)"
+              maxLength={200}
+            />
+            <Input
+              aria-label="Credit link (optional)"
+              type="url"
+              value={creditLink}
+              onChange={(e) => setCreditLink(e.currentTarget.value)}
+              placeholder="Credit link (optional)"
+              maxLength={2048}
+            />
+          </div>
+          <Input
+            aria-label="Description (optional)"
+            value={alt}
+            onChange={(e) => setAlt(e.currentTarget.value)}
+            placeholder="Description (optional)"
+            maxLength={1000}
+          />
+          {checking && (
+            <p role="status" className="text-sm text-slate">
+              Checking the image…
+            </p>
+          )}
+          {error !== null && (
+            <p role="alert" className="text-sm text-danger-ink">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button type="submit" variant="secondary" disabled={disabled || checking || link.trim() === ""}>
+              Use this image
+            </Button>
+            <Button type="button" variant="ghost" onClick={close} disabled={checking}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 

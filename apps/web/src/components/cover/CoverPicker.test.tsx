@@ -1,0 +1,135 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { TripCover } from "@tc/contracts";
+import { tripCoverFactory } from "@tc/factories";
+import type { CoverResult } from "@/lib/apiClient";
+import { CoverPicker, type CoverApi } from "./CoverPicker";
+
+// The picker's *Use an image link* mode (M69 D9-D11). The picker's search and
+// pick are covered through `CoverSection.test.tsx`; this file owns the link.
+
+const LINK = "https://photos.example.com/harbour.jpg";
+
+const urlCover: TripCover = {
+  source: "url",
+  url: LINK,
+  alt: "Boats in the harbour",
+  credit: { name: "Ana Reis", url: "https://photos.example.com/ana" },
+  position: 50,
+  proxySrc: "/api/cover-proxy?u=x",
+};
+
+function apiWith(setUrl: CoverApi["setUrl"]): CoverApi {
+  return {
+    read: vi.fn(async () => ({ ok: true as const, value: null })),
+    search: vi.fn(async () => ({ ok: true as const, value: [] })),
+    set: vi.fn(),
+    setUrl,
+    clear: vi.fn(),
+  };
+}
+
+const ok = async (): Promise<CoverResult<TripCover>> => ({ ok: true, value: urlCover });
+
+async function openMode() {
+  await userEvent.click(await screen.findByRole("button", { name: "Use an image link" }));
+}
+
+describe("CoverPicker — Use an image link", () => {
+  it("sends the link with its credit and description, says it is checking, and reports the new cover", async () => {
+    let finish: (r: CoverResult<TripCover>) => void = () => {};
+    const setUrl = vi.fn(() => new Promise<CoverResult<TripCover>>((resolve) => (finish = resolve)));
+    const onChange = vi.fn();
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={tripCoverFactory.build()} onChange={onChange} />);
+
+    await openMode();
+    expect(screen.getByText("Use an image you have the right to share.")).toBeTruthy();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), LINK);
+    await userEvent.type(screen.getByRole("textbox", { name: "Credit name (optional)" }), "Ana Reis");
+    await userEvent.type(screen.getByRole("textbox", { name: "Credit link (optional)" }), "https://photos.example.com/ana");
+    await userEvent.type(screen.getByRole("textbox", { name: "Description (optional)" }), "Boats in the harbour");
+    await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
+
+    expect(setUrl).toHaveBeenCalledWith({
+      url: LINK,
+      alt: "Boats in the harbour",
+      credit: { name: "Ana Reis", url: "https://photos.example.com/ana" },
+    });
+    expect((await screen.findByRole("status")).textContent).toBe("Checking the image…");
+    expect(onChange).not.toHaveBeenCalled();
+
+    finish({ ok: true, value: urlCover });
+    await screen.findByRole("button", { name: "Use an image link" });
+    expect(onChange).toHaveBeenCalledWith(urlCover);
+    expect(screen.queryByRole("textbox", { name: "Image link" })).toBeNull();
+  });
+
+  it("sends only the link when nothing else is given", async () => {
+    const setUrl = vi.fn(ok);
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), LINK);
+    await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
+    expect(setUrl).toHaveBeenCalledWith({ url: LINK, alt: null, credit: null });
+  });
+
+  it("shows a refused link's reason inline, changes nothing and keeps what was typed", async () => {
+    const setUrl = vi.fn(
+      async (): Promise<CoverResult<TripCover>> => ({
+        ok: false,
+        error: { status: 422, message: "cover-url-rejected", reason: "not-an-image" },
+      }),
+    );
+    const onChange = vi.fn();
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} onChange={onChange} />);
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), "https://photos.example.com/page.html");
+    await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("That link isn't an image.");
+    expect(onChange).not.toHaveBeenCalled();
+    expect((screen.getByRole("textbox", { name: "Image link" }) as HTMLInputElement).value).toBe(
+      "https://photos.example.com/page.html",
+    );
+  });
+
+  it("says so when the person has used up their links for the hour", async () => {
+    const setUrl = vi.fn(
+      async (): Promise<CoverResult<TripCover>> => ({
+        ok: false,
+        error: { status: 429, message: "slow down", reason: "user", retryAfterSeconds: 120 },
+      }),
+    );
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), LINK);
+    await userEvent.click(screen.getByRole("button", { name: "Use this image" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/a lot of cover changes/);
+  });
+
+  it("submits on Enter and closes on Escape without sending anything", async () => {
+    const setUrl = vi.fn(ok);
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), `${LINK}{Escape}`);
+    expect(screen.queryByRole("textbox", { name: "Image link" })).toBeNull();
+    expect(setUrl).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Use an image link" }).matches(":focus")).toBe(true);
+
+    await openMode();
+    await userEvent.type(screen.getByRole("textbox", { name: "Image link" }), `${LINK}{Enter}`);
+    expect(setUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no link mode to someone who may not change the cover, and none that sends an empty link", async () => {
+    const setUrl = vi.fn(ok);
+    const { unmount } = render(<CoverPicker api={apiWith(setUrl)} canEdit={false} initial={null} />);
+    expect(screen.queryByRole("button", { name: "Use an image link" })).toBeNull();
+    unmount();
+
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
+    await openMode();
+    expect((screen.getByRole("button", { name: "Use this image" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
