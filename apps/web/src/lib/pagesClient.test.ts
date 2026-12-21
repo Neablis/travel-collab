@@ -79,7 +79,7 @@ describe("pagesClient", () => {
     const page = pageFixture({ tripId: TRIP_ID });
     const OTHER_PAGE = "00000000-0000-4000-8000-000000000009";
     server.use(...makePagesHandlers([page]));
-    const store = { read: vi.fn(), write: vi.fn(), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
+    const store = { read: vi.fn(), write: vi.fn(), tripIds: vi.fn(async () => []), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
     attachDeviceStore(store);
     await updatePage(TRIP_ID, page.id, { title: "Renamed" });
     attachDeviceStore(null);

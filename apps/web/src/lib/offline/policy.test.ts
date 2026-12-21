@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { tripDetailFixture, uuidFrom } from "@tc/factories";
-import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, tripIdOf } from "@/lib/offline/policy";
+import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, staleAfterWrite, tripIdOf } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -36,6 +36,40 @@ describe("policyFor", () => {
     const row = policyFor(tripKeys.detail(TRIP))!;
     expect(() => row.parse({ nonsense: true })).toThrow();
     expect(row.parse(tripDetailFixture({ tripId: TRIP }))).toMatchObject({ tripId: TRIP });
+  });
+});
+
+describe("staleAfterWrite: which side of the trip a write changes", () => {
+  const KEYS = {
+    detail: tripKeys.detail(TRIP),
+    globals: tripKeys.globals(TRIP),
+    access: tripKeys.access(TRIP),
+    pages: tripKeys.pages(TRIP),
+    page: tripKeys.page(TRIP, PAGE),
+    pageView: tripKeys.pageView(TRIP, PAGE),
+  };
+  const board = [KEYS.detail, KEYS.globals, KEYS.access];
+  const notebook = [KEYS.pages, KEYS.page, KEYS.pageView];
+  const staleOf = (family: string | undefined) => Object.values(KEYS).filter((key) => staleAfterWrite(family, key)).sort();
+
+  it("makes the notebook stale for a page or notebook write, and nothing of the board", () => {
+    expect(staleOf("page")).toEqual([...notebook].sort());
+    expect(staleOf("notebook")).toEqual([...notebook].sort());
+  });
+
+  it("makes the board stale for any other write, and nothing of the notebook", () => {
+    expect(staleOf("trip")).toEqual([...board].sort());
+    expect(staleOf("units")).toEqual([...board].sort());
+  });
+
+  it("makes both stale for the assistant, which can do either, and for a write that does not say", () => {
+    expect(staleOf("assistant")).toEqual(Object.values(KEYS).sort());
+    expect(staleOf(undefined)).toEqual(Object.values(KEYS).sort());
+  });
+
+  it("puts every persisted row on a side, so a new family is judged rather than defaulted", () => {
+    const sides = Object.fromEntries(offlinePolicy.filter((row) => row.persist).map((row) => [row.family, row.side]));
+    expect(sides).toEqual({ pageView: "notebook", page: "notebook", pages: "notebook", detail: "board", globals: "board", access: "board" });
   });
 });
 

@@ -180,18 +180,21 @@ export async function openDeviceStore(
 }
 
 /**
- * Drops every trip whose window (D3) has closed, and what a trip left with no
- * detail to say whether it is open. `warmTrip` drops a trip when it is opened
- * online; this is for the one that never is again, which would otherwise stay on
- * the disk until sign-out. Asked of the stored detail and globals (the globals
- * hold the zone the window's days are counted in), so it needs no network.
+ * Drops every trip whose stored detail and globals say its window (D3) has
+ * closed. `warmTrip` drops a trip when it is opened online; this is for the one
+ * that never is again, which would otherwise stay on the disk until sign-out.
+ *
+ * A trip with no stored detail or no stored globals is left: both are what a
+ * board write drops until the re-read lands, so their absence can mean the
+ * person edited and lost signal, and the notebook beside them is the copy they
+ * need. An orphan costs a few KB, and the next warm or sign-out removes it.
  */
 export async function sweepExpired(store: DeviceStore, clock: { at: number; deviceZone: string }): Promise<void> {
   for (const tripId of await store.tripIds()) {
     const detail = await store.read(tripKeys.detail(tripId));
     const globals = await store.read(tripKeys.globals(tripId));
-    const inWindow = detail !== null && keepsTrip(detail.value as TripDetail, (globals?.value as TripGlobals | undefined) ?? null, clock);
-    if (!inWindow) await store.dropTrip(tripId);
+    if (detail === null || globals === null) continue;
+    if (!keepsTrip(detail.value as TripDetail, globals.value as TripGlobals, clock)) await store.dropTrip(tripId);
   }
 }
 

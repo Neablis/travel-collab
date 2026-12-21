@@ -519,17 +519,19 @@ function dropFromDevice(prefix: string, family: string | undefined, stale: reado
   void quietly(() => store.dropUnder(prefix, isStale));
 }
 
-export type CachedReadOptions = {
+export type CachedReadOptions<T = unknown> = {
   /** Reuse a stored result younger than this. Defaults to `DEDUPE.NAVIGATION`. */
   dedupeMs?: number;
   // True for a read that must be the server's own word (a conflict check): with
   // no network it fails, rather than answering from the device copy. Stated as
   // what the read IS so a caller names no offline machinery (ADR-098).
   authoritative?: boolean;
-  // True for a caller that writes what it reads to the device itself (the warm
-  // step, which must learn of a refused write), so the read does not write it
-  // a second time. Also said as what the caller IS, not as a mechanism.
-  keptByCaller?: boolean;
+  // For a caller that writes what it reads to the device itself (the warm step,
+  // which must learn of a refused write): called with each answer the cache
+  // takes as current, a stored one or a hit, and never with one a write
+  // overlapped, so a stale read is not kept under a fresh time. The read does
+  // not write it a second time. Must not throw.
+  keepWith?: (value: T) => Promise<void>;
 };
 
 /**
@@ -553,11 +555,12 @@ export type CachedReadOptions = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keptByCaller = false }: CachedReadOptions = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith }: CachedReadOptions<T> = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
-    return Promise.resolve(view(key) as ApiResult<T>);
+    const shown = view(key) as ApiResult<T>;
+    return keepWith !== undefined && shown.ok ? keepWith(shown.value).then(() => shown) : Promise.resolve(shown);
   }
 
   // Only a read that is still current may be joined. `invalidate` and
@@ -576,8 +579,9 @@ export function cachedRead<T>(
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
         entries.set(key, { result, storedAt: Date.now() });
-        if (!keptByCaller) keepOnDevice(key, result.value);
+        if (keepWith === undefined) keepOnDevice(key, result.value);
         emitChange();
+        if (keepWith !== undefined) await keepWith(result.value);
       }
       if (result.ok) {
         const tripId = tripIdOf(key);
