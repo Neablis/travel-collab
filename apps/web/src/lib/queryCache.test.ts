@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEDUPE,
   applyOptimistic,
+  holdLatest,
+  peekLatest,
   beginWrite,
   cachedRead,
   clearQueryCache,
@@ -506,6 +508,47 @@ describe("optimistic layers", () => {
     primeCached(key, { members: 5 });
     write.rollback();
     expect(peekCached(key)).toEqual({ members: 5 });
+  });
+});
+
+// What a screen paints over its own state (`useCachedValue`): the newest value anyone gave
+// the key, which an invalidation does not take away (M69 part 6).
+describe("peekLatest", () => {
+  const key = tripKeys.access(TRIP);
+  const plus = { key, apply: (current: unknown) => ({ ...(current as object), w: 1 }) };
+
+  it("keeps the confirmed value after the write's scope clears the entry", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus]);
+    beginWrite(tripKeys.all(TRIP));
+    write.confirm();
+    endWrite(tripKeys.all(TRIP));
+    expect(peekCached(key)).toBeUndefined();
+    expect(peekLatest(key)).toEqual({ members: 1, w: 1 });
+  });
+
+  it("goes back to the value from before a refused write, not to the optimistic one", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus]);
+    beginWrite(tripKeys.all(TRIP));
+    write.rollback();
+    endWrite(tripKeys.all(TRIP));
+    expect(peekLatest(key)).toEqual({ members: 1 });
+  });
+
+  it("takes a screen's own newer value, and a later write is shown over that one, with no entry stored", () => {
+    primeCached(key, { members: 1 });
+    holdLatest(key, { members: 2 });
+    invalidate(tripKeys.all(TRIP));
+    applyOptimistic([plus]);
+    expect(peekLatest(key)).toEqual({ members: 2, w: 1 });
+    expect(peekLatest(key)).toBe(peekLatest(key));
+  });
+
+  it("is forgotten when the cache is cleared", () => {
+    holdLatest(key, { members: 2 });
+    clearQueryCache();
+    expect(peekLatest(key)).toBeUndefined();
   });
 });
 

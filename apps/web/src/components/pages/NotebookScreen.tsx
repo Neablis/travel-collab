@@ -1,17 +1,18 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { TEMPLATE_LIBRARY, isUndeletablePage, missingDefaultTemplates, type TemplateSeed } from "@tc/pages";
 import { newPageDoc } from "@tc/contracts";
 import type { AssistantSuggested, PageContext, PageDoc, PageListEntry, SavedNotebookSummary, TripDetail, TripRole } from "@tc/contracts";
-import { addMissingDefaultNotebooks, createPage, deletePage, fetchPages } from "@/lib/pagesClient";
+import { addMissingDefaultNotebooks, createPage, deletePage, fetchPages, type NotebookList } from "@/lib/pagesClient";
 import { deleteSavedNotebook, fetchSavedNotebooks, instantiateSavedNotebook } from "@/lib/savedNotebooksClient";
 import { RegionError, Skeleton, SkeletonRegion } from "@/components/ui/skeleton";
 import { PHONE_TOUCH } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { fetchTripAccess, fetchTripDetail, type ApiError } from "@/lib/apiClient";
 import { DEDUPE, cachedRead } from "@/lib/queryCache";
+import { useCachedValue } from "@/lib/useCachedValue";
 import { tripKeys } from "@/lib/queryKeys";
 import { provenanceLabel } from "@/lib/pageScope";
 import { formatRelativeInstant } from "@/lib/formatDate";
@@ -210,7 +211,8 @@ const suggestedOnThePlan = (suggested: AssistantSuggested) =>
 // between two notebooks without opening both.
 export function NotebookScreen({ tripId }: { tripId: string }) {
   const router = useRouter();
-  const [pages, setPages] = useState<PageListEntry[] | null>(null);
+  // What this screen read or was answered; `pages` below is that with the writes still on their way.
+  const [read, setPages] = useState<PageListEntry[] | null>(null);
   // The trip itself, for the title block's meta line (SPEC §23: *"the Notebook
   // index gained a title block — 'Notebook' at title scale with the trip name
   // as its meta line… That is where the trip name lives now"*).
@@ -225,6 +227,8 @@ export function NotebookScreen({ tripId }: { tripId: string }) {
   const [trip, setTrip] = useState<TripDetail | null>(null);
   // Who is reading, so the provenance line can say "Yours" without guessing.
   const [viewerId, setViewerId] = useState<string | null>(null);
+  const list = useMemo(() => (read === null ? undefined : { pages: read, viewerId }), [read, viewerId]);
+  const pages = useCachedValue<NotebookList>(tripKeys.pages(tripId), list)?.pages ?? null;
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
