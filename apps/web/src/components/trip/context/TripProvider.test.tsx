@@ -81,6 +81,7 @@ import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { useTripSeed } from "./tripSeed";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
+import { seedFrom } from "@/lib/tripFirstData";
 import { headSeqOf, POLL_INTERVAL_MS } from "./broadcast";
 import { resetQueueDrains } from "./queueDrain";
 
@@ -2278,6 +2279,9 @@ describe("TripProvider fills the device copy", () => {
   it("drops the copy of a trip outside the window instead", async () => {
     const store = copy();
     deviceStoreMock.mockResolvedValue(store);
+    // The window is judged in the trip's zone, so the globals must have been read.
+    const { globals } = seedFrom(tripFirstDataFixture());
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (String(url).endsWith("/globals") ? Response.json({ globals }) : new Response("", { status: 500 }))));
     render(
       <TripProvider tripId="x">
         <Probe />

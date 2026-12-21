@@ -40,5 +40,8 @@ describe("useWarmTrip", () => {
       await deviceStore();
     });
     await vi.waitFor(() => expect(fetchTripDetailMock).toHaveBeenCalledTimes(1));
+    // `waitFor` passes on the first call; a warm that re-ran itself would show a second a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fetchTripDetailMock).toHaveBeenCalledTimes(1);
   });
 });

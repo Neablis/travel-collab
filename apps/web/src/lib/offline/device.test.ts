@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tripDetailFixture, uuidFrom } from "@tc/factories";
+import { seedFrom } from "@/lib/tripFirstData";
+import { tripFirstDataFixture } from "@/test-support/tripFirstData";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { memoryAdapter, openDeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import type { ApiResult } from "@/lib/net";
@@ -7,6 +9,7 @@ import { cachedRead, clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
+const GLOBALS = seedFrom(tripFirstDataFixture()).globals;
 
 /** A trip dated 2027-06-10 to `last`: the sweep drops what is outside its window, so a stored trip needs dates. */
 const endingOn = (tripId: string, last = "2027-06-12") =>
@@ -105,19 +108,44 @@ describe("attachAccount: the retention sweep (D3)", () => {
     // Ended 4 days ago, and 2 days ago.
     for (const [id, last] of [[TRIP, "2027-06-12"], [OTHER, "2027-06-14"]] as const) {
       await mine.write(tripKeys.detail(id), endingOn(id, last));
+      await mine.write(tripKeys.globals(id), GLOBALS);
       await mine.write(tripKeys.pages(id), { pages: [], viewerId: null });
     }
     attachAccount("acct-a", (key) => openDeviceStore(key, adapter));
     await deviceStore();
-    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(OTHER), tripKeys.pages(OTHER)].sort());
+    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(OTHER), tripKeys.globals(OTHER), tripKeys.pages(OTHER)].sort());
   });
 
-  it("drops what a trip left with no detail to say whether it is in the window", async () => {
+  // Edit the board online, lose signal before the re-read lands, close the app: a board write drops
+  // the detail and the globals until they are read again, and the notebook is what is left to read.
+  it.each([
+    { label: "detail", missing: tripKeys.detail },
+    { label: "globals", missing: tripKeys.globals },
+  ])("leaves a trip whose stored $label is gone, since a board write drops it until the re-read lands", async ({ missing }) => {
+    vi.setSystemTime(new Date("2027-06-30T12:00:00Z"));
     const adapter = memoryAdapter();
     const mine = await openDeviceStore("acct-a", adapter);
+    await mine.write(tripKeys.detail(TRIP), endingOn(TRIP));
+    await mine.write(tripKeys.globals(TRIP), GLOBALS);
     await mine.write(tripKeys.pages(TRIP), { pages: [], viewerId: null });
+    await adapter.remove([missing(TRIP)]);
     attachAccount("acct-a", (key) => openDeviceStore(key, adapter));
     await deviceStore();
-    expect(await adapter.keys()).toEqual([]);
+    expect(await adapter.keys()).toContain(tripKeys.pages(TRIP));
+  });
+
+  it("is attached before the sweep finishes, so a read with no signal in a cold start finds the copy", async () => {
+    const adapter = memoryAdapter();
+    const mine = await openDeviceStore("acct-a", adapter);
+    await mine.write(tripKeys.detail(TRIP), endingOn(TRIP));
+    await mine.write(tripKeys.globals(TRIP), GLOBALS);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow: StoreAdapter = { ...adapter, keys: async () => (await gate, adapter.keys()) };
+    attachAccount("acct-a", (key) => openDeviceStore(key, slow));
+    // The open has finished and the sweep is waiting on `keys`.
+    await vi.waitFor(() => expect(cachedRead(tripKeys.detail(TRIP), async () => ({ ok: false, error: { status: 0, message: "" } }))).resolves.toMatchObject({ ok: true }));
+    release?.();
+    await deviceStore();
   });
 });

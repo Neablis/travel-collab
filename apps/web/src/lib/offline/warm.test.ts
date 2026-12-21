@@ -6,9 +6,9 @@ import type { ApiResult } from "@/lib/net";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
-import { attachDeviceStore, clearQueryCache } from "@/lib/queryCache";
+import { attachDeviceStore, beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
-import { attachAccount, detachAccount } from "@/lib/offline/device";
+import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { warmSteps, warmTrip } from "@/lib/offline/warm";
 
 const fetchTripDetailMock = vi.fn();
@@ -123,6 +123,32 @@ describe("warmTrip", () => {
     expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
   });
 
+  // The window is counted in the trip's own zone, which the globals hold: with them unread, the
+  // device's zone would judge it, and a good copy at the edge of its window could be dropped.
+  it("does not judge the window, drop or stamp anything when the globals could not be read", async () => {
+    today("2027-06-16");
+    await store.write(tripKeys.detail(TRIP), dated());
+    await store.write(tripKeys.pages(TRIP), { pages: [], viewerId: null });
+    fetchTripGlobalsMock.mockResolvedValue({ ok: false, error: { status: 500, message: "no" } });
+    expect(await warmTrip(TRIP, { store })).toBe("skipped");
+    expect(await store.read(tripKeys.pages(TRIP))).not.toBeNull();
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
+  });
+
+  it("does not say it saved a copy when a read failed part-way", async () => {
+    today("2027-06-11");
+    fetchTripAccessMock.mockResolvedValue({ ok: false, error: { status: 500, message: "no" } });
+    expect(await warmTrip(TRIP, { store })).toBe("stopped");
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
+  });
+
+  it("still says it saved a copy when a page was deleted meanwhile (a 404 is not a failure)", async () => {
+    today("2027-06-11");
+    fetchPageViewMock.mockResolvedValue({ ok: false, error: { status: 404, message: "gone" } });
+    expect(await warmTrip(TRIP, { store })).toBe("warmed");
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBe(Date.now());
+  });
+
   it("does nothing with no signal, so old data is never stamped as new", async () => {
     today("2027-06-11");
     vi.stubGlobal("navigator", { onLine: false, storage: { persist } });
@@ -210,5 +236,50 @@ describe("a warm with a copy attached", () => {
     await settle();
     // A second warm running alongside would write every key again.
     expect(puts.filter((key, at) => puts.indexOf(key) !== at)).toEqual([]);
+  });
+
+  // The warm's read of a page is slow; a save applies meanwhile and drops the page's device keys. The
+  // read that returns afterwards is older than the server, and must not be written under a fresh time.
+  it("does not keep a read that a write applied during", async () => {
+    today("2027-06-11");
+    let release: () => void = () => undefined;
+    fetchPageViewMock.mockImplementationOnce(async (_trip: string, pageId: string) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return ok({ page: { id: pageId }, publicToken: null, publishable: true });
+    });
+    const warming = warmTrip(TRIP, { store });
+    await vi.waitFor(() => expect(fetchPageViewMock).toHaveBeenCalled());
+    const overtaken = tripKeys.pageView(TRIP, fetchPageViewMock.mock.calls[0]![1] as string);
+    beginWrite(tripKeys.all(TRIP));
+    endWrite(tripKeys.all(TRIP), { applied: true, family: "page" });
+    release();
+    await warming;
+    await settle();
+    expect(puts).not.toContain(overtaken);
+  });
+});
+
+describe("a warm across accounts", () => {
+  it("does not join the previous account's warm of the same trip", async () => {
+    today("2027-06-11");
+    let release: () => void = () => undefined;
+    fetchTripDetailMock.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return ok(dated());
+    });
+    attachAccount("acct-a", (key) => openDeviceStore(key, memoryAdapter()));
+    await deviceStore();
+    const first = warmTrip(TRIP);
+    await vi.waitFor(() => expect(fetchTripDetailMock).toHaveBeenCalledTimes(1));
+    detachAccount();
+    attachAccount("acct-b", (key) => openDeviceStore(key, memoryAdapter()));
+    await deviceStore();
+    // clearQueryCache so the second warm's read is not itself joined to the first's read in flight.
+    clearQueryCache();
+    const second = warmTrip(TRIP);
+    release();
+    expect(await first).toBe("skipped");
+    expect(await second).toBe("warmed");
+    expect(fetchTripDetailMock).toHaveBeenCalledTimes(2);
   });
 });

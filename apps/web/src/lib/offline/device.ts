@@ -49,12 +49,13 @@ export function attachAccount(accountKey: string, open: Open = (key) => openDevi
   opening = open(accountKey).then(
     async (store) => {
       if (mine !== generation) return null;
-      // Before it is handed out, so a warm never races it. A failed sweep costs a stale copy, not the open.
-      await sweepExpired(store, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined);
-      if (mine !== generation) return null;
+      // Attached first: a read that fails with no signal, early in a cold start, must find the copy
+      // rather than none. The sweep follows, and `opening` resolves after it, so a warm never races it.
       attachDeviceStore(store);
       changed();
-      return store;
+      // A failed sweep costs a stale copy, not the open.
+      await sweepExpired(store, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined);
+      return mine === generation ? store : null;
     },
     () => null,
   );

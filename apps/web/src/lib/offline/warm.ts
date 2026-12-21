@@ -35,7 +35,7 @@ export type WarmOutcome =
   | "dropped"
   /** Nothing to do: no signal, no copy attached for this account (or it was detached mid-warm), or the trip could not be read. */
   | "skipped"
-  /** The device refused a write (full, blocked): warming stops rather than keep reading what cannot be kept. */
+  /** The device refused a write (full, blocked), or a read failed part-way: the copy is partial, so it is not stamped as saved. */
   | "stopped";
 
 export type WarmOptions = {
@@ -69,42 +69,64 @@ export const warmSteps: Record<string, (tripId: string, keep: Keep) => Promise<v
   },
 };
 
-/** Warms in flight, so a remount or an online flip mid-warm joins the one running rather than start a second. */
-const running = new Map<string, Promise<WarmOutcome>>();
+/**
+ * Warms in flight, so a remount or an online flip mid-warm joins the one running
+ * rather than start a second. Only for the same copy: the next account's warm of
+ * a trip both can see must not join one that is filling the last account's.
+ */
+const running = new Map<string, { owner: unknown; warm: Promise<WarmOutcome> }>();
 
 /** Never rejects: a trip that cannot be warmed is a trip read from the network, as before. */
-export function warmTrip(tripId: string, options: WarmOptions = {}): Promise<WarmOutcome> {
+export async function warmTrip(tripId: string, options: WarmOptions = {}): Promise<WarmOutcome> {
+  // Offline, a read is answered from the copy this would be writing: it would stamp old data with the time of now.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return "skipped";
+  const device = options.store ?? (await deviceStore());
+  if (device === null) return "skipped";
   const joined = running.get(tripId);
-  if (joined !== undefined) return joined;
-  const warm = warmOnce(tripId, options).finally(() => running.delete(tripId));
-  running.set(tripId, warm);
+  if (joined !== undefined && joined.owner === device) return joined.warm;
+  const warm = warmOnce(tripId, device, options).finally(() => {
+    if (running.get(tripId) === entry) running.delete(tripId);
+  });
+  const entry = { owner: device, warm };
+  running.set(tripId, entry);
   return warm;
 }
 
-async function warmOnce(tripId: string, { store, now = Date.now }: WarmOptions): Promise<WarmOutcome> {
-  // Offline, a read is answered from the copy this would be writing: it would stamp old data with the time of now.
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return "skipped";
-  const device = store ?? (await deviceStore());
-  if (device === null) return "skipped";
+async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date.now }: WarmOptions): Promise<WarmOutcome> {
   // A sign-out wipes the copy this was filling; anything written after would sit on the disk with no owner.
   // A store handed in by a caller is theirs, not the app's attached one.
   const stillAttached = () => store !== undefined || isDeviceStore(device);
 
   // `authoritative`: warming is about what the SERVER says, never what the copy says.
-  // `keptByCaller`: `keep` writes it, once, and is the write that can fail the warm.
-  const read = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) =>
-    cachedRead(key, fetcher, { dedupeMs, authoritative: true, keptByCaller: true });
+  // `keepWith`: `keep` writes the answer, once, and is the write that can fail the warm. The
+  // cache calls it only for an answer it took as current, so a read that a write overtook
+  // is not kept under a fresh time. It records its failure for `keep` rather than throw. The
+  // first two reads only judge the window, and keep nothing: a trip outside it is dropped.
   const written = new Set<string>();
+  // `incomplete`: a read failed for any reason but the page or trip being gone, so the copy is partial.
+  const state: { abort: Error | null; incomplete: boolean } = { abort: null, incomplete: false };
+  const read = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) =>
+    cachedRead(key, fetcher, { dedupeMs, authoritative: true, keepWith: async () => undefined });
   const keep: Keep = async (key, fetcher, dedupeMs) => {
-    const result = await read(key, fetcher, dedupeMs);
-    if (!result.ok || written.has(key)) return result;
-    if (!stillAttached()) throw new Detached();
-    try {
-      await device.write(key, result.value);
-    } catch {
-      throw new DeviceRefused();
-    }
-    written.add(key);
+    const result = await cachedRead(key, fetcher, {
+      dedupeMs,
+      authoritative: true,
+      keepWith: async (value) => {
+        if (written.has(key) || state.abort !== null) return;
+        if (!stillAttached()) {
+          state.abort = new Detached();
+          return;
+        }
+        try {
+          await device.write(key, value);
+          written.add(key);
+        } catch {
+          state.abort = new DeviceRefused();
+        }
+      },
+    });
+    if (state.abort !== null) throw state.abort;
+    if (!result.ok && result.error.status !== 403 && result.error.status !== 404) state.incomplete = true;
     return result;
   };
 
@@ -112,9 +134,12 @@ async function warmOnce(tripId: string, { store, now = Date.now }: WarmOptions):
     const detail = await read(tripKeys.detail(tripId), () => fetchTripDetail(tripId));
     if (!detail.ok) return "skipped";
     const globals = await read(tripKeys.globals(tripId), () => fetchTripGlobals(tripId), DEDUPE.DOCUMENT);
+    // The window is judged in the trip's zone, which the globals hold: without them it would be
+    // judged in the device's, and a good copy at the edge of its window dropped.
+    if (!globals.ok) return "skipped";
     const clock = { at: now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
     if (!stillAttached()) return "skipped";
-    if (!keepsTrip(detail.value, globals.ok ? globals.value : null, clock)) {
+    if (!keepsTrip(detail.value, globals.value, clock)) {
       await device.dropTrip(tripId);
       return "dropped";
     }
@@ -122,6 +147,7 @@ async function warmOnce(tripId: string, { store, now = Date.now }: WarmOptions):
     requestPersistence();
     for (const row of offlinePolicy.filter((r) => r.warm)) await warmSteps[row.family]?.(tripId, keep);
     if (!stillAttached()) return "skipped";
+    if (state.incomplete) return "stopped";
     offlineStatus.noteSaved(tripId, now());
     return "warmed";
   } catch (error) {
