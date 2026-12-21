@@ -1,4 +1,4 @@
-import type { Family } from "@/lib/net";
+import { send } from "@/lib/net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEDUPE,
@@ -19,7 +19,7 @@ import type { ApiResult } from "@/lib/apiClient";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
 import { registerPolicyRow } from "@/lib/offline/policy";
-import { pageFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
+import { pageFixture, tripAccessFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -745,41 +745,77 @@ describe("the device copy", () => {
     expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
   });
 
+  // A write through the one send path. Offline means "as last seen", so it may take nothing off
+  // the device that nothing will put back (M69 re-review).
   describe("a write that settled", () => {
     const PAGE = uuidFrom(7);
+    const GONE = uuidFrom(8);
+    const globals = { days: [], cities: [], tags: [] };
+    const access = tripAccessFixture({ tripId: TRIP });
+    const page = pageFixture({ id: PAGE, tripId: TRIP, title: "Before" });
+    const gone = pageFixture({ id: GONE, tripId: TRIP, title: "Doomed" });
+    const keys = () => [
+      tripKeys.detail(TRIP),
+      tripKeys.globals(TRIP),
+      tripKeys.access(TRIP),
+      tripKeys.pages(TRIP),
+      tripKeys.page(TRIP, PAGE),
+      tripKeys.pageView(TRIP, PAGE),
+      tripKeys.page(TRIP, GONE),
+      tripKeys.pageView(TRIP, GONE),
+    ];
     const kept = async () => {
       await store.write(tripKeys.detail(TRIP), underway());
-      await store.write(tripKeys.pages(TRIP), { pages: [], viewerId: null });
-      await store.write(tripKeys.page(TRIP, PAGE), pageFixture({ id: PAGE, tripId: TRIP }));
-      await store.write(tripKeys.detail(OTHER), underway(OTHER));
+      await store.write(tripKeys.globals(TRIP), globals);
+      await store.write(tripKeys.access(TRIP), access);
+      await store.write(tripKeys.pages(TRIP), { pages: [page, gone], viewerId: null });
+      for (const each of [page, gone]) {
+        await store.write(tripKeys.page(TRIP, each.id), each);
+        await store.write(tripKeys.pageView(TRIP, each.id), { page: each, publicToken: null, publishable: true });
+      }
     };
-
-    const after = async (family: Family) => {
-      await kept();
-      beginWrite(tripKeys.all(TRIP));
-      endWrite(tripKeys.all(TRIP), { applied: true, family });
+    const write = async (body: unknown, { status = 200, method = "POST", removes }: { status?: number; method?: string; removes?: string[] } = {}) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
+      await send(
+        { path: "/api/x", method },
+        { family: "units", optimistic: false, reason: "test", scope: tripKeys.all(TRIP), removes },
+      );
+      vi.unstubAllGlobals();
       await settle();
-      return (await adapter.keys()).sort();
     };
+    const read = async (key: string) => (await store.read(key))?.value;
+    const titles = async () => ((await read(tripKeys.pages(TRIP))) as { pages: { title: string }[] }).pages.map((p) => p.title);
 
-    it("drops only what a board write changes: the notebook stays readable offline", async () => {
-      expect(await after("trip")).toEqual([tripKeys.detail(OTHER), tripKeys.page(TRIP, PAGE), tripKeys.pages(TRIP)].sort());
+    it("leaves every copy readable, and refills the trip from the answer that carries it", async () => {
+      await kept();
+      const next = { ...underway(), name: "Renamed" };
+      await write({ detail: next });
+      expect((await adapter.keys()).sort()).toEqual(keys().sort());
+      clearQueryCache();
+      expect(await cachedRead(tripKeys.detail(TRIP), offline)).toEqual({ ok: true, value: next });
     });
 
-    it("drops only what a notebook write changes: the board stays readable offline", async () => {
-      expect(await after("page")).toEqual([tripKeys.detail(OTHER), tripKeys.detail(TRIP)].sort());
+    it("refills a saved page everywhere it is kept, the notebook list's title included", async () => {
+      await kept();
+      await write({ page: { ...page, title: "After" } });
+      expect(await read(tripKeys.page(TRIP, PAGE))).toMatchObject({ title: "After" });
+      expect(await read(tripKeys.pageView(TRIP, PAGE))).toMatchObject({ publishable: true, page: { title: "After" } });
+      expect(await read(tripKeys.page(TRIP, GONE))).toMatchObject({ title: "Doomed" });
+      expect(await titles()).toEqual(["After", "Doomed"]);
     });
 
-    it("drops the whole trip for a write that can change either (the assistant), and nothing of another trip", async () => {
-      expect(await after("assistant")).toEqual([tripKeys.detail(OTHER)]);
+    it("drops what the write deleted, from the notebook list too, and nothing else", async () => {
+      await kept();
+      await write({ ok: true }, { method: "DELETE", removes: [tripKeys.page(TRIP, GONE), tripKeys.pageView(TRIP, GONE)] });
+      expect((await adapter.keys()).sort()).toEqual(keys().filter((key) => !key.endsWith(GONE)).sort());
+      expect(await titles()).toEqual(["Before"]);
     });
 
     it("leaves the device alone when the write did not go through", async () => {
       await kept();
-      beginWrite(tripKeys.all(TRIP));
-      endWrite(tripKeys.all(TRIP));
-      await settle();
-      expect(await adapter.keys()).toHaveLength(4);
+      await write({ detail: { ...underway(), name: "Refused" } }, { status: 500, removes: [tripKeys.page(TRIP, GONE)] });
+      expect((await adapter.keys()).sort()).toEqual(keys().sort());
+      expect(await read(tripKeys.detail(TRIP))).toMatchObject({ name: underway().name });
     });
   });
 

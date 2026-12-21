@@ -2,6 +2,7 @@ import { isDevLoginEnabled } from "@/lib/devLogin";
 import { isGoogleSignInAvailable } from "@/lib/googleAuth";
 import { AuthScreen } from "@/components/front/AuthScreen";
 import { AUTH_COPY } from "@/components/front/authCopy";
+import { DeviceCopy } from "@/components/offline/DeviceCopy";
 import { NOINDEX, pageMetadata } from "@/lib/siteMetadata";
 import { safeCallbackUrl } from "@/lib/safeCallbackUrl";
 
@@ -67,11 +68,15 @@ export default async function SignInPage({
   const { callbackUrl } = await searchParams;
   const initialCallbackUrl = safeCallbackUrl(typeof callbackUrl === "string" ? callbackUrl : null);
   return (
-    <AuthScreen
-      mode="signin"
-      devLoginEnabled={isDevLoginEnabled()}
-      googleAvailable={isGoogleSignInAvailable()}
-      initialCallbackUrl={initialCallbackUrl}
-    />
+    <>
+      {/* An expired or remotely ended session lands here, having rendered no app shell to empty its copy. */}
+      <DeviceCopy />
+      <AuthScreen
+        mode="signin"
+        devLoginEnabled={isDevLoginEnabled()}
+        googleAvailable={isGoogleSignInAvailable()}
+        initialCallbackUrl={initialCallbackUrl}
+      />
+    </>
   );
 }

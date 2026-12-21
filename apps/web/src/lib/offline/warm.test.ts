@@ -257,7 +257,7 @@ describe("a warm with a copy attached", () => {
     expect(puts.filter((key, at) => puts.indexOf(key) !== at)).toEqual([]);
   });
 
-  // The warm's read of a page is slow; a save applies meanwhile and drops the page's device keys. The
+  // The warm's read of a page is slow; a save applies meanwhile. The
   // read that returns afterwards is older than the server, and must not be written under a fresh time.
   it("does not keep a read that a write applied during", async () => {
     today("2027-06-11");
@@ -270,7 +270,7 @@ describe("a warm with a copy attached", () => {
     await vi.waitFor(() => expect(fetchPageViewMock).toHaveBeenCalled());
     const overtaken = tripKeys.pageView(TRIP, fetchPageViewMock.mock.calls[0]![1] as string);
     beginWrite(tripKeys.all(TRIP));
-    endWrite(tripKeys.all(TRIP), { applied: true, family: "page" });
+    endWrite(tripKeys.all(TRIP));
     release();
     await warming;
     await settle();

@@ -1,7 +1,8 @@
-import { Page, PageListEntry, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
+import { Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
 import { tripNow, type TripNowClock } from "@tc/pages";
 import { z } from "zod";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
+import { tripKeys } from "@/lib/queryKeys";
 
 /**
  * **The one policy table** (ADR-098 decision 4). Each row names a key family
@@ -14,6 +15,9 @@ import type { NotebookList, PageView } from "@/lib/pagesClient";
 
 /** `queue`: the write waits on the device and is sent later. `refuse`: the screen says *Reconnect to edit*. Part 10 acts on it. */
 export type WriteMode = "queue" | "refuse";
+
+/** A write the server took: its JSON answer, and the cache keys of what it deleted. */
+export type AppliedWrite = { answer: unknown; removed: readonly string[] };
 
 export type PolicyRow = {
   /** For a reader of the table, and for a test's failure message. */
@@ -31,11 +35,11 @@ export type PolicyRow = {
    */
   refusal?: "trip" | "key";
   /**
-   * Which writes change this family: `"board"` (the trip's planning data, the
-   * default) or `"notebook"` (its pages). A write makes stale only the families
-   * on its side, so a page autosave does not take the board off the device.
+   * What a write that went through says this family now is, for the copy kept under `key`: the new
+   * value, or `undefined` when its answer says nothing about it and the copy stays as last seen.
+   * This is the only way a write changes a copy, apart from dropping what it deleted.
    */
-  side?: "board" | "notebook";
+  refill?: (kept: unknown, write: AppliedWrite, key: string) => unknown;
   /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
   parse: (value: unknown) => unknown;
 };
@@ -59,7 +63,7 @@ const keep = (
   tail: string,
   shape: z.ZodType,
   writes: WriteMode,
-  { warm = true, refusal = "trip", side = "board" }: { warm?: boolean; refusal?: "trip" | "key"; side?: "board" | "notebook" } = {},
+  { warm = true, refusal = "trip", refill }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill"> = {},
 ): PolicyRow => ({
   family,
   matches: under(tail),
@@ -67,9 +71,39 @@ const keep = (
   warm,
   writes,
   refusal,
-  side,
+  refill,
   parse: (value) => shape.parse(value),
 });
+
+/** `answer[field]`, when a write's answer carries one. */
+function carried(answer: unknown, field: string): unknown {
+  return typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>)[field] : undefined;
+}
+
+/** The page a write answered with, if it did. */
+function answeredPage({ answer }: AppliedWrite): Page | null {
+  const parsed = Page.safeParse(carried(answer, "page"));
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The notebook list after a write: the list it answered with (the default notebooks), else the
+ * kept one without what it deleted and with the page it answered with renamed or added.
+ */
+function refillList(kept: unknown, write: AppliedWrite): unknown {
+  const list = kept as NotebookList;
+  const answered = carried(write.answer, "pages");
+  if (answered !== undefined) return { viewerId: carried(write.answer, "viewerId") ?? list.viewerId, pages: answered };
+  const pages = list.pages.filter((entry) => !write.removed.includes(tripKeys.page(entry.tripId, entry.id)));
+  const page = answeredPage(write);
+  if (page === null) return pages.length === list.pages.length ? undefined : { ...list, pages };
+  const summary = PageSummary.parse(page);
+  const listed = pages.some((entry) => entry.id === page.id);
+  return {
+    ...list,
+    pages: listed ? pages.map((entry) => (entry.id === page.id ? { ...entry, ...summary } : entry)) : [...pages, summary],
+  };
+}
 
 const leaveOut = (family: string, tail: string): PolicyRow => ({
   family,
@@ -85,12 +119,30 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
  * notebook page's queue (its text is typed on, and kept, offline).
  */
 export const offlinePolicy: PolicyRow[] = [
-  keep("pageView", "pageView:", PageViewShape, "queue", { refusal: "key", side: "notebook" }),
-  keep("page", "page:", Page, "queue", { warm: false, refusal: "key", side: "notebook" }),
-  keep("pages", "pages", NotebookListShape, "refuse", { side: "notebook" }),
-  keep("detail", "detail", TripDetail, "refuse"),
+  keep("pageView", "pageView:", PageViewShape, "queue", {
+    refusal: "key",
+    refill: (kept, write, key) => {
+      const page = answeredPage(write);
+      return page !== null && key === tripKeys.pageView(page.tripId, page.id) ? { ...(kept as PageView), page } : undefined;
+    },
+  }),
+  keep("page", "page:", Page, "queue", {
+    warm: false,
+    refusal: "key",
+    refill: (_kept, write, key) => {
+      const page = answeredPage(write);
+      return page !== null && key === tripKeys.page(page.tripId, page.id) ? page : undefined;
+    },
+  }),
+  keep("pages", "pages", NotebookListShape, "refuse", { refill: refillList }),
+  keep("detail", "detail", TripDetail, "refuse", {
+    refill: (_kept, { answer }, key) => {
+      const detail = carried(answer, "detail") as TripDetail | undefined;
+      return detail !== undefined && key === tripKeys.detail(detail.tripId) ? detail : undefined;
+    },
+  }),
   keep("globals", "globals", TripGlobals, "refuse"),
-  keep("access", "access", TripAccess, "refuse"),
+  keep("access", "access", TripAccess, "refuse", { refill: (_kept, { answer }) => carried(answer, "access") }),
   leaveOut("history", "history"),
   leaveOut("weather", "weather"),
 ];
@@ -104,20 +156,9 @@ export function registerPolicyRow(row: PolicyRow): () => void {
   };
 }
 
+/** The row that speaks for `key`, or `null` for a family the table does not name. */
 export function policyFor(key: string): PolicyRow | null {
   return offlinePolicy.find((row) => row.matches(key)) ?? null;
-}
-
-/**
- * Whether a write of `family` (`net.ts`'s `Family`: the resource it changes)
- * makes the device's copy of `key` stale. A page write changes the notebook, the
- * rest of the trip's writes change the board, and the assistant, which can do
- * either, or a write that does not say, changes both.
- */
-export function staleAfterWrite(family: string | undefined, key: string): boolean {
-  if (family === undefined || family === "assistant") return true;
-  const side = policyFor(key)?.side ?? "board";
-  return (family === "page" || family === "notebook") === (side === "notebook");
 }
 
 /** The trip a key belongs to, or `null` for a key outside any trip's family. */

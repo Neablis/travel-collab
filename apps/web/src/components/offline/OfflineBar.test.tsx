@@ -87,6 +87,15 @@ describe("OfflineBar", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 
+  // A screen that does not read again after the signal returns keeps its "answered from the device" note.
+  it("goes when the signal returns, though the screen read nothing again", () => {
+    render(<OfflineBar />);
+    act(() => setOnLine(false));
+    act(() => offlineStatus.noteServed(TRIP, at(9, 5)));
+    act(() => setOnLine(true));
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
   it("names no time when it has none, rather than guess one", () => {
     setOnLine(false);
     render(<OfflineBar />);

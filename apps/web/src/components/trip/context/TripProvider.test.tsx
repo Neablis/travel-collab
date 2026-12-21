@@ -2242,6 +2242,7 @@ describe("TripProvider fills the device copy", () => {
       read: vi.fn(async () => null),
       write: vi.fn(async () => undefined),
       tripIds: vi.fn(async () => []),
+      keys: vi.fn(async () => []),
       dropTrip: vi.fn(async () => undefined),
       dropUnder: vi.fn(async () => undefined),
     };
