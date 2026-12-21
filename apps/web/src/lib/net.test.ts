@@ -112,7 +112,7 @@ describe("send", () => {
 
     it("tells the cache whether the write went through, so the device copy is dropped only for one that did", async () => {
       const dropped = async (response: Response) => {
-        const store = { read: vi.fn(), write: vi.fn(), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string) => undefined) };
+        const store = { read: vi.fn(), write: vi.fn(), tripIds: vi.fn(async () => []), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string) => undefined) };
         attachDeviceStore(store);
         fetchMock.mockResolvedValueOnce(response);
         await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });
@@ -124,7 +124,7 @@ describe("send", () => {
     });
 
     it("names the write's family, so the device drops only what that write changes", async () => {
-      const store = { read: vi.fn(), write: vi.fn(), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
+      const store = { read: vi.fn(), write: vi.fn(), tripIds: vi.fn(async () => []), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
       attachDeviceStore(store);
       fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
       await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });

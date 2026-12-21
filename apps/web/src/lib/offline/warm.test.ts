@@ -3,11 +3,12 @@ import { tripDetailFixture, uuidFrom } from "@tc/factories";
 import { tripFirstDataFixture, FIRST_DATA_OVERVIEW_ID } from "@/test-support/tripFirstData";
 import { seedFrom } from "@/lib/tripFirstData";
 import type { ApiResult } from "@/lib/net";
-import { memoryAdapter, openDeviceStore, type DeviceStore } from "@/lib/offline/store";
-import { offlinePolicy, registerPolicyRow } from "@/lib/offline/policy";
+import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
+import { offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore, clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
+import { attachAccount, detachAccount } from "@/lib/offline/device";
 import { warmSteps, warmTrip } from "@/lib/offline/warm";
 
 const fetchTripDetailMock = vi.fn();
@@ -64,7 +65,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  attachDeviceStore(null);
+  detachAccount();
   for (const mock of [fetchTripDetailMock, fetchTripGlobalsMock, fetchTripAccessMock, fetchPagesMock, fetchPageViewMock]) mock.mockReset();
 });
 
@@ -149,17 +150,65 @@ describe("warmTrip", () => {
 });
 
 describe("the warm steps", () => {
-  it("has one for every family the policy marks warm, so one row is enough", () => {
-    for (const row of offlinePolicy.filter((r) => r.warm)) expect(warmSteps[row.family], row.family).toBeTypeOf("function");
+  // The steps live beside the policy table, not in it, because a step holds a
+  // fetcher and those import the cache, which imports the table: a cycle. The
+  // price is two lists to keep in step, so this holds them to each other.
+  it("has a step for every family the policy marks warm, and no step for any other", () => {
+    const warm = offlinePolicy.filter((r) => r.warm).map((r) => r.family);
+    expect(Object.keys(warmSteps).sort()).toEqual(warm.sort());
+  });
+});
+
+describe("a warm with a copy attached", () => {
+  let puts: string[];
+  let adapter: StoreAdapter;
+  beforeEach(async () => {
+    puts = [];
+    const base = memoryAdapter();
+    adapter = {
+      ...base,
+      put: async (entry) => {
+        puts.push(entry.key);
+        await base.put(entry);
+      },
+    };
+    store = await openDeviceStore("acct-a", adapter, () => Date.now());
+    attachDeviceStore(store);
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("writes each key once, however many reads and steps touch it", async () => {
+    today("2027-06-11");
+    expect(await warmTrip(TRIP, { store })).toBe("warmed");
+    await settle();
+    expect(puts.filter((key, at) => puts.indexOf(key) !== at)).toEqual([]);
+    expect(puts).toContain(tripKeys.pages(TRIP));
   });
 
-  it("leaves a warm row with no step alone", async () => {
+  it("writes nothing after the copy is detached, as a sign-out does mid-warm", async () => {
     today("2027-06-11");
-    const remove = registerPolicyRow({ family: "chat", matches: (k) => k.endsWith(":chat"), persist: true, warm: true, writes: "refuse", parse: (v) => v });
-    try {
-      expect(await warmTrip(TRIP, { store })).toBe("warmed");
-    } finally {
-      remove();
-    }
+    attachAccount("acct-a", async () => store);
+    let release: () => void = () => undefined;
+    fetchPageViewMock.mockImplementation(async (_trip: string, pageId: string) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return ok({ page: { id: pageId }, publicToken: null, publishable: true });
+    });
+    const warming = warmTrip(TRIP);
+    await vi.waitFor(() => expect(fetchPageViewMock).toHaveBeenCalled());
+    detachAccount();
+    await adapter.clear();
+    release();
+    expect(await warming).toBe("skipped");
+    await settle();
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("joins a warm of the same trip already running instead of reading it all again", async () => {
+    today("2027-06-11");
+    const [a, b] = await Promise.all([warmTrip(TRIP, { store }), warmTrip(TRIP, { store })]);
+    expect([a, b]).toEqual(["warmed", "warmed"]);
+    await settle();
+    // A second warm running alongside would write every key again.
+    expect(puts.filter((key, at) => puts.indexOf(key) !== at)).toEqual([]);
   });
 });

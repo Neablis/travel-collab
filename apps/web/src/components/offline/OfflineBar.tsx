@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { Banner } from "@/components/ui/banner";
 import { offlineStatus, type OfflineSnapshot } from "@/lib/offline/status";
@@ -15,29 +16,36 @@ import { useOnline } from "@/lib/useOnline";
  * its own. Mounted once, in the app shell, so the notebook index (which draws
  * no trip header) has it too.
  *
- * The time is the oldest copy actually being shown, if a read has been answered
- * from the device (the honest answer: part of a screen may be older than the
- * rest); otherwise when this browser last saved a trip. With neither, it says
- * only that there is no signal, rather than name a time it does not know.
+ * The time is that of the trip the page is on: the oldest copy actually being
+ * shown, if a read has been answered from the device (the honest answer: part of
+ * a screen may be older than the rest); otherwise when this browser last saved
+ * it. With neither, or on a page that is no trip's (Home, Account), it says only
+ * that there is no signal, rather than name a trip or a time it does not know.
+ *
+ * The status region is always mounted and only its text comes and goes: a live
+ * region is announced for what changes inside it, and one that appears with its
+ * text is often missed.
  */
 export function OfflineBar() {
   const online = useOnline();
   const status = useSyncExternalStore(offlineStatus.subscribe, offlineStatus.getSnapshot, offlineStatus.getSnapshot);
-  if (online) return null;
-  const savedAt = shownSavedAt(status);
+  const tripId = /^\/trips\/([^/]+)/.exec(usePathname() ?? "")?.[1] ?? null;
+  const savedAt = tripId === null ? null : shownSavedAt(status, tripId);
   return (
     // `data-offline-saved-at` is for the e2e spec, which asserts the bar and its time without parsing prose.
-    <Banner variant="warning" className="mx-3 mt-2" data-offline-saved-at={savedAt ?? undefined}>
-      {savedAt === null ? "Offline — you have no signal" : `Offline — showing your trip as saved at ${clockTime(savedAt)}`}
-    </Banner>
+    <div role="status" data-offline-saved-at={online ? undefined : (savedAt ?? undefined)}>
+      {online ? null : (
+        // `role="none"`: the region above is the status, and a screen reader should not meet two.
+        <Banner variant="warning" role="none" className="mx-3 mt-2">
+          {savedAt === null ? "Offline — you have no signal" : `Offline — showing your trip as saved at ${clockTime(savedAt)}`}
+        </Banner>
+      )}
+    </div>
   );
 }
 
-function shownSavedAt({ savedAt, served }: OfflineSnapshot): number | null {
-  const answered = Object.values(served);
-  if (answered.length > 0) return Math.min(...answered);
-  const saved = Object.values(savedAt);
-  return saved.length > 0 ? Math.max(...saved) : null;
+function shownSavedAt({ savedAt, served }: OfflineSnapshot, tripId: string): number | null {
+  return served[tripId] ?? savedAt[tripId] ?? null;
 }
 
 /** `HH:MM` on the device's clock, whatever the locale's habit (the bar's wording is fixed). */

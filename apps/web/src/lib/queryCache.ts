@@ -405,6 +405,11 @@ export function attachDeviceStore(store: DeviceStore | null): void {
   awaitingDetail.clear();
 }
 
+/** Whether `store` is still the attached copy: false after a sign-out or an account change detached it. */
+export function isDeviceStore(store: DeviceStore): boolean {
+  return device === store;
+}
+
 /** Whether a copy is attached: sign-out wipes only one that is, rather than opening a database to find it empty. */
 export function hasDeviceStore(): boolean {
   return device !== null;
@@ -516,6 +521,10 @@ export type CachedReadOptions = {
   // no network it fails, rather than answering from the device copy. Stated as
   // what the read IS so a caller names no offline machinery (ADR-098).
   authoritative?: boolean;
+  // True for a caller that writes what it reads to the device itself (the warm
+  // step, which must learn of a refused write), so the read does not write it
+  // a second time. Also said as what the caller IS, not as a mechanism.
+  keptByCaller?: boolean;
 };
 
 /**
@@ -539,7 +548,7 @@ export type CachedReadOptions = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false }: CachedReadOptions = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keptByCaller = false }: CachedReadOptions = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
@@ -562,7 +571,7 @@ export function cachedRead<T>(
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
         entries.set(key, { result, storedAt: Date.now() });
-        keepOnDevice(key, result.value);
+        if (!keptByCaller) keepOnDevice(key, result.value);
         emitChange();
       }
       if (result.ok) {

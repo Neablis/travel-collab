@@ -1,5 +1,8 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+let pathname: string | null = null;
+vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
+
 import { offlineStatus } from "@/lib/offline/status";
 import { OfflineBar } from "./OfflineBar";
 
@@ -14,6 +17,7 @@ function setOnLine(value: boolean) {
 }
 
 beforeEach(() => {
+  pathname = `/trips/${TRIP}`;
   offlineStatus.reset();
   setOnLine(true);
 });
@@ -24,10 +28,15 @@ afterEach(() => {
 });
 
 describe("OfflineBar", () => {
-  it("is not there while there is a signal", () => {
+  // A live region announces a change to what is already in it; one that arrives with its text is often missed.
+  it("keeps its status region mounted, empty while there is a signal, so the text is announced when it appears", () => {
     offlineStatus.noteSaved(TRIP, at(9, 5));
     render(<OfflineBar />);
-    expect(screen.queryByRole("status")).toBeNull();
+    const region = screen.getByRole("status");
+    expect(region.textContent).toBe("");
+    act(() => setOnLine(false));
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region.textContent).toContain("Offline");
   });
 
   it("says when the trip was saved, once the signal goes, and goes when it is back", () => {
@@ -38,16 +47,26 @@ describe("OfflineBar", () => {
     expect(bar.textContent).toContain("Offline — showing your trip as saved at 09:05");
     expect(bar.getAttribute("data-offline-saved-at")).toBe(String(at(9, 5)));
     act(() => setOnLine(true));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 
-  it("shows the oldest copy actually being shown, ahead of when something was last saved", () => {
+  it("does not call a page that is no trip's 'your trip', whatever was saved", () => {
+    pathname = "/home";
+    offlineStatus.noteSaved(TRIP, at(9, 5));
+    offlineStatus.noteServed(TRIP, at(9, 5));
+    setOnLine(false);
+    render(<OfflineBar />);
+    expect(screen.getByRole("status").textContent).toBe("Offline — you have no signal");
+  });
+
+  it("shows the copy actually being shown, ahead of when something was last saved, and not another trip's", () => {
     offlineStatus.noteSaved(TRIP, at(18, 0));
     offlineStatus.noteServed(TRIP, at(9, 5));
+    offlineStatus.noteSaved(OTHER, at(19, 0));
     offlineStatus.noteServed(OTHER, at(7, 30));
     setOnLine(false);
     render(<OfflineBar />);
-    expect(screen.getByRole("status").textContent).toContain("saved at 07:30");
+    expect(screen.getByRole("status").textContent).toContain("saved at 09:05");
   });
 
   it("draws the time again when a read is answered from the device after the bar is up", () => {
