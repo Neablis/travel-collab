@@ -127,8 +127,8 @@ export interface DeviceStore {
   write(key: string, value: unknown): Promise<void>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
   dropTrip(tripId: string): Promise<void>;
-  /** Everything kept under a key prefix: one entry (a page the server no longer has) or a write's whole scope. */
-  dropUnder(prefix: string): Promise<void>;
+  /** Everything kept under a key prefix, or only what `stale` picks of it: one entry (a page the server no longer has) or the part of a write's scope the write changed. */
+  dropUnder(prefix: string, stale?: (key: string) => boolean): Promise<void>;
 }
 
 /**
@@ -166,8 +166,8 @@ export async function openDeviceStore(
     async dropTrip(tripId) {
       await adapter.remove((await adapter.keys()).filter((key) => tripIdOf(key) === tripId));
     },
-    async dropUnder(prefix) {
-      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix)));
+    async dropUnder(prefix, stale = () => true) {
+      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix) && stale(key)));
     },
   };
 }

@@ -331,7 +331,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
-    if (scope !== undefined) endWrite(scope, { applied });
+    if (scope !== undefined) endWrite(scope, { applied, family: options.family });
   }
   if (write && !res.ok && !options.selfReported) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);

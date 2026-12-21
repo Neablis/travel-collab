@@ -1,5 +1,5 @@
 import type { ApiResult } from "@/lib/net";
-import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { keepsTrip, policyFor, staleAfterWrite, tripIdOf } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
@@ -328,15 +328,15 @@ export function beginWrite(prefix: string): void {
  *
  * `applied` says the server took the write: what the device kept under the scope
  * is then out of date (the page as it was before the save, a deleted page still
- * in the list) and goes, to be kept again by the next read. A write that failed
+ * in the list) and goes, only the side of the trip the write's `family` changes, to be kept again by the next read. A write that failed
  * leaves it, which is what an offline reader has.
  */
-export function endWrite(prefix: string, { applied = false }: { applied?: boolean } = {}): void {
+export function endWrite(prefix: string, { applied = false, family }: { applied?: boolean; family?: string } = {}): void {
   const left = (writing.get(prefix) ?? 1) - 1;
   if (left <= 0) writing.delete(prefix);
   else writing.set(prefix, left);
   invalidate(prefix);
-  if (applied) dropFromDevice(prefix);
+  if (applied) dropFromDevice(prefix, family);
   for (const waiter of [...settleWaiters]) {
     if (writesOverlapping(waiter.prefix)) continue;
     settleWaiters.delete(waiter);
@@ -497,11 +497,16 @@ function forgetOnDevice(key: CacheKey): void {
   else void quietly(() => store.dropTrip(tripId));
 }
 
-/** What a write that went through has made stale on the device: everything kept under its scope. */
-function dropFromDevice(prefix: string): void {
+/**
+ * What a write that went through has made stale on the device: what it changed
+ * under its scope (`staleAfterWrite`). The rest of the trip is still true, and an
+ * autosave must not take the board, the access list and every other page off
+ * the device with it.
+ */
+function dropFromDevice(prefix: string, family: string | undefined): void {
   const store = device;
   if (store === null) return;
-  void quietly(() => store.dropUnder(prefix));
+  void quietly(() => store.dropUnder(prefix, (key) => staleAfterWrite(family, key)));
 }
 
 export type CachedReadOptions = {
