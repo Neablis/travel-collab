@@ -75,6 +75,7 @@ import {
   searchSavedDayCovers,
   searchTripCovers,
   setSavedDayCover,
+  setSavedDayCoverPosition,
   setTripCover,
   setTripCoverPosition,
   unlinkGuest,
@@ -346,6 +347,7 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
       photoPageUrl: "https://unsplash.com/photos/p1",
       downloadLocation: "https://api.unsplash.com/photos/p1/download",
     }),
+  setSavedDayCoverPosition: () => setSavedDayCoverPosition(UUID, 40),
   clearSavedDayCover: () => clearSavedDayCover(UUID),
   fetchSharedTrip: () => fetchSharedTrip("tok"),
   cloneSharedTrip: () => cloneSharedTrip("tok"),
@@ -675,6 +677,31 @@ describe("member writes on the wire", () => {
       ok: false,
       error: { status: 409, message: "The trip's owner cannot be given another role.", code: "invalid" },
     });
+  });
+});
+
+describe("setSavedDayCoverPosition", () => {
+  it("PATCHes the day's cover route with the position and answers the stored cover", async () => {
+    const stored = {
+      source: "unsplash",
+      unsplashId: "p1",
+      urls: { raw: "https://images.unsplash.com/r", regular: "https://images.unsplash.com/g", small: "https://images.unsplash.com/s" },
+      alt: null,
+      photographerName: "Ada",
+      photographerUrl: "https://unsplash.com/@ada",
+      photoPageUrl: "https://unsplash.com/photos/p1",
+      position: 40,
+    };
+    let sent: unknown = null;
+    server.use(
+      http.patch("*/api/saved-days/:id/cover", async ({ request, params }) => {
+        sent = { id: params["id"], body: await request.json() };
+        return HttpResponse.json({ cover: stored });
+      }),
+    );
+    const result = await setSavedDayCoverPosition(UUID, 40);
+    expect(sent).toEqual({ id: UUID, body: { position: 40 } });
+    expect(result).toMatchObject({ ok: true, value: { position: 40 } });
   });
 });
 

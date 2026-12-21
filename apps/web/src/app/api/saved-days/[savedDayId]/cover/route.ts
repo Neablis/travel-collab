@@ -1,9 +1,10 @@
-import { TripCoverResponse } from "@tc/contracts";
+import { SetCoverPositionBody, TripCoverResponse } from "@tc/contracts";
 import { requireSavedDayAuthor } from "@/server/access/saved-day-access";
 import { coverPick } from "@/server/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
 import { publicLibraryReader } from "@/server/publicLibraryLimit";
-import { clearSavedDayCover, getSavedDayCover, setSavedDayCover } from "@/server/savedDayCovers";
+import { readBody } from "@/server/readBody";
+import { clearSavedDayCover, getSavedDayCover, setSavedDayCover, setSavedDayCoverPosition } from "@/server/savedDayCovers";
 import { readableSavedDay } from "@/server/savedDays";
 
 // A playbook day's cover photo (M37 part 5): Community CRUD on
@@ -35,6 +36,21 @@ export async function PUT(request: Request, { params }: { params: Promise<{ save
   return coverPick(request, author.readerId, getCoverPhotos(), (candidate) =>
     setSavedDayCover(savedDayId, candidate, author.readerId),
   );
+}
+
+/**
+ * Moves the day's cover to `{ position }` (0-100) and answers `{ cover }`; a
+ * 404 `no-cover` when there is none to move. The author's call, like a pick.
+ */
+export async function PATCH(request: Request, { params }: { params: Promise<{ savedDayId: string }> }) {
+  const { savedDayId } = await params;
+  const author = await requireSavedDayAuthor(savedDayId);
+  if ("error" in author) return author.error;
+  const body = await readBody(request, SetCoverPositionBody, "position is a whole number from 0 to 100");
+  if ("error" in body) return body.error;
+  const cover = await setSavedDayCoverPosition(savedDayId, body.data.position);
+  if (cover === null) return Response.json({ error: "no-cover" }, { status: 404 });
+  return Response.json(TripCoverResponse.parse({ cover }));
 }
 
 /** Removes the day's cover; answers `{ cover: null }`. */

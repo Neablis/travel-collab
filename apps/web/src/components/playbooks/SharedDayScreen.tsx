@@ -11,6 +11,7 @@ import { CoverCredit } from "@/components/cover/CoverCredit";
 import { CoverImage } from "@/components/cover/CoverImage";
 import { AddCoverLine, CoverMenu, type CoverAction } from "@/components/cover/CoverMenu";
 import { CoverPicker, type CoverApi } from "@/components/cover/CoverPicker";
+import { RepositionCover } from "@/components/cover/RepositionCover";
 import { SharedDayMap } from "./SharedDayMap";
 import { mapPanel } from "./sharedDayFacts";
 import { scopedGeometry } from "./sharedDayGeometry";
@@ -30,6 +31,7 @@ import { Text } from "@/components/ui/text";
 import { formatMoney } from "@/lib/formatMoney";
 import {
   clearSavedDayCover,
+  setSavedDayCoverPosition,
   deleteSavedDay,
   fetchPublicProfile,
   fetchSavedDay,
@@ -580,6 +582,19 @@ export function SharedDayScreen({
   // day with none, the photo's own menu on a day with one (`CoverMenu`).
   // Nobody else is offered either; the routes refuse them regardless.
   const openPicker = () => setChoosingCover(true);
+  // A saved position is patched into the page's cover, as a pick is, so the
+  // band, and nothing else, keeps it without a read. A day another tab took
+  // the cover from answers `no-cover`: nothing to move, so the band says it is
+  // gone rather than offering a retry that cannot work.
+  const saveCoverPosition = async (position: number) => {
+    const result = await setSavedDayCoverPosition(savedDayId, position);
+    if (!result.ok) {
+      if (result.error.message === "no-cover") feed.patch((view) => ({ ...view, cover: null }));
+      return false;
+    }
+    feed.patch((view) => ({ ...view, cover: result.value }));
+    return true;
+  };
   const removeCover = async () => {
     setCoverError(false);
     const result = await clearSavedDayCover(savedDayId);
@@ -598,6 +613,7 @@ export function SharedDayScreen({
           cover={cover}
           back={{ href: backHref, label: backLabel }}
           onCoverAction={isAuthor ? (action) => (action === "change" ? openPicker() : void removeCover()) : null}
+          onSavePosition={saveCoverPosition}
           controlRef={coverControl}
           cities={day.cities.length > 0 ? cityLinks : null}
           title={day.name}
@@ -1322,6 +1338,7 @@ function CoverBand({
   cover,
   back,
   onCoverAction,
+  onSavePosition,
   controlRef,
   cities,
   title,
@@ -1334,8 +1351,10 @@ function CoverBand({
   back: { href: string; label: string };
   /** What the author chose from the photo's menu, or null for every other reader, who gets no menu. */
   onCoverAction: ((action: CoverAction) => void) | null;
+  /** Stores a position from *Reposition*; answers whether it was stored, which keeps the slider open when not. */
+  onSavePosition: (position: number) => Promise<boolean>;
   /** Given a menu, its trigger: where the picker's dialog hands focus back. */
-  controlRef: React.Ref<HTMLButtonElement>;
+  controlRef: React.RefObject<HTMLButtonElement | null>;
   cities: React.ReactNode | null;
   title: string;
   badge: React.ReactNode | null;
@@ -1344,13 +1363,26 @@ function CoverBand({
   /** The id of what kind of day it is, which describes the title; none when the day cannot say. */
   describedBy: string | undefined;
 }) {
+  // The position being tried while repositioning; `null` when not. The
+  // author's *Reposition* is the trip band's, on every viewport (M69 D8).
+  const [draft, setDraft] = useState<number | null>(null);
+  const done = () => {
+    setDraft(null);
+    // The menu's trigger is gone while the slider is open: back to it, not <body>.
+    requestAnimationFrame(() => controlRef.current?.focus());
+  };
+  const save = async (position: number) => {
+    const saved = await onSavePosition(position);
+    if (saved) done();
+    return saved;
+  };
   return (
     <div data-testid="day-cover">
-      <CoverImage photo={cover} veil="paper" priority sizes="100vw" className="h-90 md:h-110">
-        {onCoverAction !== null && (
+      <CoverImage photo={draft === null ? cover : { ...cover, position: draft }} veil="paper" priority sizes="100vw" className="h-90 md:h-110">
+        {onCoverAction !== null && draft === null && (
           <CoverMenu
-            actions={["change", "remove"]}
-            onAction={onCoverAction}
+            actions={["change", "reposition", "remove"]}
+            onAction={(action) => (action === "reposition" ? setDraft(cover.position) : onCoverAction(action))}
             triggerRef={controlRef}
             caption="top-right"
             className="inset-0 size-full"
@@ -1400,6 +1432,15 @@ function CoverBand({
             </div>
           </div>
         </div>
+        {draft !== null && (
+          <RepositionCover
+            initial={cover.position}
+            onChange={setDraft}
+            onSave={save}
+            onCancel={done}
+            className="inset-y-0 z-10"
+          />
+        )}
       </CoverImage>
       <CoverCredit photo={cover} className="px-4 pt-1.5 md:hidden" />
     </div>

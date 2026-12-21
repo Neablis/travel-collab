@@ -9,7 +9,7 @@ import { clearTripCover, setTripCoverPosition } from "@/lib/apiClient";
 import { cn } from "@/lib/cn";
 import { primeCached } from "@/lib/queryCache";
 import { coverKeys } from "@/lib/queryKeys";
-import { PILL, RepositionCover } from "./RepositionCover";
+import { PILL, RepositionCover } from "@/components/cover/RepositionCover";
 
 /**
  * The band's three heights, shared with `TripHeader` (which pulls itself up by
