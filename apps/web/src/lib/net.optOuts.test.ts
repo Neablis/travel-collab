@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OPT_OUT_REASON } from "@/lib/net";
 
@@ -86,9 +86,33 @@ const PINNED = [
   `savedNotebooksClient.ts:saveNotebookAsTemplate notebook ${NYC}`,
   `savedNotebooksClient.ts:deleteSavedNotebook notebook ${NYC}`,
   `savedNotebooksClient.ts:instantiateSavedNotebook notebook ${ID}`,
+  // account, sign-in and the app lock (M69 part 4)
+  `CloseAccountSection.tsx:CloseAccountSection account ACCOUNT`,
+  `ConnectedAppsSection.tsx:ConnectedAppsSection account ACCOUNT`,
+  `PlanSection.tsx:PlanSection account MONEY`,
+  `TokensSection.tsx:TokensSection account ACCOUNT`,
+  `TokensSection.tsx:TokensSection account ACCOUNT`,
+  `TwoStepSection.tsx:TwoStepSection account ACCOUNT`,
+  `useReferralLink.ts:mintReferralCode account ACCOUNT`,
+  `mfaClient.ts:post account AUTH`,
+  `pwaLock.ts:post account AUTH`,
 ];
 
-const FILES = ["apiClient.ts", "pagesClient.ts", "savedNotebooksClient.ts"];
+// Paths from `lib/`. Account and sign-in writes (M69 part 4) sit in components, so a row
+// names the file and the top-level function or component around the call.
+const FILES = [
+  "apiClient.ts",
+  "pagesClient.ts",
+  "savedNotebooksClient.ts",
+  "../components/account/CloseAccountSection.tsx",
+  "../components/account/ConnectedAppsSection.tsx",
+  "../components/account/PlanSection.tsx",
+  "../components/account/TokensSection.tsx",
+  "../components/account/TwoStepSection.tsx",
+  "../components/account/useReferralLink.ts",
+  "mfaClient.ts",
+  "pwaLock.ts",
+];
 
 function optOutsIn(file: string): string[] {
   const source = readFileSync(join(__dirname, file), "utf8");
@@ -100,7 +124,7 @@ function optOutsIn(file: string): string[] {
     const fn = last?.[1] ?? last?.[2] ?? "?";
     const family = /family: "([\w-]+)"/.exec(match[0])?.[1] ?? "?";
     const reason = /reason: OPT_OUT_REASON\.(\w+)/.exec(match[0])?.[1] ?? "?";
-    rows.push(`${file}:${fn} ${family} ${reason}`);
+    rows.push(`${basename(file)}:${fn} ${family} ${reason}`);
   }
   // A literal this regex cannot read (a nested brace) must not slip past the pin.
   expect(rows.length, `${file}: every \`optimistic: false\` must sit in a flat object literal`).toBe(

@@ -5,6 +5,7 @@
 // Nothing here may reach the network or the environment at import.
 
 import type { ClientEvent } from "./analyticsEvents";
+import { send } from "@/lib/net";
 
 /**
  * Where the tracker script is served from: ours, through the route handler
@@ -46,10 +47,7 @@ export interface AnalyticsIdentity {
  */
 export async function readAnalyticsIdentity(): Promise<AnalyticsIdentity | undefined> {
   try {
-    // eslint-disable-next-line no-restricted-globals -- apiClient carries zod and this runs in the root layout's first load (see above)
-    const res = await fetch(new URL("/api/analytics/identity", window.location.origin).toString(), {
-      credentials: "same-origin",
-    });
+    const res = await send({ path: "/api/analytics/identity", credentials: "same-origin" });
     if (res.status !== 200) return undefined;
     return (await res.json()) as AnalyticsIdentity;
   } catch {

@@ -162,6 +162,9 @@ beforeEach(() => {
 });
 
 beforeEach(() => {
+  // Plan and referral reads a screen makes on the side (`useAiEntitled`, `useReferralLink`) go through
+  // `send()` to the page's own origin, which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   // `createBaseMap` installs one for its 0×0-tile-cover fix; jsdom has none.
   vi.stubGlobal(
     "ResizeObserver",

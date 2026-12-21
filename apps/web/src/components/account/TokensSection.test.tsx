@@ -65,7 +65,7 @@ function serve(options: { tokens?: ApiToken[] } = {}) {
   // rows with one key and React warned about it on every run.
   let minted = 0;
   const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
-    const href = String(url);
+    const href = new URL(String(url), "http://localhost").pathname;
     const method = init?.method ?? "GET";
     if (method !== "GET") {
       posted.push({ url: href, method, body: init?.body === undefined ? null : JSON.parse(String(init.body)) });

@@ -34,7 +34,7 @@ function serve(apps: ConnectedApp[], disconnectStatus = 204) {
     vi.fn(async (url: string | URL, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       if (method !== "GET") {
-        calls.push({ url: String(url), method });
+        calls.push({ url: new URL(String(url), "http://localhost").pathname, method });
         return new Response(null, { status: disconnectStatus });
       }
       return new Response(JSON.stringify({ apps }), { status: 200 });

@@ -1,4 +1,5 @@
 import { startAuthentication } from "@simplewebauthn/browser";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // The installed app's lock (M62 D3b, D16): after a chosen idle time, the app is
 // covered until a passkey says the person is back. It is a client gate over a
@@ -154,8 +155,10 @@ export function isPastIdle(setting: LockAfter, lastActive: number | null, now: n
 export type UnlockResult = "unlocked" | "cancelled" | "refused" | "unavailable" | "signed-out" | "offline";
 
 async function post(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }> {
-  // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-  const res = await fetch("/api/mfa/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await send(
+    { path: "/api/mfa/verify", method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    { family: "account", optimistic: false, reason: OPT_OUT_REASON.AUTH },
+  );
   return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
 }
 

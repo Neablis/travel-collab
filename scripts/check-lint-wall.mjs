@@ -1026,10 +1026,10 @@ for (const [name, source, ruleId, what] of [
 }
 
 // The wall's own switch-off count. Each `eslint-disable` that names the wall is a
-// request that goes around `send()`; there were 33 on 2026-12-20 (ADR-099). The
+// request that goes around `send()`; there were 33 on 2026-12-20, 13 after M69 part 4 (ADR-099). The
 // count may only fall, and M69 part 5 takes the ceiling to zero, so a new bypass
 // has to fail here rather than pass one reviewer's eye.
-const FETCH_WALL_DISABLE_CEILING = 33;
+const FETCH_WALL_DISABLE_CEILING = 13;
 {
   const hits = [];
   const walk = (dir) => {

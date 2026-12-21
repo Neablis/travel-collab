@@ -17,6 +17,7 @@ export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError
 
 /** The kinds of write the offline policy will give a mode to (ADR-098). */
 export type Family =
+  | "account"
   | "admin"
   | "assistant"
   | "chat"
@@ -45,6 +46,9 @@ export const OPT_OUT_REASON = {
   OWN_QUEUE: "never optimistic here: the board's units keep their own queue (ADR-066)",
   ASSISTANT: "never optimistic: an assistant call",
   ADMIN: "never optimistic: an admin action",
+  ACCOUNT: "never optimistic: an account, token or connected-app write",
+  AUTH: "never optimistic: a sign-in or second-step write",
+  MONEY: "never optimistic: a billing write",
   COVER_LINK: "never optimistic: a pasted cover link needs the server's refusal reason",
 } as const;
 

@@ -19,6 +19,7 @@ import {
   pastDueSentence,
 } from "@/lib/planCopy";
 import { mintReferralCode, referralLink } from "./useReferralLink";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **The Plan section the design puts at the top of Account settings**
 // (handoff `SPEC.md` §17.4, amended by §29).
@@ -182,8 +183,7 @@ export function PlanSection() {
 
   useEffect(() => {
     let live = true;
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    void fetch("/api/account/plan")
+    void send({ path: "/api/account/plan" })
       .then((res) => (res.ok ? (res.json() as Promise<{ plan: AccountPlanView }>) : null))
       .then((body) => {
         if (!live) return;
@@ -213,8 +213,7 @@ export function PlanSection() {
   async function openPortal() {
     setOpeningPortal(true);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/billing/portal", { method: "POST" });
+      const res = await send({ path: "/api/billing/portal", method: "POST" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.MONEY });
       if (!res.ok) {
         setOpeningPortal(false);
         return;
