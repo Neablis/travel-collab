@@ -68,7 +68,10 @@ test("typing with no signal is kept on the device and saved when it returns", as
   await expect(page.getByTestId("conflict-bar")).toHaveCount(0);
 });
 
-for (const choice of ["Keep mine", "Keep theirs"] as const) {
+for (const [choice, kept] of [
+  ["Keep mine", "Bring a coat. And boots."],
+  ["Keep theirs", "Pack light."],
+] as const) {
   test(`a page saved elsewhere meanwhile raises the conflict bar: ${choice}`, async ({ page, context, browser }) => {
     test.slow();
     const { tripId, pageId } = await openPage(page);
@@ -94,7 +97,6 @@ for (const choice of ["Keep mine", "Keep theirs"] as const) {
       // Ten seconds with Undo, then it is done.
       await expect(bar.getByRole("button", { name: "Undo" })).toBeVisible();
       await expect(bar).toHaveCount(0, { timeout: 20_000 });
-      const kept = choice === "Keep mine" ? "Bring a coat. And boots." : "Pack light.";
       await expect.poll(() => serverText(page.request, tripId, pageId)).toContain(kept);
       await expect(page.getByText(kept)).toBeVisible();
     } finally {
