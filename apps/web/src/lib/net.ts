@@ -122,6 +122,11 @@ export type SendOptions = {
    */
   selfReported?: true;
   /**
+   * The request is not put on the wire until this settles. The change shows, and takes its place
+   * in the send order, at once. Retry's, for two writes to one key (`retryFailedSends`).
+   */
+  after?: Promise<unknown>;
+  /**
    * A write scope to hold open around the request (`queryCache.beginWrite`), so
    * the cached reads under it are cleared on the way out, whatever the outcome.
    */
@@ -182,11 +187,21 @@ export function getSendFailures(): readonly SentFailure[] {
   return failed;
 }
 
-/** Send every failed write again, with the key it first carried. One that fails again is listed again. */
+/**
+ * Send every failed write again, with the key it first carried. One that fails again is listed again.
+ * Writes that share a key go one at a time, in the order they were first sent: at once, the server
+ * could apply the newer first and leave the older value on top.
+ */
 export function retryFailedSends(): void {
-  const batch = failed;
+  const batch = [...failed].sort((a, b) => a.order - b.order);
   setFailed([]);
-  for (const { request, options } of batch) void send(request, options).catch(() => {});
+  const last = new Map<CacheKey, Promise<unknown>>();
+  for (const { request, options, keys } of batch) {
+    const earlier = keys.flatMap((key) => last.get(key) ?? []);
+    const after = earlier.length > 0 ? Promise.all(earlier) : undefined;
+    const sent = send(request, { ...options, after }).catch(() => {});
+    for (const key of keys) last.set(key, sent);
+  }
 }
 
 /** Forget the failed writes without sending them. For tests. */
@@ -321,6 +336,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   let res: Response;
   let applied = false;
   try {
+    if (options.after !== undefined) await options.after;
     // A bare read keeps the one-argument call it always made.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // Settled before the scope closes, so the entries it clears are the ones the

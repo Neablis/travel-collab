@@ -405,6 +405,24 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toEqual([]);
   });
 
+  // M69 re-review: two failures on one key, resent at once, can be applied in either order.
+  it("resends two failures on one key one at a time, in the order they were first sent", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), AFFECTS_COVER);
+    await send(PATCH(70), AFFECTS_COVER);
+    const older = held();
+    fetchMock.mockReturnValueOnce(older.promise);
+    retryFailedSends();
+    const bodies = () => fetchMock.mock.calls.slice(2).map((call) => (call[1] as RequestInit).body);
+    // Both changes show at once; only the older is on the wire.
+    expect(peekCached(key)).toEqual({ ...COVER, position: 70 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bodies()).toEqual([JSON.stringify({ position: 30 })]);
+    older.answer(ok());
+    await vi.waitFor(() => expect(bodies()).toEqual([JSON.stringify({ position: 30 }), JSON.stringify({ position: 70 })]));
+  });
+
   it("is listed again when the retry fails too", async () => {
     primeCached(key, COVER);
     fetchMock.mockResolvedValue(refused(500));
