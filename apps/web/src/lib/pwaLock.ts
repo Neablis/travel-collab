@@ -184,7 +184,8 @@ export async function unlockWithPasskey(): Promise<UnlockResult> {
     if (verified.status === 401 && verified.body?.error === "unauthenticated") return "signed-out";
     return verified.status === 200 && verified.body?.unlocked === true ? "unlocked" : "refused";
   } catch {
-    // Only `fetch` can throw here: the prompt's own errors are caught above.
+    // A rejected request is the only throw here: the prompt's own errors are caught
+    // above, and the opt-out `send()` insists on is a literal.
     return "offline";
   }
 }

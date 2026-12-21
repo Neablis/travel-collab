@@ -2,7 +2,10 @@
 // `track()`, and the two paths the Umami script and its collect endpoint are
 // served from on our own origin.
 //
-// Nothing here may reach the network or the environment at import.
+// Nothing here makes a request at import. It does import `lib/net` (every
+// browser request goes through `send()`, ADR-099), and so `config`, which reads
+// `process.env` at import, and `queryCache`. None of them may carry zod: this
+// file is on every page's first load (`analyticsFirstLoad.test.ts`).
 
 import type { ClientEvent } from "./analyticsEvents";
 import { send } from "@/lib/net";

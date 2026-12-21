@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 // Review of #309, finding 2.4: the picker's options were a hand-written list,
@@ -21,7 +21,16 @@ vi.mock("@/lib/apiClient", () => ({
 import { InviteRole } from "@tc/contracts";
 import { InviteDialog } from "./InviteDialog";
 
-afterEach(cleanup);
+// InviteDialog mounts the referral-link reader; with no server behind the unit
+// lane, a 500 is the quietest answer it already handles.
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it("offers every role the contract makes invitable, a new one included", () => {
   render(<InviteDialog tripId="t" open onOpenChange={() => {}} gated={false} onCreated={() => {}} />);
