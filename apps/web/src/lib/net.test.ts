@@ -399,6 +399,28 @@ describe("a failed optimistic write", () => {
     await vi.waitFor(() => expect(bodies()).toEqual([JSON.stringify({ position: 30 }), JSON.stringify({ position: 70 })]));
   });
 
+  // M69 re-review 2: a write made while a retry still waited its turn overtook it.
+  it("holds a new write to a key behind the retries still queued on it", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), AFFECTS_COVER);
+    await send(PATCH(70), AFFECTS_COVER);
+    const older = held();
+    const newer = held();
+    fetchMock.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    retryFailedSends();
+    const made = send(PATCH(90), AFFECTS_COVER);
+    const bodies = () => fetchMock.mock.calls.slice(2).map((call) => (call[1] as RequestInit).body);
+    const sent = (...positions: number[]) => positions.map((position) => JSON.stringify({ position }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bodies()).toEqual(sent(30));
+    older.answer(ok());
+    await vi.waitFor(() => expect(bodies()).toEqual(sent(30, 70)));
+    newer.answer(ok());
+    await made;
+    expect(bodies()).toEqual(sent(30, 70, 90));
+  });
+
   it("is listed again when the retry fails too", async () => {
     primeCached(key, COVER);
     fetchMock.mockResolvedValue(refused(500));
