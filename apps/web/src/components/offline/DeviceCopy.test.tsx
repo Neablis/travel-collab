@@ -9,13 +9,22 @@ vi.mock("@/lib/offline/device", () => ({
   detachAccount: () => detachAccountMock(),
 }));
 
+const wipeMock = vi.fn(async () => undefined);
+vi.mock("@/lib/offline/store", () => ({ wipeDeviceStore: () => wipeMock() }));
+
 import { DeviceCopy } from "./DeviceCopy";
 
 afterEach(() => {
   cleanup();
   attachAccountMock.mockReset();
   detachAccountMock.mockReset();
+  wipeMock.mockClear();
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => true });
 });
+
+function setOnLine(value: boolean) {
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+}
 
 describe("DeviceCopy", () => {
   it("opens the copy for the signed-in account", () => {
@@ -45,5 +54,39 @@ describe("DeviceCopy", () => {
     vi.unstubAllGlobals();
     expect(attachAccountMock).not.toHaveBeenCalled();
     expect(detachAccountMock).not.toHaveBeenCalled();
+  });
+
+  // A session that ended elsewhere (expired, the account closed on another device, an admin's MFA
+  // reset) never reaches this page's Sign out, so the copy would stay on the disk, readable.
+  it("empties the copy, not only detaches it, once the session is confirmed gone while online", async () => {
+    render(
+      <SessionUserProvider noSessionCookie>
+        <DeviceCopy />
+      </SessionUserProvider>,
+    );
+    await vi.waitFor(() => expect(wipeMock).toHaveBeenCalledTimes(1));
+  });
+
+  it("never empties the copy offline: a session that could not be confirmed is not one that ended", () => {
+    setOnLine(false);
+    render(
+      <SessionUserProvider noSessionCookie>
+        <DeviceCopy />
+      </SessionUserProvider>,
+    );
+    expect(detachAccountMock).toHaveBeenCalled();
+    expect(wipeMock).not.toHaveBeenCalled();
+  });
+
+  it("never empties the copy while the session is still being asked, or for a signed-in account", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    render(<DeviceCopy />);
+    render(
+      <SessionUserProvider initialUser={{ id: "acct-a" }}>
+        <DeviceCopy />
+      </SessionUserProvider>,
+    );
+    vi.unstubAllGlobals();
+    expect(wipeMock).not.toHaveBeenCalled();
   });
 });

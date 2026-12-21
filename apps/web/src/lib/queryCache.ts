@@ -413,11 +413,6 @@ export function isDeviceStore(store: DeviceStore): boolean {
   return device === store;
 }
 
-/** Whether a copy is attached: sign-out wipes only one that is, rather than opening a database to find it empty. */
-export function hasDeviceStore(): boolean {
-  return device !== null;
-}
-
 /**
  * Answers for a trip's non-detail families that landed before its detail did.
  * The window (D3) is the detail's to say, and the page screen reads both at
@@ -502,7 +497,25 @@ function forgetOnDevice(key: CacheKey): void {
   const tripId = tripIdOf(key);
   if (store === null || tripId === null) return;
   if (policyFor(key)?.refusal === "key") void quietly(() => store.dropUnder(key));
-  else void quietly(() => store.dropTrip(tripId));
+  else {
+    void quietly(() => store.dropTrip(tripId));
+    offlineStatus.forget(tripId);
+  }
+}
+
+/**
+ * Rewrites what the device kept under `key` from the answer to a write that
+ * changed it (a saved page), when the device keeps one. Nothing kept, nothing
+ * written: this refills a copy, it does not start one, so the window (D3) was
+ * already decided when the copy was made.
+ */
+export function amendKept(key: CacheKey, amend: (kept: unknown) => unknown): void {
+  const store = device;
+  if (store === null) return;
+  void quietly(async () => {
+    const kept = await store.read(key);
+    if (kept !== null) await store.write(key, amend(kept.value));
+  });
 }
 
 /**
@@ -532,6 +545,12 @@ export type CachedReadOptions<T = unknown> = {
   // overlapped, so a stale read is not kept under a fresh time. The read does
   // not write it a second time. Must not throw.
   keepWith?: (value: T) => Promise<void>;
+  /**
+   * False for a read whose answer is only being kept on the device (the warm's
+   * notebook pages): it is handed to `keepWith` and not held in memory, which
+   * would otherwise grow with every page of every trip opened. Default true.
+   */
+  inMemory?: boolean;
 };
 
 /**
@@ -555,58 +574,60 @@ export type CachedReadOptions<T = unknown> = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith }: CachedReadOptions<T> = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true }: CachedReadOptions<T> = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
     const shown = view(key) as ApiResult<T>;
-    return keepWith !== undefined && shown.ok ? keepWith(shown.value).then(() => shown) : Promise.resolve(shown);
+    // What is kept is the stored answer, never the optimistic layers over it, and nothing while a
+    // write could still move it: a value the server then refuses must not be kept under a fresh time.
+    const stored = hit.result;
+    if (keepWith !== undefined && stored.ok && layersOn(key).length === 0 && !writeOutstandingFor(key)) {
+      return keepWith(stored.value as T).then(() => shown);
+    }
+    return Promise.resolve(shown);
   }
 
   // Only a read that is still current may be joined. `invalidate` and
   // `clearQueryCache` DETACH the requests they supersede (rather than merely
   // marking them), so what is left here is never pre-write.
+  // A reader joining a read on the wire shares its NETWORK answer, not its policy: whether a
+  // failure is then answered from the device depends on what the joiner asked for.
   const pending = inFlight.get(key);
-  if (pending !== undefined) return pending.promise as Promise<ApiResult<T>>;
+  if (pending !== undefined) return pending.promise.then((result) => settle(key, result, authoritative)) as Promise<ApiResult<T>>;
 
   const token = ++clock;
   const request = (async (): Promise<ApiResult<T>> => {
     try {
       const result = await read();
-      // The clock check is what makes a write during this read win; the
-      // write-scope check is re-read HERE rather than reused from above,
-      // because a write can open after this read started.
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
-        entries.set(key, { result, storedAt: Date.now() });
+        if (inMemory) entries.set(key, { result, storedAt: Date.now() });
         if (keepWith === undefined) keepOnDevice(key, result.value);
-        emitChange();
+        if (inMemory) emitChange();
         if (keepWith !== undefined) await keepWith(result.value);
       }
       if (result.ok) {
         const tripId = tripIdOf(key);
         if (tripId !== null) offlineStatus.clearServed(tripId);
-        return result;
+      } else if (result.error.status === 403 || result.error.status === 404) {
+        forgetOnDevice(key);
       }
-      if (result.error.status === 403 || result.error.status === 404) forgetOnDevice(key);
-      if (result.error.status === 0 && !authoritative) return await answerFromDevice(key, result);
       return result;
     } catch (err) {
-      const failure: ApiResult<T> = {
-        ok: false,
-        error: { status: 0, message: err instanceof Error ? err.message : "Network error" },
-      };
-      return authoritative ? failure : await answerFromDevice(key, failure);
+      return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
     } finally {
-      // Only if this slot is still OURS. A detached request finishing late must
-      // not evict the newer read that replaced it, or that newer read's
-      // followers would each start a duplicate request.
       if (inFlight.get(key)?.token === token) inFlight.delete(key);
     }
   })();
 
   inFlight.set(key, { token, promise: request as Promise<ApiResult<unknown>> });
-  return request;
+  return request.then((result) => settle(key, result, authoritative));
+}
+
+/** What a reader gets for the network's answer: with no network, the device's copy unless the read must be the server's own word. */
+async function settle<T>(key: CacheKey, result: ApiResult<T>, authoritative: boolean): Promise<ApiResult<T>> {
+  return !result.ok && result.error.status === 0 && !authoritative ? answerFromDevice(key, result) : result;
 }
 
 /**

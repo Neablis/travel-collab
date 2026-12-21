@@ -64,12 +64,12 @@ describe("signOutHere and the device copy", () => {
     expect(offline.ok).toBe(false);
   });
 
-  it("does not open the device database when no copy is attached", async () => {
-    adapter = memoryAdapter();
-    const open = vi.spyOn(indexedDB, "open");
+  // `/signin/verify` has no AppShell, so its Sign out finds nothing attached.
+  it("empties a copy left on disk even when none is attached to this page", async () => {
+    await keepATrip();
     signOutHere("u1");
     await vi.waitFor(() => expect(signedOutWith).toHaveLength(1));
-    expect(open).not.toHaveBeenCalled();
+    expect(signedOutWith[0]).toEqual({ keys: [], account: null });
   });
 
   it("still signs out when the device copy cannot be emptied", async () => {

@@ -29,6 +29,14 @@ describe("offlineStatus", () => {
     expect(offlineStatus.getSnapshot().served).toEqual({ [OTHER]: 100 });
   });
 
+  it("forgets one trip's saved and served times when its copy goes", () => {
+    offlineStatus.noteSaved(TRIP, 100);
+    offlineStatus.noteServed(TRIP, 100);
+    offlineStatus.noteSaved(OTHER, 50);
+    offlineStatus.forget(TRIP);
+    expect(offlineStatus.getSnapshot()).toEqual({ savedAt: { [OTHER]: 50 }, served: {} });
+  });
+
   it("hands a subscriber a new snapshot only when something changed", () => {
     const listener = vi.fn();
     const stop = offlineStatus.subscribe(listener);
