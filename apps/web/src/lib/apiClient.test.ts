@@ -1775,7 +1775,7 @@ describe("optimistic cover writes", () => {
     await removal;
   });
 
-  it("puts the cover back when a pick or a removal is refused, and does not list the refusal for Retry", async () => {
+  it("puts the cover back when a pick or a removal fails, and lists each for Retry", async () => {
     const old = { ...cover, unsplashId: "old", position: 10 };
     primeCached(coverKeys.trip(TRIP_ID), old);
     server.use(
@@ -1787,8 +1787,8 @@ describe("optimistic cover writes", () => {
     expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
     expect(await clearTripCover(TRIP_ID)).toMatchObject({ ok: false });
     expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
-    // The picker and the band report these themselves.
-    expect(getSendFailures()).toEqual([]);
+    expect(getSendFailures()).toHaveLength(2);
+    clearSendFailures();
   });
 
   it("does not touch a playbook day's cover, which the screen holds itself", async () => {

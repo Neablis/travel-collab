@@ -74,6 +74,7 @@ vi.mock("maplibre-gl", () => {
 });
 
 import { SharedDayScreen, ledgerLabel } from "./SharedDayScreen";
+import { retryFailedSends } from "@/lib/net";
 import { pendingPlaybookAddDay, rememberPlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { holdReview } from "./reviewQueue";
 
@@ -1931,6 +1932,12 @@ describe("a day's cover", () => {
       release();
       expect(await screen.findByTestId("day-cover")).toBeTruthy();
       expect(await screen.findByText("Couldn’t remove the cover. Try again.")).toBeTruthy();
+
+      // The save light's Retry landing: nothing is left to say.
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+      await act(async () => retryFailedSends());
+      await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+      expect(screen.queryByText("Couldn’t remove the cover. Try again.")).toBeNull();
     });
 
     it("moves a repositioned cover before the answer, and puts it back on a refusal", async () => {
