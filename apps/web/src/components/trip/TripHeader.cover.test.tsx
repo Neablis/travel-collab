@@ -28,7 +28,8 @@ import { TripProvider } from "@/components/trip/context/TripProvider";
 import { EditorHost } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
 import { cachedRead, peekCached, primeCached } from "@/lib/queryCache";
-import { getSendFailures } from "@/lib/net";
+import { clearSendFailures } from "@/lib/net";
+import { SaveLightMark, SaveLightProvider } from "@/components/SaveLight";
 import { coverKeys } from "@/lib/queryKeys";
 import { setViewportMatches } from "../../../vitest.setup";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
@@ -179,11 +180,56 @@ describe("TripHeader — the cover band", () => {
     await waitFor(() => expect(addCover()!.matches(":focus")).toBe(true));
   });
 
+  // Exit gate "covers are optimistic": a write the server could not take comes
+  // back off, and the save light offers it again.
+  it.each([
+    ["a new position", "patch" as const],
+    ["a removal", "delete" as const],
+  ])("offers Retry on the save light for %s that failed, and Retry sends it again", async (_, method) => {
+    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
+    let failing = true;
+    let sent = 0;
+    server.use(
+      http[method](`/api/trips/${TRIP}/cover`, () => {
+        sent++;
+        if (failing) return HttpResponse.json({ error: "no" }, { status: 500 });
+        return method === "delete"
+          ? HttpResponse.json({})
+          : HttpResponse.json({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 31 }) });
+      }),
+    );
+    render(
+      <SaveLightProvider>
+        <SaveLightMark />
+        <TripProvider tripId={TRIP}>
+          <EditorHost>
+            <TripHeader tripId={TRIP} />
+          </EditorHost>
+        </TripProvider>
+      </SaveLightProvider>,
+    );
+    if (method === "delete") await choose("Remove");
+    else {
+      await choose("Reposition");
+      await userEvent.keyboard("{ArrowUp}{Enter}");
+    }
+    const retry = await screen.findByRole("button", { name: "Retry saving 1 change" });
+    // Rolled back while it waits.
+    expect((await screen.findByRole("img", { name: "Lake roofs" })).style.objectPosition).toBe("center 30%");
+
+    failing = false;
+    await userEvent.click(retry);
+    await waitFor(() => expect(sent).toBe(2));
+    if (method === "delete") await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
+    else await waitFor(() => expect(screen.getByRole("img", { name: "Lake roofs" }).style.objectPosition).toBe("center 31%"));
+    expect(screen.queryByRole("button", { name: /Retry saving/ })).toBeNull();
+    clearSendFailures();
+  });
+
   // Review of PR 585: a failed Remove's alert outlived the cover it was about, and still showed over
   // a reframed or a new photo. Since M69 a Remove is optimistic: the band goes the moment it is sent,
-  // and a refusal brings the same cover back, says so on it, and puts focus back on it. The save
-  // light does not say it a second time.
-  it("brings the cover back when a Remove is refused, says so once, and a later save clears it", async () => {
+  // and a refusal brings the same cover back, says so on it, and puts focus back on it.
+  it("brings the cover back when a Remove is refused, says so, and a later save clears it", async () => {
     server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
     const release = heldDelete(500);
     await renderHeader();
@@ -194,7 +240,6 @@ describe("TripHeader — the cover band", () => {
     release();
     expect(await screen.findByRole("img", { name: "Lake roofs" })).toBeTruthy();
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t remove the cover.");
-    expect(getSendFailures()).toEqual([]);
     await waitFor(() => expect(band()!.matches(":focus")).toBe(true));
 
     await choose("Reposition");
