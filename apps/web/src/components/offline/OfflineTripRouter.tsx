@@ -1,7 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useState, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { drawTripRoute } from "@/components/offline/tripRoutes";
 import { useOnline } from "@/lib/useOnline";
 
@@ -24,6 +24,8 @@ import { useOnline } from "@/lib/useOnline";
  *
  * Links to the screen already shown (and `#hash` links) are left alone, and a
  * screen is keyed by its path, so `?view=` / `?day=` changes do not remount it.
+ * While Next's own screen is up, a change of query only is pushed and nothing is
+ * drawn: swapping its tree for the table's would remount it.
  * The tab title is set from the route table; the pages' own `metadata` is not run.
  */
 export function OfflineTripRouter({ tripId, children }: { tripId: string; children: React.ReactNode }) {
@@ -34,6 +36,9 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
   // True from the refresh being asked for until the server's tree has landed.
   const [settling, setSettling] = useState(false);
   const [refreshPending, startTransition] = useTransition();
+  // What was on screen before the event in hand: at `popstate` the address has already moved.
+  const shown = useRef({ drawn, pathname: "" });
+  shown.current = { drawn, pathname: usePathname() };
 
   useEffect(() => {
     const draw = (url: URL) => drawTripRoute(tripId, url) !== null;
@@ -54,13 +59,17 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       event.stopPropagation();
       // The address already on screen: nothing to push, and nothing to remount.
       if (here) return;
+      // Next's screen, and only its query changes: `pushState` alone, which Next reads `?view=` from.
+      const queryOnly = shown.current.drawn === null && url.pathname === window.location.pathname;
       window.history.pushState(null, "", next);
-      setDrawn(next);
+      if (!queryOnly) setDrawn(next);
     };
     const onPopState = (event: PopStateEvent) => {
       if (navigator.onLine) return;
       const url = new URL(window.location.href);
       if (!draw(url)) return;
+      // Between queries of Next's own screen it has the tree already, and drawing one would remount it.
+      if (shown.current.drawn === null && url.pathname === shown.current.pathname) return;
       // Next would traverse to the entry and fetch what it lacks, and fall back to a page load.
       event.stopImmediatePropagation();
       setDrawn(url.pathname + url.search);

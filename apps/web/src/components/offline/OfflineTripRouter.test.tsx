@@ -6,7 +6,10 @@ const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 
 const refresh = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh }),
+  usePathname: () => window.location.pathname,
+}));
 
 // The screens are the route table's concern only as far as which one is drawn, with what.
 // `mounts` counts how often the board is built from nothing, which is what a needless remount costs.
@@ -172,6 +175,17 @@ describe("OfflineTripRouter", () => {
     expect(mounts.board).toBe(1);
   });
 
+  // The first offline tap on a tab-bar view must not swap Next's board for the table's: that remounts
+  // it, losing scroll, the open editor and the send queue.
+  it("leaves the server's board mounted when the first offline link changes only its query", () => {
+    mount();
+    act(() => setOnLine(false));
+    expect(click(screen.getByRole("link", { name: "Board map" }))).toBe(true);
+    expect(window.location.search).toBe("?view=map");
+    expect(screen.getByText("server screen")).toBeTruthy();
+    expect(mounts.board).toBe(0);
+  });
+
   it("sets the tab's title to the screen drawn", () => {
     mount();
     act(() => setOnLine(false));
@@ -204,6 +218,15 @@ describe("OfflineTripRouter", () => {
       back();
       expect(screen.getByText("board screen")).toBeTruthy();
       expect(next).not.toHaveBeenCalled();
+    });
+
+    it("leaves a traversal between queries of the server's screen to Next", () => {
+      window.history.replaceState(null, "", `/trips/${TRIP}?view=map`);
+      mount();
+      act(() => setOnLine(false));
+      back();
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("server screen")).toBeTruthy();
     });
 
     it("leaves a traversal to Next while there is a signal", () => {
