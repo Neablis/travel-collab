@@ -137,8 +137,9 @@ export function TripHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   // *Add cover*, where focus goes once the band's *Remove* has taken the band away.
   const addCover = useRef<HTMLButtonElement>(null);
-  // The cover whose removal the server refused: the band that sent it is gone with the cover.
-  const [removalRefused, setRemovalRefused] = useState<TripCover | null>(null);
+  // The cover whose removal the server refused, by what makes it that cover (`coverIdentity`): the
+  // band that sent it is gone with the cover, and a re-read hands back an equal cover as a new object.
+  const [removalRefused, setRemovalRefused] = useState<string | null>(null);
   // The phone's overflow menu opens what an item names only once it has
   // closed. Radix hands focus back to the menu's trigger as it closes, and a
   // popover or sheet opened in the same tick reads that focus as a click
@@ -374,8 +375,8 @@ export function TripHeader({
             setRemovalRefused(null);
             requestAnimationFrame(() => addCover.current?.focus());
           }}
-          onRemoveRefused={setRemovalRefused}
-          removalRefused={removalRefused === cover}
+          onRemoveRefused={(refused) => setRemovalRefused(coverIdentity(refused))}
+          removalRefused={removalRefused !== null && removalRefused === coverIdentity(cover)}
           sentinelRef={setCoverSentinel}
         />
       )}
@@ -846,6 +847,16 @@ export function TripHeader({
 // Three faces, then a count: enough to say "these people", few enough to sit
 // beside a title.
 const STACK_AVATARS = 3;
+
+/**
+ * What makes a cover the one a refusal was about: its photo and its framing, so an
+ * equal cover read again still matches and a reframed or replaced one does not.
+ */
+function coverIdentity(cover: TripCover | null | undefined): string | null {
+  if (cover == null) return null;
+  const photo = cover.source === "unsplash" ? cover.unsplashId : cover.url;
+  return `${cover.source}:${photo}:${cover.position}`;
+}
 
 /**
  * The trip's travellers beside its title (travellers spec D10), and the door

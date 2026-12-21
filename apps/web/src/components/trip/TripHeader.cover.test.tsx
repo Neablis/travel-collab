@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CoverCandidate } from "@tc/contracts";
+import type { CoverCandidate, TripCover } from "@tc/contracts";
 import { historyFixture, tripCoverFactory, tripDetailFixture } from "@tc/factories";
 import { makeCoverHandlers } from "@/mocks/handlers";
 
@@ -27,7 +27,7 @@ vi.mock("@/lib/apiClient", async (orig) => {
 import { TripProvider } from "@/components/trip/context/TripProvider";
 import { EditorHost } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
-import { cachedRead, peekCached } from "@/lib/queryCache";
+import { cachedRead, peekCached, primeCached } from "@/lib/queryCache";
 import { getSendFailures } from "@/lib/net";
 import { coverKeys } from "@/lib/queryKeys";
 import { setViewportMatches } from "../../../vitest.setup";
@@ -202,6 +202,22 @@ describe("TripHeader — the cover band", () => {
     await waitFor(() => expect(screen.queryByRole("slider", { name: "Cover position" })).toBeNull());
     expect(screen.getByRole("img", { name: "Lake roofs" }).style.objectPosition).toBe("center 31%");
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  // PR 897 re-review: the notice was tied to the very cover object the click held, so a refusal that
+  // landed alongside a fresh read of the same cover (a new object, equal content) showed nothing.
+  it("still says a refused Remove failed when the cover is read again meanwhile", async () => {
+    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
+    const release = heldDelete(500);
+    await renderHeader();
+    await choose("Remove");
+    await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
+
+    release();
+    await screen.findByRole("alert");
+    const current = peekCached<TripCover>(coverKeys.trip(TRIP))!;
+    act(() => primeCached(coverKeys.trip(TRIP), structuredClone(current)));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t remove the cover.");
   });
 
   // Decision 10 amended: hovering the top of the header shows *+ Add cover*,
