@@ -1017,6 +1017,17 @@ for (const [name, source, ruleId, what] of [
   ["web_socket", 'export const x = new WebSocket("wss://example.test");\n', "no-restricted-globals", "new WebSocket()"],
   ["beacon", 'export const x = () => navigator.sendBeacon("/api/trips", "{}");\n', "no-restricted-properties", "navigator.sendBeacon()"],
   ["window_fetch", 'export const x = () => window.fetch("/api/trips");\n', "no-restricted-properties", "window.fetch()"],
+  // The same calls through an alias or a cast, which an `object: "window"` rule cannot see.
+  ["alias_fetch", 'const w = window;\nexport const x = () => w.fetch("/api/trips");\n', "no-restricted-properties", "an aliased window.fetch()"],
+  [
+    "cast_fetch",
+    'export const x = () => (window as Window & typeof globalThis).fetch("/api/trips");\n',
+    "no-restricted-properties",
+    "a cast (window as X).fetch()",
+  ],
+  ["alias_beacon", 'const n = navigator;\nexport const x = () => n.sendBeacon("/api/trips", "{}");\n', "no-restricted-properties", "an aliased navigator.sendBeacon()"],
+  ["window_xhr", 'export const x = new window.XMLHttpRequest();\n', "no-restricted-properties", "new window.XMLHttpRequest()"],
+  ["global_this_socket", 'export const x = new globalThis.WebSocket("wss://example.test");\n', "no-restricted-properties", "new globalThis.WebSocket()"],
 ]) {
   expectRejectedBy(
     lintFixture(`fetch_wall_${name}_fixture`, source, { file: "src/lib/probe.ts" }),
@@ -1032,13 +1043,28 @@ for (const [name, source, ruleId, what] of [
 const FETCH_WALL_DISABLE_CEILING = 13;
 {
   const hits = [];
+  // The files the wall itself exempts (`apps/web/eslint.config.mjs`, the fetch wall's
+  // `ignores`): a disable there is not a bypass and must not eat the headroom.
+  const exempt = (path) =>
+    /\.test\.(ts|tsx)$/.test(path) ||
+    /[\\/]src[\\/](server|app[\\/]api|app[\\/]\.well-known|test-support|mocks)[\\/]/.test(path) ||
+    /[\\/]src[\\/]lib[\\/]net\.ts$/.test(path);
+  // Names the wall's rules, or names no rule at all: a bare `eslint-disable` switches every
+  // rule off, the wall included, and has no name to match. (A rule list wrapped over two
+  // lines is still not seen: the honest limit of a line scan.)
+  const switchesWallOff = (line) => {
+    const directive = /eslint-disable(?:-next-line|-line)?(?![\w-])([^\n]*)/.exec(line);
+    if (!directive) return false;
+    const rules = directive[1].replace(/--.*$/, "").replace(/\*\/.*$/, "").trim();
+    return rules === "" || /no-restricted-(globals|properties)/.test(rules);
+  };
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) walk(path);
-      else if (/\.(ts|tsx)$/.test(entry.name)) {
+      else if (/\.(ts|tsx)$/.test(entry.name) && !exempt(path)) {
         for (const line of readFileSync(path, "utf8").split("\n")) {
-          if (/eslint-disable[^\n]*no-restricted-(globals|properties)/.test(line)) hits.push(path);
+          if (switchesWallOff(line)) hits.push(path);
         }
       }
     }

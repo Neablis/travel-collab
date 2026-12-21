@@ -171,7 +171,11 @@ test("passes against the checked-in config, and every rejection names the rule t
   // in `lib/net.ts` left clean; `XMLHttpRequest`, `EventSource`, `WebSocket`,
   // `navigator.sendBeacon` and `window.fetch` rejected; and the line that counts
   // the `eslint-disable`s switching the wall off against its ceiling (33 then, 13 since part 4).
-  assert.equal(stdout.trim().split("\n").length, 95,`the wall's assertion count changed:\n${stdout}`);
+  //
+  // **95 → 100 on 2026-12-21**: the fetch wall's five aliased forms (`const w = window;
+  // w.fetch`, a cast `(window as X).fetch`, an aliased `sendBeacon`, `window.XMLHttpRequest`,
+  // `globalThis.WebSocket`), which the receiver-named rule it replaced could not see.
+  assert.equal(stdout.trim().split("\n").length, 100,`the wall's assertion count changed:\n${stdout}`);
 });
 
 // THE REGRESSION THIS ENTRY EXISTS FOR. Both fixtures below trip a second, unrelated rule
@@ -299,6 +303,36 @@ test("goes red when one more eslint-disable switches the fetch wall off than the
     const { status, stderr } = runWall();
     assert.equal(status, 1, "expected the wall to fail with one disable over the ceiling");
     assert.match(stderr, /14 eslint-disable lines switch the fetch wall off, above the ceiling of 13/);
+  } finally {
+    rmSync(probe, { force: true });
+  }
+});
+
+// A disable that names no rule switches every rule off, the fetch wall with them, and the named-form
+// count above would never see it. And a disable in a file the wall exempts anyway (a test) is not a
+// bypass, so it must not eat the headroom the real ones are counted against.
+test("counts a bare eslint-disable as a bypass of the fetch wall", () => {
+  const probe = join(WEB, "src", "lib", `__fetch_wall_bare_probe_${process.pid}__.ts`);
+  try {
+    writeFileSync(probe, '/* eslint-disable */\nexport const probe = () => fetch("/api/x");\n');
+    const { status, stderr } = runWall();
+    assert.equal(status, 1, "expected the wall to fail with a bare disable over the ceiling");
+    assert.match(stderr, /14 eslint-disable lines switch the fetch wall off, above the ceiling of 13/);
+  } finally {
+    rmSync(probe, { force: true });
+  }
+});
+
+test("does not count a disable in a file the fetch wall already exempts", () => {
+  const probe = join(WEB, "src", "lib", `__fetch_wall_exempt_probe_${process.pid}__.test.ts`);
+  try {
+    writeFileSync(
+      probe,
+      '// eslint-disable-next-line no-restricted-globals -- probe\nexport const probe = () => fetch("/api/x");\n/* eslint-disable */\n',
+    );
+    const { status, stdout, stderr } = runWall();
+    assert.equal(status, 0, `expected the wall to pass; stderr:\n${stderr}`);
+    assert.match(stdout, /lint wall OK: 13 eslint-disable lines switch the fetch wall off/);
   } finally {
     rmSync(probe, { force: true });
   }

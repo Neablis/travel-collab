@@ -51,6 +51,13 @@ describe("send", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a write that names no family, before any request leaves", async () => {
+    await expect(
+      send({ path: "/api/trips", method: "POST" }, { optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED }),
+    ).rejects.toThrow(/family/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("sets keepalive only when asked, and lets an explicit false through", async () => {
     await send({ path: "/api/a", method: "POST" }, { ...WRITE, keepalive: true });
     await send({ path: "/api/b", method: "POST" }, { ...WRITE, keepalive: false });
@@ -69,6 +76,16 @@ describe("send", () => {
       });
       await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });
       expect(during).toBe(true);
+      expect(writesOpen(scope)).toBe(false);
+    });
+
+    // Not "after the body is read": the scope closes when the response HEADERS arrive and the
+    // caller reads the body afterwards. The server has committed before it sends headers, so a
+    // read begun in that gap sees post-write data; the `invalidate` stamped here stops one begun
+    // earlier from caching. A body that never finishes must not hold the scope open.
+    it("is closed when the response headers arrive, before the body is read", async () => {
+      fetchMock.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start() {} }), { status: 200 }));
+      await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });
       expect(writesOpen(scope)).toBe(false);
     });
 

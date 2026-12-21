@@ -6,16 +6,25 @@ import { beginWrite, endWrite } from "@/lib/queryCache";
 // (`apps/web/eslint.config.mjs`) exempts this file and nothing else, so a
 // request that goes around it fails `pnpm lint`.
 //
-// It is a choke point and nothing more yet: behaviour is exactly what the
-// client modules did with a bare `fetch` and their own `beginWrite`/`endWrite`.
+// It is a choke point and nothing more yet: what the client modules sent with a
+// bare `fetch`, `send()` sends, with one honest difference. A write scope used to
+// be closed (`endWrite`) after the caller had read and parsed the body; `send()`
+// closes it when the response HEADERS arrive and the caller reads the body after.
+// That is safe: the server has committed before it sends headers, so a read begun
+// in the gap sees post-write data, and one begun earlier is kept out of the cache
+// by the `invalidate` stamped at `endWrite`. `net.test.ts` pins the ordering.
 // Offline (ADR-098) and optimism (part 6) will hang off the same function, which
-// is the reason a request names its family now and a write must say why it is
-// not optimistic.
+// is the reason a write names its family now and must say why it is not optimistic.
 
 export type ApiError = { status: number; message: string; code?: string };
 export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
-/** The kinds of write the offline policy will give a mode to (ADR-098). */
+/**
+ * The kinds of write the offline policy will give a mode to (ADR-098). One
+ * convention: a family is the resource a write CHANGES, so a create and its
+ * revoke share one (`share`), and a write that reverts or merges into the trip's
+ * own planning data is `trip` even when it starts from a snapshot or a saved day.
+ */
 export type Family =
   | "account"
   | "admin"
@@ -58,7 +67,7 @@ export type SendRequest = RequestInit & {
 };
 
 export type SendOptions = {
-  /** What the request is about, for the offline policy. A read may leave it out. */
+  /** What the request is about, for the offline policy. A read may leave it out; a write must name it. */
   family?: Family;
   /** A write waits for the server until part 6 brings in the optimistic default. */
   optimistic?: false;
@@ -93,14 +102,16 @@ export function apiUrl(path: string): string {
  * REJECTS only for a request that never produced one (offline, DNS) or a write
  * that names no opt-out; the client modules turn both into an `ApiResult`.
  *
- * A write must carry `optimistic: false` and a `reason` until part 6, so no
+ * A write must carry a `family`, `optimistic: false` and a `reason` until part 6, so no
  * write is added without its place in `net.optOuts.test.ts`.
  */
 export async function send(request: SendRequest, options: SendOptions = {}): Promise<Response> {
   const { path, ...init } = request;
   const method = (init.method ?? "GET").toUpperCase();
-  if (!READ_METHODS.has(method) && (options.optimistic !== false || !options.reason)) {
-    throw new TypeError(`send(): a ${method} to ${path} needs { optimistic: false, reason } until writes are optimistic (ADR-099)`);
+  if (!READ_METHODS.has(method) && (!options.family || options.optimistic !== false || !options.reason)) {
+    throw new TypeError(
+      `send(): a ${method} to ${path} needs { family, optimistic: false, reason } until writes are optimistic (ADR-099)`,
+    );
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
   const { scope } = options;
