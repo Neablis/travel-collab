@@ -1,5 +1,6 @@
 import type { TripDetail, TripGlobals } from "@tc/contracts";
 import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { offlineStatus } from "@/lib/offline/status";
 import { tripKeys } from "@/lib/queryKeys";
 
 /**
@@ -81,7 +82,13 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
       request.result.createObjectStore(ENTRIES, { keyPath: "key" });
       request.result.createObjectStore(META);
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      // Another tab opening a newer version waits on every connection to this one; closing lets
+      // it through. This tab's later calls then fail and are swallowed, and it reads from the network.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(failure(request.error));
   });
   // A failed open reaches the caller through the first call; this only stops it also being an unhandled rejection.
@@ -194,7 +201,10 @@ export async function sweepExpired(store: DeviceStore, clock: { at: number; devi
     const detail = await store.read(tripKeys.detail(tripId));
     const globals = await store.read(tripKeys.globals(tripId));
     if (detail === null || globals === null) continue;
-    if (!keepsTrip(detail.value as TripDetail, globals.value as TripGlobals, clock)) await store.dropTrip(tripId);
+    if (!keepsTrip(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
+      await store.dropTrip(tripId);
+      offlineStatus.forget(tripId);
+    }
   }
 }
 

@@ -22,6 +22,7 @@ import {
   updatePage,
 } from "@/lib/pagesClient";
 import { pageFixture } from "@tc/factories";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { attachDeviceStore, cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { makePagesHandlers } from "@/mocks/handlers";
@@ -73,15 +74,15 @@ describe("pagesClient", () => {
     expect(seen).toEqual([true, false, false]);
   });
 
-  // The autosave runs every few seconds while typing; offline, the traveller then opens
-  // another page or the notebook list, which must still be on the device.
-  it("an autosave drops its own page's device copy and no other page's, nor the list", async () => {
+  // A flush from `pagehide` never reads its answer, so it cannot refill what it drops: only its own
+  // page goes, and the traveller's other pages and the list stay on the device.
+  it("an unload flush drops its own page's device copy and no other page's, nor the list", async () => {
     const page = pageFixture({ tripId: TRIP_ID });
     const OTHER_PAGE = "00000000-0000-4000-8000-000000000009";
     server.use(...makePagesHandlers([page]));
     const store = { read: vi.fn(), write: vi.fn(), tripIds: vi.fn(async () => []), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
     attachDeviceStore(store);
-    await updatePage(TRIP_ID, page.id, { title: "Renamed" });
+    await updatePage(TRIP_ID, page.id, { title: "Renamed" }, { keepalive: true });
     attachDeviceStore(null);
     const stale = store.dropUnder.mock.calls[0]?.[1];
     expect([page.id, OTHER_PAGE].map((id) => [stale?.(tripKeys.page(TRIP_ID, id)), stale?.(tripKeys.pageView(TRIP_ID, id))])).toEqual([
@@ -89,6 +90,26 @@ describe("pagesClient", () => {
       [false, false],
     ]);
     expect(stale?.(tripKeys.pages(TRIP_ID))).toBe(false);
+  });
+
+  // The page you just edited must stay readable offline: dropping its copy and waiting for a
+  // read would leave it the one page the traveller cannot open on the next bad signal.
+  it("an applied autosave leaves the saved page readable from the device, not missing", async () => {
+    const page = pageFixture({ tripId: TRIP_ID, title: "Before" });
+    server.use(...makePagesHandlers([page]));
+    const store = await openDeviceStore("acct-a", memoryAdapter());
+    await store.write(tripKeys.pageView(TRIP_ID, page.id), { page, publicToken: "tok", publishable: true });
+    await store.write(tripKeys.page(TRIP_ID, page.id), page);
+    attachDeviceStore(store);
+    await updatePage(TRIP_ID, page.id, { title: "After" });
+    await vi.waitFor(async () => expect((await store.read(tripKeys.pageView(TRIP_ID, page.id)))?.value).toMatchObject({ page: { title: "After" } }));
+
+    server.use(http.get("/api/trips/:tripId/pages/:pageId", () => HttpResponse.error()));
+    clearQueryCache();
+    const offline = await readPageView(TRIP_ID, page.id);
+    attachDeviceStore(null);
+    expect(offline).toMatchObject({ ok: true, value: { publicToken: "tok", page: { title: "After" } } });
+    expect((await store.read(tripKeys.page(TRIP_ID, page.id)))?.value).toMatchObject({ title: "After" });
   });
 
   it("fetches a single page by id, and 404s for an unknown id", async () => {

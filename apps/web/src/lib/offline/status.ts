@@ -47,6 +47,15 @@ export const offlineStatus = {
     delete rest[tripId];
     set({ ...snapshot, served: rest });
   },
+  /** The trip's copy is gone (a refusal, a sweep, a detach): what it said about itself goes too. */
+  forget(tripId: string): void {
+    if (snapshot.savedAt[tripId] === undefined && snapshot.served[tripId] === undefined) return;
+    const savedAt = { ...snapshot.savedAt };
+    const served = { ...snapshot.served };
+    delete savedAt[tripId];
+    delete served[tripId];
+    set({ savedAt, served });
+  },
   /** Forget everything: sign-out, and a test's start. */
   reset(): void {
     if (snapshot !== EMPTY) set(EMPTY);

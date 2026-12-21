@@ -1,4 +1,5 @@
 import { openDeviceStore, sweepExpired, type DeviceStore } from "@/lib/offline/store";
+import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore } from "@/lib/queryCache";
 
 /**
@@ -66,6 +67,7 @@ export function detachAccount(): void {
   attachedFor = null;
   generation += 1;
   attachDeviceStore(null);
+  offlineStatus.reset();
   opening = Promise.resolve(null);
   changed();
 }

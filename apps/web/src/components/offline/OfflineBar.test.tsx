@@ -77,6 +77,16 @@ describe("OfflineBar", () => {
     expect(screen.getByRole("status").textContent).toContain("saved at 14:02");
   });
 
+  // A captive portal or weak roaming data: the browser says it is online while every read fails and
+  // the screen fills from the device copy. Hours-old data must not read as live.
+  it("says so when a read was answered from the device even though the browser thinks it is online", () => {
+    offlineStatus.noteServed(TRIP, at(9, 5));
+    render(<OfflineBar />);
+    expect(screen.getByRole("status").textContent).toContain("saved at 09:05");
+    act(() => offlineStatus.clearServed(TRIP));
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
   it("names no time when it has none, rather than guess one", () => {
     setOnLine(false);
     render(<OfflineBar />);

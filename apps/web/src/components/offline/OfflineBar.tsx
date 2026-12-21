@@ -8,7 +8,9 @@ import { useOnline } from "@/lib/useOnline";
 
 /**
  * **The offline bar** (M69 D7): *Offline — showing your trip as saved at HH:MM*,
- * from the moment the browser says it has no signal until it has one again.
+ * from the moment the browser says it has no signal until it has one again, and
+ * whenever a read was answered from the device copy, which a browser that wrongly
+ * believes it is online can be doing.
  *
  * It reads two things and decides nothing else: `useOnline`, and what the
  * shared read path has noted in `offlineStatus`. Which screens can be read is
@@ -31,10 +33,13 @@ export function OfflineBar() {
   const status = useSyncExternalStore(offlineStatus.subscribe, offlineStatus.getSnapshot, offlineStatus.getSnapshot);
   const tripId = /^\/trips\/([^/]+)/.exec(usePathname() ?? "")?.[1] ?? null;
   const savedAt = tripId === null ? null : shownSavedAt(status, tripId);
+  // The browser says it has signal on a captive portal or weak data while every read still fails. A
+  // read answered from the device copy is a copy shown, however `onLine` reads, and says so.
+  const showing = !online || (tripId !== null && status.served[tripId] !== undefined);
   return (
     // `data-offline-saved-at` is for the e2e spec, which asserts the bar and its time without parsing prose.
-    <div role="status" data-offline-saved-at={online ? undefined : (savedAt ?? undefined)}>
-      {online ? null : (
+    <div role="status" data-offline-saved-at={showing ? (savedAt ?? undefined) : undefined}>
+      {!showing ? null : (
         // `role="none"`: the region above is the status, and a screen reader should not meet two.
         <Banner variant="warning" role="none" className="mx-3 mt-2">
           {savedAt === null ? "Offline — you have no signal" : `Offline — showing your trip as saved at ${clockTime(savedAt)}`}

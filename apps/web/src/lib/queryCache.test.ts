@@ -380,6 +380,15 @@ describe("optimistic layers", () => {
     expect(await cachedRead(key, reader({ members: 9 }).read)).toEqual({ ok: true, value: { members: 1, w1: 1 } });
   });
 
+  // `keepWith` is the warm's write to the device: a value the server refused must not be kept under a fresh time.
+  it("hands keepWith the stored value on a hit, never one an unconfirmed write has laid over it", async () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([plus(1)]);
+    const kept = vi.fn(async () => undefined);
+    await cachedRead(key, reader({ members: 9 }).read, { keepWith: kept });
+    expect(kept.mock.calls.flat()).not.toContainEqual({ members: 1, w1: 1 });
+  });
+
   it("is a layer and not an edit: taking it back leaves the stored entry exactly as it was", () => {
     primeCached(key, { members: 1 });
     applyOptimistic([plus(1)]).rollback();
@@ -669,6 +678,29 @@ describe("the device copy", () => {
     await cachedRead(tripKeys.pages(TRIP), refused(status));
     await settle();
     expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
+  });
+
+  it("forgets when the trip was saved once its copy is gone, so the bar does not name a copy that is not there", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeDefined();
+    clearQueryCache();
+    await cachedRead(tripKeys.pages(TRIP), refused(403));
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
+  });
+
+  // A screen's read joining the warm's (or the reverse) shares the network's answer only.
+  it("a read joining one already on the wire still applies its own authoritative choice", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    clearQueryCache();
+    let fail!: () => void;
+    const slow = () => new Promise<ApiResult<never>>((resolve) => (fail = () => resolve({ ok: false, error: { status: 0, message: "x" } })));
+    const first = cachedRead(tripKeys.detail(TRIP), slow);
+    const joined = cachedRead(tripKeys.detail(TRIP), slow, { authoritative: true });
+    fail();
+    expect((await first).ok).toBe(true);
+    expect((await joined).ok).toBe(false);
   });
 
   // A page another member deleted answers 404 on its own key; the rest of the trip is fine.
