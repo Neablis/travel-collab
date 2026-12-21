@@ -783,8 +783,8 @@ export function PageScreen({
   // A page that cannot be re-read says nothing either way, so it is an ordinary
   // failure: kept, reported, and tried again on the next idle.
   const pageChanged = async (seq: number, draft: PageDraft): Promise<"rebased" | "superseded" | false> => {
-    // The server's word, not the device copy: this checks whether the page moved.
-    const read = await readPageView(tripId, pageId, { dedupeMs: 0, deviceFallback: false });
+    // Authoritative: this checks whether the page moved, so only the server's own answer will do.
+    const read = await readPageView(tripId, pageId, { dedupeMs: 0, authoritative: true });
     const fresh = read.ok ? { ok: true as const, value: read.value.page } : read;
     if (seq !== commitSeq.current) return false;
     // Read after the refetch, not before: the commit is still in flight until

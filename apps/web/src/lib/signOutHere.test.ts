@@ -64,7 +64,16 @@ describe("signOutHere and the device copy", () => {
     expect(offline.ok).toBe(false);
   });
 
+  it("does not open the device database when no copy is attached", async () => {
+    adapter = memoryAdapter();
+    const open = vi.spyOn(indexedDB, "open");
+    signOutHere("u1");
+    await vi.waitFor(() => expect(signedOutWith).toHaveLength(1));
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("still signs out when the device copy cannot be emptied", async () => {
+    attachDeviceStore(await openDeviceStore("acct-a", memoryAdapter()));
     vi.spyOn(indexedDB, "open").mockImplementation(() => {
       throw new Error("storage blocked");
     });
@@ -74,6 +83,7 @@ describe("signOutHere and the device copy", () => {
 
   it("does not wait on an empty-out that never finishes", async () => {
     adapter = openIndexedDbAdapter();
+    attachDeviceStore(await openDeviceStore("acct-a", memoryAdapter()));
     vi.useFakeTimers();
     // A request that never answers: a blocked database.
     vi.spyOn(indexedDB, "open").mockImplementation(() => ({}) as IDBOpenDBRequest);

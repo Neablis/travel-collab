@@ -4,7 +4,7 @@ import { forgetActivity } from "@/lib/pwaLock";
 import { clearSignedInHint } from "@/lib/sessionHint";
 import { offlineStatus } from "@/lib/offline/status";
 import { wipeDeviceStore } from "@/lib/offline/store";
-import { attachDeviceStore } from "@/lib/queryCache";
+import { attachDeviceStore, hasDeviceStore } from "@/lib/queryCache";
 
 /** The longest sign-out waits on the device copy being emptied. A blocked database must not keep a person signed in. */
 const WIPE_WAIT_MS = 2_000;
@@ -32,10 +32,15 @@ export function signOutHere(userId: string | null | undefined): void {
   if (userId) forgetAskConversationsOf(userId);
   forgetActivity();
   clearSignedInHint();
+  // Only a copy this page attached is wiped. With none, nothing was kept or
+  // served here, and opening IndexedDB just to find it empty would cost every
+  // sign-out the database's latency. (What an earlier visit left on disk is
+  // wiped by the next open, which compares the owner: store.ts.)
+  const wipe = hasDeviceStore() ? withinWait(wipeDeviceStore()) : Promise.resolve();
   // Nothing may be answered from the copy from here on, wiped yet or not.
   attachDeviceStore(null);
   offlineStatus.reset();
-  void withinWait(wipeDeviceStore()).then(() => signOut({ callbackUrl: "/" }));
+  void wipe.then(() => signOut({ callbackUrl: "/" }));
 }
 
 /** Settles when `work` does, fails or not, or when the wait runs out. */

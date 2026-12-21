@@ -24,6 +24,12 @@ export type PolicyRow = {
   /** Whether opening a trip online fills this family (part 8). */
   warm: boolean;
   writes: WriteMode;
+  /**
+   * What a 403 or 404 on this family's key says is gone. Default `"trip"`: the
+   * trip itself, so its whole copy goes. `"key"` for a family whose own entry
+   * can vanish (a page another member deleted) while the trip is healthy.
+   */
+  refusal?: "trip" | "key";
   /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
   parse: (value: unknown) => unknown;
 };
@@ -42,12 +48,19 @@ const PageViewShape = z.object({
 /** A `trip:<id>:<tail>` key family, matched by its tail so a row names no trip. */
 const under = (tail: string) => (key: string) => /^trip:[^:]+:/.test(key) && key.replace(/^trip:[^:]+:/, "").startsWith(tail);
 
-const keep = (family: string, tail: string, shape: z.ZodType, writes: WriteMode, warm = true): PolicyRow => ({
+const keep = (
+  family: string,
+  tail: string,
+  shape: z.ZodType,
+  writes: WriteMode,
+  { warm = true, refusal = "trip" }: { warm?: boolean; refusal?: "trip" | "key" } = {},
+): PolicyRow => ({
   family,
   matches: under(tail),
   persist: true,
   warm,
   writes,
+  refusal,
   parse: (value) => shape.parse(value),
 });
 
@@ -65,8 +78,8 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
  * notebook page's queue (its text is typed on, and kept, offline).
  */
 export const offlinePolicy: PolicyRow[] = [
-  keep("pageView", "pageView:", PageViewShape, "queue"),
-  keep("page", "page:", Page, "queue", false),
+  keep("pageView", "pageView:", PageViewShape, "queue", { refusal: "key" }),
+  keep("page", "page:", Page, "queue", { warm: false, refusal: "key" }),
   keep("pages", "pages", NotebookListShape, "refuse"),
   keep("detail", "detail", TripDetail, "refuse"),
   keep("globals", "globals", TripGlobals, "refuse"),
