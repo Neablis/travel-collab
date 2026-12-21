@@ -32,6 +32,12 @@ export const tripKeys = {
   access: (tripId: string) => `trip:${tripId}:access`,
   globals: (tripId: string) => `trip:${tripId}:globals`,
   /**
+   * One invite or guest inside the access list. Nothing is cached under these: a delete names one in
+   * `removes`, and the access family's policy row takes it out of the list it keeps.
+   */
+  accessInvite: (tripId: string, inviteId: string) => `trip:${tripId}:access:invite:${inviteId}`,
+  accessGuest: (tripId: string, guestId: string) => `trip:${tripId}:access:guest:${guestId}`,
+  /**
    * A Today page's weather carries one point more than any other page's (the
    * route's `?today=1`, KI-2026-10-24-k), so it is its own entry: an
    * Overview's answer, without that point, must not be served to the Today

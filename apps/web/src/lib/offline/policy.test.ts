@@ -92,4 +92,10 @@ describe("keepsTrip: the window of D3", () => {
     expect(keepsTrip(trip, null, clockOn(`2027-06-${12 + KEEP_DAYS_AFTER_END + 1}`))).toBe(false);
     expect(keepsTrip(tripDetailFixture(), null, clockOn("2027-06-11"))).toBe(false);
   });
+
+  // The warm and the sweep ask this and nothing else, so a deleted trip opened again is not copied again.
+  it("leaves a deleted trip, though its dates are under way", () => {
+    const trip = { ...dated("2027-06-10", "2027-06-12"), status: "deleted" as const };
+    expect(keepsTrip(trip, null, clockOn("2027-06-11"))).toBe(false);
+  });
 });

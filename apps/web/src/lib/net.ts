@@ -122,10 +122,10 @@ export type SendOptions = {
    */
   selfReported?: true;
   /**
-   * The request is not put on the wire until this settles. The change shows, and takes its place
-   * in the send order, at once. Retry's, for two writes to one key (`retryFailedSends`).
+   * Queue on this write's keys: it goes on the wire after the writes already queued there, and later
+   * writes to those keys queue behind it. The change still shows at once. Retry's (`retryFailedSends`).
    */
-  after?: Promise<unknown>;
+  inOrder?: true;
   /**
    * A write scope to hold open around the request (`queryCache.beginWrite`), so
    * the cached reads under it are cleared on the way out, whatever the outcome.
@@ -167,6 +167,24 @@ let nextOrder = 0;
 // sent later than it landed is already out of date, however late it answers.
 const confirmedOrder = new Map<CacheKey, number>();
 const failureListeners = new Set<() => void>();
+// Per key, the newest write queued on it, settled once that write has its answer. A key with no
+// entry has nothing queued, and a write to it goes at once.
+const queued = new Map<CacheKey, Promise<void>>();
+
+/** Takes a place at the back of the queue on `keys`: wait for `before`, then call `done` once answered. */
+function enqueue(keys: readonly CacheKey[]): { before: Promise<unknown> | undefined; done: () => void } {
+  const earlier = keys.flatMap((key) => queued.get(key) ?? []);
+  let done!: () => void;
+  const answered = new Promise<void>((resolve) => (done = resolve));
+  for (const key of keys) queued.set(key, answered);
+  return {
+    before: earlier.length > 0 ? Promise.all(earlier) : undefined,
+    done: () => {
+      for (const key of keys) if (queued.get(key) === answered) queued.delete(key);
+      done();
+    },
+  };
+}
 
 function setFailed(next: readonly Failed[]): void {
   failed = next;
@@ -189,23 +207,21 @@ export function getSendFailures(): readonly SentFailure[] {
 /**
  * Send every failed write again, with the key it first carried. One that fails again is listed again.
  * Writes that share a key go one at a time, in the order they were first sent: at once, the server
- * could apply the newer first and leave the older value on top.
+ * could apply the newer first and leave the older value on top. A write made while they wait queues
+ * behind them, or it would be overtaken the same way.
  */
 export function retryFailedSends(): void {
   const batch = [...failed].sort((a, b) => a.order - b.order);
   setFailed([]);
-  const last = new Map<CacheKey, Promise<unknown>>();
-  for (const { request, options, keys } of batch) {
-    const earlier = keys.flatMap((key) => last.get(key) ?? []);
-    const after = earlier.length > 0 ? Promise.all(earlier) : undefined;
-    const sent = send(request, { ...options, after }).catch(() => {});
-    for (const key of keys) last.set(key, sent);
+  for (const { request, options } of batch) {
+    void send(request, { ...options, inOrder: true }).catch(() => {});
   }
 }
 
 /** Forget the failed writes without sending them. For tests. */
 export function clearSendFailures(): void {
   confirmedOrder.clear();
+  queued.clear();
   setFailed([]);
 }
 
@@ -332,16 +348,19 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
       )
     : null;
   if (scope !== undefined) beginWrite(scope);
+  // Taken now, before anything is awaited, so the queue is in call order.
+  const keys = affects.map(({ key }) => key);
+  const turn = optimistic && (options.inOrder === true || keys.some((key) => queued.has(key))) ? enqueue(keys) : null;
   let res: Response;
   try {
-    if (options.after !== undefined) await options.after;
+    if (turn?.before !== undefined) await turn.before;
     // A bare read keeps the one-argument call it always made.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // Settled before the scope closes, so the entries it clears are the ones the
     // surviving writes' layers no longer sit on.
     if (res.ok) {
       write?.confirm();
-      if (write) dropSuperseded(affects.map(({ key }) => key), order);
+      if (write) dropSuperseded(keys, order);
     } else write?.rollback();
   } catch (err) {
     write?.rollback();
@@ -350,6 +369,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
+    turn?.done();
     if (scope !== undefined) endWrite(scope);
   }
   if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
