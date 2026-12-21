@@ -15,7 +15,8 @@ import { SaveLightMark, SaveLightProvider } from "@/components/SaveLight";
 import { everyWidget, everyWidgetPage, rawSyntaxLeaks } from "@/test-support/rawSyntax";
 import { toStoredPageDoc } from "@/components/pages/editor/storedPageDoc";
 import { fetchTripGlobals } from "@/lib/apiClient";
-import { cachedRead, DEDUPE } from "@/lib/queryCache";
+import { attachDeviceStore, cachedRead, DEDUPE, peekCached } from "@/lib/queryCache";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { findPaletteCommand, runPaletteCommand } from "@/components/palette/paletteRegistry";
 import { POLL_INTERVAL_MS } from "@/components/trip/context/broadcast";
@@ -2009,6 +2010,38 @@ describe("PageScreen — a draft kept in the browser", () => {
     await vi.waitFor(() => expect(store.bodies).toHaveLength(2));
     expect(JSON.stringify(store.bodies[1]!.content)).toContain("Q");
     expect(store.bodies[1]!.expectedUpdatedAt).toBe(theirs.updatedAt);
+  });
+
+  // M69 part 7: the screen's read of a page goes through the read cache, under
+  // the page view's key, which is what lets the device copy hold it.
+  it("leaves the page it read in the read cache, under the page view's key", async () => {
+    const store = serveRevisions(paragraph("base"));
+    render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+    await screen.findByRole("button", { name: "Edit page" });
+    expect(peekCached<{ page: { id: string } }>(tripKeys.pageView(store.trip.tripId, store.page.id))?.page.id).toBe(store.page.id);
+  });
+
+  // The check that a refused save's page moved is a question for the server. A
+  // device copy answering it (no signal) would be the page as it was, and the
+  // save would be sent again on a revision that is not the server's.
+  it("does not take the device copy for the server's word when the page is re-read after a refusal", async () => {
+    const store = serveRevisions(paragraph("base"));
+    const device = await openDeviceStore("acct-a", memoryAdapter());
+    await device.write(tripKeys.pageView(store.trip.tripId, store.page.id), { page: store.page, publicToken: null, publishable: false });
+    attachDeviceStore(device);
+    try {
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit page" }));
+      await userEvent.type(editableBox(), "Q");
+      server.use(http.get("/api/trips/:tripId/pages/:pageId", () => HttpResponse.error()));
+      store.onPatch = () => pageChanged();
+      await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
+
+      await vi.waitFor(() => expect(draftText(store.page.id)).toContain("Q"));
+      expect(store.bodies).toHaveLength(1);
+    } finally {
+      attachDeviceStore(null);
+    }
   });
 
   // The refusal is answered by re-reading the page, and the author can still

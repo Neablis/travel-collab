@@ -40,6 +40,13 @@ export const tripKeys = {
   weather: (tripId: string, { today = false }: { today?: boolean } = {}) => `trip:${tripId}:weather${today ? ":today" : ""}`,
   pages: (tripId: string) => `trip:${tripId}:pages`,
   page: (tripId: string, pageId: string) => `trip:${tripId}:page:${pageId}`,
+  /**
+   * A notebook page as the page screen reads it: the page plus its public token
+   * and the server's `publishable` verdict (`PageView`). Its own entry, not
+   * `page`'s, because the two hold different shapes; both sit under `all`, so
+   * a write to the trip drops both.
+   */
+  pageView: (tripId: string, pageId: string) => `trip:${tripId}:pageView:${pageId}`,
 } as const;
 
 /**

@@ -11,9 +11,14 @@ import {
   primeCached,
   subscribeQueryCache,
   writesSettled,
+  attachDeviceStore,
 } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import type { ApiResult } from "@/lib/apiClient";
+import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
+import { offlineStatus } from "@/lib/offline/status";
+import { registerPolicyRow } from "@/lib/offline/policy";
+import { tripDetailFixture, uuidFrom } from "@tc/factories";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -520,5 +525,185 @@ describe("writesSettled", () => {
     const settled = writesSettled(tripKeys.all(TRIP))!;
     clearQueryCache();
     await expect(settled).resolves.toBeUndefined();
+  });
+});
+
+// ADR-098 decision 1: the cache keeps a copy on the device, and answers from it
+// when the network has failed (status 0), and only then.
+describe("the device copy", () => {
+  let adapter: StoreAdapter;
+  let store: DeviceStore;
+
+  /** A trip under way on 2027-06-11, which is in the window the device keeps. */
+  const underway = (tripId = TRIP) =>
+    tripDetailFixture({
+      tripId,
+      days: [
+        { dayId: uuidFrom(1), activityIds: [], date: "2027-06-10", costSubtotal: 0 },
+        { dayId: uuidFrom(2), activityIds: [], date: "2027-06-12", costSubtotal: 0 },
+      ],
+    });
+  const offline = (): Promise<ApiResult<never>> => Promise.resolve({ ok: false, error: { status: 0, message: "Network error" } });
+  const refused = (status: number) => (): Promise<ApiResult<never>> =>
+    Promise.resolve({ ok: false, error: { status, message: "nope" } });
+  /** The device write is not waited on by the read, so let it land. */
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  beforeEach(async () => {
+    vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
+    offlineStatus.reset();
+    adapter = memoryAdapter();
+    store = await openDeviceStore("acct-a", adapter, () => Date.now());
+    attachDeviceStore(store);
+  });
+  afterEach(() => {
+    attachDeviceStore(null);
+    offlineStatus.reset();
+  });
+
+  it("keeps what a read returned, and answers from it when the next read gets no network", async () => {
+    const detail = underway();
+    await cachedRead(tripKeys.detail(TRIP), reader(detail).read);
+    await settle();
+
+    clearQueryCache(); // a reload: the memory is gone, the device is not
+    const answer = await cachedRead(tripKeys.detail(TRIP), offline);
+    expect(answer).toEqual({ ok: true, value: detail });
+    expect(offlineStatus.getSnapshot().served[TRIP]).toBe(new Date("2027-06-11T12:00:00Z").getTime());
+  });
+
+  it("never answers from the device while the network answers (ADR-046)", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    clearQueryCache();
+
+    const fresh = { ...underway(), name: "Renamed since" };
+    const answer = await cachedRead(tripKeys.detail(TRIP), reader(fresh).read);
+    expect(answer).toEqual({ ok: true, value: fresh });
+    expect(offlineStatus.getSnapshot().served[TRIP]).toBeUndefined();
+  });
+
+  it("does not answer from the device for a refusal or a server error, only for no network", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    clearQueryCache();
+    const answer = await cachedRead(tripKeys.detail(TRIP), refused(500));
+    expect(answer).toEqual({ ok: false, error: { status: 500, message: "nope" } });
+  });
+
+  it("can be told not to answer from the device, for a read that must be of the server", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    clearQueryCache();
+    const answer = await cachedRead(tripKeys.detail(TRIP), offline, { deviceFallback: false });
+    expect(answer.ok).toBe(false);
+  });
+
+  it("answers a failure as a failure when the device holds nothing", async () => {
+    const answer = await cachedRead(tripKeys.detail(TRIP), offline);
+    expect(answer).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
+  });
+
+  it("a read the network answered later clears that a trip was being shown from the device", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    clearQueryCache();
+    await cachedRead(tripKeys.detail(TRIP), offline);
+    expect(offlineStatus.getSnapshot().served[TRIP]).toBeDefined();
+    await cachedRead(tripKeys.globals(TRIP), reader({ days: [], cities: [], tags: [] }).read);
+    expect(offlineStatus.getSnapshot().served[TRIP]).toBeUndefined();
+  });
+
+  it("says nothing of having saved a family the device does not keep", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    offlineStatus.reset();
+    await cachedRead(tripKeys.history(TRIP), reader({ entries: [] }).read);
+    await settle();
+    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
+  });
+
+  it("keeps a trip only inside the window: one months away is not written", async () => {
+    vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("keeps another family of a trip only once its detail says the trip is in the window", async () => {
+    const globals = { days: [], cities: [], tags: [] };
+    await cachedRead(tripKeys.globals(TRIP), reader(globals).read);
+    await settle();
+    expect(await adapter.keys()).toEqual([]); // the detail is not known yet
+
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    clearQueryCache();
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await cachedRead(tripKeys.globals(TRIP), reader(globals).read);
+    await settle();
+    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(TRIP), tripKeys.globals(TRIP)].sort());
+  });
+
+  it("does not write an answer a write has made stale while it was on the wire", async () => {
+    const slow = deferredReader(underway());
+    const pending = cachedRead(tripKeys.detail(TRIP), slow.read);
+    invalidate(tripKeys.all(TRIP));
+    slow.release();
+    await pending;
+    await settle();
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("keeps what a write's own answer primed, since it is the server's state", async () => {
+    primeCached(tripKeys.detail(TRIP), underway());
+    await settle();
+    expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
+  });
+
+  it.each([403, 404])("drops the whole trip from the device on a %i, and no other trip", async (status) => {
+    for (const id of [TRIP, OTHER]) await cachedRead(tripKeys.detail(id), reader(underway(id)).read);
+    await settle();
+    clearQueryCache();
+
+    await cachedRead(tripKeys.pages(TRIP), refused(status));
+    await settle();
+    expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
+  });
+
+  it("does not drop a trip for a 500", async () => {
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    clearQueryCache();
+    await cachedRead(tripKeys.pages(TRIP), refused(500));
+    await settle();
+    expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
+  });
+
+  // The gate box: a new data set takes part in offline with one policy row and
+  // no other code. `chat` has no reader, no fallback and no store write of its own.
+  it("one policy row is enough: a new family is kept and answered offline", async () => {
+    const key = `trip:${TRIP}:chat`;
+    const chat = { messages: ["hello"] };
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await cachedRead(key, reader(chat).read);
+    await settle();
+    expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]); // no row yet: not kept
+
+    const remove = registerPolicyRow({
+      family: "chat",
+      matches: (k) => k.endsWith(":chat"),
+      persist: true,
+      warm: false,
+      writes: "refuse",
+      parse: (v) => v,
+    });
+    try {
+      await cachedRead(key, reader(chat).read, { dedupeMs: 0 });
+      await settle();
+      clearQueryCache();
+      expect(await cachedRead(key, offline)).toEqual({ ok: true, value: chat });
+    } finally {
+      remove();
+    }
   });
 });

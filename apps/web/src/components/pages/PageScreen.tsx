@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { PAGE_CHANGED_CODE, type Page, type PageDoc, type ResetPageResult, type TripDetail, type TripGlobals, type TripMemberProfile, type TripRole } from "@tc/contracts";
-import { fetchPage, fetchPageView, restorePageVersion, updatePage } from "@/lib/pagesClient";
+import { readPageView, restorePageVersion, updatePage } from "@/lib/pagesClient";
 import { fetchTripAccess, fetchTripDetail, fetchTripGlobals, fetchTripHistory } from "@/lib/apiClient";
 import { cachedRead, DEDUPE, invalidate } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
@@ -611,7 +611,13 @@ export function PageScreen({
     void cachedRead(tripKeys.history(tripId), () => fetchTripHistory(tripId)).then((r) => {
       if (!cancelled && r.ok) headSeq.current = headSeqOf(r.value);
     });
-    void Promise.all([fetchPageView(tripId, pageId), fetchTripDetail(tripId)]).then(([viewResult, tripResult]) => {
+    // Both through the read cache, and at no window: this screen has always read
+    // them anew on open. Going through it is what lets the device copy hold them
+    // and answer when the network cannot (ADR-098); nothing here knows that.
+    void Promise.all([
+      readPageView(tripId, pageId, { dedupeMs: 0 }),
+      cachedRead(tripKeys.detail(tripId), () => fetchTripDetail(tripId), { dedupeMs: 0 }),
+    ]).then(([viewResult, tripResult]) => {
       if (cancelled) return;
       if (!viewResult.ok) {
         setError(viewResult.error.message);
@@ -777,7 +783,9 @@ export function PageScreen({
   // A page that cannot be re-read says nothing either way, so it is an ordinary
   // failure: kept, reported, and tried again on the next idle.
   const pageChanged = async (seq: number, draft: PageDraft): Promise<"rebased" | "superseded" | false> => {
-    const fresh = await fetchPage(tripId, pageId);
+    // The server's word, not the device copy: this checks whether the page moved.
+    const read = await readPageView(tripId, pageId, { dedupeMs: 0, deviceFallback: false });
+    const fresh = read.ok ? { ok: true as const, value: read.value.page } : read;
     if (seq !== commitSeq.current) return false;
     // Read after the refetch, not before: the commit is still in flight until
     // this returns, so anything typed meanwhile is pending behind it, and

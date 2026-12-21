@@ -1,0 +1,92 @@
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { tripDetailFixture } from "@tc/factories";
+import {
+  SCHEMA_VERSION,
+  memoryAdapter,
+  openDeviceStore,
+  openIndexedDbAdapter,
+  wipeDeviceStore,
+  type StoreAdapter,
+} from "@/lib/offline/store";
+import { tripKeys } from "@/lib/queryKeys";
+
+const TRIP = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+
+// The same behaviour, whichever way the bytes are held: the in-memory adapter
+// is what every other test in the app runs on, so it must not drift from the
+// IndexedDB one that ships.
+const adapters: [string, () => StoreAdapter][] = [
+  ["memory", () => memoryAdapter()],
+  ["IndexedDB", () => openIndexedDbAdapter(new IDBFactory())],
+];
+
+describe.each(adapters)("the device store on %s", (_name, make) => {
+  let adapter: StoreAdapter;
+  beforeEach(() => {
+    adapter = make();
+  });
+
+  it("answers what was written, with when it was saved", async () => {
+    const store = await openDeviceStore("acct-a", adapter, () => 1_700_000_000_000);
+    const detail = tripDetailFixture({ tripId: TRIP });
+    await store.write(tripKeys.detail(TRIP), detail);
+    expect(await store.read(tripKeys.detail(TRIP))).toEqual({ value: detail, savedAt: 1_700_000_000_000 });
+  });
+
+  it("is still there when the store is opened again by the same account", async () => {
+    const first = await openDeviceStore("acct-a", adapter);
+    await first.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    const second = await openDeviceStore("acct-a", adapter);
+    expect((await second.read(tripKeys.detail(TRIP)))?.value).toMatchObject({ tripId: TRIP });
+  });
+
+  it("is wiped when a different account opens it", async () => {
+    const first = await openDeviceStore("acct-a", adapter);
+    await first.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    const second = await openDeviceStore("acct-b", adapter);
+    expect(await second.read(tripKeys.detail(TRIP))).toBeNull();
+    // And the first account's copy does not come back when it signs in again.
+    const third = await openDeviceStore("acct-a", adapter);
+    expect(await third.read(tripKeys.detail(TRIP))).toBeNull();
+  });
+
+  it("drops an entry saved under another schema version, and answers nothing for it", async () => {
+    const store = await openDeviceStore("acct-a", adapter);
+    await adapter.put({ key: tripKeys.detail(TRIP), value: tripDetailFixture({ tripId: TRIP }), savedAt: 1, schemaVersion: SCHEMA_VERSION + 1 });
+    expect(await store.read(tripKeys.detail(TRIP))).toBeNull();
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("drops an entry that no longer parses with the contracts' schema", async () => {
+    const store = await openDeviceStore("acct-a", adapter);
+    await adapter.put({ key: tripKeys.detail(TRIP), value: { tripId: TRIP }, savedAt: 1, schemaVersion: SCHEMA_VERSION });
+    expect(await store.read(tripKeys.detail(TRIP))).toBeNull();
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("drops one trip's entries and leaves another's", async () => {
+    const store = await openDeviceStore("acct-a", adapter);
+    await store.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    await store.write(tripKeys.detail(OTHER), tripDetailFixture({ tripId: OTHER }));
+    await store.dropTrip(TRIP);
+    expect(await store.read(tripKeys.detail(TRIP))).toBeNull();
+    expect((await store.read(tripKeys.detail(OTHER)))?.value).toMatchObject({ tripId: OTHER });
+  });
+
+  it("does not keep a key no policy row names", async () => {
+    const store = await openDeviceStore("acct-a", adapter);
+    await store.write(tripKeys.history(TRIP), { entries: [] });
+    await store.write(`trip:${TRIP}:unheard-of`, 1);
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("wipes everything, the account's marker too", async () => {
+    const store = await openDeviceStore("acct-a", adapter);
+    await store.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    await wipeDeviceStore(adapter);
+    expect(await adapter.keys()).toEqual([]);
+    expect(await adapter.account()).toBeNull();
+  });
+});

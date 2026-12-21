@@ -1,0 +1,178 @@
+import { policyFor, tripIdOf } from "@/lib/offline/policy";
+
+/**
+ * **The device copy** (ADR-098 decision 1): what `cachedRead` keeps in
+ * IndexedDB, under the same keys as the in-memory cache, so a read that gets no
+ * network answer can fall back to what was last seen.
+ *
+ * The store knows nothing of screens or families. What it keeps, and how a kept
+ * value is re-read, comes from the policy table (`policy.ts`); this file only
+ * holds bytes, drops what it must not return, and forgets another account's.
+ */
+
+/** Bumped when the stored shape changes in a way a parse would not catch. An entry of another version is dropped on read. */
+export const SCHEMA_VERSION = 1;
+
+export type StoredEntry = { key: string; value: unknown; savedAt: number; schemaVersion: number };
+
+/** The bytes, with no opinion about them. IndexedDB ships; memory is for tests and for a browser that has none. */
+export interface StoreAdapter {
+  get(key: string): Promise<StoredEntry | undefined>;
+  put(entry: StoredEntry): Promise<void>;
+  remove(keys: string[]): Promise<void>;
+  keys(): Promise<string[]>;
+  /** Who the copy belongs to, or `null` when nothing has claimed it. */
+  account(): Promise<string | null>;
+  setAccount(account: string): Promise<void>;
+  /** Every entry and the account marker. */
+  clear(): Promise<void>;
+}
+
+export function memoryAdapter(): StoreAdapter {
+  const entries = new Map<string, StoredEntry>();
+  let owner: string | null = null;
+  return {
+    get: async (key) => entries.get(key),
+    put: async (entry) => void entries.set(entry.key, entry),
+    remove: async (keys) => void keys.forEach((key) => entries.delete(key)),
+    keys: async () => [...entries.keys()],
+    account: async () => owner,
+    setAccount: async (account) => void (owner = account),
+    clear: async () => {
+      entries.clear();
+      owner = null;
+    },
+  };
+}
+
+const DB_NAME = "tc-device";
+const ENTRIES = "entries";
+const META = "meta";
+const ACCOUNT = "account";
+
+/** An IndexedDB failure as an `Error`: the browser's `DOMException` is one, but it is typed `DOMException | null`. */
+function failure(error: DOMException | null): Error {
+  return error ?? new Error("IndexedDB failed");
+}
+
+/** An IndexedDB request as a promise. */
+function done<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(failure(request.error));
+  });
+}
+
+function finished(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(failure(tx.error));
+    tx.onerror = () => reject(failure(tx.error));
+  });
+}
+
+/** The IndexedDB adapter. `factory` is the browser's `indexedDB`, or a fake one in a test. */
+export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdapter {
+  const opened = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(ENTRIES, { keyPath: "key" });
+      request.result.createObjectStore(META);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(failure(request.error));
+  });
+  // A failed open reaches the caller through the first call; this only stops it also being an unhandled rejection.
+  opened.catch(() => undefined);
+  const run = async <T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+    const tx = (await opened).transaction(store, mode);
+    const result = await done(work(tx.objectStore(store)));
+    if (mode === "readwrite") await finished(tx);
+    return result;
+  };
+  return {
+    get: (key) => run<StoredEntry | undefined>(ENTRIES, "readonly", (s) => s.get(key)),
+    put: (entry) => run(ENTRIES, "readwrite", (s) => s.put(entry)).then(() => undefined),
+    remove: async (keys) => {
+      const tx = (await opened).transaction(ENTRIES, "readwrite");
+      for (const key of keys) tx.objectStore(ENTRIES).delete(key);
+      await finished(tx);
+    },
+    keys: () => run<IDBValidKey[]>(ENTRIES, "readonly", (s) => s.getAllKeys()).then((keys) => keys.map(String)),
+    account: () => run<string | undefined>(META, "readonly", (s) => s.get(ACCOUNT)).then((a) => a ?? null),
+    setAccount: (account) => run(META, "readwrite", (s) => s.put(account, ACCOUNT)).then(() => undefined),
+    clear: async () => {
+      const tx = (await opened).transaction([ENTRIES, META], "readwrite");
+      tx.objectStore(ENTRIES).clear();
+      tx.objectStore(META).clear();
+      await finished(tx);
+    },
+  };
+}
+
+/** IndexedDB when the browser has it and lets this page use it; memory otherwise, so the cache still works for the visit. */
+export function defaultAdapter(): StoreAdapter {
+  try {
+    if (typeof indexedDB !== "undefined") return openIndexedDbAdapter();
+  } catch {
+    // Some browsers throw on touching `indexedDB` at all (storage blocked).
+  }
+  return memoryAdapter();
+}
+
+export interface DeviceStore {
+  /** What was kept under `key` and when, or `null`: nothing, another schema version, or a value that no longer parses (and it is dropped). */
+  read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
+  /** Keeps `value` if the policy table keeps `key`'s family; otherwise does nothing. */
+  write(key: string, value: unknown): Promise<void>;
+  /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
+  dropTrip(tripId: string): Promise<void>;
+}
+
+/**
+ * Opens the copy for `accountKey`. A copy that belongs to another account is
+ * wiped first, so one person's trips are never read back to the next person
+ * who signs in on the same browser (ADR-098 decision 6).
+ */
+export async function openDeviceStore(
+  accountKey: string,
+  adapter: StoreAdapter = defaultAdapter(),
+  now: () => number = Date.now,
+): Promise<DeviceStore> {
+  const owner = await adapter.account();
+  if (owner !== accountKey) {
+    // Also when nobody has claimed it: entries with no owner are not ours to read.
+    await adapter.clear();
+    await adapter.setAccount(accountKey);
+  }
+  return {
+    async read(key) {
+      const row = policyFor(key);
+      const entry = row?.persist ? await adapter.get(key) : undefined;
+      if (entry === undefined) return null;
+      if (row === null || entry.schemaVersion !== SCHEMA_VERSION) return forget(adapter, key);
+      try {
+        return { value: row.parse(entry.value), savedAt: entry.savedAt };
+      } catch {
+        return forget(adapter, key);
+      }
+    },
+    async write(key, value) {
+      if (!policyFor(key)?.persist) return;
+      await adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION });
+    },
+    async dropTrip(tripId) {
+      await adapter.remove((await adapter.keys()).filter((key) => tripIdOf(key) === tripId));
+    },
+  };
+}
+
+async function forget(adapter: StoreAdapter, key: string): Promise<null> {
+  await adapter.remove([key]);
+  return null;
+}
+
+/** Empties the copy and its owner's mark: sign-out. Works on whichever store this browser holds, open here or not. */
+export async function wipeDeviceStore(adapter: StoreAdapter = defaultAdapter()): Promise<void> {
+  await adapter.clear();
+}

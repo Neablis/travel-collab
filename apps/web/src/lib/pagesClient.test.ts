@@ -14,6 +14,7 @@ import {
   fetchPageView,
   fetchPages,
   fetchPublishPreview,
+  readPageView,
   fetchTripPageShares,
   resetPageToDefault,
   revokePageShare,
@@ -21,7 +22,7 @@ import {
   updatePage,
 } from "@/lib/pagesClient";
 import { pageFixture } from "@tc/factories";
-import { cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { makePagesHandlers } from "@/mocks/handlers";
 
@@ -128,6 +129,7 @@ describe("pagesClient totality — no helper ever rejects", () => {
     fetchPages: () => fetchPages(TRIP_ID),
     fetchPage: () => fetchPage(TRIP_ID, PAGE_ID),
     fetchPageView: () => fetchPageView(TRIP_ID, PAGE_ID),
+    readPageView: () => readPageView(TRIP_ID, PAGE_ID),
     fetchPublishPreview: () => fetchPublishPreview(TRIP_ID, PAGE_ID),
     fetchPageShares: () => fetchPageShares(TRIP_ID, PAGE_ID),
     fetchTripPageShares: () => fetchTripPageShares(TRIP_ID),
@@ -253,5 +255,48 @@ describe("notebook writes invalidate the trip's cached reads", () => {
     await write;
 
     expect(await cached()).toBe("fresh");
+  });
+});
+
+// The page screen's read of a page goes through the read cache under its own key
+// (M69 part 7), so the device copy can hold it and answer for it with no signal.
+describe("readPageView", () => {
+  beforeEach(() => clearQueryCache());
+  afterEach(() => clearQueryCache());
+
+  it("reads through the page view's cache key, once inside the window, and again after a write to the trip", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let reads = 0;
+    server.use(
+      http.get("*/api/trips/:tripId/pages/:pageId", () => {
+        reads += 1;
+        return HttpResponse.json({ page, publicToken: "tok", publishable: true });
+      }),
+      http.patch("*/api/trips/:tripId/pages/:pageId", () => HttpResponse.json({ page })),
+    );
+
+    const first = await readPageView(TRIP_ID, page.id);
+    await readPageView(TRIP_ID, page.id);
+    expect(reads).toBe(1);
+    if (!first.ok) throw new Error("expected ok");
+    expect(peekCached(tripKeys.pageView(TRIP_ID, page.id))).toEqual({ page, publicToken: "tok", publishable: true });
+
+    await updatePage(TRIP_ID, page.id, { title: "Renamed" });
+    await readPageView(TRIP_ID, page.id);
+    expect(reads).toBe(2);
+  });
+
+  it("can be made to read the server again at once", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let reads = 0;
+    server.use(
+      http.get("*/api/trips/:tripId/pages/:pageId", () => {
+        reads += 1;
+        return HttpResponse.json({ page });
+      }),
+    );
+    await readPageView(TRIP_ID, page.id);
+    await readPageView(TRIP_ID, page.id, { dedupeMs: 0 });
+    expect(reads).toBe(2);
   });
 });

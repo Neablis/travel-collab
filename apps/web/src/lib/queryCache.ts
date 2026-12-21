@@ -1,4 +1,9 @@
 import type { ApiResult } from "@/lib/net";
+import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { offlineStatus } from "@/lib/offline/status";
+import type { DeviceStore } from "@/lib/offline/store";
+import { tripKeys } from "@/lib/queryKeys";
+import type { TripDetail, TripGlobals } from "@tc/contracts";
 
 /**
  * A read-through cache for the typed API client: in-flight de-duplication plus
@@ -371,9 +376,97 @@ export function writesSettled(prefix: string): Promise<void> | null {
 /** The scope that matches every key — `"".startsWith` is true of all of them. */
 export const ALL_KEYS = "";
 
+/**
+ * **The device copy** (ADR-098 decision 1, M69 part 7). When one is attached,
+ * an answer for a family the policy table keeps (`offline/policy.ts`) is also
+ * written to it, and a read that gets NO network answer (status 0) is answered
+ * from it. Which families, which trips and how a stored value is re-read are
+ * the policy's; nothing here knows a screen or a data set.
+ *
+ * ADR-046 still holds: the copy is used only when the network has failed, never
+ * in place of a fresh read, and it is never stored back into the memory above,
+ * so the next read still goes to the wire.
+ *
+ * Attached once the signed-in account is known (`openDeviceStore`), detached
+ * at sign-out. With none attached the cache behaves as it did before M69.
+ */
+let device: DeviceStore | null = null;
+
+export function attachDeviceStore(store: DeviceStore | null): void {
+  device = store;
+}
+
+/** Every device call is best effort: a full disk or a blocked database costs the copy, never the read. */
+async function quietly(work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch {
+    // Part 8's warm step is what stops on a storage error; a single read does not report one.
+  }
+}
+
+/**
+ * Write `value` to the device copy, if the policy keeps its family and the trip
+ * is in the window (D3). The window is read off the trip's detail, from memory:
+ * until that is known the trip is not, and the page reading it has asked for
+ * the detail beside it.
+ */
+function keepOnDevice(key: CacheKey, value: unknown): void {
+  const store = device;
+  const tripId = tripIdOf(key);
+  if (store === null || !policyFor(key)?.persist) return;
+  if (tripId !== null) {
+    const detail = key === tripKeys.detail(tripId) ? (value as TripDetail) : okValue<TripDetail>(tripKeys.detail(tripId));
+    if (detail === undefined) return;
+    const globals = okValue<TripGlobals>(tripKeys.globals(tripId)) ?? null;
+    if (!keepsTrip(detail, globals, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone })) return;
+  }
+  void quietly(async () => {
+    await store.write(key, value);
+    if (tripId !== null) offlineStatus.noteSaved(tripId, Date.now());
+  });
+}
+
+function okValue<T>(key: CacheKey): T | undefined {
+  const hit = entries.get(key)?.result;
+  return hit?.ok ? (hit.value as T) : undefined;
+}
+
+/** What a read that got no network answer returns instead: the device's copy, or the failure itself. */
+async function answerFromDevice<T>(key: CacheKey, failure: ApiResult<T>): Promise<ApiResult<T>> {
+  const store = device;
+  if (store === null) return failure;
+  let kept: Awaited<ReturnType<DeviceStore["read"]>> = null;
+  await quietly(async () => {
+    kept = await store.read(key);
+  });
+  if (kept === null) return failure;
+  const { value, savedAt } = kept as { value: unknown; savedAt: number };
+  const tripId = tripIdOf(key);
+  if (tripId !== null) offlineStatus.noteServed(tripId, savedAt);
+  return { ok: true, value: value as T };
+}
+
+/**
+ * A refusal that says this person no longer reaches the trip (403) or that it
+ * is gone (404): its copy on the device goes at once (ADR-098 decision 6).
+ */
+function forgetTripOnDevice(key: CacheKey): void {
+  const store = device;
+  const tripId = tripIdOf(key);
+  if (store === null || tripId === null) return;
+  void quietly(() => store.dropTrip(tripId));
+}
+
 export type CachedReadOptions = {
   /** Reuse a stored result younger than this. Defaults to `DEDUPE.NAVIGATION`. */
   dedupeMs?: number;
+  /**
+   * Whether a read with no network answer may be answered from the device copy.
+   * Defaults to true. A read made to check the server's word (a conflict
+   * check) passes false: the copy is not the server's answer.
+   */
+  deviceFallback?: boolean;
 };
 
 /**
@@ -397,7 +490,7 @@ export type CachedReadOptions = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION }: CachedReadOptions = {},
+  { dedupeMs = DEDUPE.NAVIGATION, deviceFallback = true }: CachedReadOptions = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
@@ -420,14 +513,23 @@ export function cachedRead<T>(
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
         entries.set(key, { result, storedAt: Date.now() });
+        keepOnDevice(key, result.value);
         emitChange();
       }
+      if (result.ok) {
+        const tripId = tripIdOf(key);
+        if (tripId !== null) offlineStatus.clearServed(tripId);
+        return result;
+      }
+      if (result.error.status === 403 || result.error.status === 404) forgetTripOnDevice(key);
+      if (result.error.status === 0 && deviceFallback) return await answerFromDevice(key, result);
       return result;
     } catch (err) {
-      return {
+      const failure: ApiResult<T> = {
         ok: false,
         error: { status: 0, message: err instanceof Error ? err.message : "Network error" },
       };
+      return deviceFallback ? await answerFromDevice(key, failure) : failure;
     } finally {
       // Only if this slot is still OURS. A detached request finishing late must
       // not evict the newer read that replaced it, or that newer read's
@@ -483,6 +585,7 @@ export function primeCached<T>(key: CacheKey, value: T, { silent = false }: { si
   // A prime is the server's own answer, so it is fresh: nothing left to drop later.
   staleWhileLayered.delete(key);
   entries.set(key, { result: { ok: true, value }, storedAt: Date.now() });
+  keepOnDevice(key, value);
   if (!silent) emitChange();
 }
 
@@ -530,6 +633,9 @@ export function invalidate(prefix: string): void {
  * `window.location.href` assignment — a full document load, which takes this
  * module's Maps with it. The cache outlives a client-side route change, which
  * is the whole point, and cannot outlive a sign-out.
+ *
+ * **The memory only.** The device copy is not touched, and survives a reload
+ * by design; sign-out wipes it (`signOutHere`).
  */
 export function clearQueryCache(): void {
   // Stamp BEFORE emptying, and never reset `clock` — see its comment. Every
