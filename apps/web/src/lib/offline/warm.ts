@@ -70,9 +70,9 @@ export async function warmTrip(tripId: string, { store, now = Date.now }: WarmOp
   const device = store ?? (await deviceStore());
   if (device === null) return "skipped";
 
-  // `deviceFallback: false`: warming is about what the SERVER says, never what the copy says.
+  // `authoritative`: warming is about what the SERVER says, never what the copy says.
   const read = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: number) =>
-    cachedRead(key, fetcher, { dedupeMs, deviceFallback: false });
+    cachedRead(key, fetcher, { dedupeMs, authoritative: true });
   const keep: Keep = async (key, fetcher, dedupeMs) => {
     const result = await read(key, fetcher, dedupeMs);
     if (!result.ok) return result;

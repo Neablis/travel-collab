@@ -1,3 +1,8 @@
+import "fake-indexeddb/auto";
+import { tripDetailFixture } from "@tc/factories";
+import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
+import { attachDeviceStore } from "@/lib/queryCache";
+import { tripKeys } from "@/lib/queryKeys";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CloseAccountSection } from "./CloseAccountSection";
@@ -8,7 +13,18 @@ import { CloseAccountSection } from "./CloseAccountSection";
 const signOut = vi.fn(async () => undefined);
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOut(...(args as [])) }));
 
+// Sign-out must go through `signOutHere`, which wipes the device copy first
+// (ADR-098 decision 6): a path that calls next-auth directly leaves it behind.
+async function keepATripOnDevice() {
+  const adapter = openIndexedDbAdapter();
+  const store = await openDeviceStore("acct-a", adapter);
+  await store.write(tripKeys.detail("11111111-1111-4111-8111-111111111111"), tripDetailFixture());
+  attachDeviceStore(store);
+  return adapter;
+}
+
 afterEach(() => {
+  attachDeviceStore(null);
   cleanup();
   vi.unstubAllGlobals();
   signOut.mockClear();
@@ -42,6 +58,19 @@ describe("CloseAccountSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close my account" }));
     await waitFor(() => expect(signOut).toHaveBeenCalled());
     expect(calls).toEqual([{ url: "/api/account/close", method: "POST" }]);
+  });
+
+  it("empties the trips kept on this device before it signs out", async () => {
+    const adapter = await keepATripOnDevice();
+    let keptAtSignOut: string[] | null = null;
+    signOut.mockImplementationOnce(async () => {
+      keptAtSignOut = await adapter.keys();
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ closed: true }), { status: 200 })));
+    render(<CloseAccountSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Close account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close my account" }));
+    await waitFor(() => expect(keptAtSignOut).toEqual([]));
   });
 
   it("keeps the account open and says so when the close fails", async () => {

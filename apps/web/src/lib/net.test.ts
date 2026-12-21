@@ -9,7 +9,7 @@ import {
   retryFailedSends,
   send,
 } from "@/lib/net";
-import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
+import { attachDeviceStore, cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -108,6 +108,19 @@ describe("send", () => {
       fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
       await expect(send({ path: "/api/x", method: "POST" }, { ...WRITE, scope })).rejects.toThrow("Failed to fetch");
       expect(writesOpen(scope)).toBe(false);
+    });
+
+    it("tells the cache whether the write went through, so the device copy is dropped only for one that did", async () => {
+      const dropped = async (response: Response) => {
+        const store = { read: vi.fn(), write: vi.fn(), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string) => undefined) };
+        attachDeviceStore(store);
+        fetchMock.mockResolvedValueOnce(response);
+        await send({ path: "/api/x", method: "POST" }, { ...WRITE, scope });
+        attachDeviceStore(null);
+        return store.dropUnder.mock.calls.map(([prefix]) => prefix);
+      };
+      expect(await dropped(new Response("{}", { status: 200 }))).toEqual([scope]);
+      expect(await dropped(new Response("{}", { status: 500 }))).toEqual([]);
     });
 
     it("clears what was cached under it, so the next read asks the server again", async () => {

@@ -313,11 +313,13 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     : null;
   if (scope !== undefined) beginWrite(scope);
   let res: Response;
+  let applied = false;
   try {
     // A bare read keeps the one-argument call it always made.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // Settled before the scope closes, so the entries it clears are the ones the
     // surviving writes' layers no longer sit on.
+    applied = res.ok;
     if (res.ok) {
       write?.confirm();
       if (write) dropSuperseded(affects.map(({ key }) => key), order);
@@ -329,7 +331,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
-    if (scope !== undefined) endWrite(scope);
+    if (scope !== undefined) endWrite(scope, { applied });
   }
   if (write && !res.ok && !options.selfReported) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);

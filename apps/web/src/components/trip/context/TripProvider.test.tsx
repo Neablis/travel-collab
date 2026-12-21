@@ -2231,7 +2231,7 @@ describe("TripProvider fills the device copy", () => {
       tripId: "x",
       days: [{ dayId: "d1", activityIds: [], date: "2027-06-11", costSubtotal: 0 }],
     });
-  const copy = () => ({ read: vi.fn(), write: vi.fn(async () => undefined), dropTrip: vi.fn(async () => undefined) });
+  const copy = () => ({ read: vi.fn(), write: vi.fn(async () => undefined), dropTrip: vi.fn(async () => undefined), dropUnder: vi.fn(async () => undefined) });
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });

@@ -1021,6 +1021,7 @@ describe("NotebookScreen's reads and what a trip's warm fills", () => {
       },
       write: async () => undefined,
       dropTrip: async () => undefined,
+      dropUnder: async () => undefined,
     };
     attachDeviceStore(recording);
     // No network: each read falls back to the device, which is where its key shows.

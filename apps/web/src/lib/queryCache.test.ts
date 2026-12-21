@@ -18,7 +18,7 @@ import type { ApiResult } from "@/lib/apiClient";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
 import { registerPolicyRow } from "@/lib/offline/policy";
-import { tripDetailFixture, uuidFrom } from "@tc/factories";
+import { pageFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -591,11 +591,11 @@ describe("the device copy", () => {
     expect(answer).toEqual({ ok: false, error: { status: 500, message: "nope" } });
   });
 
-  it("can be told not to answer from the device, for a read that must be of the server", async () => {
+  it("is not answered from the device when the read is authoritative, as a conflict check is", async () => {
     await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
     await settle();
     clearQueryCache();
-    const answer = await cachedRead(tripKeys.detail(TRIP), offline, { deviceFallback: false });
+    const answer = await cachedRead(tripKeys.detail(TRIP), offline, { authoritative: true });
     expect(answer.ok).toBe(false);
   });
 
@@ -668,6 +668,74 @@ describe("the device copy", () => {
     await cachedRead(tripKeys.pages(TRIP), refused(status));
     await settle();
     expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
+  });
+
+  // A page another member deleted answers 404 on its own key; the rest of the trip is fine.
+  it.each([403, 404])("drops only that page's entry on a %i for a page key, and the healthy trip survives", async (status) => {
+    const PAGE = uuidFrom(7);
+    const OTHER_PAGE = uuidFrom(8);
+    const list = { pages: [], viewerId: null };
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await cachedRead(tripKeys.pages(TRIP), reader(list).read);
+    await settle();
+    // Written straight to the copy: what part 8's warm would have kept.
+    await store.write(tripKeys.page(TRIP, PAGE), pageFixture({ id: PAGE, tripId: TRIP }));
+    await store.write(tripKeys.page(TRIP, OTHER_PAGE), pageFixture({ id: OTHER_PAGE, tripId: TRIP }));
+    clearQueryCache();
+
+    await cachedRead(tripKeys.page(TRIP, PAGE), refused(status));
+    await settle();
+    expect((await adapter.keys()).sort()).toEqual(
+      [tripKeys.detail(TRIP), tripKeys.pages(TRIP), tripKeys.page(TRIP, OTHER_PAGE)].sort(),
+    );
+  });
+
+  it("keeps a page read that lands before its trip's detail, once the detail arrives", async () => {
+    const PAGE = uuidFrom(7);
+    const view = { page: pageFixture({ id: PAGE, tripId: TRIP }), publicToken: null, publishable: false };
+    await cachedRead(tripKeys.pageView(TRIP, PAGE), reader(view).read);
+    await settle();
+    expect(await adapter.keys()).toEqual([]); // the detail is not known yet
+
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(TRIP), tripKeys.pageView(TRIP, PAGE)].sort());
+  });
+
+  it("does not keep a page read that waited for a detail a write has since cleared", async () => {
+    const PAGE = uuidFrom(7);
+    const view = { page: pageFixture({ id: PAGE, tripId: TRIP }), publicToken: null, publishable: false };
+    await cachedRead(tripKeys.pageView(TRIP, PAGE), reader(view).read);
+    invalidate(tripKeys.all(TRIP));
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
+  });
+
+  describe("a write that settled", () => {
+    const PAGE = uuidFrom(7);
+    const kept = async () => {
+      await store.write(tripKeys.detail(TRIP), underway());
+      await store.write(tripKeys.pages(TRIP), { pages: [], viewerId: null });
+      await store.write(tripKeys.page(TRIP, PAGE), pageFixture({ id: PAGE, tripId: TRIP }));
+      await store.write(tripKeys.detail(OTHER), underway(OTHER));
+    };
+
+    it("drops what the device kept under its scope, and nothing of another trip", async () => {
+      await kept();
+      beginWrite(tripKeys.all(TRIP));
+      endWrite(tripKeys.all(TRIP), { applied: true });
+      await settle();
+      expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
+    });
+
+    it("leaves the device alone when the write did not go through", async () => {
+      await kept();
+      beginWrite(tripKeys.all(TRIP));
+      endWrite(tripKeys.all(TRIP));
+      await settle();
+      expect(await adapter.keys()).toHaveLength(4);
+    });
   });
 
   it("does not drop a trip for a 500", async () => {
