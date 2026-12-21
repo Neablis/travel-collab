@@ -1,5 +1,5 @@
 import type { ApiResult } from "@/lib/net";
-import { keepsTrip, policyFor, staleAfterWrite, tripIdOf } from "@/lib/offline/policy";
+import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
@@ -323,23 +323,12 @@ export function beginWrite(prefix: string): void {
   writing.set(prefix, (writing.get(prefix) ?? 0) + 1);
 }
 
-/**
- * Close a write scope, and clear anything cached while it was open.
- *
- * `applied` says the server took the write: what the device kept under the scope
- * is then out of date (the page as it was before the save, a deleted page still
- * in the list) and goes, only the side of the trip the write's `family` changes (or the keys it names in `stale`), to be kept again by the next read. A write that failed
- * leaves it, which is what an offline reader has.
- */
-export function endWrite(
-  prefix: string,
-  { applied = false, family, stale }: { applied?: boolean; family?: string; stale?: readonly string[] } = {},
-): void {
+/** Close a write scope, and clear anything cached while it was open. The device copy is `refillFromWrite`'s. */
+export function endWrite(prefix: string): void {
   const left = (writing.get(prefix) ?? 1) - 1;
   if (left <= 0) writing.delete(prefix);
   else writing.set(prefix, left);
   invalidate(prefix);
-  if (applied) dropFromDevice(prefix, family, stale);
   for (const waiter of [...settleWaiters]) {
     if (writesOverlapping(waiter.prefix)) continue;
     settleWaiters.delete(waiter);
@@ -403,6 +392,7 @@ export const ALL_KEYS = "";
  */
 let device: DeviceStore | null = null;
 
+/** Attaches the signed-in account's device copy to the read path, or detaches it with `null`. */
 export function attachDeviceStore(store: DeviceStore | null): void {
   device = store;
   awaitingDetail.clear();
@@ -499,32 +489,35 @@ function forgetOnDevice(key: CacheKey): void {
 }
 
 /**
- * Rewrites what the device kept under `key` from the answer to a write that
- * changed it (a saved page), when the device keeps one. Nothing kept, nothing
- * written: this refills a copy, it does not start one, so the window (D3) was
- * already decided when the copy was made.
+ * **What a write that went through does to the device copy** (`send()` calls it for a write with a
+ * scope). The entries it deleted go. Every other copy stays readable, "as last seen", and is
+ * rewritten where the policy table finds its new value in the write's answer: nothing is dropped
+ * that nothing would put back. It refills and never starts a copy, so the window (D3) was already
+ * decided when the copy was made. Call it before the answer's body is read.
  */
-export function amendKept(key: CacheKey, amend: (kept: unknown) => unknown): void {
+export function refillFromWrite(prefix: string, response: Response, removed: readonly string[] = []): void {
   const store = device;
   if (store === null) return;
+  let answer: Promise<unknown>;
+  try {
+    // A body can be read once, and the caller reads it.
+    answer = response.clone().json().catch(() => undefined);
+  } catch {
+    answer = Promise.resolve(undefined);
+  }
   void quietly(async () => {
-    const kept = await store.read(key);
-    if (kept !== null) await store.write(key, amend(kept.value));
+    const write = { answer: await answer, removed };
+    for (const gone of removed) await store.dropUnder(gone);
+    for (const key of await store.keys(prefix)) {
+      const row = policyFor(key);
+      if (row?.refill === undefined) continue;
+      const kept = await store.read(key);
+      if (kept === null) continue;
+      const next = row.refill(kept.value, write, key);
+      // Checked after the read, which a sign-out can overtake: nothing goes back into a wiped copy.
+      if (next !== undefined && device === store) await store.write(key, row.parse(next));
+    }
   });
-}
-
-/**
- * What a write that went through has made stale on the device: what it changed
- * under its scope (`staleAfterWrite`). The rest of the trip is still true, and an
- * autosave must not take the board, the access list and every other page off
- * the device with it.
- */
-function dropFromDevice(prefix: string, family: string | undefined, stale: readonly string[] | undefined): void {
-  const store = device;
-  if (store === null) return;
-  // A write that names its own keys (a page autosave) leaves the rest of its side readable.
-  const isStale = stale === undefined ? (key: string) => staleAfterWrite(family, key) : (key: string) => stale.includes(key);
-  void quietly(() => store.dropUnder(prefix, isStale));
 }
 
 export type CachedReadOptions = {

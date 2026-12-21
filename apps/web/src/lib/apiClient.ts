@@ -418,7 +418,7 @@ export async function resetDemoData(): Promise<ApiResult<{ tripId: string }>> {
   try {
     const res = await send(
       { path: "/api/dev/reset-demo-data", method: "POST" },
-      { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN, scope },
+      { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN, scope, removes: [scope] },
     );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };

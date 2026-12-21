@@ -1,5 +1,5 @@
 import { BASE_URL } from "@/config";
-import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
+import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
 // writes, polls and keepalive flushes all go through `send()`; the fetch wall
@@ -132,11 +132,10 @@ export type SendOptions = {
    */
   scope?: string;
   /**
-   * The device keys this write makes stale, when that is fewer than its family's
-   * side of the scope: a page autosave changes its own page, not the other pages
-   * nor the list. Without it a write drops everything on its side (`staleAfterWrite`).
+   * The cached entries this write deletes (key prefixes). Their device copies go when it lands; every
+   * other copy under `scope` stays, rewritten from the answer where the policy table can.
    */
-  stale?: readonly string[];
+  removes?: readonly CacheKey[];
 };
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
@@ -334,14 +333,12 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     : null;
   if (scope !== undefined) beginWrite(scope);
   let res: Response;
-  let applied = false;
   try {
     if (options.after !== undefined) await options.after;
     // A bare read keeps the one-argument call it always made.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // Settled before the scope closes, so the entries it clears are the ones the
     // surviving writes' layers no longer sit on.
-    applied = res.ok;
     if (res.ok) {
       write?.confirm();
       if (write) dropSuperseded(affects.map(({ key }) => key), order);
@@ -353,8 +350,9 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
-    if (scope !== undefined) endWrite(scope, { applied, family: options.family, stale: options.stale });
+    if (scope !== undefined) endWrite(scope);
   }
+  if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
   if (write && !res.ok && !options.selfReported) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);
   }

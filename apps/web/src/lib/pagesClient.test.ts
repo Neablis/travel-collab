@@ -74,22 +74,72 @@ describe("pagesClient", () => {
     expect(seen).toEqual([true, false, false]);
   });
 
-  // A flush from `pagehide` never reads its answer, so it cannot refill what it drops: only its own
-  // page goes, and the traveller's other pages and the list stay on the device.
-  it("an unload flush drops its own page's device copy and no other page's, nor the list", async () => {
-    const page = pageFixture({ tripId: TRIP_ID });
-    const OTHER_PAGE = "00000000-0000-4000-8000-000000000009";
-    server.use(...makePagesHandlers([page]));
-    const store = { read: vi.fn(), write: vi.fn(), dropTrip: vi.fn(), dropUnder: vi.fn(async (_prefix: string, _stale?: (key: string) => boolean) => undefined) };
+  /** A copy holding the list and two pages, attached, as a warm would leave it. */
+  async function warmed() {
+    const page = pageFixture({ tripId: TRIP_ID, title: "Before" });
+    const other = pageFixture({ tripId: TRIP_ID, id: "00000000-0000-4000-8000-000000000009", title: "Other" });
+    server.use(...makePagesHandlers([page, other]));
+    const store = await openDeviceStore("acct-a", memoryAdapter());
+    await store.write(tripKeys.pages(TRIP_ID), { pages: [page, other], viewerId: null });
+    for (const each of [page, other]) await store.write(tripKeys.pageView(TRIP_ID, each.id), { page: each, publicToken: null, publishable: true });
     attachDeviceStore(store);
-    await updatePage(TRIP_ID, page.id, { title: "Renamed" }, { keepalive: true });
+    const titles = async () =>
+      ((await store.read(tripKeys.pages(TRIP_ID)))?.value as { pages: { title: string }[] }).pages.map((p) => p.title);
+    const has = async (id: string) => (await store.read(tripKeys.pageView(TRIP_ID, id))) !== null;
+    const landed = () => new Promise((resolve) => setTimeout(resolve, 20));
+    return { page, other, store, titles, has, landed };
+  }
+
+  it("a rename shows its new title in the notebook list kept on the device", async () => {
+    const { page, titles, landed } = await warmed();
+    await updatePage(TRIP_ID, page.id, { title: "After" });
+    await landed();
     attachDeviceStore(null);
-    const stale = store.dropUnder.mock.calls[0]?.[1];
-    expect([page.id, OTHER_PAGE].map((id) => [stale?.(tripKeys.page(TRIP_ID, id)), stale?.(tripKeys.pageView(TRIP_ID, id))])).toEqual([
-      [true, true],
-      [false, false],
-    ]);
-    expect(stale?.(tripKeys.pages(TRIP_ID))).toBe(false);
+    expect(await titles()).toEqual(["After", "Other"]);
+  });
+
+  it("an unload flush takes nothing off the device", async () => {
+    const { page, other, titles, has, landed } = await warmed();
+    await updatePage(TRIP_ID, page.id, { title: "After" }, { keepalive: true });
+    await landed();
+    attachDeviceStore(null);
+    expect([await has(page.id), await has(other.id)]).toEqual([true, true]);
+    expect(await titles()).toHaveLength(2);
+  });
+
+  it("adding a notebook leaves the list and every page readable from the device", async () => {
+    const { page, other, titles, has, landed } = await warmed();
+    const created = await createPage(TRIP_ID, { title: "New", context: { tripId: TRIP_ID }, content: newPageDoc() });
+    if (!created.ok) throw new Error(created.error.message);
+    await landed();
+    attachDeviceStore(null);
+    expect([await has(page.id), await has(other.id)]).toEqual([true, true]);
+    expect(await titles()).toEqual(["Before", "Other", "New"]);
+  });
+
+  it("a delete takes its own page and list entry off the device, and nothing else", async () => {
+    const { page, other, titles, has, landed } = await warmed();
+    await deletePage(TRIP_ID, page.id);
+    await landed();
+    attachDeviceStore(null);
+    expect([await has(page.id), await has(other.id)]).toEqual([false, true]);
+    expect(await titles()).toEqual(["Other"]);
+  });
+
+  // Sign out is pressed as an autosave answers: the copy it wipes must not get the page back.
+  it("an autosave answering after the copy is detached writes nothing to it", async () => {
+    const { page, store, landed } = await warmed();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const read = vi.fn(async (key: string) => (await gate, store.read(key)));
+    const write = vi.fn(async () => undefined);
+    attachDeviceStore({ ...store, read, write });
+    await updatePage(TRIP_ID, page.id, { title: "After" });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    attachDeviceStore(null);
+    release();
+    await landed();
+    expect(write).not.toHaveBeenCalled();
   });
 
   // The page you just edited must stay readable offline: dropping its copy and waiting for a
