@@ -237,7 +237,6 @@ export function TokensSection({ premium }: { premium: boolean | null }) {
             tripIds: tripScope === "all" ? null : tripIds,
             expiresInDays: days,
           }),
-  
         },
         { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT },
       );
