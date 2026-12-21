@@ -34,7 +34,13 @@ process.env.MFA_SECRET_KEY ||= "test-mfa-key-not-a-real-key-32-bytes-long";
 process.env.CACHE_DRIVER ||= "off";
 
 export default defineConfig({
-  resolve: { alias: { "@": path.resolve(__dirname, "src") } },
+  // `server-only` is a Next build marker, not an installed package; see serverOnlyStub.ts.
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "src"),
+      "server-only": path.resolve(__dirname, "src/test-support/serverOnlyStub.ts"),
+    },
+  },
   test: {
     include: ["src/**/*.int.test.ts"],
     fileParallelism: false,

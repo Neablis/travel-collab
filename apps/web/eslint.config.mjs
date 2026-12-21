@@ -747,7 +747,7 @@ export default [
         {
           name: "fetch",
           message:
-            "Send the request through send() in src/lib/net.ts (the client modules call it for you) — its helpers never reject, and a bare fetch is outside the guard that proves it (KI-2026-09-05-q, ADR-099). A fetch that is not an API call needs a line disable with its reason.",
+            "Send the request through send() in src/lib/net.ts (the client modules call it for you) — its helpers never reject, and a bare fetch is outside the guard that proves it (KI-2026-09-05-q, ADR-099). Nothing in `src` is exempt but the files listed above, and no line disable is accepted.",
         },
         ...["XMLHttpRequest", "EventSource", "WebSocket"].map((name) => ({
           name,

@@ -421,7 +421,7 @@ describe("the confirm step", () => {
 
   // **A stale plan version at pay time is a conflict, not an error** (§29).
   it("re-renders with the new numbers and says so when the plans changed", async () => {
-    serve({ change: { error: "stale-version", shown: "plus@v1", live: "plus@v2" }, changeStatus: 409 });
+    const calls = serve({ change: { error: "stale-version", shown: "plus@v1", live: "plus@v2" }, changeStatus: 409 });
     render(<PlansScreen />);
     await screen.findByTestId("plan-cards");
     await userEvent.click(screen.getByTestId("plan-choose-plus"));
@@ -430,6 +430,8 @@ describe("the confirm step", () => {
 
     const conflict = await screen.findByTestId("plans-version-conflict");
     expect(conflict.textContent).toContain("Nothing has been charged");
+    // Paying is a POST to the change route; the preview before it was a GET.
+    expect(calls.some((call) => /^POST .*\/api\/billing\/change$/.test(call))).toBe(true);
   });
 
   // Moving to free has no money in it: the order card collapses to one button
