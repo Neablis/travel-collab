@@ -69,7 +69,9 @@ export type CommitSession = (
  * retries, and `flush` is the manual retry. It is not put back over a change
  * made while it was in flight, which already holds everything it did. After
  * unmount nothing here can retry, which is why `PageScreen` also keeps a failed
- * document in the browser (`pageDraft.ts`).
+ * document in the browser (`pageDraft.ts`). A failed one is also retried at once
+ * when the signal returns or the tab is looked at again: a hidden-page write
+ * goes past the outbox (ADR-098 decision 7), and this ordinary one does not.
  *
  * **At most one ordinary commit is in flight.** Two PATCHes can land in either
  * order, so a settle made while one is in flight waits for it and then sends
@@ -106,8 +108,8 @@ export function useEditSession(
   failed: boolean;
   /** The latest commit was kept on this device to be sent later, and nothing has been typed since. */
   queued: boolean;
-  /** Let go of what is pending, unsent: the caller has kept it elsewhere and put something else on screen. */
-  discard: () => void;
+  /** Let go of what is pending, unsent, and hand it back (`null` with nothing pending): the caller keeps it elsewhere and puts something else on screen. */
+  discard: () => PageDoc | null;
 } {
   const pending = useRef<{ doc: PageDoc; commit: CommitSession } | null>(null);
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -208,7 +210,9 @@ export function useEditSession(
 
   const discard = useCallback(() => {
     if (idle.current !== null) clearTimeout(idle.current);
+    const unsent = pending.current?.doc ?? null;
     pending.current = null;
+    return unsent;
   }, []);
 
   const flush = useCallback(
@@ -243,12 +247,18 @@ export function useEditSession(
   useEffect(() => {
     mounted.current = true;
     const onPageHide = () => settle(true);
+    const retry = () => {
+      if (failedRef.current) settle(false);
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") settle(true);
+      else retry();
     };
+    window.addEventListener("online", retry);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      window.removeEventListener("online", retry);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       settle(false);

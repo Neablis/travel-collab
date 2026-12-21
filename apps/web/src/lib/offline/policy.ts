@@ -31,6 +31,11 @@ export type PolicyRow = {
    */
   refusal?: "trip" | "key";
   /**
+   * A write family whose writes name no key, and which this row's `writes`
+   * answers for: the board's units.
+   */
+  unkeyed?: string;
+  /**
    * Which writes change this family: `"board"` (the trip's planning data, the
    * default) or `"notebook"` (its pages). A write makes stale only the families
    * on its side, so a page autosave does not take the board off the device.
@@ -70,9 +75,11 @@ const keep = (
     refusal = "trip",
     side = "board",
     amend,
-  }: { warm?: boolean; refusal?: "trip" | "key"; side?: "board" | "notebook"; amend?: PolicyRow["amend"] } = {},
+    unkeyed,
+  }: { warm?: boolean; refusal?: "trip" | "key"; side?: "board" | "notebook"; amend?: PolicyRow["amend"]; unkeyed?: string } = {},
 ): PolicyRow => ({
   amend,
+  unkeyed,
   family,
   matches: under(tail),
   persist: true,
@@ -104,7 +111,7 @@ export const offlinePolicy: PolicyRow[] = [
   }),
   keep("page", "page:", Page, "queue", { warm: false, refusal: "key", side: "notebook", amend: (_kept, answer) => (answer as { page: unknown }).page }),
   keep("pages", "pages", NotebookListShape, "refuse", { side: "notebook" }),
-  keep("detail", "detail", TripDetail, "refuse"),
+  keep("detail", "detail", TripDetail, "refuse", { unkeyed: "units" }),
   keep("globals", "globals", TripGlobals, "refuse"),
   keep("access", "access", TripAccess, "refuse"),
   leaveOut("history", "history"),
@@ -140,16 +147,17 @@ export function staleAfterWrite(family: string | undefined, key: string): boolea
  * What a write does with no signal (ADR-098 decision 2), asked of the table and
  * of nothing else. A write names the device keys it makes stale; the first with
  * a row says it (`key` is then what the outbox merges on). A write that names
- * none is judged by its family: the board's units are the one family refused
- * here, since the board is read-only offline (D4). `null` is a write the table
- * says nothing about, which fails as it always did.
+ * none is judged by its family, by the row that answers for it (`unkeyed`: the
+ * board's units, refused since the board is read-only offline, D4). `null` is a
+ * write the table says nothing about, which fails as it always did.
  */
 export function writeModeFor(family: string | undefined, keys: readonly string[]): { mode: WriteMode; key: string | null } | null {
   for (const key of keys) {
     const row = policyFor(key);
     if (row?.persist) return { mode: row.writes, key };
   }
-  return family === "units" ? { mode: "refuse", key: null } : null;
+  const row = offlinePolicy.find((candidate) => candidate.unkeyed !== undefined && candidate.unkeyed === family);
+  return row ? { mode: row.writes, key: null } : null;
 }
 
 /** The trip a key belongs to, or `null` for a key outside any trip's family. */

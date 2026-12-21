@@ -553,10 +553,47 @@ describe("send with no signal", () => {
     expect(outbox.getSnapshot().pending).toEqual([]);
   });
 
+  // A flush too large for `keepalive` is still an unload flush (ADR-098 decision 7).
+  it("keeps an unload flush too large for keepalive out of the outbox too", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(patch({ content: "x" }, { keepalive: false })).rejects.toThrow("Failed to fetch");
+    expect(outbox.getSnapshot().pending).toEqual([]);
+  });
+
+  it("tries again on its own after a server fault, without waiting for `online`", async () => {
+    await caught(patch({ content: "typed" }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let tries = 0;
+      answer(() => (++tries === 1 ? new Response("{}", { status: 503 }) : new Response(JSON.stringify({ page: {} }))));
+      setOnline(true);
+      await replayOutbox();
+      expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+      expect(writes()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The account changed under a refusal in flight: these words are not for the new one to read.
+  it("keeps a refusal away from an account that attached while it was in flight", async () => {
+    await caught(patch({ content: "mine" }));
+    const other = memoryAdapter();
+    answer(async () => {
+      attachAccount("other", (key) => openDeviceStore(key, other));
+      await deviceStore();
+      return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+    });
+    setOnline(true);
+    await replayOutbox();
+    expect(conflicts.getSnapshot()).toEqual([]);
+    expect((await other.keys()).filter((key) => key.startsWith("conflict:"))).toEqual([]);
+  });
+
   it("replays on `online`, with the key the write first carried", async () => {
     await caught(patch({ content: "typed" }));
-    const keyQueued = Object.values((await adapter.get(`outbox:${pageKey}`))!.value as { request: { headers: Record<string, string> } }).length;
-    expect(keyQueued).toBeGreaterThan(0);
     const queuedKey = ((await adapter.get(`outbox:${pageKey}`))!.value as { request: { headers: Record<string, string> } }).request.headers["idempotency-key"];
     expect(queuedKey).toEqual(expect.any(String));
 

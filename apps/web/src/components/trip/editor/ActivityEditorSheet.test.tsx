@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NearbyStop } from "@tc/contracts";
 import { activityFactory, historyFixture, locationFactory, tripDetailFixture, tripMemberProfileFactory } from "@tc/factories";
@@ -209,6 +209,28 @@ describe("ActivityEditorSheet", () => {
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByDisplayValue("Existing stop")).toBeTruthy();
+  });
+
+  // A phone that drops signal for a moment must not take a half-filled form with it (M69, D4).
+  it("keeps an open form, with Save held, while the signal is gone", async () => {
+    const setOnLine = (value: boolean) => {
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+      act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
+    };
+    renderEditorSheet({ mode: "create", prefill: { dayId: DAY_1 } });
+    const title = async () => (await screen.findByLabelText("What or where")) as HTMLInputElement;
+    await vi.waitFor(() => expect(screen.getByLabelText("Day")).toBeTruthy());
+    await userEvent.type(await title(), "Ramen");
+    try {
+      setOnLine(false);
+      expect((await title()).value).toBe("Ramen");
+      expect(screen.getByText("Reconnect to edit")).toBeTruthy();
+      expect((screen.getByRole("button", { name: "Add stop" }) as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      setOnLine(true);
+    }
+    expect((await title()).value).toBe("Ramen");
+    expect((screen.getByRole("button", { name: "Add stop" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("is titled Add a stop in create mode", () => {

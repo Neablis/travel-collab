@@ -47,6 +47,17 @@ describe("writeModeFor: what a write does with no signal", () => {
     });
   });
 
+  // The board's units name no key; which row speaks for them is the table's say, not a line of code.
+  it("answers for the units from the board's row", () => {
+    const row = policyFor(tripKeys.detail(TRIP))!;
+    row.writes = "queue";
+    try {
+      expect(writeModeFor("units", [])).toEqual({ mode: "queue", key: null });
+    } finally {
+      row.writes = "refuse";
+    }
+  });
+
   it("refuses a write that makes only board keys stale, and the board's units, which name none", () => {
     expect(writeModeFor("trip", [tripKeys.detail(TRIP)])).toEqual({ mode: "refuse", key: tripKeys.detail(TRIP) });
     expect(writeModeFor("units", [])).toEqual({ mode: "refuse", key: null });

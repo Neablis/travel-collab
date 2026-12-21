@@ -20,6 +20,21 @@ describe("useEditSession", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  // Switching apps with no signal fails the hidden-page write, which is never queued: the ordinary
+  // write, made when the signal returns or the tab is looked at again, is.
+  it.each(["online", "visibilitychange"])("sends a failed hidden-page write again as an ordinary one on %s", async (event) => {
+    const commit = vi.fn<CommitSession>().mockResolvedValue(false);
+    const { result } = mount(true, commit);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => result.current.change(doc("a")));
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(commit).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    await act(async () => void (event === "online" ? window : document).dispatchEvent(new Event(event)));
+    expect(commit.mock.calls[1]).toEqual([doc("a"), { keepalive: false, overtaking: false }]);
+    visibility.mockRestore();
+  });
+
   // The whole point of dropping autosave: a pause is not the end of a session.
   it("writes nothing while the author is still editing", () => {
     const { result, commit } = mount();

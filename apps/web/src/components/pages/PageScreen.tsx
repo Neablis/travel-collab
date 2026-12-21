@@ -583,6 +583,8 @@ export function PageScreen({
   // The newest document handed to the session, so a refused save keeps what
   // was typed while it was in flight as well as what it sent.
   const latestDocRef = useRef<PageDoc | null>(null);
+  // The last document this screen put in the outbox: what a replayed refusal holds, if nothing else queued since.
+  const queuedDocRef = useRef<PageDoc | null>(null);
   // A draft that cannot simply be applied, because the page has been written
   // since it was typed: from an earlier visit, or `refused` by the server just
   // now. Offered, never applied unasked.
@@ -750,6 +752,7 @@ export function PageScreen({
         // not for this screen to retry. The draft stays as the second copy until the server takes it.
         if (!result.ok && result.error.code === QUEUED_CODE) {
           rememberPageDraft(pageId, draft);
+          queuedDocRef.current = draft.doc;
           return "queued";
         }
         if (!result.ok && result.error.code === PAGE_CHANGED_CODE) {
@@ -926,14 +929,21 @@ export function PageScreen({
       if (!live || !read.ok) return;
       baseRef.current = read.value.page.updatedAt;
       baseDocRef.current = read.value.page.content;
-      // Typed since the words the record holds, and not yet sent: they join the record, and the
-      // session lets them go, so they are not saved over theirs without being asked for.
-      const typed = latestDocRef.current;
-      if (typed !== null) {
-        session.discard();
+      // Typed here and not yet sent: the session lets it go, so it is not saved over theirs without being
+      // asked for. It joins the record when that record is this screen's own earlier words, or holds none;
+      // otherwise (another tab queued them) it is kept beside them.
+      const typed = session.discard();
+      if (typed === null) void conflicts.markAdopted(conflict.id!);
+      else {
         rememberPageDraft(pageId, { base: conflict.base ?? "", doc: typed });
-        void conflicts.record({ ...conflict, mine: { ...(conflict.mine as object), content: typed }, adopted: true });
-      } else void conflicts.markAdopted(pageKey);
+        const held = (conflict.mine as { content?: unknown } | null)?.content;
+        if (held === undefined || (queuedDocRef.current !== null && sameDocument(toStoredPageDoc(held), queuedDocRef.current))) {
+          void conflicts.record({ ...conflict, mine: { ...(conflict.mine as object), content: typed }, adopted: true });
+        } else {
+          void conflicts.markAdopted(conflict.id!);
+          void conflicts.record({ ...conflict, id: undefined, mine: { content: typed, expectedUpdatedAt: conflict.base }, at: new Date().toISOString(), adopted: true });
+        }
+      }
       adoptTheirs(read.value.page);
     });
     return () => {
@@ -946,15 +956,18 @@ export function PageScreen({
   const mineTitle = typeof conflictMine.title === "string" ? conflictMine.title : null;
   const sideText = (title: string | null | undefined, content: unknown) =>
     [mineTitle === null ? "" : (title ?? ""), pageDocText(content)].filter((line) => line !== "").join("\n");
-  const keepMine = () => {
+  const keepMine = (): boolean => {
     const mine = conflictMine.content === undefined ? null : toStoredPageDoc(conflictMine.content);
-    void conflicts.resolve(pageKey);
+    // Words this build cannot store stay kept rather than going with the record.
+    if (conflictMine.content !== undefined && mine === null) return false;
+    void conflicts.resolve(conflict!.id!);
     setOfferedDraft(null);
     if (mine !== null) restoreDraft({ base: baseRef.current ?? "", doc: mine });
     if (mineTitle !== null) handleRename(mineTitle);
+    return true;
   };
   const keepTheirs = () => {
-    void conflicts.resolve(pageKey);
+    void conflicts.resolve(conflict!.id!);
     setOfferedDraft(null);
     forgetPageDraft(pageId);
   };
@@ -1762,6 +1775,8 @@ export function PageScreen({
       ) : null}
       {conflict !== null && mayToggleEditing ? (
         <ConflictBar
+          // A choice pending on one record is never acted on against another.
+          key={conflict.id}
           conflict={conflict}
           mineText={sideText(mineTitle, conflictMine.content)}
           theirsText={sideText(page?.title, page?.content)}

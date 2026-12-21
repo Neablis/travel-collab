@@ -12,6 +12,7 @@ import { makeChatHandlers, makePagesHandlers, makeAccountPlanHandler, makeWeathe
 import { PreferencesProvider } from "@/components/account/PreferencesProvider";
 import { SessionUserProvider } from "@/components/account/useSessionUser";
 import { SaveLightMark, SaveLightProvider } from "@/components/SaveLight";
+import { readPageDraft, rememberPageDraft } from "@/components/pages/pageDraft";
 import { everyWidget, everyWidgetPage, rawSyntaxLeaks } from "@/test-support/rawSyntax";
 import { toStoredPageDoc } from "@/components/pages/editor/storedPageDoc";
 import { fetchTripGlobals } from "@/lib/apiClient";
@@ -2032,9 +2033,123 @@ describe("PageScreen — a draft kept in the browser", () => {
 
       expect(await screen.findByText("theirs")).toBeTruthy();
       await vi.waitFor(() => expect(conflicts.getSnapshot()[0]?.adopted).toBe(true));
-      expect(JSON.stringify(conflicts.getSnapshot()[0]?.mine)).toContain("Q");
+      // Both survive: what was queued (by another tab, for all this screen knows) and what was typed here.
+      await vi.waitFor(() => expect(JSON.stringify(conflicts.getSnapshot().map((r) => r.mine))).toContain("Q"));
+      expect(JSON.stringify(conflicts.getSnapshot().map((r) => r.mine))).toContain("queued");
       await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
       expect(store.bodies).toEqual([]);
+    });
+
+    // ADR-098 decision 6: one person's words are never read back to the next.
+    it("never saves one account's page draft under the next account", async () => {
+      const store = serveRevisions(paragraph("base"));
+      rememberPageDraft(store.page.id, { base: store.page.updatedAt, doc: paragraph("A's words") as never });
+      detachAccount();
+      attachAccount("other", (key) => openDeviceStore(key, memoryAdapter()));
+      await deviceStore();
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await screen.findByRole("button", { name: "Edit page" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(store.bodies).toEqual([]);
+      expect(screen.queryByText("A's words")).toBeNull();
+      // Kept for the one who typed it.
+      detachAccount();
+      attachAccount("acct", (key) => openDeviceStore(key, memoryAdapter()));
+      expect(readPageDraft(store.page.id)).not.toBeNull();
+    });
+
+    const replayed = (store: ReturnType<typeof serveRevisions>, mine: unknown) =>
+      act(async () => void (await conflicts.record({
+        key: tripKeys.page(store.trip.tripId, store.page.id),
+        kind: "changed",
+        mine,
+        base: store.page.updatedAt,
+        message: "This page changed since you opened it.",
+        at: new Date().toISOString(),
+        adopted: false,
+      })));
+
+    // This tab's last document is saved, not unsent: it must not stand in for what another tab queued.
+    it("does not replace a replayed conflict's words with ones this screen already saved", async () => {
+      const store = serveRevisions(paragraph("base"));
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit page" }));
+      await userEvent.type(editableBox(), "Q");
+      await userEvent.click(screen.getByRole("button", { name: "Done editing" }));
+      await vi.waitFor(() => expect(store.bodies).toHaveLength(1));
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+      store.moveTo({ content: paragraph("theirs") as never });
+      await replayed(store, { content: paragraph("other tab") });
+
+      expect(await screen.findByText("theirs")).toBeTruthy();
+      await vi.waitFor(() => expect(conflicts.getSnapshot()[0]?.adopted).toBe(true));
+      expect(conflicts.getSnapshot().map((r) => r.mine)).toEqual([{ content: paragraph("other tab") }]);
+    });
+
+    it("starts the next record's bar afresh once a choice has been acted on", async () => {
+      const store = serveRevisions(paragraph("base"));
+      const record = (text: string) =>
+        conflicts.record({
+          key: tripKeys.page(store.trip.tripId, store.page.id),
+          kind: "changed",
+          mine: { content: paragraph(text) },
+          base: null,
+          message: "Changed.",
+          at: new Date().toISOString(),
+          adopted: true,
+        });
+      await record("first");
+      await record("second");
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      const bar = await screen.findByTestId("conflict-bar");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      fireEvent.click(within(bar).getByRole("button", { name: "Keep theirs" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(CONFLICT_UNDO_MS)));
+      expect(within(screen.getByTestId("conflict-bar")).getByRole("button", { name: "Keep mine" })).toBeTruthy();
+      expect(conflicts.getSnapshot()).toHaveLength(1);
+    });
+
+    it("keeps the record when Keep mine holds words this page cannot take", async () => {
+      const store = serveRevisions(paragraph("base"));
+      await conflicts.record({
+        key: tripKeys.page(store.trip.tripId, store.page.id),
+        kind: "changed",
+        mine: { content: { type: "not-a-document" } },
+        base: null,
+        message: "Changed.",
+        at: new Date().toISOString(),
+        adopted: true,
+      });
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      const bar = await screen.findByTestId("conflict-bar");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      fireEvent.click(within(bar).getByRole("button", { name: "Keep mine" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(CONFLICT_UNDO_MS)));
+      expect(conflicts.getSnapshot()).toHaveLength(1);
+      expect(store.bodies).toEqual([]);
+      expect(screen.getByTestId("conflict-bar").textContent).toContain("can't be put back");
+    });
+
+    // IndexedDB answers a copy of what it holds, so the re-read `online` makes is a new record and the
+    // screen tries the adoption again.
+    it("adopts theirs after a first read that failed, once the outbox runs again", async () => {
+      const memory = memoryAdapter();
+      const cloning = { ...memory, get: async (key: string) => structuredClone(await memory.get(key)) };
+      detachAccount();
+      attachAccount("acct", (key) => openDeviceStore(key, cloning));
+      await deviceStore();
+      const store = serveRevisions(paragraph("base"));
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      await screen.findByRole("button", { name: "Edit page" });
+      store.moveTo({ content: paragraph("theirs") as never });
+      let down = true;
+      server.use(http.get("/api/trips/:tripId/pages/:pageId", () => (down ? HttpResponse.error() : HttpResponse.json({ page: store.current() }))));
+      await replayed(store, { content: paragraph("queued") });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(screen.queryByText("theirs")).toBeNull();
+      down = false;
+      await act(() => replayOutbox());
+      expect(await screen.findByText("theirs")).toBeTruthy();
     });
   });
 

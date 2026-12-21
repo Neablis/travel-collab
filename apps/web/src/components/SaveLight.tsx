@@ -8,6 +8,7 @@ import { BrandMark } from "@/components/BrandMark";
 import type { SendFailure } from "@/components/trip/context/optimistic";
 import { HOME_PATH } from "@/lib/homePath";
 import { getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
+import { useConflictCount } from "@/lib/offline/conflicts";
 import { outbox } from "@/lib/offline/outbox";
 
 // RULES.md 1 says the top bar is account scope only, and SPEC §"The logo is
@@ -116,6 +117,8 @@ export function SaveLightMark() {
   const { unsent, failure, retry } = useSaveLight();
   // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
   const onDevice = useSyncExternalStore(outbox.subscribe, () => outbox.getSnapshot().pending.length > 0, noneQueued);
+  // A refused one has left the outbox for a record only its own page shows, so the light says so anywhere.
+  const toChoose = useConflictCount();
   const failed = Boolean(failure);
   const saving = !failed && unsent > 0;
   const changes = `${unsent} ${unsent === 1 ? "change" : "changes"}`;
@@ -145,7 +148,8 @@ export function SaveLightMark() {
   // carried on `aria-label` as well as in the text: it is the same string
   // either way, and m6-optimistic/m8-make-it-real both assert the state by
   // that attribute, a contract that predates this move and still holds.
-  const name = failed ? `Couldn't save — ${changes} not sent` : saving ? "Saving…" : onDevice ? "Saved on this device" : "All changes saved";
+  const resting = toChoose > 0 ? `${toChoose} ${toChoose === 1 ? "change needs" : "changes need"} your choice` : onDevice ? "Saved on this device" : "All changes saved";
+  const name = failed ? `Couldn't save — ${changes} not sent` : saving ? "Saving…" : resting;
   const status = (
     <span role="status" aria-label={name} title={name} className="sr-only">
       {name}

@@ -34,18 +34,35 @@ export function ConflictBar({
   mineText: string;
   /** What the server holds now, as plain text. */
   theirsText: string;
-  onKeepMine: () => void;
+  /** `false`: the words could not be put back, and the record is still kept. */
+  onKeepMine: () => boolean | void;
   onKeepTheirs: () => void;
 }) {
   const [seeing, setSeeing] = useState(false);
   const [choice, setChoice] = useState<"mine" | "theirs" | null>(null);
+  const [stuck, setStuck] = useState(false);
+  // Choosing unmounts the focused button, so focus goes to Undo, and Undo gives it back.
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const mineRef = useRef<HTMLButtonElement>(null);
+  const theirsRef = useRef<HTMLButtonElement>(null);
+  const undone = useRef<"mine" | "theirs" | null>(null);
+  useEffect(() => {
+    if (choice !== null) undoRef.current?.focus();
+    else if (undone.current !== null) (undone.current === "mine" ? mineRef : theirsRef).current?.focus();
+    undone.current = null;
+  }, [choice]);
   // The latest callbacks, so the timer does not close over the ones from the render that started it.
   const keep = useRef({ onKeepMine, onKeepTheirs });
   keep.current = { onKeepMine, onKeepTheirs };
 
   useEffect(() => {
     if (choice === null) return;
-    const timer = setTimeout(() => (choice === "mine" ? keep.current.onKeepMine() : keep.current.onKeepTheirs()), CONFLICT_UNDO_MS);
+    const timer = setTimeout(() => {
+      if (choice === "theirs") return keep.current.onKeepTheirs();
+      if (keep.current.onKeepMine() !== false) return;
+      setStuck(true);
+      setChoice(null);
+    }, CONFLICT_UNDO_MS);
     return () => clearTimeout(timer);
   }, [choice]);
 
@@ -65,21 +82,29 @@ export function ConflictBar({
             <Button variant="ghost" size="sm" onClick={() => setSeeing((open) => !open)} aria-expanded={seeing}>
               See both
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setChoice("mine")}>
+            <Button ref={mineRef} variant="secondary" size="sm" onClick={() => setChoice("mine")}>
               Keep mine
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setChoice("theirs")}>
+            <Button ref={theirsRef} variant="secondary" size="sm" onClick={() => setChoice("theirs")}>
               Keep theirs
             </Button>
           </>
         ) : (
-          <Button variant="secondary" size="sm" onClick={() => setChoice(null)}>
+          <Button
+            ref={undoRef}
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              undone.current = choice;
+              setChoice(null);
+            }}
+          >
             Undo
           </Button>
         )
       }
     >
-      {choice === null ? why : choice === "mine" ? "Keeping yours. Theirs is replaced." : "Keeping theirs. Yours is discarded."}
+      {choice === null ? (stuck ? "Yours can't be put back on this page. It is still kept on this device." : why) : choice === "mine" ? "Keeping yours. Theirs is replaced." : "Keeping theirs. Yours is discarded."}
       {seeing && choice === null ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <section aria-label="Yours">

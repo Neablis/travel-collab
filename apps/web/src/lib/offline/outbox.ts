@@ -73,6 +73,7 @@ const NONE: OutboxSnapshot = { pending: [] };
 
 type Source = () => Promise<StoreAdapter | null>;
 
+/** The outbox kept in `source`'s copy: queueing, replaying, and the list of keys waiting. */
 export function createOutbox(source: Source) {
   let snapshot: OutboxSnapshot = NONE;
   const listeners = new Set<() => void>();

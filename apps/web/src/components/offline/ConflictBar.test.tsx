@@ -59,6 +59,17 @@ describe("ConflictBar", () => {
     expect(onKeepMine).not.toHaveBeenCalled();
   });
 
+  // Said through the keyboard (the wall bans reading focus): Enter works only on what has it.
+  it("moves focus to Undo, and back to the choice on Undo", async () => {
+    mount();
+    await user().click(screen.getByRole("button", { name: "Keep theirs" }));
+    await user().keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Keep mine" })).toBeTruthy();
+    await user().keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Keeping theirs");
+  });
+
   it("takes a choice back on Undo, and acts on nothing", async () => {
     const { onKeepMine, onKeepTheirs } = mount();
     await user().click(screen.getByRole("button", { name: "Keep theirs" }));

@@ -33,10 +33,13 @@ import { writeModeFor } from "@/lib/offline/policy";
 // policy table what the write does (`writeModeFor`): a `queue` write is kept in
 // the outbox and the caller hears `QUEUED_CODE`; a `refuse` write is not sent
 // and the caller hears `OFFLINE_REFUSED_CODE`. Both arrive as a failed
-// `ApiResult` with that `code`, the shape every caller already handles, so no
-// data handler and no screen needs an offline branch to be correct. The replay
-// of the outbox is also here, since this is the one place a request is made.
-// A keepalive flush is never queued or refused: it goes as it always did.
+// `ApiResult` with that `code`. No data handler or screen decides what a write
+// does with no signal, but a caller that shows its own result still reads the
+// code: a queued write is not a failed one, and there is no saved value to show
+// yet (`PageScreen`'s save and rename). `TripProvider` asks the same table row
+// ahead of time, so the board never predicts an edit that would be refused.
+// The replay of the outbox is also here, since this is the one place a request
+// is made. An unload flush is never queued or refused: it goes as it always did.
 
 export type ApiError = { status: number; message: string; code?: string };
 
@@ -149,7 +152,11 @@ export type SendOptions = {
   reason?: string;
   /** Set by the outbox's own replay: the write was queued once and is being sent now, so it is not queued again. */
   replay?: true;
-  /** Send with `keepalive`, so the request outlives the page (an unload flush). Never optimistic, never an outbox. */
+  /**
+   * Given at all, this is an unload flush: never optimistic, never an outbox.
+   * `true` sends it with `keepalive`, so it outlives the page; `false` is one
+   * too large for that.
+   */
   keepalive?: boolean;
   /**
    * The caller reports this write's failure to the person itself (the cover band
@@ -415,7 +422,8 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
   // The board's units carry the queue's own key (ADR-066), or none by design.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
-  const mode = isWrite && !options.keepalive && !options.replay ? heldBy(options) : null;
+  // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
+  const mode = isWrite && options.keepalive === undefined && !options.replay ? heldBy(options) : null;
   if (mode !== null) await hold({ path, ...init }, options, mode);
   const { scope } = options;
   // An unload flush has no page left to show anything on, and must not have
@@ -535,6 +543,8 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
     // Kept as null: the record still says what was refused.
   }
   const base = (mine as { expectedUpdatedAt?: unknown } | null)?.expectedUpdatedAt;
+  // The account can change while the refusal is on its way: another's copy is not where these words go.
+  if (entry.account !== attachedAccount()) return false;
   return conflicts.record({
     key: entry.key,
     kind: refused.code === PAGE_CHANGED_CODE ? "changed" : "refused",
@@ -548,6 +558,7 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
 
 /** Sends the outbox, in this tab if no other is. Called on `online`, at start and when a device copy attaches. */
 export async function replayOutbox(): Promise<void> {
+  clearTimeout(retryTimer);
   if (isOffline()) return;
   try {
     await outbox.hydrate();
@@ -555,12 +566,36 @@ export async function replayOutbox(): Promise<void> {
     await outbox.replay(deliver, keepRefusal, rebaseBody);
   } catch {
     // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
-    // the next `online`, start or attached copy tries again.
+    // the retry below, the next `online`, start or attached copy tries again.
   }
+  retryLater();
+}
+
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MOST_MS = 5 * 60_000;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryDelay = RETRY_FIRST_MS;
+
+/**
+ * A server fault or a rate limit leaves writes queued with the signal up, so no
+ * `online` is coming: try again, twice as long after each time, until the queue
+ * is empty.
+ */
+function retryLater(): void {
+  clearTimeout(retryTimer);
+  if (attachedAccount() === null || outbox.getSnapshot().pending.length === 0) {
+    retryDelay = RETRY_FIRST_MS;
+    return;
+  }
+  retryTimer = setTimeout(() => void replayOutbox(), retryDelay);
+  retryDelay = Math.min(retryDelay * 2, RETRY_MOST_MS);
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("online", () => void replayOutbox());
+  window.addEventListener("online", () => {
+    retryDelay = RETRY_FIRST_MS;
+    void replayOutbox();
+  });
   // A copy attaching is the start of a visit to the account's queue; detaching is a sign-out or another
   // account, whose conflicts must not stay on the screen.
   deviceCopy.subscribe(() => {

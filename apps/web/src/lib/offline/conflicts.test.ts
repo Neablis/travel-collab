@@ -20,14 +20,27 @@ describe("the conflict record", () => {
     const reloaded = createConflicts(async () => adapter);
     expect(reloaded.getSnapshot()).toEqual([]);
     await reloaded.hydrate();
-    expect(reloaded.getSnapshot()).toEqual([record("page:a")]);
+    expect(reloaded.getSnapshot()).toEqual([expect.objectContaining(record("page:a"))]);
   });
 
-  it("holds one record a key, the latest words", async () => {
+  // A second refusal was typed on their version and does not hold the first one's words.
+  it("keeps an unresolved record beside a later refusal for the same page, oldest first", async () => {
+    const adapter = memoryAdapter();
+    const store = createConflicts(async () => adapter);
+    await store.record(record("page:a", { content: "first" }));
+    await store.record(record("page:a", { title: "second" }));
+    expect(store.getSnapshot().map((r) => r.mine)).toEqual([{ content: "first" }, { title: "second" }]);
+
+    const reloaded = createConflicts(async () => adapter);
+    await reloaded.hydrate();
+    expect(reloaded.getSnapshot().map((r) => r.mine)).toEqual([{ content: "first" }, { title: "second" }]);
+  });
+
+  it("holds the same refused words once", async () => {
     const store = createConflicts(async () => memoryAdapter());
     await store.record(record("page:a", { content: "first" }));
-    await store.record(record("page:a", { content: "second" }));
-    expect(store.getSnapshot().map((r) => r.mine)).toEqual([{ content: "second" }]);
+    await store.record(record("page:a", { content: "first" }));
+    expect(store.getSnapshot()).toHaveLength(1);
   });
 
   it("shows at once, and says plainly when the device could not keep it", async () => {
@@ -40,10 +53,10 @@ describe("the conflict record", () => {
     const adapter = memoryAdapter();
     const store = createConflicts(async () => adapter);
     await store.record(record("page:a"));
-    await store.markAdopted("page:a");
+    await store.markAdopted(store.getSnapshot()[0]!.id!);
     expect(store.getSnapshot()[0]?.adopted).toBe(true);
 
-    await store.resolve("page:a");
+    await store.resolve(store.getSnapshot()[0]!.id!);
     expect(store.getSnapshot()).toEqual([]);
     expect(await adapter.keys()).toEqual([]);
   });
