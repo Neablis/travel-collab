@@ -90,3 +90,19 @@ describe.each(adapters)("the device store on %s", (_name, make) => {
     expect(await adapter.account()).toBeNull();
   });
 });
+
+// A future version of the app opens version 2; a tab still holding version 1 open would block
+// that upgrade for as long as it lives, and the new tab's store would never open.
+describe("the IndexedDB adapter and a newer version", () => {
+  it("lets another tab upgrade the database instead of holding it open", async () => {
+    const factory = new IDBFactory();
+    const adapter = openIndexedDbAdapter(factory);
+    await adapter.account();
+    const upgraded = await new Promise<string>((resolve) => {
+      const request = factory.open("tc-device", 2);
+      request.onsuccess = () => resolve("upgraded");
+      request.onblocked = () => resolve("blocked");
+    });
+    expect(upgraded).toBe("upgraded");
+  });
+});
