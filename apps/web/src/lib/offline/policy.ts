@@ -40,6 +40,11 @@ export type PolicyRow = {
    * This is the only way a write changes a copy, apart from dropping what it deleted.
    */
   refill?: (kept: unknown, write: AppliedWrite, key: string) => unknown;
+  /**
+   * A value of this family that says its whole trip is gone, so nothing of the trip is kept. Asked of
+   * what a read returned and of what a write refilled.
+   */
+  gone?: (value: unknown) => boolean;
   /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
   parse: (value: unknown) => unknown;
 };
@@ -63,7 +68,7 @@ const keep = (
   tail: string,
   shape: z.ZodType,
   writes: WriteMode,
-  { warm = true, refusal = "trip", refill }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill"> = {},
+  { warm = true, refusal = "trip", refill, gone }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone"> = {},
 ): PolicyRow => ({
   family,
   matches: under(tail),
@@ -72,6 +77,7 @@ const keep = (
   writes,
   refusal,
   refill,
+  gone,
   parse: (value) => shape.parse(value),
 });
 
@@ -103,6 +109,17 @@ function refillList(kept: unknown, write: AppliedWrite): unknown {
     ...list,
     pages: listed ? pages.map((entry) => (entry.id === page.id ? { ...entry, ...summary } : entry)) : [...pages, summary],
   };
+}
+
+/** The access list after a write: the one it answered with, else the kept one without the invite or guest it removed. */
+function refillAccess(kept: unknown, { answer, removed }: AppliedWrite): unknown {
+  const answered = carried(answer, "access");
+  if (answered !== undefined) return answered;
+  const access = kept as TripAccess;
+  const invites = access.invites.filter((invite) => !removed.includes(tripKeys.accessInvite(access.tripId, invite.inviteId)));
+  const guests = access.guests.filter((guest) => !removed.includes(tripKeys.accessGuest(access.tripId, guest.guestId)));
+  const unchanged = invites.length === access.invites.length && guests.length === access.guests.length;
+  return unchanged ? undefined : { ...access, invites, guests };
 }
 
 const leaveOut = (family: string, tail: string): PolicyRow => ({
@@ -140,9 +157,10 @@ export const offlinePolicy: PolicyRow[] = [
       const detail = carried(answer, "detail") as TripDetail | undefined;
       return detail !== undefined && key === tripKeys.detail(detail.tripId) ? detail : undefined;
     },
+    gone: (detail) => (detail as TripDetail).status === "deleted",
   }),
   keep("globals", "globals", TripGlobals, "refuse"),
-  keep("access", "access", TripAccess, "refuse", { refill: (_kept, { answer }) => carried(answer, "access") }),
+  keep("access", "access", TripAccess, "refuse", { refill: refillAccess }),
   leaveOut("history", "history"),
   leaveOut("weather", "weather"),
 ];

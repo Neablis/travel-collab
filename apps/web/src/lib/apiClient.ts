@@ -393,9 +393,11 @@ export async function duplicateTrip(tripId: string): Promise<ApiResult<{ tripId:
  */
 export async function leaveTrip(tripId: string): Promise<ApiResult<{ ok: true }>> {
   try {
+    const scope = tripKeys.all(tripId);
     const res = await send(
       { path: `/api/trips/${tripId}/membership`, method: "DELETE" },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ },
+      // The whole trip goes from the device: it is no longer this person's to read.
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, removes: [scope] },
     );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -621,7 +623,13 @@ export async function revokeTripInvite(
       { path: `/api/trips/${tripId}/invites/${inviteId}`, method: "DELETE" },
       // `PeopleSection` keeps the access it shows in its own state and adopts the answer, so
       // an effect applied to the cached read would show on nothing (and be undone by `scope`).
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
+      {
+        family: "trip",
+        optimistic: false,
+        reason: OPT_OUT_REASON.NO_CACHED_READ,
+        scope,
+        removes: [tripKeys.accessInvite(tripId, inviteId)],
+      },
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
@@ -763,7 +771,12 @@ export function updateGuest(tripId: string, guestId: string, patch: UpdateGuestI
  * way a departed member's picks stay (ADR-065 D6).
  */
 export function removeGuest(tripId: string, guestId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId, guestId), { method: "DELETE" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ });
+  return writeGuest(tripId, guestPath(tripId, guestId), { method: "DELETE" }, {
+    family: "trip",
+    optimistic: false,
+    reason: OPT_OUT_REASON.NO_CACHED_READ,
+    removes: [tripKeys.accessGuest(tripId, guestId)],
+  });
 }
 
 /**
