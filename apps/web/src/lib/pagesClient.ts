@@ -251,6 +251,8 @@ export async function updatePage(
   options: { keepalive?: boolean } = {},
 ): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
+  // An autosave changes this page's copy only: the other pages and the list stay readable offline.
+  const stale = [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
   try {
     const res = await send(
       {
@@ -262,8 +264,8 @@ export async function updatePage(
       // `PageScreen` holds the page it shows and offers the person's text again on a refusal, so
       // there is no cached read to show a save on. A flush from `pagehide` is never optimistic.
       options.keepalive === true
-        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch) }
-        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
+        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch), stale }
+        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, stale },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };

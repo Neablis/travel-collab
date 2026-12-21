@@ -328,15 +328,18 @@ export function beginWrite(prefix: string): void {
  *
  * `applied` says the server took the write: what the device kept under the scope
  * is then out of date (the page as it was before the save, a deleted page still
- * in the list) and goes, only the side of the trip the write's `family` changes, to be kept again by the next read. A write that failed
+ * in the list) and goes, only the side of the trip the write's `family` changes (or the keys it names in `stale`), to be kept again by the next read. A write that failed
  * leaves it, which is what an offline reader has.
  */
-export function endWrite(prefix: string, { applied = false, family }: { applied?: boolean; family?: string } = {}): void {
+export function endWrite(
+  prefix: string,
+  { applied = false, family, stale }: { applied?: boolean; family?: string; stale?: readonly string[] } = {},
+): void {
   const left = (writing.get(prefix) ?? 1) - 1;
   if (left <= 0) writing.delete(prefix);
   else writing.set(prefix, left);
   invalidate(prefix);
-  if (applied) dropFromDevice(prefix, family);
+  if (applied) dropFromDevice(prefix, family, stale);
   for (const waiter of [...settleWaiters]) {
     if (writesOverlapping(waiter.prefix)) continue;
     settleWaiters.delete(waiter);
@@ -508,10 +511,12 @@ function forgetOnDevice(key: CacheKey): void {
  * autosave must not take the board, the access list and every other page off
  * the device with it.
  */
-function dropFromDevice(prefix: string, family: string | undefined): void {
+function dropFromDevice(prefix: string, family: string | undefined, stale: readonly string[] | undefined): void {
   const store = device;
   if (store === null) return;
-  void quietly(() => store.dropUnder(prefix, (key) => staleAfterWrite(family, key)));
+  // A write that names its own keys (a page autosave) leaves the rest of its side readable.
+  const isStale = stale === undefined ? (key: string) => staleAfterWrite(family, key) : (key: string) => stale.includes(key);
+  void quietly(() => store.dropUnder(prefix, isStale));
 }
 
 export type CachedReadOptions = {
