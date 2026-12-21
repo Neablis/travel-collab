@@ -9,7 +9,7 @@ import {
   RestorePageInput,
   type UpdatePageInput,
 } from "@tc/contracts";
-import { affect, networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
+import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
 import { tripKeys } from "@/lib/queryKeys";
@@ -228,16 +228,6 @@ export async function createPage(tripId: string, input: CreatePageInput): Promis
   }
 }
 
-/** `page` as an edit leaves it: the fields the patch names, and nothing else (`expectedUpdatedAt` is a guard, not a field). */
-const pageWithPatch =
-  (patch: UpdatePageInput) =>
-  (page: Page): Page => ({
-    ...page,
-    ...(patch.title !== undefined && { title: patch.title }),
-    ...(patch.context !== undefined && { context: patch.context }),
-    ...(patch.content !== undefined && { content: patch.content as Page["content"] }),
-  });
-
 export async function updatePage(
   tripId: string,
   pageId: string,
@@ -258,17 +248,11 @@ export async function updatePage(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       },
-      // A flush from `pagehide` has no page left to show anything on, so it is
-      // not optimistic; any other save shows on the cached page at once.
+      // `PageScreen` holds the page it shows and offers the person's text again on a refusal, so
+      // there is no cached read to show a save on. A flush from `pagehide` is never optimistic.
       options.keepalive === true
         ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch) }
-        : {
-            family: "page",
-            affects: [affect<Page>(tripKeys.page(tripId, pageId), pageWithPatch(patch))],
-            scope,
-            // `PageScreen` shows a refused save itself and offers the person's text again.
-            selfReported: true,
-          },
+        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
@@ -283,16 +267,8 @@ export async function deletePage(tripId: string, pageId: string): Promise<ApiRes
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}`, method: "DELETE" },
-      {
-        family: "page",
-        affects: [
-          affect<NotebookList>(tripKeys.pages(tripId), (list) => ({
-            ...list,
-            pages: list.pages.filter((entry) => entry.id !== pageId),
-          })),
-        ],
-        scope,
-      },
+      // `NotebookScreen` keeps the list it shows in its own state and drops the page once the delete lands.
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };

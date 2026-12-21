@@ -99,7 +99,7 @@ import {
   type ApiResult,
 } from "@/lib/apiClient";
 import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
-import { clearSendFailures } from "@/lib/net";
+import { clearSendFailures, getSendFailures } from "@/lib/net";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
 import { historyFixture, tripDetailFixture, tripSummaryFactory } from "@tc/factories";
@@ -1713,7 +1713,7 @@ describe("createTripSuggestion", () => {
 
 // M69 part 6 (ADR-099): the cover and trip writes the plan names show on the cached read
 // before the server answers, and take it back if the server refuses.
-describe("optimistic cover and member writes", () => {
+describe("optimistic cover writes", () => {
   const cover = {
     source: "unsplash",
     unsplashId: "p1",
@@ -1724,27 +1724,6 @@ describe("optimistic cover and member writes", () => {
     photoPageUrl: "https://unsplash.com/photos/p1",
     position: 50,
   } as const;
-  const member = (userId: string, extra: object = {}) => ({
-    userId,
-    role: "editor",
-    name: null,
-    email: null,
-    image: null,
-    travelling: true,
-    displayName: null,
-    avatar: null,
-    color: null,
-    colorShifted: false,
-    ...extra,
-  });
-  const access = {
-    tripId: TRIP_ID,
-    myRole: "owner",
-    members: [member("u-1", { role: "owner" }), member("u-2")],
-    invites: [{ inviteId: "i-1", status: "pending" }],
-    guests: [],
-    collaboratorsEntitled: true,
-  };
 
   afterEach(() => {
     clearQueryCache();
@@ -1796,44 +1775,26 @@ describe("optimistic cover and member writes", () => {
     await removal;
   });
 
+  it("puts the cover back when a pick or a removal is refused, and does not list the refusal for Retry", async () => {
+    const old = { ...cover, unsplashId: "old", position: 10 };
+    primeCached(coverKeys.trip(TRIP_ID), old);
+    server.use(
+      http.put("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no" }, { status: 500 })),
+      http.delete("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no" }, { status: 500 })),
+    );
+    const candidate = { id: "p1", urls: cover.urls, alt: null, photographerName: "Ada", photographerUrl: cover.photographerUrl, photoPageUrl: cover.photoPageUrl, downloadLocation: "https://api.unsplash.com/photos/p1/download" };
+    expect(await setTripCover(TRIP_ID, candidate)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
+    expect(await clearTripCover(TRIP_ID)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
+    // The picker and the band report these themselves.
+    expect(getSendFailures()).toEqual([]);
+  });
+
   it("does not touch a playbook day's cover, which the screen holds itself", async () => {
     primeCached(coverKeys.trip(TRIP_ID), cover);
     server.use(http.patch("*/api/saved-days/:id/cover", () => HttpResponse.json({ cover })));
     await setSavedDayCoverPosition(UUID, 80);
     expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
-  });
-
-  it.each([
-    ["setTravelling", () => setTravelling(TRIP_ID, "u-2", false), (m: { userId: string; travelling?: boolean }[]) => m.find((x) => x.userId === "u-2")?.travelling, false],
-    ["changeMemberRole", () => changeMemberRole(TRIP_ID, "u-2", "viewer"), (m: { userId: string; role?: string }[]) => m.find((x) => x.userId === "u-2")?.role, "viewer"],
-  ] as const)("%s shows on the cached People list before the server answers, and is taken back if refused", async (_name, call, read, expected) => {
-    primeCached(tripKeys.access(TRIP_ID), access);
-    const held = gate(() => HttpResponse.json({ error: "nope" }, { status: 403 }));
-    server.use(http.patch("*/api/trips/:tripId/members/:userId", held.respond));
-    const sending = call();
-    const during = peekCached<typeof access>(tripKeys.access(TRIP_ID));
-    expect(read(during!.members as never)).toBe(expected);
-    held.release();
-    expect(await sending).toMatchObject({ ok: false });
-    // The write scope clears the trip's reads on the way out, so the entry is gone, not stale.
-    expect(peekCached(tripKeys.access(TRIP_ID))).toBeUndefined();
-  });
-
-  it("removes a member from the cached list at once, and an invite is marked revoked at once", async () => {
-    primeCached(tripKeys.access(TRIP_ID), access);
-    const removing = gate(() => HttpResponse.json({ access }));
-    server.use(http.delete("*/api/trips/:tripId/members/:userId", removing.respond));
-    const removal = removeMember(TRIP_ID, "u-2");
-    expect(peekCached<typeof access>(tripKeys.access(TRIP_ID))?.members.map((m) => m.userId)).toEqual(["u-1"]);
-    removing.release();
-    await removal;
-
-    primeCached(tripKeys.access(TRIP_ID), access);
-    const revoking = gate(() => HttpResponse.json({ error: "x" }, { status: 500 }));
-    server.use(http.delete("*/api/trips/:tripId/invites/:inviteId", revoking.respond));
-    const revoke = revokeTripInvite(TRIP_ID, "i-1");
-    expect(peekCached<typeof access>(tripKeys.access(TRIP_ID))?.invites[0]).toMatchObject({ inviteId: "i-1", status: "revoked" });
-    revoking.release();
-    await revoke;
   });
 });

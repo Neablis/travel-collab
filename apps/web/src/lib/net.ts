@@ -1,5 +1,4 @@
 import { BASE_URL } from "@/config";
-import { PAGE_CHANGED_CODE } from "@tc/contracts";
 import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
@@ -116,10 +115,10 @@ export type SendOptions = {
   /** Send with `keepalive`, so the request outlives the page (an unload flush). Never optimistic, never an outbox. */
   keepalive?: boolean;
   /**
-   * The caller reports this write's failure to the person and retries it itself
-   * (a page save: `PageScreen` keeps the person's text and offers it again), so
-   * the save light must not count it a second time. The change still comes back
-   * off the cached reads.
+   * The caller reports this write's failure to the person itself (the cover band
+   * and picker show their own message), so the save light must not count it a
+   * second time, nor offer a Retry that would change what the caller shows behind
+   * its back. The change still comes back off the cached reads.
    */
   selfReported?: true;
   /**
@@ -147,10 +146,13 @@ export function apiUrl(path: string): string {
 /** A write `send()` could not confirm, held for the save light's Retry. */
 export type SentFailure = { id: number; at: string; message: string };
 
-type Failed = SentFailure & { request: SendRequest; options: SendOptions };
+type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number; keys: readonly CacheKey[] };
 
 let failed: readonly Failed[] = [];
 let nextFailureId = 0;
+// The order writes were sent in. A failed write is a stale one once a later write
+// to the same key has landed, and this is how that is told.
+let nextOrder = 0;
 const failureListeners = new Set<() => void>();
 
 function setFailed(next: readonly Failed[]): void {
@@ -183,8 +185,36 @@ export function clearSendFailures(): void {
   setFailed([]);
 }
 
-function recordFailure(request: SendRequest, options: SendOptions, message: string): void {
-  setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options }]);
+/**
+ * Whether sending the same write again could work: a lost connection, a server
+ * fault, a timeout or a rate limit. A refusal (403, 404, 409, 422...) is the
+ * server's answer and would be the same answer again, so it is the caller's to
+ * report and is not held for Retry, which would only turn the light red for good.
+ */
+function retryable(status: number | null): boolean {
+  return status === null || status >= 500 || status === 408 || status === 429;
+}
+
+function recordFailure(
+  request: SendRequest,
+  options: SendOptions,
+  message: string,
+  order: number,
+  status: number | null,
+): void {
+  if (!retryable(status)) return;
+  const keys = (options.affects ?? []).map(({ key }) => key);
+  setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order, keys }]);
+}
+
+/**
+ * A write to `keys` has landed, so a failed one sent before it that touched the
+ * same keys is out of date: sending it again would put the older value over the
+ * newer one, on the server and on the screen.
+ */
+function dropSuperseded(keys: readonly CacheKey[], order: number): void {
+  const next = failed.filter((entry) => !(entry.order < order && entry.keys.some((key) => keys.includes(key))));
+  if (next.length !== failed.length) setFailed(next);
 }
 
 /** The request's own JSON body, for the default merge; `undefined` when it has none. */
@@ -230,22 +260,6 @@ function withIdempotencyKey(headers: HeadersInit | undefined): HeadersInit {
 }
 
 /**
- * A refused save the page is already handling as data (a stale page, 409
- * `page-changed`: `PageScreen` offers the person's own text back). It undoes the
- * optimistic change but is not a failure for the save light to retry: sending the
- * same stale write again would only be refused again.
- */
-async function isHandledConflict(res: Response): Promise<boolean> {
-  if (res.status !== 409) return false;
-  try {
-    const body = (await res.clone().json()) as { code?: unknown };
-    return body.code === PAGE_CHANGED_CODE;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Make one request to the app. Resolves the `Response`, whatever its status, and
  * REJECTS only for a request that never produced one (offline, DNS) or a write
  * that names neither `affects` nor an opt-out; the client modules turn both into
@@ -275,6 +289,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   // anything to roll back that would need one.
   const optimistic = isWrite && options.optimistic !== false && affects.length > 0 && options.keepalive !== true;
   const sent = optimistic ? sentFields(init.body) : undefined;
+  const order = ++nextOrder;
   // Applied BEFORE the scope opens: `beginWrite` clears the scope's entries, and
   // an entry with a layer on it is kept (and cleared once the layer settles), so
   // the layer must exist first.
@@ -290,19 +305,21 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // Settled before the scope closes, so the entries it clears are the ones the
     // surviving writes' layers no longer sit on.
-    if (res.ok) write?.confirm();
-    else write?.rollback();
+    if (res.ok) {
+      write?.confirm();
+      if (write) dropSuperseded(affects.map(({ key }) => key), order);
+    } else write?.rollback();
   } catch (err) {
     write?.rollback();
     if (write && !options.selfReported) {
-      recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error");
+      recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error", order, null);
     }
     throw err;
   } finally {
     if (scope !== undefined) endWrite(scope);
   }
-  if (write && !res.ok && !options.selfReported && !(await isHandledConflict(res))) {
-    recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`);
+  if (write && !res.ok && !options.selfReported) {
+    recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);
   }
   return res;
 }

@@ -115,9 +115,12 @@ test.describe("on an account of its own", () => {
       .toBeLessThanOrEqual(onePercent / 2);
     const dragged = await framing(bandPhoto(page));
 
-    // The mode closes once the save has answered, so the reload reads it back.
+    // The mode closes as the save is sent (the band is already at the new position), so the reload
+    // waits for the server's answer or it would cancel the request it is meant to read back.
+    const saved = positionSaved(page);
     await page.getByRole("button", { name: "Save position" }).click();
     await expect(slider).toBeHidden();
+    await saved;
     await expect(editCover(page)).toBeFocused();
 
     await page.reload();
@@ -139,6 +142,13 @@ test.describe("on an account of its own", () => {
   });
 });
 
+/** The PATCH that stores a cover position, answered ok. Start waiting before the click that sends it. */
+function positionSaved(page: Page) {
+  return page.waitForResponse(
+    (response) => response.request().method() === "PATCH" && /\/api\/trips\/[^/]+\/cover$/.test(response.url()) && response.ok(),
+  );
+}
+
 test("an editor moves the cover by keyboard, saves with Enter and it holds; Esc puts a move back", async ({ page }) => {
   await tripWithCover(page, e2eTripName("Cover keys"));
 
@@ -148,9 +158,11 @@ test("an editor moves the cover by keyboard, saves with Enter and it holds; Esc 
   await page.keyboard.press("Shift+ArrowUp");
   await page.keyboard.press("ArrowUp");
   await expect.poll(() => framing(bandPhoto(page))).toBe(61);
+  const saved = positionSaved(page);
   await page.keyboard.press("Enter");
   await expect(slider).toBeHidden();
   await expect(editCover(page)).toBeFocused();
+  await saved;
 
   await page.reload();
   await expect(bandPhoto(page)).toBeVisible();

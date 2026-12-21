@@ -99,7 +99,12 @@ function emitChange(): void {
  * write's effect on the read as it was. A snapshot taken before the first and
  * restored on its failure would erase the second, which the user also made.
  */
-type Layer = { id: number; applies: Map<CacheKey, (current: unknown) => unknown> };
+type Layer = {
+  id: number;
+  applies: Map<CacheKey, (current: unknown) => unknown>;
+  /** Keys the server has agreed to but whose earlier layers have not settled yet: still folded, in place. */
+  confirmed: Set<CacheKey>;
+};
 
 const layers: Layer[] = [];
 let nextLayerId = 0;
@@ -162,33 +167,57 @@ export type OptimisticWrite = {
  * read lands, and then shows it with the write applied.
  */
 export function applyOptimistic(applies: { key: CacheKey; apply: (current: unknown) => unknown }[]): OptimisticWrite {
-  const layer: Layer = { id: ++nextLayerId, applies: new Map(applies.map(({ key, apply }) => [key, apply])) };
+  const layer: Layer = {
+    id: ++nextLayerId,
+    applies: new Map(applies.map(({ key, apply }) => [key, apply])),
+    confirmed: new Set(),
+  };
   layers.push(layer);
   emitChange();
   let settled = false;
-  const remove = (commit: boolean) => {
+  const settle = (commit: boolean) => {
     if (settled) return;
     settled = true;
-    // Gone already when `clearQueryCache` emptied the layers under it.
-    const at = layers.indexOf(layer);
-    if (at >= 0) layers.splice(at, 1);
-    for (const [key, apply] of layer.applies) {
-      const entry = entries.get(key);
-      const dropNow = staleWhileLayered.has(key) && layersOn(key).length === 0;
-      if (dropNow) {
-        staleWhileLayered.delete(key);
-        entries.delete(key);
-      } else if (commit && entry?.result.ok) {
-        // The write is now the stored truth, so the screen does not step back
-        // to the pre-write value between the headers and the caller's `prime`
-        // of the server's own answer.
-        entries.set(key, { ...entry, result: { ok: true, value: applySafely(apply, entry.result.value) } });
-      }
-      if (layersOn(key).length === 0) shown.delete(key);
+    const keys = [...layer.applies.keys()];
+    if (commit) {
+      // Not written into the entry yet: an earlier write on the key may still be
+      // out, and writing this one under it would fold the older value over the
+      // newer when the newer answers first. It stays a layer, in its place, until
+      // every layer before it has settled.
+      for (const key of keys) layer.confirmed.add(key);
+    } else {
+      // Gone already when `clearQueryCache` emptied the layers under it.
+      const at = layers.indexOf(layer);
+      if (at >= 0) layers.splice(at, 1);
     }
+    for (const key of keys) settleKey(key);
     emitChange();
   };
-  return { confirm: () => remove(true), rollback: () => remove(false) };
+  return { confirm: () => settle(true), rollback: () => settle(false) };
+}
+
+/** Writes the oldest layers on `key` into the entry while they are confirmed, then drops what a deferred `invalidate` was waiting on. */
+function settleKey(key: CacheKey): void {
+  for (let first = layersOn(key)[0]; first?.confirmed.has(key); first = layersOn(key)[0]) {
+    const apply = first.applies.get(key)!;
+    first.applies.delete(key);
+    first.confirmed.delete(key);
+    if (first.applies.size === 0) layers.splice(layers.indexOf(first), 1);
+    const entry = entries.get(key);
+    if (staleWhileLayered.has(key) && layersOn(key).length === 0) {
+      staleWhileLayered.delete(key);
+      entries.delete(key);
+    } else if (entry?.result.ok) {
+      // The write is now the stored truth, so the screen does not step back
+      // to the pre-write value between the headers and the caller's `prime`
+      // of the server's own answer.
+      entries.set(key, { ...entry, result: { ok: true, value: applySafely(apply, entry.result.value) } });
+    }
+  }
+  if (layersOn(key).length === 0) {
+    if (staleWhileLayered.delete(key)) entries.delete(key);
+    shown.delete(key);
+  }
 }
 
 /** Calls `listener` whenever any stored answer changes; returns the unsubscribe. */

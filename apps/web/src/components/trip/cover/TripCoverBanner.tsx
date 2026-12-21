@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import type { TripCover } from "@tc/contracts";
 import { CoverCredit } from "@/components/cover/CoverCredit";
 import { CoverImage } from "@/components/cover/CoverImage";
@@ -74,23 +74,41 @@ export function TripCoverBanner({
   cover,
   onChangeCover,
   onRemoved,
+  onRemoveRefused,
+  removalRefused = false,
   sentinelRef,
 }: {
   tripId: string;
   cover: TripCover;
   /** Opens the cover picker; `undefined` for a reader, whose band is not a control. */
   onChangeCover?: () => void;
-  /** Heard once *Remove* has cleared the cover, so the caller can move focus to what replaces the band. */
+  /**
+   * Heard as soon as *Remove* is sent, when the band goes: the caller moves focus to what replaces it
+   * there and then, since the person is nowhere until it does.
+   */
   onRemoved?: () => void;
+  /**
+   * Heard when the server refused the removal and the band came back. This band is a new one by then
+   * (the cover had gone from the cache, and the caller took it down with it), so what it has to say
+   * lives with the caller, and comes back down as `removalRefused`.
+   */
+  onRemoveRefused?: (cover: TripCover) => void;
+  /** The removal of this cover was refused: say so, and put focus back on the cover. */
+  removalRefused?: boolean;
   sentinelRef?: Ref<HTMLDivElement>;
 }) {
   // The position being tried while repositioning; `null` when not.
   const [draft, setDraft] = useState<number | null>(null);
-  // The photo a save found gone (a co-editor removed the cover since it was
-  // read): no retry can store a position on it, so the mode closes and says
-  // so. Held against the cover it was found for, so any newer read clears it.
-  const [removed, setRemoved] = useState<TripCover | null>(null);
+  // A save the server refused, said on the band (the save light does not count it: `send()` is told
+  // the band reports it). `gone` is a photo a co-editor removed since it was read: no retry can store
+  // a position on it, so the mode closes and offers no Reposition. Held against the cover it was found
+  // for, so any newer read clears it.
+  const [refused, setRefused] = useState<{ cover: TripCover; gone: boolean } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  // Back on the cover when its removal was refused: focus was lost with the band.
+  useEffect(() => {
+    if (removalRefused) trigger.current?.focus();
+  }, [removalRefused]);
   // Back to the cover itself, not to <body>: the mode's controls are gone.
   const done = () => {
     setDraft(null);
@@ -99,31 +117,42 @@ export function TripCoverBanner({
   const save = async (position: number) => {
     // `send()` has already moved the cached cover, so the band is at the new
     // position and the mode closes now, not after the round trip. A refusal puts
-    // the cover back and the save light offers Retry.
+    // the cover back and the band says so.
     const sending = setTripCoverPosition(tripId, position);
     done();
     const result = await sending;
     if (!result.ok) {
-      if (result.error.message === "no-cover") setRemoved(cover);
+      setRefused({ cover, gone: result.error.message === "no-cover" });
       return false;
     }
     primeCached(coverKeys.trip(tripId), result.value);
     return true;
   };
   const remove = async () => {
-    // The band is gone from the moment this is sent (`send()` applied it); a
-    // refusal brings it back, and the save light says it was not removed.
-    const result = await clearTripCover(tripId);
-    if (!result.ok) return;
-    primeCached(coverKeys.trip(tripId), null);
+    // The band is gone from the moment this is sent (`send()` applied it), so
+    // focus moves now; a refusal brings the band back (a new one) and the caller says why.
+    const removing = clearTripCover(tripId);
     onRemoved?.();
+    const result = await removing;
+    if (!result.ok) {
+      onRemoveRefused?.(cover);
+      return;
+    }
+    primeCached(coverKeys.trip(tripId), null);
   };
   const onAction = (action: CoverAction) => {
     if (action === "change") onChangeCover?.();
     else if (action === "reposition") setDraft(cover.position);
     else void remove();
   };
-  const notice = removed === cover ? "This cover was removed, so its position wasn’t saved." : null;
+  const gone = refused?.cover === cover && refused.gone;
+  const notice = gone
+    ? "This cover was removed, so its position wasn’t saved."
+    : refused?.cover === cover
+      ? "Couldn’t save the position."
+      : removalRefused
+        ? "Couldn’t remove the cover."
+        : null;
   return (
     <CoverImage
       photo={draft === null ? cover : { ...cover, position: draft }}
@@ -136,7 +165,7 @@ export function TripCoverBanner({
       {onChangeCover !== undefined && draft === null && (
         <>
           <CoverMenu
-            actions={removed === cover ? ["change", "remove"] : ["change", "reposition", "remove"]}
+            actions={gone ? ["change", "remove"] : ["change", "reposition", "remove"]}
             onAction={onAction}
             triggerRef={trigger}
             className={cn(COVER_BAND.EXPOSED, "inset-x-0 top-0 w-full")}

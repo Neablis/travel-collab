@@ -28,6 +28,7 @@ import { TripProvider } from "@/components/trip/context/TripProvider";
 import { EditorHost } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
 import { cachedRead, peekCached } from "@/lib/queryCache";
+import { getSendFailures } from "@/lib/net";
 import { coverKeys } from "@/lib/queryKeys";
 import { setViewportMatches } from "../../../vitest.setup";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
@@ -151,33 +152,56 @@ describe("TripHeader — the cover band", () => {
     await waitFor(() => expect(band()!.matches(":focus")).toBe(true));
   });
 
-  it("removes the cover from the menu, leaving Add cover in its place with focus on it", async () => {
-    let cleared = 0;
-    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs" }), onClear: () => cleared++ }));
+  /** A DELETE that stays unanswered until `release`, then answers `status`. */
+  function heldDelete(status: number) {
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.delete(`/api/trips/${TRIP}/cover`, async () => {
+        await open;
+        return status === 200 ? HttpResponse.json({}) : HttpResponse.json({ error: "internal error" }, { status });
+      }),
+    );
+    return release;
+  }
+
+  it("removes the cover from the menu at once, with focus on Add cover before the server has answered", async () => {
+    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs" }) }));
+    const release = heldDelete(200);
     await renderHeader();
     await choose("Remove");
     await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
-    expect(cleared).toBe(1);
+    // Not on <body>: the band's own controls went with it, and the answer is still out.
+    await waitFor(() => expect(addCover()!.matches(":focus")).toBe(true));
+    release();
     await waitFor(() => expect(addCover()!.matches(":focus")).toBe(true));
   });
 
-  // Review of PR 585: a failed Remove's alert outlived the cover it was about,
-  // and still showed over a reframed or a new photo. Since M69 a Remove is optimistic: the band
-  // goes the moment it is sent, a refusal brings the same cover back, and the save light (not the
-  // band) says it was not removed, so there is no alert on the band left to outlive anything.
-  it("brings the cover back when a Remove is refused, and a later save works with no alert over it", async () => {
+  // Review of PR 585: a failed Remove's alert outlived the cover it was about, and still showed over
+  // a reframed or a new photo. Since M69 a Remove is optimistic: the band goes the moment it is sent,
+  // and a refusal brings the same cover back, says so on it, and puts focus back on it. The save
+  // light does not say it a second time.
+  it("brings the cover back when a Remove is refused, says so once, and a later save clears it", async () => {
     server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
-    server.use(http.delete(`/api/trips/${TRIP}/cover`, () => HttpResponse.json({ error: "internal error" }, { status: 500 })));
+    const release = heldDelete(500);
     await renderHeader();
     await choose("Remove");
+    await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
+    expect(addCover()).not.toBeNull();
+
+    release();
     expect(await screen.findByRole("img", { name: "Lake roofs" })).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t remove the cover.");
+    expect(getSendFailures()).toEqual([]);
+    await waitFor(() => expect(band()!.matches(":focus")).toBe(true));
 
     await choose("Reposition");
     await userEvent.keyboard("{ArrowUp}{Enter}");
     await waitFor(() => expect(screen.queryByRole("slider", { name: "Cover position" })).toBeNull());
     expect(screen.getByRole("img", { name: "Lake roofs" }).style.objectPosition).toBe("center 31%");
-    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   // Decision 10 amended: hovering the top of the header shows *+ Add cover*,

@@ -229,12 +229,24 @@ describe("an optimistic write", () => {
     expect(peekCached(access)).toBeUndefined();
   });
 
-  it("does not report a stale page save as a failure, since the page handles that conflict itself", async () => {
+  // The later answer arriving first must not make the older value win (PR 897 review): the
+  // layers fold in the order the writes were made, so they must also settle in that order.
+  it("keeps the later value when its answer arrives first, and when the earlier one lands after", async () => {
     primeCached(key, COVER);
-    fetchMock.mockResolvedValueOnce(refused(409, { error: "changed", code: "page-changed" }));
-    await send(PATCH(80), AFFECTS_COVER);
-    expect(peekCached(key)).toEqual(COVER);
-    expect(getSendFailures()).toEqual([]);
+    const first = held();
+    const second = held();
+    fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const a = send(PATCH(30), AFFECTS_COVER);
+    const b = send(PATCH(70), AFFECTS_COVER);
+    expect(peekCached(key)).toEqual({ ...COVER, position: 70 });
+
+    second.answer(ok());
+    await b;
+    expect(peekCached(key)).toEqual({ ...COVER, position: 70 });
+
+    first.answer(ok());
+    await a;
+    expect(peekCached(key)).toEqual({ ...COVER, position: 70 });
   });
 
   it("never applies on an unload flush, which has no page left to show it on", async () => {
@@ -262,6 +274,60 @@ describe("a failed optimistic write", () => {
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     await send(PATCH(70), AFFECTS_COVER).catch(() => {});
     expect(getSendFailures().map((failure) => failure.message)).toEqual(["", "offline"].map((m, i) => (i === 0 ? expect.any(String) : m)));
+  });
+
+  // PR 897 review: the 30 failed, the 70 landed, and Retry put the 30 back over it.
+  it("is dropped once a later write to the same key has landed, so Retry cannot put the older value back", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), AFFECTS_COVER);
+    expect(getSendFailures()).toHaveLength(1);
+    fetchMock.mockResolvedValueOnce(ok());
+    await send(PATCH(70), AFFECTS_COVER);
+    expect(getSendFailures()).toEqual([]);
+
+    retryFailedSends();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays listed when the write that landed touched a different key", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(30), AFFECTS_COVER);
+    fetchMock.mockResolvedValueOnce(ok());
+    await send(PATCH(70), { family: "cover", affects: [{ key: coverKeys.trip("other") }] });
+    expect(getSendFailures()).toHaveLength(1);
+  });
+
+  it("stays listed when the write that landed was sent BEFORE it failed", async () => {
+    primeCached(key, COVER);
+    const early = held();
+    const late = held();
+    fetchMock.mockReturnValueOnce(early.promise).mockReturnValueOnce(late.promise);
+    const a = send(PATCH(70), AFFECTS_COVER);
+    const b = send(PATCH(30), AFFECTS_COVER);
+    late.answer(refused(500));
+    await b;
+    early.answer(ok());
+    await a;
+    expect(getSendFailures()).toHaveLength(1);
+  });
+
+  // A refusal is the server's answer: asking again gets the same one, so Retry would only keep the
+  // light red for the session and take the logo's way home with it.
+  it.each([400, 403, 404, 409, 422])("does not list a %i refusal, which Retry could not fix", async (status) => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(status));
+    await send(PATCH(80), AFFECTS_COVER);
+    expect(peekCached(key)).toEqual(COVER);
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  it.each([500, 502, 408, 429])("lists a %i, which a second try can get past", async (status) => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(status));
+    await send(PATCH(80), AFFECTS_COVER);
+    expect(getSendFailures()).toHaveLength(1);
   });
 
   it("is not counted a second time when the caller reports it itself, though the change still comes back off the read", async () => {

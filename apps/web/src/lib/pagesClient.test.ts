@@ -21,8 +21,7 @@ import {
   updatePage,
 } from "@/lib/pagesClient";
 import { pageFixture } from "@tc/factories";
-import { cachedRead, clearQueryCache, peekCached, primeCached } from "@/lib/queryCache";
-import { clearSendFailures } from "@/lib/net";
+import { cachedRead, clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { makePagesHandlers } from "@/mocks/handlers";
 
@@ -254,68 +253,5 @@ describe("notebook writes invalidate the trip's cached reads", () => {
     await write;
 
     expect(await cached()).toBe("fresh");
-  });
-});
-
-// M69 part 6 (ADR-099): a page save and a page delete show on the cached reads before the
-// server answers; the unload flush, which has no page left to show it on, does not.
-describe("optimistic page writes", () => {
-  const page = pageFixture({ tripId: TRIP_ID, title: "Packing" });
-  const other = pageFixture({ tripId: TRIP_ID, title: "Plans", id: "8a9b0c1d-2e3f-4a4b-9c5d-6e7f8a9b0c1d" });
-
-  afterEach(() => {
-    clearQueryCache();
-    clearSendFailures();
-  });
-
-  function held(status = 200) {
-    let release!: () => void;
-    const open = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    return {
-      release,
-      respond: async () => (await open, HttpResponse.json(status === 200 ? { page: { ...page, title: "Renamed" } } : { error: "no" }, { status })),
-    };
-  }
-
-  it("shows the saved title on the cached page at once, without the guard field the patch carries", async () => {
-    primeCached(tripKeys.page(TRIP_ID, page.id), page);
-    const gate = held();
-    server.use(http.patch("*/api/trips/:tripId/pages/:pageId", gate.respond));
-    const saving = updatePage(TRIP_ID, page.id, { title: "Renamed", expectedUpdatedAt: page.updatedAt });
-    expect(peekCached(tripKeys.page(TRIP_ID, page.id))).toEqual({ ...page, title: "Renamed" });
-    gate.release();
-    expect(await saving).toMatchObject({ ok: true });
-  });
-
-  it("puts the page back when the save is refused", async () => {
-    primeCached(tripKeys.page(TRIP_ID, page.id), page);
-    server.use(http.patch("*/api/trips/:tripId/pages/:pageId", () => HttpResponse.json({ error: "no" }, { status: 403 })));
-    expect(await updatePage(TRIP_ID, page.id, { title: "Renamed" })).toMatchObject({ ok: false });
-    // The write scope then clears the trip's reads, so what is left is gone, not the edited page.
-    expect(peekCached(tripKeys.page(TRIP_ID, page.id))).not.toMatchObject({ title: "Renamed" });
-  });
-
-  it("does not show a flush from pagehide: it is sent, and the cache is left alone", async () => {
-    primeCached(tripKeys.page(TRIP_ID, page.id), page);
-    const gate = held();
-    server.use(http.patch("*/api/trips/:tripId/pages/:pageId", gate.respond));
-    const flushing = updatePage(TRIP_ID, page.id, { title: "Renamed" }, { keepalive: true });
-    // The trip's reads are cleared as the write opens, as for any write; what must not be there is the edit.
-    expect(peekCached(tripKeys.page(TRIP_ID, page.id))).not.toMatchObject({ title: "Renamed" });
-    gate.release();
-    await flushing;
-  });
-
-  it("takes a deleted page off the cached list at once, and back on if the delete is refused", async () => {
-    const list = { pages: [page, other].map(({ id, title }) => ({ id, title })), viewerId: null };
-    primeCached(tripKeys.pages(TRIP_ID), list);
-    const gate = held(500);
-    server.use(http.delete("*/api/trips/:tripId/pages/:pageId", gate.respond));
-    const deleting = deletePage(TRIP_ID, page.id);
-    expect(peekCached<typeof list>(tripKeys.pages(TRIP_ID))?.pages.map((p) => p.title)).toEqual(["Plans"]);
-    gate.release();
-    expect(await deleting).toMatchObject({ ok: false });
   });
 });

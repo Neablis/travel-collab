@@ -619,18 +619,9 @@ export async function revokeTripInvite(
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/invites/${inviteId}`, method: "DELETE" },
-      {
-        family: "trip",
-        affects: [
-          affect<TripAccess>(tripKeys.access(tripId), (access) => ({
-            ...access,
-            invites: access.invites.map((invite) =>
-              invite.inviteId === inviteId ? { ...invite, status: "revoked" } : invite,
-            ),
-          })),
-        ],
-        scope,
-      },
+      // `PeopleSection` keeps the access it shows in its own state and adopts the answer, so
+      // an effect applied to the cached read would show on nothing (and be undone by `scope`).
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
@@ -649,13 +640,13 @@ async function writeMember(
   tripId: string,
   userId: string,
   init: RequestInit,
-  apply: (access: TripAccess) => TripAccess,
 ): Promise<ApiResult<TripAccess>> {
   const scope = tripKeys.all(tripId);
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/members/${encodeURIComponent(userId)}`, ...init },
-      { family: "trip", affects: [affect<TripAccess>(tripKeys.access(tripId), apply)], scope },
+      // As `revokeTripInvite`: `PeopleSection` holds the list itself, so there is no cached read to show it on.
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
     );
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
@@ -663,34 +654,16 @@ async function writeMember(
   }
 }
 
-const patchMember = (
-  tripId: string,
-  userId: string,
-  body: SetTravellingInput | ChangeRoleInput,
-  apply: (access: TripAccess) => TripAccess,
-) =>
-  writeMember(
-    tripId,
-    userId,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
-    apply,
-  );
-
-/** `access` with one member changed, for a write whose answer is that member's new state. */
-const withMember =
-  (userId: string, change: Partial<TripAccess["members"][number]>) =>
-  (access: TripAccess): TripAccess => ({
-    ...access,
-    members: access.members.map((member) => (member.userId === userId ? { ...member, ...change } : member)),
+const patchMember = (tripId: string, userId: string, body: SetTravellingInput | ChangeRoleInput) =>
+  writeMember(tripId, userId, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
 
 /** Travellers spec D4: the owner for anyone, a member for themselves. */
 export function setTravelling(tripId: string, userId: string, travelling: boolean): Promise<ApiResult<TripAccess>> {
-  return patchMember(tripId, userId, { travelling }, withMember(userId, { travelling }));
+  return patchMember(tripId, userId, { travelling });
 }
 
 /** Travellers spec D8: the owner's, and never to or from `owner`. */
@@ -699,15 +672,12 @@ export function changeMemberRole(
   userId: string,
   role: ChangeRoleInput["role"],
 ): Promise<ApiResult<TripAccess>> {
-  return patchMember(tripId, userId, { role }, withMember(userId, { role }));
+  return patchMember(tripId, userId, { role });
 }
 
 /** KI-65's owner-only removal. Leaving a trip yourself is `leaveTrip`. */
 export function removeMember(tripId: string, userId: string): Promise<ApiResult<TripAccess>> {
-  return writeMember(tripId, userId, { method: "DELETE" }, (access) => ({
-    ...access,
-    members: access.members.filter((member) => member.userId !== userId),
-  }));
+  return writeMember(tripId, userId, { method: "DELETE" });
 }
 
 // ── Trip guests (guests spec P1) ─────────────────────────────────────────────
@@ -1068,7 +1038,7 @@ async function putCover(path: string, candidate: CoverCandidate, key: string | n
       },
       key === null
         ? { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ }
-        : { family: "cover", affects: [affect<TripCover | null>(key, () => coverFromCandidate(candidate))] },
+        : { family: "cover", affects: [affect<TripCover | null>(key, () => coverFromCandidate(candidate))], selfReported: true },
     );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
@@ -1103,7 +1073,7 @@ async function deleteCover(path: string, key: string | null): Promise<ApiResult<
       { path: path, method: "DELETE" },
       key === null
         ? { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ }
-        : { family: "cover", affects: [affect<TripCover | null>(key, () => null)] },
+        : { family: "cover", affects: [affect<TripCover | null>(key, () => null)], selfReported: true },
     );
     return await readJson(res, () => null);
   } catch (err) {
@@ -1141,7 +1111,8 @@ export async function setTripCoverPosition(tripId: string, position: number): Pr
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ position }),
       },
-      { family: "cover", affects: [{ key: coverKeys.trip(tripId) }] },
+      // The band says a refused position was not saved, so the light does not say it again.
+      { family: "cover", affects: [{ key: coverKeys.trip(tripId) }], selfReported: true },
     );
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {

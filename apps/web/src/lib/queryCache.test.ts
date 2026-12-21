@@ -410,6 +410,32 @@ describe("optimistic layers", () => {
     expect(peekCached(key)).toEqual({ members: 1, w1: 1 });
   });
 
+  it("keeps the later write on top when its confirm comes first, and writes both in the order they were made", () => {
+    primeCached(key, { members: 1 });
+    const set = (n: number) => ({ key, apply: (current: unknown) => ({ ...(current as object), at: n }) });
+    const first = applyOptimistic([set(30)]);
+    const second = applyOptimistic([set(70)]);
+    second.confirm();
+    expect(peekCached(key)).toEqual({ members: 1, at: 70 });
+    first.confirm();
+    expect(peekCached(key)).toEqual({ members: 1, at: 70 });
+    // Gone as layers: nothing left to fold, and the entry holds the later value.
+    first.rollback();
+    expect(peekCached(key)).toEqual({ members: 1, at: 70 });
+  });
+
+  it("writes a confirmed later layer into the entry once the earlier one is taken back", () => {
+    primeCached(key, { members: 1 });
+    const first = applyOptimistic([plus(1)]);
+    const second = applyOptimistic([plus(2)]);
+    second.confirm();
+    first.rollback();
+    expect(peekCached(key)).toEqual({ members: 1, w2: 2 });
+    // Stored, not still a layer: a later rollback of nothing leaves it.
+    invalidate(tripKeys.all(TRIP));
+    expect(peekCached(key)).toBeUndefined();
+  });
+
   it("is replaced by the server's own answer once it is primed", () => {
     primeCached(key, { members: 1 });
     const write = applyOptimistic([plus(1)]);

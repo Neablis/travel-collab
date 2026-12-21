@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Clock, MoreHorizontal } from "lucide-react";
-import { travellerIds, type TripAccess } from "@tc/contracts";
+import { travellerIds, type TripAccess, type TripCover } from "@tc/contracts";
 import { AvatarStack } from "@/components/ui/avatar-stack";
 import { personChipText } from "@/components/ui/person-chip";
 import { Badge } from "@/components/ui/badge";
@@ -137,6 +137,8 @@ export function TripHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   // *Add cover*, where focus goes once the band's *Remove* has taken the band away.
   const addCover = useRef<HTMLButtonElement>(null);
+  // The cover whose removal the server refused: the band that sent it is gone with the cover.
+  const [removalRefused, setRemovalRefused] = useState<TripCover | null>(null);
   // The phone's overflow menu opens what an item names only once it has
   // closed. Radix hands focus back to the menu's trigger as it closes, and a
   // popover or sheet opened in the same tick reads that focus as a click
@@ -366,8 +368,14 @@ export function TripHeader({
           tripId={tripId}
           cover={cover}
           onChangeCover={coverEditable ? openCoverPicker : undefined}
-          // The band is gone with the cover; its stand-in takes focus.
-          onRemoved={() => requestAnimationFrame(() => addCover.current?.focus())}
+          // The band is gone with the cover; its stand-in takes focus. A refusal brings the band back,
+          // as a new one, which is told why.
+          onRemoved={() => {
+            setRemovalRefused(null);
+            requestAnimationFrame(() => addCover.current?.focus());
+          }}
+          onRemoveRefused={setRemovalRefused}
+          removalRefused={removalRefused === cover}
           sentinelRef={setCoverSentinel}
         />
       )}
