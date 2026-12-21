@@ -193,9 +193,10 @@ export const KEEP_DAYS_AFTER_END = 3;
  * `SOON_DAYS`, or ended no more than `KEEP_DAYS_AFTER_END` days ago. The phase is
  * `tripNow`'s, the one answer every reader of "now" asks (ADR-080); only the
  * days since the end are worked out here, on the first day's clock as `tripNow`
- * counts its own days.
+ * counts its own days. A deleted trip is never kept, whatever its dates.
  */
 export function keepsTrip(trip: TripDetail, globals: TripGlobals | null, clock: TripNowClock): boolean {
+  if (trip.status === "deleted") return false;
   const now = tripNow(trip, globals, clock);
   if (now.phase === "underway" || now.phase === "soon") return true;
   if (now.phase !== "ended") return false;
