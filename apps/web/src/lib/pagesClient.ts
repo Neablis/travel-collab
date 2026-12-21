@@ -37,9 +37,12 @@ import { tripKeys } from "@/lib/queryKeys";
 
 // SECOND INVARIANT, added with the read cache (ADR-046): every WRITE below
 // opens a write SCOPE around itself — `send()` does it for the `scope` it is
-// given: `beginWrite` before, `endWrite` in a `finally` — whatever the outcome.
+// given: `beginWrite` before, `endWrite` when the response headers arrive (or the
+// request fails) — whatever the outcome.
 //
-// **In a `finally`, i.e. on the way OUT, and that is the whole of it.**
+// **On the way OUT, and that is the whole of it.** Before M69 it was a `finally`
+// that also covered reading the body; it now closes at the headers, and the body
+// is read after (`net.ts` says why that is safe, `net.test.ts` pins it).
 // Invalidating before the request looks equivalent and is not: a read that
 // starts after that clear and lands before the write's response caches a
 // pre-write answer that nothing then clears — the page you just saved, gone

@@ -720,6 +720,8 @@ export default [
     // A global rule cannot see `navigator.sendBeacon` or `window.fetch`, which
     // are member accesses, so `no-restricted-properties` carries those. Nothing
     // else sets it for `src/**` (the sleep wall's block is `e2e/**` only).
+    // Still an honest-mistake guard, not a sandbox: `Reflect.get(window, "fetch")`
+    // or a computed key built at run time is not seen.
     files: ["src/**/*.{ts,tsx}"],
     ignores: [
       // Server code: route handlers, the server tree and the public API are
@@ -749,18 +751,14 @@ export default [
           message: `A browser request goes through send() in src/lib/net.ts (ADR-099); ${name} is another way around it.`,
         })),
       ],
+      // By property name alone, not `object: "window"`: a rule that names the
+      // receiver misses `const w = window; w.fetch` and `(window as X).fetch`.
+      // Nothing else in `src` has a member called any of these.
       "no-restricted-properties": [
         "error",
-        {
-          object: "navigator",
-          property: "sendBeacon",
-          message:
-            "A keepalive flush goes through send() with { keepalive: true } (ADR-099); sendBeacon is another way around it.",
-        },
-        ...["window", "globalThis", "self"].map((object) => ({
-          object,
-          property: "fetch",
-          message: "Send the request through send() in src/lib/net.ts (ADR-099); window.fetch is the same bare fetch.",
+        ...["fetch", "sendBeacon", "XMLHttpRequest", "EventSource", "WebSocket"].map((property) => ({
+          property,
+          message: `A browser request goes through send() in src/lib/net.ts (ADR-099); .${property} is another way around it.`,
         })),
       ],
     },

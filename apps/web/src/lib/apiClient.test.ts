@@ -98,7 +98,7 @@ import {
   updatePreferences,
   type ApiResult,
 } from "@/lib/apiClient";
-import { cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { cachedRead, clearQueryCache, writesOpen } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
 import { historyFixture, tripDetailFixture, tripSummaryFactory } from "@tc/factories";
@@ -1021,6 +1021,23 @@ describe("trip writes invalidate the trip's cached reads", () => {
 
     const still = await cachedRead(tripKeys.detail(other), async () => ({ ok: true, value: "refetched" }));
     expect(still.ok && still.value).toBe("theirs");
+  });
+
+  // The reset deletes every trip the account has, so its write scope is the whole cache, not one
+  // trip's keys: while it is in flight a read of ANY trip must not be stored (PR 175). The
+  // `clearQueryCache()` after it covers only what was cached before.
+  it("resetDemoData holds a write scope open over every trip while it is in flight", async () => {
+    const other = "33333333-3333-4333-8333-333333333333";
+    let during: boolean | null = null;
+    server.use(
+      http.post(apiUrl("/api/dev/reset-demo-data"), () => {
+        during = writesOpen(tripKeys.all(other));
+        return HttpResponse.json({ tripId: TRIP_ID });
+      }),
+    );
+    await resetDemoData();
+    expect(during).toBe(true);
+    expect(writesOpen(tripKeys.all(other))).toBe(false);
   });
 });
 
