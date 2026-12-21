@@ -50,6 +50,16 @@ describe("OfflineBar", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 
+  // A screen that does not read again when the signal returns (the notebook list) would otherwise
+  // keep saying Offline about a copy answered while there was none.
+  it("goes when the signal returns after a read was answered from the device", () => {
+    render(<OfflineBar />);
+    act(() => setOnLine(false));
+    act(() => offlineStatus.noteServed(TRIP, at(9, 5)));
+    act(() => setOnLine(true));
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
   it("does not call a page that is no trip's 'your trip', whatever was saved", () => {
     pathname = "/home";
     offlineStatus.noteSaved(TRIP, at(9, 5));

@@ -1993,6 +1993,25 @@ describe("PageScreen — a draft kept in the browser", () => {
       expect(screen.queryByTestId("page-rename-failure")).toBeNull();
     });
 
+    it("renames on Keep mine when what was refused was a new title", async () => {
+      const store = serveRevisions(paragraph("base"));
+      await conflicts.record({
+        key: tripKeys.page(store.trip.tripId, store.page.id),
+        kind: "refused",
+        mine: { title: "Money" },
+        base: null,
+        message: "No.",
+        at: new Date().toISOString(),
+        adopted: true,
+      });
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      const bar = await screen.findByTestId("conflict-bar");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      fireEvent.click(within(bar).getByRole("button", { name: "Keep mine" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(CONFLICT_UNDO_MS)));
+      await vi.waitFor(() => expect(store.bodies).toEqual([{ title: "Money" }]));
+    });
+
     // The refusal comes from the outbox while this screen is open and being typed in: the server's
     // page takes the screen, and nothing typed meanwhile may be sent over it unasked.
     it("keeps what was typed beside a replayed conflict, and does not send it over theirs", async () => {
