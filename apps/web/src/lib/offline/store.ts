@@ -1,4 +1,4 @@
-import { policyFor, tripIdOf } from "@/lib/offline/policy";
+import { policyFor, tripIdOf } from "@/lib/offline/rules";
 
 /**
  * **The device copy** (ADR-098 decision 1): what `cachedRead` keeps in
@@ -6,7 +6,7 @@ import { policyFor, tripIdOf } from "@/lib/offline/policy";
  * network answer can fall back to what was last seen.
  *
  * The store knows nothing of screens or families. What it keeps, and how a kept
- * value is re-read, comes from the policy table (`policy.ts`); this file only
+ * value is re-read, comes from the policy table (`policy.ts`, asked through `rules.ts`); this file only
  * holds bytes, drops what it must not return, and forgets another account's.
  */
 
@@ -150,6 +150,9 @@ export async function openDeviceStore(
   adapter: StoreAdapter = defaultAdapter(),
   now: () => number = Date.now,
 ): Promise<DeviceStore> {
+  // Nothing can be re-read without the table's rows, so they are loaded before a copy exists. Here
+  // and not at the top of the file: this file is on the analytics mount's path, which carries no zod.
+  await import("@/lib/offline/policy");
   const owner = await adapter.account();
   if (owner !== accountKey) {
     // Also when nobody has claimed it: entries with no owner are not ours to read.

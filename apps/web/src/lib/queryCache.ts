@@ -1,9 +1,8 @@
 import type { ApiResult } from "@/lib/net";
-import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { inTripWindow, policyFor, tripIdOf, type TripDetail, type TripGlobals } from "@/lib/offline/rules";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
-import type { TripDetail, TripGlobals } from "@tc/contracts";
 
 /**
  * A read-through cache for the typed API client: in-flight de-duplication plus
@@ -394,7 +393,7 @@ export const ALL_KEYS = "";
 
 /**
  * **The device copy** (ADR-098 decision 1, M69 part 7). When one is attached,
- * an answer for a family the policy table keeps (`offline/policy.ts`) is also
+ * an answer for a family the policy table keeps (`offline/policy.ts`, asked through `offline/rules.ts`) is also
  * written to it, and a read that gets NO network answer (status 0) is answered
  * from it. Which families, which trips and how a stored value is re-read are
  * the policy's; nothing here knows a screen or a data set.
@@ -498,7 +497,7 @@ function keepOnDevice(key: CacheKey, value: unknown): void {
 }
 
 function inWindow(detail: TripDetail, globals: TripGlobals | null): boolean {
-  return keepsTrip(detail, globals, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  return inTripWindow(detail, globals, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 }
 
 /** Puts one value into the copy, unless it was detached while this waited its turn: nothing goes back into a wiped one. */

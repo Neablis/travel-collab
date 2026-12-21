@@ -89,6 +89,8 @@ import {
   type ApiError,
   type ApiResult,
 } from "@/lib/net";
+// Puts the offline policy's rows in the table the shared read path asks (`offline/rules.ts`).
+import "@/lib/offline/policy";
 import { ALL_KEYS, clearQueryCache } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { CitySearchResponse, PlaceSearchResponse, type CityMatch, type PlaceMatch } from "@/lib/cities";
