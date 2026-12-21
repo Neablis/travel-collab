@@ -96,9 +96,18 @@ const PINNED = [
   `useReferralLink.ts:mintReferralCode account ACCOUNT`,
   `mfaClient.ts:post account AUTH`,
   `pwaLock.ts:post account AUTH`,
+  // the operator console, plans, consent and import (M69 part 5)
+  `AccountGrants.tsx:AccountGrants admin ADMIN`,
+  `AccountMfaReset.tsx:AccountMfaReset admin ADMIN`,
+  `AccountTestMode.tsx:AccountTestMode admin ADMIN`,
+  `AgentsTab.tsx:AgentsTab admin ADMIN`,
+  `GrantForm.tsx:GrantForm admin ADMIN`,
+  `PlansScreen.tsx:PlansScreen account MONEY`,
+  `ConsentScreen.tsx:ConsentScreen account ACCOUNT`,
+  `ImportTripButton.tsx:ImportTripButton trip ${ID}`,
 ];
 
-// Paths from `lib/`. Account and sign-in writes (M69 part 4) sit in components, so a row
+// Paths from `lib/`. Account, sign-in and console writes (M69 parts 4 and 5) sit in components, so a row
 // names the file and the top-level function or component around the call.
 const FILES = [
   "apiClient.ts",
@@ -112,6 +121,14 @@ const FILES = [
   "../components/account/useReferralLink.ts",
   "mfaClient.ts",
   "pwaLock.ts",
+  "../components/admin/AccountGrants.tsx",
+  "../components/admin/AccountMfaReset.tsx",
+  "../components/admin/AccountTestMode.tsx",
+  "../components/admin/AgentsTab.tsx",
+  "../components/admin/GrantForm.tsx",
+  "../components/plans/PlansScreen.tsx",
+  "../components/oauth/ConsentScreen.tsx",
+  "../components/home/ImportTripButton.tsx",
 ];
 
 function optOutsIn(file: string): string[] {

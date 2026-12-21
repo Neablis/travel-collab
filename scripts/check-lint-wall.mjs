@@ -1026,10 +1026,10 @@ for (const [name, source, ruleId, what] of [
 }
 
 // The wall's own switch-off count. Each `eslint-disable` that names the wall is a
-// request that goes around `send()`; there were 33 on 2026-12-20, 13 after M69 part 4 (ADR-099). The
-// count may only fall, and M69 part 5 takes the ceiling to zero, so a new bypass
-// has to fail here rather than pass one reviewer's eye.
-const FETCH_WALL_DISABLE_CEILING = 13;
+// request that goes around `send()`; there were 33 on 2026-12-20, 13 after M69 part 4, none after part 5 (ADR-099).
+// The ceiling is zero, so any new bypass has to fail here rather than pass one
+// reviewer's eye.
+const FETCH_WALL_DISABLE_CEILING = 0;
 {
   const hits = [];
   const walk = (dir) => {
@@ -1047,7 +1047,7 @@ const FETCH_WALL_DISABLE_CEILING = 13;
   if (hits.length > FETCH_WALL_DISABLE_CEILING) {
     console.error(
       `LINT WALL BREACHED: ${hits.length} eslint-disable lines switch the fetch wall off, above the ceiling of ${FETCH_WALL_DISABLE_CEILING} (ADR-099): ` +
-        "send the request through lib/net.ts instead. The count may only fall.",
+        "send the request through lib/net.ts instead. Nothing may switch it off.",
     );
     process.exitCode = 1;
   } else {

@@ -132,10 +132,10 @@ function serve(routes: Routes = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : String(input);
     calls.push(`${init?.method ?? "GET"} ${url}`);
-    if (url.startsWith("/api/account/plan")) {
+    if (url.includes("/api/account/plan")) {
       return new Response(JSON.stringify({ plan: routes.plan ?? VIEW }), { status: 200 });
     }
-    if (url.startsWith("/api/billing/change") && (init?.method ?? "GET") === "GET") {
+    if (url.includes("/api/billing/change") && (init?.method ?? "GET") === "GET") {
       return new Response(JSON.stringify({ preview: routes.preview ?? PREVIEW }), {
         status: routes.previewStatus ?? 200,
       });
@@ -396,7 +396,7 @@ describe("the confirm step", () => {
     serve();
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).startsWith("/api/billing/change") && (init?.method ?? "GET") === "GET"
+      String(input).includes("/api/billing/change") && (init?.method ?? "GET") === "GET"
         ? new Promise<never>(() => {})
         : realFetch(input, init),
     );
@@ -668,7 +668,7 @@ describe("coming back from Stripe", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : String(input);
-        if (url.startsWith("/api/account/plan")) {
+        if (url.includes("/api/account/plan")) {
           const body = JSON.stringify({ plan: served });
           // From the second read on, the webhook has landed.
           served = {

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { Toast } from "@/components/ui/toast";
 import type { AdminAccountGrantRecord, AdminAccountMoment } from "@/lib/adminAccount";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 import { dayLabel, shortDate, spokenRef } from "./accountFormat";
 
 // **Plan and grants** on the account page (M36 link 3): each active grant as a
@@ -74,12 +75,15 @@ export function AccountGrants({
   async function revoke(grantId: string, others: number) {
     set(grantId, "busy");
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/admin/grants", {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ grantId }),
-      });
+      const res = await send(
+        {
+          path: "/api/admin/grants",
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ grantId }),
+        },
+        { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN },
+      );
       const code = res.ok ? null : await errorCode(res);
       const gone = res.status === 409 && code === "no-active-grant";
       if (!res.ok && !gone) {

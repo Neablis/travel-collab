@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AdminTestMode } from "@tc/contracts";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { Text } from "@/components/ui/text";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **Stripe test mode, per account** (ADR-076 §6), on the account page. On, the
 // account's new checkouts and its portal use Stripe's test keys, so an
@@ -44,12 +45,15 @@ export function AccountTestMode({ accountId, initial }: { accountId: string; ini
     setBusy(true);
     setFailed(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(accountId)}/test-mode`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled }),
-      });
+      const res = await send(
+        {
+          path: `/api/admin/accounts/${encodeURIComponent(accountId)}/test-mode`,
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        },
+        { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN },
+      );
       const body: unknown = await res.json().catch(() => null);
       const stored = res.ok ? AdminTestMode.safeParse(body) : null;
       if (stored?.success !== true) {

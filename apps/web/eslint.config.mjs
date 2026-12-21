@@ -728,6 +728,9 @@ export default [
       "src/server/**",
       "src/app/api/**",
       "src/app/.well-known/**/route.ts",
+      // Imports `server-only`: a generateMetadata call to an absolute origin,
+      // which `send()`'s browser-origin path cannot build.
+      "src/lib/linkPreview.ts",
       // The one place a browser request is made.
       "src/lib/net.ts",
       // Tests stub `fetch` rather than calling it, and the network guard

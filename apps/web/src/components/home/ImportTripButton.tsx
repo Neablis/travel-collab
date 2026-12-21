@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui/banner";
 import { cn } from "@/lib/cn";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 import { QUIET_LINK } from "./quietLink";
 
 // **A trip comes back from a file** (M25 link 2, the upload half).
@@ -76,12 +77,16 @@ export function ImportTripButton({
     setBusy(true);
     setFailure(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- the public /api/v1 surface, which answers in its own error envelope rather than the internal routes' shape
-      const response = await fetch("/api/v1/trips/import", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: await file.text(),
-      });
+      // The public /api/v1 surface answers in its own error envelope, read below.
+      const response = await send(
+        {
+          path: "/api/v1/trips/import",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: await file.text(),
+        },
+        { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+      );
       if (!response.ok) {
         // **The server's own words, and its envelope is the only shape `v1`
         // has.** Its refusals are already written for a person to act on —
