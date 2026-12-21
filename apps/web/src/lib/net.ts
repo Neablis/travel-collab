@@ -153,6 +153,9 @@ let nextFailureId = 0;
 // The order writes were sent in. A failed write is a stale one once a later write
 // to the same key has landed, and this is how that is told.
 let nextOrder = 0;
+// Per key, the latest-sent write that has landed: a write that fails after one
+// sent later than it landed is already out of date, however late it answers.
+const confirmedOrder = new Map<CacheKey, number>();
 const failureListeners = new Set<() => void>();
 
 function setFailed(next: readonly Failed[]): void {
@@ -182,6 +185,7 @@ export function retryFailedSends(): void {
 
 /** Forget the failed writes without sending them. For tests. */
 export function clearSendFailures(): void {
+  confirmedOrder.clear();
   setFailed([]);
 }
 
@@ -204,15 +208,24 @@ function recordFailure(
 ): void {
   if (!retryable(status)) return;
   const keys = (options.affects ?? []).map(({ key }) => key);
+  if (keys.some((key) => (confirmedOrder.get(key) ?? 0) > order)) return;
   setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order, keys }]);
 }
 
 /**
  * A write to `keys` has landed, so a failed one sent before it that touched the
  * same keys is out of date: sending it again would put the older value over the
- * newer one, on the server and on the screen.
+ * newer one, on the server and on the screen. Also remembered, for one that has
+ * not failed yet (`recordFailure`).
+ *
+ * This works per key, not per field: any later write landing on a key drops every
+ * older failure on it. A family that writes one field or item at a time under a
+ * shared key (a member's role under the whole-trip access key) must give its
+ * `affects` a finer key before its writes are converted, or one member's landed
+ * write would silently drop another's failure.
  */
 function dropSuperseded(keys: readonly CacheKey[], order: number): void {
+  for (const key of keys) confirmedOrder.set(key, Math.max(confirmedOrder.get(key) ?? 0, order));
   const next = failed.filter((entry) => !(entry.order < order && entry.keys.some((key) => keys.includes(key))));
   if (next.length !== failed.length) setFailed(next);
 }

@@ -313,6 +313,27 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toHaveLength(1);
   });
 
+  // PR 897 re-review: the other order. The 30 was sent first and answers last, with a 503, after
+  // the 70 has already landed: listing it would let Retry put the 30 over the 70.
+  it.each([
+    ["a 503", () => refused(503)],
+    ["a lost connection", () => new TypeError("offline")],
+  ])("is not listed when it fails after a later write has already landed: %s", async (_name, failure) => {
+    primeCached(key, COVER);
+    const first = held();
+    const second = held();
+    fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const a = send(PATCH(30), AFFECTS_COVER).catch(() => {});
+    const b = send(PATCH(70), AFFECTS_COVER);
+    second.answer(ok());
+    await b;
+    const outcome = failure();
+    if (outcome instanceof Error) first.fail(outcome);
+    else first.answer(outcome);
+    await a;
+    expect(getSendFailures()).toEqual([]);
+  });
+
   // A refusal is the server's answer: asking again gets the same one, so Retry would only keep the
   // light red for the session and take the logo's way home with it.
   it.each([400, 403, 404, 409, 422])("does not list a %i refusal, which Retry could not fix", async (status) => {
