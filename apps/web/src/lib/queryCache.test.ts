@@ -1,3 +1,4 @@
+import type { Family } from "@/lib/net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEDUPE,
@@ -721,12 +722,24 @@ describe("the device copy", () => {
       await store.write(tripKeys.detail(OTHER), underway(OTHER));
     };
 
-    it("drops what the device kept under its scope, and nothing of another trip", async () => {
+    const after = async (family: Family) => {
       await kept();
       beginWrite(tripKeys.all(TRIP));
-      endWrite(tripKeys.all(TRIP), { applied: true });
+      endWrite(tripKeys.all(TRIP), { applied: true, family });
       await settle();
-      expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
+      return (await adapter.keys()).sort();
+    };
+
+    it("drops only what a board write changes: the notebook stays readable offline", async () => {
+      expect(await after("trip")).toEqual([tripKeys.detail(OTHER), tripKeys.page(TRIP, PAGE), tripKeys.pages(TRIP)].sort());
+    });
+
+    it("drops only what a notebook write changes: the board stays readable offline", async () => {
+      expect(await after("page")).toEqual([tripKeys.detail(OTHER), tripKeys.detail(TRIP)].sort());
+    });
+
+    it("drops the whole trip for a write that can change either (the assistant), and nothing of another trip", async () => {
+      expect(await after("assistant")).toEqual([tripKeys.detail(OTHER)]);
     });
 
     it("leaves the device alone when the write did not go through", async () => {
