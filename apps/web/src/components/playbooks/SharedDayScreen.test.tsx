@@ -1832,8 +1832,25 @@ describe("a day's cover", () => {
 
     await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    // The band now holds what the server answered: a reopened slider starts at
+    // the saved 49, not the position the page was read with.
+    const reopened = await within(band).findByRole("slider", { name: "Cover position" });
+    expect(reopened.getAttribute("aria-valuenow")).toBe(String(cover.position - 1));
     await userEvent.click(await within(band).findByRole("button", { name: "Cancel" }));
     expect(setPositionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the band when the day's cover was taken in another tab: the position save answers no-cover", async () => {
+    withCover(true);
+    setPositionMock.mockResolvedValue({ ok: false, error: { status: 404, message: "no-cover" } });
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    await userEvent.click(await within(band).findByRole("button", { name: "Save position" }));
+    await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+    const add = await screen.findByRole("button", { name: "Add cover" });
+    await waitFor(() => expect(add.matches(":focus")).toBe(true));
   });
 
   it("keeps the slider open and says so when the position cannot be saved", async () => {

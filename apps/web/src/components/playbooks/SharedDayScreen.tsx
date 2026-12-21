@@ -589,7 +589,11 @@ export function SharedDayScreen({
   const saveCoverPosition = async (position: number) => {
     const result = await setSavedDayCoverPosition(savedDayId, position);
     if (!result.ok) {
-      if (result.error.message === "no-cover") feed.patch((view) => ({ ...view, cover: null }));
+      if (result.error.message === "no-cover") {
+        feed.patch((view) => ({ ...view, cover: null }));
+        // The band went with the cover, as in `removeCover`.
+        requestAnimationFrame(() => coverControl.current?.focus());
+      }
       return false;
     }
     feed.patch((view) => ({ ...view, cover: result.value }));
