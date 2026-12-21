@@ -73,7 +73,8 @@ vi.mock("@/lib/apiClient", async (orig) => {
 });
 
 import { TripProvider, useTrip } from "./TripProvider";
-import { beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
+import { attachDeviceStore, beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { useTripSeed } from "./tripSeed";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
@@ -2306,5 +2307,41 @@ describe("TripProvider fills the device copy", () => {
     } finally {
       onLine(true);
     }
+  });
+});
+
+// M69 part 9: the offline router draws the board with `initial={null}`, since the server's first
+// reads are not there. The provider then reads for itself, through the cache, and with no network
+// that answers from the device copy: this is what holds the board to that.
+describe("TripProvider with no first data and no signal", () => {
+  // A real id: the device copy re-parses what it kept with the contract's schemas.
+  const DEVICE_TRIP = "11111111-1111-4111-8111-111111111111";
+  const networkDown = () => Promise.resolve({ ok: false as const, error: { status: 0, message: "Network error" } });
+
+  beforeEach(async () => {
+    clearQueryCache();
+    const store = await openDeviceStore("acct-a", memoryAdapter(), () => Date.now());
+    await store.write(tripKeys.detail(DEVICE_TRIP), tripDetailFixture({ tripId: DEVICE_TRIP, name: "Saved on the device" }));
+    await store.write(tripKeys.history(DEVICE_TRIP), historyFixture(DEVICE_TRIP));
+    await store.write(tripKeys.access(DEVICE_TRIP), { ...accessAs("owner").value, tripId: DEVICE_TRIP });
+    attachDeviceStore(store);
+    fetchTripDetailMock.mockImplementation(networkDown);
+    fetchTripHistoryMock.mockImplementation(networkDown);
+    fetchTripAccessMock.mockImplementation(networkDown);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
+  });
+  afterEach(() => {
+    attachDeviceStore(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("is the board the device kept, not an error", async () => {
+    render(
+      <TripProvider tripId={DEVICE_TRIP} initial={null}>
+        <Probe />
+      </TripProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("trip").textContent).toBe("Saved on the device"));
+    expect(screen.getByTestId("error").textContent).toBe("none");
   });
 });
