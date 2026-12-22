@@ -608,6 +608,12 @@ export type CachedReadOptions<T = unknown> = {
    * would otherwise grow with every page of every trip opened. Default true.
    */
   inMemory?: boolean;
+  /**
+   * Answer without the writes still on their way, for a screen that holds the answer and shows it
+   * through `useCachedValue`, which applies them itself. Held with them applied, a refused write
+   * could not be taken back off the screen.
+   */
+  stored?: true;
 };
 
 /**
@@ -631,11 +637,11 @@ export type CachedReadOptions<T = unknown> = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true }: CachedReadOptions<T> = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true, stored: unlayered }: CachedReadOptions<T> = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
-    const shown = view(key) as ApiResult<T>;
+    const shown = (unlayered ? hit.result : view(key)) as ApiResult<T>;
     // What is kept is the stored answer, never the optimistic layers over it, and nothing while a
     // write could still move it: a value the server then refuses must not be kept under a fresh time.
     const stored = hit.result;

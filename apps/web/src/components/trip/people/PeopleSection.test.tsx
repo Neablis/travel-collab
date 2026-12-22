@@ -620,6 +620,89 @@ describe("PeopleSection", () => {
     });
   });
 
+  // M69: these dialogs close on confirm, so another can be opened while the first write is still out.
+  describe("a write still out", () => {
+    const refusedRemove = { ok: false as const, error: { status: 403, message: "not yours to remove" } };
+
+    async function removeBobHeld() {
+      let answer!: (value: unknown) => void;
+      removeMemberMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      openMenu("bob@example.com");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove from trip…" }));
+      await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+      return (value: unknown) => act(async () => answer(value));
+    }
+
+    it("leaves a second dialog usable, and open when the first write answers", async () => {
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Alice");
+      const answer = await removeBobHeld();
+
+      openMenu("cara@example.com");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Revoke invite…" }));
+      const revoke = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Revoke" });
+      expect(revoke().hasAttribute("disabled")).toBe(false);
+
+      await answer({ ok: true, value: access({ members: [alice] }) });
+      await userEvent.click(revoke());
+      expect(revokeTripInviteMock).toHaveBeenCalledWith(tripId, invite.inviteId);
+    });
+
+    it("keeps a refusal on screen when a write started before it succeeds after it", async () => {
+      let travelled!: (value: unknown) => void;
+      setTravellingMock.mockReturnValue(new Promise((resolve) => (travelled = resolve)));
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Alice");
+      const answer = await removeBobHeld();
+      openMenu("Alice");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+
+      await answer(refusedRemove);
+      await act(async () => travelled({ ok: true, value: access() }));
+
+      expect(screen.getByText("not yours to remove")).toBeTruthy();
+    });
+
+    it("keeps a guest refusal on screen when a write started before it succeeds after it", async () => {
+      const guests: Guest[] = ["Grandma", "Uncle"].map((name, at) => ({
+        guestId: `guest_${at}`,
+        tripId,
+        name,
+        travelling: true,
+        linkedUserId: null,
+        createdBy: "dev-alice",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }));
+      fetchTripAccessMock.mockResolvedValue({ ok: true, value: access({ guests }) });
+      const answers: ((value: unknown) => void)[] = [];
+      updateGuestMock.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Grandma");
+      for (const name of ["Grandma", "Uncle"]) {
+        openMenu(name);
+        fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+      }
+
+      await act(async () => answers[0]!({ ok: false, error: { status: 403, message: "not yours to change" } }));
+      await act(async () => answers[1]!({ ok: true, value: { ...guests[1], travelling: false } }));
+
+      expect(screen.getByText("not yours to change")).toBeTruthy();
+    });
+
+    // Trip settings unmounts the section, and a refusal is not in the save light: it waits here.
+    it("says a refusal that arrived after the section closed, the next time it opens", async () => {
+      const first = render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Alice");
+      const answer = await removeBobHeld();
+      first.unmount();
+      await answer(refusedRemove);
+
+      render(<PeopleSection tripId={tripId} />);
+
+      expect(await screen.findByText("not yours to remove")).toBeTruthy();
+    });
+  });
+
   /** Revokes the one pending invite through its menu and the confirm. */
   async function revokeThroughConfirm() {
     openMenu("cara@example.com");

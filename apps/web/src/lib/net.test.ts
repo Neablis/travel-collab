@@ -213,6 +213,26 @@ describe("an optimistic write", () => {
     expect(peekCached(key)).toEqual({ ...COVER, position: 10 });
   });
 
+  // A double toggle: sent together, the server could apply them in either order.
+  it("sends a second write to the same part of a key only once the first has its answer", async () => {
+    const access = tripKeys.access(TRIP);
+    const first = held();
+    fetchMock.mockReturnValueOnce(first.promise).mockResolvedValue(ok());
+    const toggle = (part: string, travelling: boolean) =>
+      send(
+        { path: "/api/x", method: "PATCH", body: JSON.stringify({ travelling }) },
+        { family: "trip", affects: [{ key: access, part }] },
+      );
+    const sent = [toggle("member:u1:travelling", false), toggle("member:u1:travelling", true), toggle("member:u2:travelling", false)];
+
+    await Promise.resolve();
+    // The first and the other person's; the second toggle is still waiting.
+    expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual(['{"travelling":false}', '{"travelling":false}']);
+    first.answer(ok());
+    await Promise.all(sent);
+    expect(fetchMock.mock.calls[2]![1]?.body).toBe('{"travelling":true}');
+  });
+
   it("keeps an entry its write scope would clear until the write settles, and clears it then", async () => {
     const access = tripKeys.access(TRIP);
     primeCached(access, { members: ["a"] });
