@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { TripCover } from "@tc/contracts";
@@ -210,5 +210,60 @@ describe("CoverPicker — Use an image link", () => {
     render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
     await openMode();
     expect((screen.getByRole("button", { name: "Use this image" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  const hang = () => vi.fn(() => new Promise<CoverResult<TripCover>>(() => {}));
+  const field = (name: string) => screen.getByRole("textbox", { name }) as HTMLInputElement;
+  const submitButton = () => screen.getByRole("button", { name: "Use this image" }) as HTMLButtonElement;
+
+  // PR 893: a removal or pick made while the check is out would be overwritten by the slower link save.
+  it("offers no other way to change the cover while a link is being checked", async () => {
+    render(<CoverPicker api={apiWith(hang())} canEdit initial={tripCoverFactory.build()} />);
+    expect(await screen.findByRole("button", { name: "Edit cover" })).toBeTruthy();
+    await openMode();
+    await userEvent.type(field("Image link"), `${LINK}{Enter}`);
+    expect(screen.queryByRole("button", { name: "Edit cover" })).toBeNull();
+  });
+
+  it("keeps a saved link's cover when the opening read answers late", async () => {
+    let answer!: (r: { ok: true; value: TripCover | null }) => void;
+    const api = apiWith(vi.fn(ok));
+    api.read = vi.fn(() => new Promise<{ ok: true; value: TripCover | null }>((resolve) => (answer = resolve)));
+    render(<CoverPicker api={api} canEdit />);
+    await openMode();
+    await userEvent.type(field("Image link"), `${LINK}{Enter}`);
+    expect(await screen.findByRole("img", { name: "Boats in the harbour" })).toBeTruthy();
+    await act(async () => answer({ ok: true, value: null }));
+    expect(screen.getByRole("img", { name: "Boats in the harbour" })).toBeTruthy();
+  });
+
+  it("asks for a credit name rather than dropping a credit link given alone", async () => {
+    const setUrl = vi.fn(ok);
+    render(<CoverPicker api={apiWith(setUrl)} canEdit initial={null} />);
+    await openMode();
+    await userEvent.type(field("Image link"), LINK);
+    await userEvent.type(field("Credit link (optional)"), "https://photos.example.com/ana{Enter}");
+    expect(screen.getByRole("alert").textContent).toBe("Add a credit name to go with the credit link.");
+    expect(setUrl).not.toHaveBeenCalled();
+  });
+
+  it("cannot be folded away or edited while the link is being checked, and keeps focus on the button", async () => {
+    render(<CoverPicker api={apiWith(hang())} canEdit initial={null} />);
+    await openMode();
+    await userEvent.type(field("Image link"), LINK);
+    await userEvent.click(submitButton());
+    expect(submitButton().disabled).toBe(false);
+    expect(submitButton().getAttribute("aria-busy")).toBe("true");
+    expect(submitButton().matches(":focus")).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Use an image link" }));
+    for (const name of ["Image link", "Credit name (optional)", "Credit link (optional)", "Description (optional)"]) {
+      expect(field(name).readOnly, name).toBe(true);
+    }
+  });
+
+  it("describes the link field with the rights notice", async () => {
+    render(<CoverPicker api={apiWith(vi.fn(ok))} canEdit initial={null} />);
+    await openMode();
+    expect(screen.getByRole("textbox", { name: "Image link", description: "Use an image you have the right to share." })).toBeTruthy();
   });
 });

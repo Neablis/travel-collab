@@ -5,10 +5,10 @@ import { forget, publishedDay } from "./helpers";
 
 // M69 D8: the author of a playbook day repositions its cover from the band's
 // own menu, as an editor does on a trip (`m49-cover-reposition.spec.ts`): by
-// mouse, by keyboard, and by finger on a phone. The saved framing holds after
-// a reload and on the day's Discover card. The cover comes from the offline
-// source (`EXTERNAL_DATA_OFFLINE=true`, playwright.config.ts), as in
-// `m37-playbook-cover.spec.ts`; a city is minted per test for its reason.
+// mouse and by keyboard, not on a phone. The saved framing holds after a
+// reload, on a phone too, and on the day's Discover card. The cover comes from
+// the offline source (`EXTERNAL_DATA_OFFLINE=true`, playwright.config.ts), as
+// in `m37-playbook-cover.spec.ts`; a city is minted per test for its reason.
 
 const PHOTO = "Sand dunes under a pale sun";
 
@@ -145,35 +145,26 @@ test("the author moves a day's cover by keyboard and saves with Enter; Esc puts 
 test.describe("on a 390px phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("the author drags a day's cover with a finger, and saving it holds", async ({ page }) => {
+  // The phone band overflows only sideways, so a vertical move would change
+  // nothing on screen there (Mitchell, 2026-12-22).
+  test("no Reposition is offered, and a position set on a desktop still applies", async ({ page }) => {
     test.slow();
     const savedDayId = await publishedDay(page, mintCity(), `Reposition phone ${randomUUID().slice(0, 8)}`);
     try {
-      const band = await addCover(page, savedDayId);
-      await band.getByRole("button", { name: "Edit cover" }).click();
-      await page.getByRole("menuitem", { name: "Reposition" }).click();
-      const slider = band.getByRole("slider", { name: "Cover position" });
-      await expect(slider).toBeVisible();
-
-      // A touch drag: the slider listens for pointer events, which a finger raises.
-      const box = (await slider.boundingBox())!;
-      const x = box.x + box.width / 2;
-      const session = await page.context().newCDPSession(page);
-      const touch = (type: "touchStart" | "touchMove" | "touchEnd", y: number) =>
-        session.send("Input.dispatchTouchEvent", {
-          type,
-          touchPoints: type === "touchEnd" ? [] : [{ x, y }],
-        });
-      await touch("touchStart", box.y + 120);
-      for (const dy of [160, 200, 240]) await touch("touchMove", box.y + dy);
-      await touch("touchEnd", box.y + 240);
-      await expect.poll(() => framing(bandPhoto(band))).toBeLessThan(50);
-      const dragged = await framing(bandPhoto(band));
-
-      await band.getByRole("button", { name: "Save position" }).click();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const wide = await addCover(page, savedDayId);
+      const slider = await startRepositioning(page, wide, "keyboard");
+      await page.keyboard.press("ArrowUp");
+      await page.keyboard.press("Enter");
       await expect(slider).toBeHidden();
+
+      await page.setViewportSize({ width: 390, height: 844 });
       await page.reload();
-      await expect.poll(() => framing(bandPhoto(page.getByTestId("day-cover")))).toBe(dragged);
+      const band = page.getByTestId("day-cover");
+      await expect.poll(() => framing(bandPhoto(band))).toBe(51);
+      await band.getByRole("button", { name: "Edit cover" }).click();
+      await expect(page.getByRole("menuitem", { name: "Change cover" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Reposition" })).toHaveCount(0);
     } finally {
       await forget(page, savedDayId);
     }

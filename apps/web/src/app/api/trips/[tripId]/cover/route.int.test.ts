@@ -400,6 +400,15 @@ describe("PUT /api/trips/:id/cover with an image link", () => {
     await db.delete(rateLimitCounters).where(like(rateLimitCounters.bucket, "cover-link-%"));
   });
 
+  // Only a pick needs the Unsplash key (D9): a link works on a deployment without one.
+  it("takes a link on a deployment with no Unsplash key", async () => {
+    vi.stubEnv("EXTERNAL_DATA_OFFLINE", "false");
+    serverConfig.unsplashAccessKey = "";
+    const tripId = await seedTrip();
+    currentUserId = EDITOR;
+    expect((await putLink(tripId, { url: LINK })).status).toBe(200);
+  });
+
   it("stores a checked link with its credit and alt for an editor, centred, and pings nobody", async () => {
     const tripId = await seedTrip();
     currentUserId = EDITOR;

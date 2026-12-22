@@ -119,7 +119,7 @@ export type SendOptions = {
   /** The write waits for the server: it is not optimistic, and the `reason` says why. */
   optimistic?: false;
   /** Required with `optimistic: false`: an opt-out is never silent. */
-  reason?: string;
+  reason?: (typeof OPT_OUT_REASON)[keyof typeof OPT_OUT_REASON];
   /** Send with `keepalive`, so the request outlives the page (an unload flush). Never optimistic, never an outbox. */
   keepalive?: boolean;
   /**
@@ -441,7 +441,7 @@ async function refusalReason(res: Response): Promise<string | undefined> {
 
 // The two failure shapes every client module resolves to, shared so
 // `pagesClient` and `savedNotebooksClient` read a failure the way `apiClient`
-// does rather than each keeping a copy (#223 review).
+// does rather than each keeping a copy (PR 223 review).
 
 /** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
 export function networkError(err: unknown): { ok: false; error: ApiError } {

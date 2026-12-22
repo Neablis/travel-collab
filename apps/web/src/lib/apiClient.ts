@@ -337,7 +337,7 @@ async function postBatch(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        },
+      },
       { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE, scope, keepalive: options.keepalive ? true : undefined },
     );
     if (!res.ok) {
@@ -2507,9 +2507,8 @@ export async function postTurnOutcome(turnId: string | undefined, kind: ClientOu
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ turnId, kind }),
-        keepalive: true,
       },
-      { family: "assistant", optimistic: false, reason: OPT_OUT_REASON.ASSISTANT },
+      { family: "assistant", optimistic: false, reason: OPT_OUT_REASON.ASSISTANT, keepalive: true },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: null };
