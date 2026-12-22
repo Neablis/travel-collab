@@ -275,7 +275,7 @@ export function NotebookScreen({ tripId }: { tripId: string }) {
     // notebook list and a trip detail that the board had already fetched.
     // Page writes invalidate the list from inside `pagesClient`.
     void Promise.all([
-      cachedRead(tripKeys.pages(tripId), () => fetchPages(tripId), { dedupeMs: DEDUPE.DOCUMENT }),
+      cachedRead(tripKeys.pages(tripId), () => fetchPages(tripId), { dedupeMs: DEDUPE.DOCUMENT, stored: true }),
       cachedRead(tripKeys.detail(tripId), () => fetchTripDetail(tripId)),
     ]).then(([pagesResult, tripResult]) => {
       if (cancelled) return;

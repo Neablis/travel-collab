@@ -314,6 +314,33 @@ describe("NotebookScreen", () => {
     clearSendFailures();
   });
 
+  // The screen that comes back mid-delete reads the list from the cache, which already shows it gone.
+  it("puts a notebook back on a screen reopened while its delete was still out, on a refusal", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(...makePagesHandlers([page]));
+    server.use(
+      http.delete("/api/trips/:tripId/pages/:pageId", async () => {
+        await gate;
+        return HttpResponse.json({ error: "the server said no" }, { status: 500 });
+      }),
+    );
+    const first = render(<NotebookScreen tripId={TRIP_ID} />);
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${page.title}` }));
+    first.unmount();
+
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    const list = await screen.findByRole("region", { name: "Your notebooks" });
+    // Ready, so what is asserted next is the list the screen holds and not its skeleton.
+    await screen.findByRole("button", { name: "Start from Blank notebook" });
+    expect(within(list).queryByText(page.title)).toBeNull();
+    release();
+
+    expect(await within(list).findByText(page.title)).toBeTruthy();
+    clearSendFailures();
+  });
+
   // **A viewer reads the notebooks and writes none of them** (Mitchell,
   // 2026-10-01). Every write this index offers — Delete, a blank notebook, a
   // template — is withheld from a viewer, not left for the server to refuse.
