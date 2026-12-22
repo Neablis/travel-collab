@@ -1,4 +1,4 @@
-### KI-2026-12-13 — the live eval prints its plan only when `EVAL_CONFIRM` is set, so a dry run shows nothing
+### KI-2026-12-13-d — the live eval prints its plan only when `EVAL_CONFIRM` is set, so a dry run shows nothing
 - **Severity:** cleanup (a missing preview of a paid run; nothing is spent).
 - **Area:** `apps/web/src/server/ai/eval/live.eval.ts` (`confirmed` at about line 126; the plan and the "Nothing was sent" throw at about line 403).
 - **Symptom / What happens:** as relayed by Mitchell, a bake-off dry run (no `EVAL_CONFIRM`) shows nothing, so he cannot read what he is approving. Reading the code, the plan text exists but reaches the reader only as the message of a thrown error at about line 403, after the guards at lines 396-401 (a bake-off with no `EVAL_ONLY`, or no OpenRouter key, throws first and carries no plan). The relayed symptom was not reproduced here.
