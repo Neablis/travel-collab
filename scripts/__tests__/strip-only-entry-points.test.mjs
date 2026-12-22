@@ -87,6 +87,12 @@ const ENTRY_POINTS = {
     args: [...LOADER, "scripts/landing-plans.ts", "--check"],
     expect: { status: 0, output: /landing:plans:verify OK/ },
   },
+  // `landing:live`, run weekly by .github/workflows/landing-refresh.yml. With
+  // no site named it stops after load, before its first read or its write.
+  "scripts/landing-live.ts": {
+    args: [...LOADER, "scripts/landing-live.ts"],
+    expect: { status: 1, output: /SITE_URL is not set/ },
+  },
   // Run by hand, never by CI. It is here because it is the same shape of
   // script and would break the same way; without a key it throws before
   // touching the vendor.
@@ -111,6 +117,7 @@ function run(args) {
       WEB_BASE_URL: UNREACHABLE_WEB,
       BASE_URL: UNREACHABLE_WEB,
       LOCATIONIQ_API_KEY: "",
+      SITE_URL: "",
       NODE_OPTIONS: "",
     },
   });
