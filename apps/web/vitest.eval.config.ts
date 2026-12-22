@@ -45,7 +45,13 @@ const modelFor = (tier: Tier): string =>
   process.env[`EVAL_MODEL_${tier.toUpperCase()}`] || models.tiers[tier].model || UNCONFIGURED;
 
 export default defineConfig({
-  resolve: { alias: { "@": path.resolve(__dirname, "src") } },
+  // `server-only` is a Next build marker, not an installed package; see serverOnlyStub.ts.
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "src"),
+      "server-only": path.resolve(__dirname, "src/test-support/serverOnlyStub.ts"),
+    },
+  },
   test: {
     include: ["src/**/*.eval.ts"],
     fileParallelism: false,

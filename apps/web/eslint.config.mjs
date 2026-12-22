@@ -730,6 +730,9 @@ export default [
       "src/server/**",
       "src/app/api/**",
       "src/app/.well-known/**/route.ts",
+      // Imports `server-only`: a generateMetadata call to an absolute origin,
+      // which `send()`'s browser-origin path cannot build.
+      "src/lib/linkPreview.ts",
       // The one place a browser request is made.
       "src/lib/net.ts",
       // Tests stub `fetch` rather than calling it, and the network guard
@@ -744,7 +747,7 @@ export default [
         {
           name: "fetch",
           message:
-            "Send the request through send() in src/lib/net.ts (the client modules call it for you) — its helpers never reject, and a bare fetch is outside the guard that proves it (KI-2026-09-05-q, ADR-099). A fetch that is not an API call needs a line disable with its reason.",
+            "Send the request through send() in src/lib/net.ts (the client modules call it for you) — its helpers never reject, and a bare fetch is outside the guard that proves it (KI-2026-09-05-q, ADR-099). Nothing in `src` is exempt but the files listed above, and no line disable is accepted.",
         },
         ...["XMLHttpRequest", "EventSource", "WebSocket"].map((name) => ({
           name,

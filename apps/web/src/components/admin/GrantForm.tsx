@@ -7,6 +7,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Text } from "@/components/ui/text";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **Granting is the only write on the operator surface** (M20 link 7, and the
 // 2026-09-02 amendment is explicit that it stays while publishing and
@@ -73,21 +74,24 @@ export function GrantForm({
     setBusy(true);
     setMessage(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/admin/grants", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          userId: userId.trim(),
-          planId,
-          // An empty date means PERMANENT, and the copy below says so. The
-          // wire field is nullable rather than optional because "forever" is a
-          // decision an operator makes, and an omitted field would let one be
-          // made by accident.
-          expiresAt: expiresAt === "" ? null : new Date(expiresAt).toISOString(),
-          reason: reason.trim(),
-        }),
-      });
+      const res = await send(
+        {
+          path: "/api/admin/grants",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            userId: userId.trim(),
+            planId,
+            // An empty date means PERMANENT, and the copy below says so. The
+            // wire field is nullable rather than optional because "forever" is a
+            // decision an operator makes, and an omitted field would let one be
+            // made by accident.
+            expiresAt: expiresAt === "" ? null : new Date(expiresAt).toISOString(),
+            reason: reason.trim(),
+          }),
+        },
+        { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN },
+      );
       if (res.ok) {
         // **Re-read the server-rendered overview, then close.** Without the
         // refresh the page still shows the account's pre-grant row — its plan,

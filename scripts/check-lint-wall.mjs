@@ -997,11 +997,20 @@ for (const [name, source, ruleId, what] of [
   );
 }
 
+// `linkPreview.ts` is exempt only because it is server code: with `server-only` gone a
+// client module could import it, and its raw `fetch` would ship to the browser unseen.
+if (/^import "server-only";$/m.test(readFileSync(join("apps", "web", "src", "lib", "linkPreview.ts"), "utf8"))) {
+  console.log("lint wall OK: fetch wall: the exempt lib/linkPreview.ts still imports server-only");
+} else {
+  console.error('LINT WALL BREACHED: lib/linkPreview.ts is exempt from the fetch wall and no longer imports "server-only"');
+  process.exitCode = 1;
+}
+
 // The wall's own switch-off count. Each `eslint-disable` that names the wall is a
-// request that goes around `send()`; there were 33 on 2026-12-20, 13 after M69 part 4 (ADR-099). The
-// count may only fall, and M69 part 5 takes the ceiling to zero, so a new bypass
-// has to fail here rather than pass one reviewer's eye.
-const FETCH_WALL_DISABLE_CEILING = 13;
+// request that goes around `send()`; there were 33 on 2026-12-20, 13 after M69 part 4, none after part 5 (ADR-099).
+// The ceiling is zero, so any new bypass has to fail here rather than pass one
+// reviewer's eye.
+const FETCH_WALL_DISABLE_CEILING = 0;
 {
   const hits = [];
   // The files the wall itself exempts (`apps/web/eslint.config.mjs`, the fetch wall's
@@ -1034,7 +1043,7 @@ const FETCH_WALL_DISABLE_CEILING = 13;
   if (hits.length > FETCH_WALL_DISABLE_CEILING) {
     console.error(
       `LINT WALL BREACHED: ${hits.length} eslint-disable lines switch the fetch wall off, above the ceiling of ${FETCH_WALL_DISABLE_CEILING} (ADR-099): ` +
-        "send the request through lib/net.ts instead. The count may only fall.",
+        "send the request through lib/net.ts instead. Nothing may switch it off.",
     );
     process.exitCode = 1;
   } else {

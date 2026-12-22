@@ -15,6 +15,7 @@ import { cn } from "@/lib/cn";
 import { track } from "@/lib/analytics";
 import { PlanComparison, planBullets, planPrice, whoItIsFor } from "./PlanComparison";
 import { HOME_PATH } from "@/lib/homePath";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **The `plans` route: chooser, confirm, result — one route, no overlay in any
 // of them** (SPEC §29).
@@ -170,8 +171,7 @@ export function PlansScreen() {
 
   const load = useCallback(async (): Promise<AccountPlanView | null> => {
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/account/plan");
+      const res = await send({ path: "/api/account/plan" });
       if (!res.ok) return null;
       const body = (await res.json()) as { plan: AccountPlanView };
       setPlan(body.plan);
@@ -305,8 +305,7 @@ export function PlansScreen() {
     setPreviewError(null);
     setConflict(false);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch(`/api/billing/change?planId=${encodeURIComponent(planId)}`);
+      const res = await send({ path: `/api/billing/change?planId=${encodeURIComponent(planId)}` });
       const body = (await res.json()) as { preview?: PlanChangePreview; message?: string };
       if (!res.ok) {
         setPreviewError(body.message ?? "This change could not be prepared just now.");
@@ -323,12 +322,15 @@ export function PlansScreen() {
     setBusy(true);
     setConflict(false);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/billing/change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planId: preview.planId, shownVersionRef: preview.planVersionRef }),
-      });
+      const res = await send(
+        {
+          path: "/api/billing/change",
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ planId: preview.planId, shownVersionRef: preview.planVersionRef }),
+        },
+        { family: "account", optimistic: false, reason: OPT_OUT_REASON.MONEY },
+      );
       const body = (await res.json()) as {
         kind?: string;
         url?: string;

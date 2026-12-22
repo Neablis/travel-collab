@@ -14,6 +14,7 @@ import { Heading } from "@/components/ui/heading";
 import { EmptyState } from "@/components/ui/empty-state";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { Text } from "@/components/ui/text";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **The Agents tab** (M60 part 4, ADR-089 decision 3): the Personal Agents this
 // deployment has seen, and the operator's switch over each by `client_id`.
@@ -76,10 +77,7 @@ export function AgentsTab({
     setBusy(true);
     setFailed(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch(blockUrl(agent.clientId), {
-        method: block ? "PUT" : "DELETE",
-      });
+      const res = await send({ path: blockUrl(agent.clientId), method: block ? "PUT" : "DELETE" }, { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN });
       const stored = res.ok
         ? AdminAgentBlock.safeParse(await res.json().catch(() => null))
         : null;

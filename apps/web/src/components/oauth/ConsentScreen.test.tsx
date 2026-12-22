@@ -209,7 +209,9 @@ describe("ConsentScreen", () => {
     render(<ConsentScreen {...props()} />);
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("https://evil.example/cb?code=tcc_x"));
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(String(url)).toMatch(/\/api\/oauth\/authorize$/);
+    expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({
       params: props().params,
       decision: "allow",

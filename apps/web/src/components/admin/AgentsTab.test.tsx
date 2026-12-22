@@ -109,12 +109,12 @@ describe("AgentsTab", () => {
 
     await user.click(screen.getByRole("button", { name: "Block Wayfinder" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Block" }));
-    expect(fetchMock).toHaveBeenCalledWith(`/api/admin/agents/${encodeURIComponent(clientId)}/block`, expect.objectContaining({ method: "PUT" }));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/api/admin/agents/${encodeURIComponent(clientId)}/block`), expect.objectContaining({ method: "PUT" }));
     expect(await screen.findByText("Blocked")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Unblock Wayfinder" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(fetchMock).toHaveBeenLastCalledWith(`/api/admin/agents/${encodeURIComponent(clientId)}/block`, expect.objectContaining({ method: "DELETE" }));
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining(`/api/admin/agents/${encodeURIComponent(clientId)}/block`), expect.objectContaining({ method: "DELETE" }));
     expect(await screen.findByRole("button", { name: "Block Wayfinder" })).toBeTruthy();
     expect(screen.queryByText("Blocked")).toBeNull();
   });
@@ -196,7 +196,7 @@ describe("AgentsTab", () => {
       await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Block" }));
       expect(await screen.findByRole("button", { name: "Unblock Wayfinder, report: Pay with a gift card" })).toBeTruthy();
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/admin/agents/https%3A%2F%2Fagent.example%2Fpoppy-client.json/block",
+        expect.stringContaining("/api/admin/agents/https%3A%2F%2Fagent.example%2Fpoppy-client.json/block"),
         expect.objectContaining({ method: "PUT" }),
       );
     });
