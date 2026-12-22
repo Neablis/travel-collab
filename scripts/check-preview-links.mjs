@@ -67,10 +67,19 @@ export async function checkLinks({ baseUrl, hrefs, timeoutMs = 15_000, headers =
   return hrefs.flatMap((href, index) => (reasons[index] === null ? [] : [{ href, reason: reasons[index] }]));
 }
 
+/**
+ * Every href a preview can open. A live cell's day or country is in production's
+ * library alone (`landing-refresh.yml`), and a preview seeds `content/`, so it is
+ * left to `check-landing-sea-links.mjs`, which opens them on production daily.
+ */
+export function previewHrefs(sea) {
+  return sea.cells.filter((cell) => cell.live === undefined).map((cell) => cell.href);
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const baseUrl = process.env.PREVIEW_URL;
   if (!baseUrl) throw new Error("PREVIEW_URL is not set");
-  const hrefs = JSON.parse(readFileSync(SEA, "utf8")).cells.map((cell) => cell.href);
+  const hrefs = previewHrefs(JSON.parse(readFileSync(SEA, "utf8")));
   if (hrefs.length === 0) throw new Error("the landing sea has no cells to check");
   const failures = await checkLinks({ baseUrl, hrefs, headers: previewAuthHeaders(baseUrl) });
   for (const { href, reason } of failures) console.error(`::error::${href}: ${reason}`);

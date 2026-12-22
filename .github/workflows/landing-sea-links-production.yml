@@ -12,8 +12,9 @@ name: landing-sea-links-production
 # no secret, and costs one small job (sparse checkout, no install, about a
 # minute when production answers). Not a required check. A red run names each
 # href that failed; the fix is in `content/` (drop or replace the day, then
-# rebuild the sea with `apps/web/scripts/landing-demo.ts`) or in production
-# (republish the day).
+# rebuild the sea with `apps/web/scripts/landing-demo.ts`), in production
+# (republish the day), or, for a cell marked `live`, a run of
+# `landing-refresh.yml`, which picks the live days again.
 on:
   schedule:
     - cron: "41 7 * * *"

@@ -432,6 +432,29 @@ network, no quota, about a minute. **Run it after any change to the geocoder** â
 the alternative was measured at twenty minutes and several hundred API calls per
 attempt, three times over.
 
+## The landing's live days, refreshed weekly
+
+The landing draws a committed snapshot (`landingSea.generated.json`), so a
+Playbook published on the site is not on it by itself. Every Monday
+`landing-refresh.yml` reads production's public library, picks up to 60 days
+(`scripts/lib/landing-live.ts`: the newest day of up to 45 countries the landing
+has none from, then the newest of the rest, three a country at most), and opens a **draft** pull request.
+Look through it and mark it ready, which starts CI. Dispatch the workflow to
+refresh sooner, or by hand:
+
+```sh
+SITE_URL=https://caesura.today pnpm --filter web landing:live
+pnpm --filter web landing:generate
+```
+
+- **The hero panels' cards never move.** They are days of `content/`, found by
+  bundle; a live day's group is `live-<country>`, which no panel looks in.
+- **The e2e build leaves the live days out** (`NEXT_PUBLIC_LANDING_LIVE=off`), so
+  a refresh does not move the landing's screenshots. Unit tests draw them.
+- **A preview has no live day**, so those tiles open a 404 there. Production's are
+  opened daily by `landing-sea-links-production.yml`; if one is unpublished
+  mid-week, dispatch the refresh.
+
 ## Publishing to production
 
 `pnpm content:import` talks to a dev server through the dev-login route, which

@@ -31,7 +31,7 @@ import { cn } from "@/lib/cn";
 
 // Re-exported for the tests and any reader that knew these from here before
 // the split; their home is `LandingSeaCells.tsx` now.
-export { FIRST_SCREEN, FIRST_SCREEN_ROWS, HERO, SEA_REGIONS, firstScreenAccents } from "./LandingSeaCells";
+export { FIRST_SCREEN, FIRST_SCREEN_ROWS, HERO, SEA_REGIONS, firstScreenAccents, regionOf } from "./LandingSeaCells";
 export type { SeaArea } from "./LandingSeaCells";
 
 // The front door's sea of notebooks (M51, the C2 prototype), as the desktop

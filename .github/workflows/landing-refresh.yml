@@ -1,0 +1,88 @@
+name: landing-refresh
+
+# Brings production's newest public Playbooks, and the countries they opened,
+# onto the landing's sea each week (Mitchell, 2026-12-22). The landing may not
+# fetch (SPEC §14), so what it shows is committed: this reads the public
+# library, regenerates the snapshot and opens a pull request, and nothing
+# reaches the site until a person merges it. The cards the hero panels light
+# come from `content/` and are never touched (`apps/web/scripts/lib/landing-live.ts`).
+#
+# **The pull request is a draft on purpose.** GitHub starts no workflow for
+# what `GITHUB_TOKEN` does, so `ci-ok`, which is required, would never report.
+# Marking it ready for review is a person's event, and `ci.yml` runs on it.
+#
+# Needs the repository setting "Allow GitHub Actions to create and approve pull
+# requests" (Settings, Actions, General). Without it the last step fails and
+# says so.
+on:
+  schedule:
+    - cron: "23 10 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    # A dispatch from another branch would open a pull request carrying that branch.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The token is given to the last step alone, not to the install and the scripts.
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Read production's public library
+        env:
+          SITE_URL: https://caesura.today
+        run: pnpm --filter web landing:live
+      - run: pnpm --filter web landing:generate
+      - name: Check the landing still holds together
+        run: >-
+          pnpm --filter web exec vitest run -c vitest.unit.config.ts
+          scripts/landing-demo.test.ts src/components/front
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: landing-refresh/${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          files=(apps/web/scripts/landing-live-days.json apps/web/src/lib/landingSea.generated.json)
+          if git diff --quiet -- "${files[@]}"; then
+            echo "Nothing new in the library this week." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add -- "${files[@]}"
+          git commit -m "chore(landing): refresh the sea's live days"
+          gh auth setup-git
+          git push origin "$BRANCH"
+          # Counts only: a Playbook's name is its author's text, and stays out of the body.
+          counts=$(node -e '
+            const { days, countries } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            console.log(`${days.length} live Playbooks from ${new Set(days.map((d) => d.country)).size} countries; ${countries.length} countries have a page.`);
+          ' "${files[0]}")
+          url=$(gh pr create --draft --base main --head "$BRANCH" \
+            --title "chore(landing): refresh the sea's live days" \
+            --body "The weekly refresh of the landing's background tiles from production's public library. $counts
+
+          The cards the hero panels light are unchanged. Look through the new names, then mark this ready for review: that starts CI. Written by \`.github/workflows/landing-refresh.yml\`.") || {
+            echo "::error::Could not open the pull request. Check Settings, Actions, General: 'Allow GitHub Actions to create and approve pull requests'."
+            exit 1
+          }
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"
+          # Last week's, if nobody merged it: this one replaces it.
+          gh pr list --state open --json number,headRefName,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("landing-refresh/")) | select(.headRefName != env.BRANCH) | .number' |
+            while read -r old; do gh pr close "$old" --delete-branch --comment "Replaced by $url."; done

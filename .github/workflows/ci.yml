@@ -366,6 +366,10 @@ jobs:
           NEXT_PUBLIC_SENTRY_DSN: ""
           NEXT_PUBLIC_UMAMI_SRC: "http://umami.invalid/script.js"
           NEXT_PUBLIC_UMAMI_WEBSITE_ID: "e2e-website"
+          # The landing without the days `landing-refresh.yml` brings in each
+          # week, which would otherwise move every full-page screenshot of it
+          # (`src/lib/landingSea.ts`).
+          NEXT_PUBLIC_LANDING_LIVE: "off"
       # The regression check for the step above: fails if any built chunk still
       # carries the DSN literal from `sentry.shared.ts`, i.e. if the line above
       # was dropped or the build stopped seeing it. `test:e2e:ci-like` runs the
