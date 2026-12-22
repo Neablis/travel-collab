@@ -133,12 +133,23 @@ describe("warmTrip", () => {
       ...store,
       write: async () => {
         if (++writes === 2) throw new DOMException("full", "QuotaExceededError");
+        return true;
       },
     };
     expect(await warmTrip(TRIP, { store: failing })).toBe("stopped");
     expect(writes).toBe(2);
     // The first notebook page is the second write; the families after it were never read.
     expect(fetchTripAccessMock).not.toHaveBeenCalled();
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
+  });
+
+  // PR 898 review: another tab's account owns the copy, so every write is skipped without an error.
+  it("does not say it saved a copy when another account owns it and nothing was written", async () => {
+    today("2027-06-11");
+    const adapter = memoryAdapter();
+    const mine = await openDeviceStore("acct-a", adapter, () => Date.now());
+    await adapter.setAccount("acct-b");
+    expect(await warmTrip(TRIP, { store: mine })).toBe("stopped");
     expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
   });
 
@@ -223,9 +234,9 @@ describe("a warm with a copy attached", () => {
     const base = memoryAdapter();
     adapter = {
       ...base,
-      put: async (entry) => {
+      put: async (entry, account) => {
         puts.push(entry.key);
-        await base.put(entry);
+        return base.put(entry, account);
       },
     };
     store = await openDeviceStore("acct-a", adapter, () => Date.now());
