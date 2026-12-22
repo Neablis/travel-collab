@@ -56,6 +56,11 @@ export const offlineStatus = {
     else served[tripId] = Math.min(...keys.values());
     if (served[tripId] !== snapshot.served[tripId]) set({ ...snapshot, served });
   },
+  /** The signal is back: what was shown from the device may be read again from the network. */
+  clearAllServed(): void {
+    servedKeys.clear();
+    if (Object.keys(snapshot.served).length > 0) set({ ...snapshot, served: {} });
+  },
   /** The trip's copy is gone (a refusal, a sweep, a detach): what it said about itself goes too. */
   forget(tripId: string): void {
     servedKeys.delete(tripId);
@@ -72,3 +77,8 @@ export const offlineStatus = {
     if (snapshot !== EMPTY) set(EMPTY);
   },
 };
+
+// A copy answered while there was no signal says nothing once there is one. Without this a screen
+// that does not read again keeps the bar up. A browser wrong about being online is noted afresh by
+// the next read the device answers.
+if (typeof window !== "undefined") window.addEventListener("online", () => offlineStatus.clearAllServed());

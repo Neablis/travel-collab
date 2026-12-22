@@ -385,6 +385,15 @@ describe("optimistic layers", () => {
     expect(await cachedRead(key, reader({ members: 9 }).read)).toEqual({ ok: true, value: { members: 1, w1: 1 } });
   });
 
+  // `keepWith` is the warm's write to the device: a value the server refused must not be kept under a fresh time.
+  it("hands keepWith the stored value on a hit, never one an unconfirmed write has laid over it", async () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([plus(1)]);
+    const kept = vi.fn(async () => undefined);
+    await cachedRead(key, reader({ members: 9 }).read, { keepWith: kept });
+    expect(kept.mock.calls.flat()).not.toContainEqual({ members: 1, w1: 1 });
+  });
+
   it("is a layer and not an edit: taking it back leaves the stored entry exactly as it was", () => {
     primeCached(key, { members: 1 });
     applyOptimistic([plus(1)]).rollback();
@@ -1130,5 +1139,18 @@ describe("the device copy after a refusal or a delete", () => {
     const answer = await cachedRead(tripKeys.detail(TRIP), () =>
       Promise.resolve({ ok: false as const, error: { status: 0, message: "bad", code: "unreadable" } }), { dedupeMs: 0 });
     expect(answer.ok).toBe(false);
+  });
+});
+
+// PR 899 review: the warm's own write sat inside the shared request, so a screen joining it waited on IndexedDB.
+describe("a reader joining a read that is being kept", () => {
+  it("has its answer without waiting for the keeping", async () => {
+    const slow = deferredReader(1);
+    const keeping = vi.fn(() => new Promise<void>(() => undefined));
+    void cachedRead(tripKeys.history(TRIP), slow.read, { keepWith: keeping });
+    const joined = cachedRead(tripKeys.history(TRIP), slow.read);
+    slow.release();
+    expect(await joined).toEqual({ ok: true, value: 1 });
+    expect(keeping).toHaveBeenCalledWith(1);
   });
 });

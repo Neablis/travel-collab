@@ -1,4 +1,7 @@
-import { policyFor, tripIdOf } from "@/lib/offline/rules";
+import type { TripDetail, TripGlobals } from "@tc/contracts";
+import { inTripWindow, policyFor, tripIdOf } from "@/lib/offline/rules";
+import { offlineStatus } from "@/lib/offline/status";
+import { tripKeys } from "@/lib/queryKeys";
 
 /**
  * **The device copy** (ADR-098 decision 1): what `cachedRead` keeps in
@@ -151,6 +154,8 @@ export interface DeviceStore {
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
   /** Keeps `value` if the policy table keeps `key`'s family and the copy is still this account's; resolves whether it did. */
   write(key: string, value: unknown): Promise<boolean>;
+  /** The trips that have anything kept, for the sweep of those past their window. */
+  tripIds(): Promise<string[]>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
   dropTrip(tripId: string): Promise<void>;
   /** Everything kept under a key prefix: one entry the server no longer has, say. */
@@ -194,6 +199,9 @@ export async function openDeviceStore(
       if (!policyFor(key)?.persist) return false;
       return adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION }, accountKey);
     },
+    async tripIds() {
+      return [...new Set((await adapter.keys()).map(tripIdOf).filter((id) => id !== null))];
+    },
     async dropTrip(tripId) {
       await adapter.remove((await adapter.keys()).filter((key) => tripIdOf(key) === tripId));
     },
@@ -204,6 +212,28 @@ export async function openDeviceStore(
       return (await adapter.keys()).filter((key) => key.startsWith(prefix));
     },
   };
+}
+
+/**
+ * Drops every trip whose stored detail and globals say its window (D3) has
+ * closed. `warmTrip` drops a trip when it is opened online; this is for the one
+ * that never is again, which would otherwise stay on the disk until sign-out.
+ *
+ * A trip with no stored detail or no stored globals is left: the window cannot
+ * be judged without both, and the notebook beside them may be the copy someone
+ * with no signal needs. An orphan costs a few KB, and the next warm or
+ * sign-out removes it.
+ */
+export async function sweepExpired(store: DeviceStore, clock: { at: number; deviceZone: string }): Promise<void> {
+  for (const tripId of await store.tripIds()) {
+    const detail = await store.read(tripKeys.detail(tripId));
+    const globals = await store.read(tripKeys.globals(tripId));
+    if (detail === null || globals === null) continue;
+    if (!inTripWindow(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
+      await store.dropTrip(tripId);
+      offlineStatus.forget(tripId);
+    }
+  }
 }
 
 async function forget(adapter: StoreAdapter, key: string): Promise<null> {

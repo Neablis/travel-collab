@@ -72,7 +72,12 @@ type Entry = {
 };
 
 /** A read on the wire, tagged so a later one can tell whether it is still its own. */
-type Pending = { token: number; promise: Promise<ApiResult<unknown>> };
+type Pending = {
+  token: number;
+  promise: Promise<ApiResult<unknown>>;
+  /** Set as the answer arrives: it was still current, so a `keepWith` reader may keep it. */
+  current: boolean;
+};
 
 const entries = new Map<CacheKey, Entry>();
 const inFlight = new Map<CacheKey, Pending>();
@@ -414,6 +419,16 @@ export function attachDeviceStore(store: DeviceStore | null): void {
   refusedTrips.clear();
 }
 
+/** Whether `store` is still the attached copy: false after a sign-out or an account change detached it. */
+export function isAttachedDeviceStore(store: DeviceStore): boolean {
+  return device === store;
+}
+
+/** Whether the server has refused `tripId` since it last answered for it: nothing of it is to be kept. */
+export function isTripRefused(tripId: string): boolean {
+  return refusedTrips.has(tripId);
+}
+
 /**
  * Trips the server has refused (403, 404), each with the clock ticket of the refusal. Until a read sent
  * AFTER it succeeds, nothing of the trip is written to the copy or answered from it: an answer already
@@ -616,13 +631,25 @@ async function applyToDevice(store: DeviceStore, prefix: string, applied: Applie
   }
 }
 
-export type CachedReadOptions = {
+export type CachedReadOptions<T = unknown> = {
   /** Reuse a stored result younger than this. Defaults to `DEDUPE.NAVIGATION`. */
   dedupeMs?: number;
   // True for a read that must be the server's own word (a conflict check): with
   // no network it fails, rather than answering from the device copy. Stated as
   // what the read IS so a caller names no offline machinery (ADR-098).
   authoritative?: boolean;
+  // For a caller that writes what it reads to the device itself (the warm step,
+  // which must learn of a refused write): called with each answer the cache
+  // takes as current, a stored one or a hit, and never with one a write
+  // overlapped, so a stale read is not kept under a fresh time. The read does
+  // not write it a second time. Must not throw.
+  keepWith?: (value: T) => Promise<void>;
+  /**
+   * False for a read whose answer is only being kept on the device (the warm's
+   * notebook pages): it is handed to `keepWith` and not held in memory, which
+   * would otherwise grow with every page of every trip opened. Default true.
+   */
+  inMemory?: boolean;
   /**
    * Answer without the writes still on their way, for a screen that holds the answer and shows it
    * through `useCachedValue`, which applies them itself. Held with them applied, a refused write
@@ -652,11 +679,18 @@ export type CachedReadOptions = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, stored }: CachedReadOptions = {},
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true, stored: unlayered }: CachedReadOptions<T> = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
-    return Promise.resolve((stored ? hit.result : view(key)) as ApiResult<T>);
+    const shown = (unlayered ? hit.result : view(key)) as ApiResult<T>;
+    // What is kept is the stored answer, never the optimistic layers over it, and nothing while a
+    // write could still move it: a value the server then refuses must not be kept under a fresh time.
+    const stored = hit.result;
+    if (keepWith !== undefined && stored.ok && layersOn(key).length === 0 && !writeOutstandingFor(key)) {
+      return keepWith(stored.value as T).then(() => shown);
+    }
+    return Promise.resolve(shown);
   }
 
   // Only a read that is still current may be joined. `invalidate` and
@@ -665,9 +699,10 @@ export function cachedRead<T>(
   // A reader joining a read on the wire shares its NETWORK answer, not its policy: whether a
   // failure is then answered from the device depends on what the joiner asked for.
   const pending = inFlight.get(key);
-  if (pending !== undefined) return pending.promise.then((result) => settle(key, result, authoritative)) as Promise<ApiResult<T>>;
+  if (pending !== undefined) return answer(pending, keepWith, key, authoritative);
 
   const token = ++clock;
+  const entry = { token, current: false } as Pending;
   const request = (async (): Promise<ApiResult<T>> => {
     try {
       const result = await read();
@@ -676,10 +711,11 @@ export function cachedRead<T>(
       if (result.ok && tripId !== null && token > (refusedTrips.get(tripId) ?? token)) refusedTrips.delete(tripId);
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
-        entries.set(key, { result, storedAt: Date.now() });
-        keepOnDevice(key, result.value);
-        latest.set(key, result);
-        emitChange();
+        if (inMemory) entries.set(key, { result, storedAt: Date.now() });
+        if (inMemory) latest.set(key, result);
+        if (keepWith === undefined) keepOnDevice(key, result.value);
+        if (inMemory) emitChange();
+        entry.current = true;
       }
       if (result.ok) {
         if (tripId !== null) offlineStatus.clearServed(tripId, key);
@@ -694,8 +730,25 @@ export function cachedRead<T>(
     }
   })();
 
-  inFlight.set(key, { token, promise: request as Promise<ApiResult<unknown>> });
-  return request.then((result) => settle(key, result, authoritative));
+  entry.promise = request as Promise<ApiResult<unknown>>;
+  inFlight.set(key, entry);
+  return answer(entry, keepWith, key, authoritative);
+}
+
+/**
+ * One reader's answer from a shared read. Keeping it is that reader's own step, after the network's
+ * answer, so a reader joining a warm's read does not wait on the warm's write to the device.
+ */
+async function answer<T>(
+  pending: Pending,
+  keepWith: ((value: T) => Promise<void>) | undefined,
+  key: CacheKey,
+  authoritative: boolean,
+): Promise<ApiResult<T>> {
+  const result = (await pending.promise) as ApiResult<T>;
+  // Only an answer that was taken as current: one a write overtook is not kept under a fresh time.
+  if (result.ok && pending.current && keepWith !== undefined) await keepWith(result.value).catch(() => undefined);
+  return settle(key, result, authoritative);
 }
 
 /** What a reader gets for the network's answer: with no network, the device's copy unless the read must be the server's own word. */

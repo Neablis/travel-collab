@@ -2,9 +2,8 @@ import { signOut } from "next-auth/react";
 import { forgetAskConversationsOf } from "@/lib/askOwnership";
 import { forgetActivity } from "@/lib/pwaLock";
 import { clearSignedInHint } from "@/lib/sessionHint";
-import { offlineStatus } from "@/lib/offline/status";
 import { wipeDeviceStore } from "@/lib/offline/store";
-import { attachDeviceStore } from "@/lib/queryCache";
+import { detachAccount } from "@/lib/offline/device";
 
 /** The longest sign-out waits on the device copy being emptied. A blocked database must not keep a person signed in. */
 const WIPE_WAIT_MS = 2_000;
@@ -36,8 +35,7 @@ export function signOutHere(userId: string | null | undefined): void {
   // its Sign out never has one, yet the account it signs out may have left trips on disk.
   const wipe = withinWait(wipeDeviceStore());
   // Nothing may be answered from the copy from here on, wiped yet or not.
-  attachDeviceStore(null);
-  offlineStatus.reset();
+  detachAccount();
   void wipe.then(() => signOut({ callbackUrl: "/" }));
 }
 
