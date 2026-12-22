@@ -71,7 +71,8 @@ export function SaveLightProvider({ children }: { children: React.ReactNode }) {
       failure: screen.failure ?? sendFailures[0] ?? null,
       retry: () => {
         screen.retry();
-        retryFailedSends();
+        // With the screen's own failure up, no refusal has been said yet, so this press is not its Dismiss.
+        if (!screen.failure || sendFailures.some((f) => !f.refused)) retryFailedSends();
       },
     };
   }, [published, sendFailures, pending]);

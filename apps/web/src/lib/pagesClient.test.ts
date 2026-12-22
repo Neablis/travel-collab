@@ -132,7 +132,7 @@ describe("pagesClient", () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const read = vi.fn(async (key: string) => (await gate, store.read(key)));
-    const write = vi.fn(async () => undefined);
+    const write = vi.fn(async () => false);
     attachDeviceStore({ ...store, read, write });
     await updatePage(TRIP_ID, page.id, { title: "After" });
     await vi.waitFor(() => expect(read).toHaveBeenCalled());

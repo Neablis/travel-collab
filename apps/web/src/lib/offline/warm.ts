@@ -127,8 +127,8 @@ async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date
           return;
         }
         try {
-          await device.write(key, value);
-          written.add(key);
+          // Not written (another account's copy now) leaves the copy partial, so it is not stamped.
+          if (await device.write(key, value)) written.add(key);
         } catch {
           state.abort = new DeviceRefused();
         }

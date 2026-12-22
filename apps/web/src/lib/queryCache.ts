@@ -537,7 +537,7 @@ async function write(store: DeviceStore, tripId: string | null, key: CacheKey, v
     const kept = await store.read(key);
     if (kept !== null && older(kept.value, value)) return;
   }
-  await store.write(key, value);
+  if (!(await store.write(key, value))) return;
   if (tripId !== null) offlineStatus.noteSaved(tripId, Date.now());
 }
 

@@ -347,4 +347,51 @@ describe("a write send() could not confirm", () => {
     vi.unstubAllGlobals();
     clearSendFailures();
   });
+
+  // PR 897 review: Retry over one refused and one retryable write let the refused one go unread.
+  it("keeps a refused write, and its reason, through a Retry of the others", async () => {
+    const refused = new Response(JSON.stringify({ error: "no access" }), { status: 403 });
+    const down = () => new Response("{}", { status: 500 });
+    const answers = [down(), down(), refused, down(), new Response("{}", { status: 200 })];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+    renderLight(null);
+    await act(async () => {
+      await send({ path: "/api/a", method: "PATCH" }, { family: "cover", affects: [{ key: "a" }] });
+      await send({ path: "/api/b", method: "PATCH" }, { family: "cover", affects: [{ key: "b" }] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 2 changes" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Retry saving 2 changes" }));
+    expect(await screen.findByRole("button", { name: "Dismiss 1 refused change" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change refused: no access");
+    vi.unstubAllGlobals();
+    clearSendFailures();
+  });
+
+  it("does not dismiss a refused write on a Retry that is for the screen's own failure", async () => {
+    const answers = [new Response("{}", { status: 500 }), new Response(JSON.stringify({ error: "no access" }), { status: 403 })];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+    const screenRetry = vi.fn();
+    const view = renderLight(null);
+    await act(async () => {
+      await send({ path: "/api/x", method: "PATCH" }, { family: "cover", affects: [{ key: "k" }] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 1 change" }));
+    await screen.findByRole("button", { name: "Dismiss 1 refused change" });
+    view.rerender(
+      <SaveLightProvider>
+        <SaveLightMark />
+        <Publisher sync={{ unsent: 1, failure, retry: screenRetry }} />
+      </SaveLightProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 2 changes" }));
+    expect(screenRetry).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <SaveLightProvider>
+        <SaveLightMark />
+      </SaveLightProvider>,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change refused: no access");
+    vi.unstubAllGlobals();
+    clearSendFailures();
+  });
 });

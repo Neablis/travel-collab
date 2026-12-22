@@ -6,8 +6,9 @@ const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 
 const refresh = vi.fn();
+const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh }),
+  useRouter: () => ({ refresh, replace }),
   usePathname: () => window.location.pathname,
 }));
 
@@ -82,6 +83,7 @@ function mount() {
 
 beforeEach(() => {
   refresh.mockReset();
+  replace.mockReset();
   mounts.board = 0;
   setOnLine(true);
   window.history.replaceState(null, "", `/trips/${TRIP}`);
@@ -197,13 +199,14 @@ describe("OfflineTripRouter", () => {
 
   describe("back and forward", () => {
     // Next adds its popstate listener once, when the app mounts, so on a client navigation into the trip it is
-    // registered before the router's. `next` stands for it, added before the router mounts.
+    // registered before the router's, and Chromium runs `window` listeners in the order added. `next` stands for
+    // it, added before the router mounts; jsdom runs capture listeners first, so it is added as one.
     const next = vi.fn();
     beforeEach(() => {
       next.mockReset();
-      window.addEventListener("popstate", next);
+      window.addEventListener("popstate", next, true);
     });
-    afterEach(() => window.removeEventListener("popstate", next));
+    afterEach(() => window.removeEventListener("popstate", next, true));
 
     const back = () =>
       act(() => {
@@ -221,7 +224,8 @@ describe("OfflineTripRouter", () => {
     });
 
     // PR 900 review: stopped, the traversal left Next's idea of the address on the screen before, so the
-    // board drew from the notebook's URL and its tabs wrote it. A null-state replace has Next adopt it.
+    // board drew from the notebook's URL and its tabs wrote it. A replace has Next adopt it, without the
+    // entry's own tree: Next would render that, and fetch what it no longer holds.
     it("hands Next the address it drew on a traversal it stopped", () => {
       mount();
       act(() => setOnLine(false));
@@ -231,7 +235,10 @@ describe("OfflineTripRouter", () => {
         window.history.pushState(null, "", `/trips/${TRIP}?view=Plan`);
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
-      expect(replaced.mock.calls).toEqual([[null, "", window.location.href]]);
+      expect(replaced.mock.calls).toEqual([
+        [{ __NA: true }, "", window.location.href],
+        [{ tcDrawn: true }, "", window.location.href],
+      ]);
       replaced.mockRestore();
     });
 
@@ -252,6 +259,19 @@ describe("OfflineTripRouter", () => {
       back();
       expect(next).toHaveBeenCalledTimes(1);
       expect(screen.getByText("server screen")).toBeTruthy();
+    });
+
+    // An entry drawn offline carries the tree of the screen Next had, not of its address.
+    it("has Next read the screen again on a traversal to an entry drawn here, once the signal is back", () => {
+      mount();
+      act(() => setOnLine(false));
+      click(screen.getByRole("link", { name: "Notebook" }));
+      const drawn = window.history.state as unknown;
+      act(() => setOnLine(true));
+      next.mockReset();
+      act(() => void window.dispatchEvent(new PopStateEvent("popstate", { state: drawn })));
+      expect(replace).toHaveBeenCalledWith(`/trips/${TRIP}/pages`, { scroll: false });
+      expect(next).not.toHaveBeenCalled();
     });
 
     it("leaves a traversal to Next while there is a signal", () => {

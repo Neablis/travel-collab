@@ -368,8 +368,12 @@ export function getSendFailures(): readonly SentFailure[] {
  * behind them, or it would be overtaken the same way.
  */
 export function retryFailedSends(): void {
-  // With no signal, a write the table refuses would be refused and lost, so it stays listed.
-  const kept = failed.filter((entry) => !entry.refused && isOffline() && heldBy(entry.options)?.mode === "refuse");
+  // A refused one is let go only by a press that sends nothing: that press is its Dismiss, offered with the
+  // reason. With no signal, a write the table refuses would be refused and lost, so it stays listed too.
+  const retrying = failed.some((entry) => !entry.refused);
+  const kept = failed.filter((entry) =>
+    entry.refused ? retrying : isOffline() && heldBy(entry.options)?.mode === "refuse",
+  );
   const batch = failed.filter((entry) => !entry.refused && !kept.includes(entry)).sort((a, b) => a.order - b.order);
   setFailed(kept);
   for (const { request, options } of batch) {
@@ -579,7 +583,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     turn?.done();
     if (scope !== undefined) endWrite(scope);
   }
-  if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
+  if (landed && scope !== undefined) refillFromWrite(scope, res, options.removes);
   if (landed && scope !== undefined && options.inOrder === true) {
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }

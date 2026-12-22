@@ -160,8 +160,8 @@ export interface DeviceStore {
   readonly adapter?: StoreAdapter;
   /** What was kept under `key` and when, or `null`: nothing, another schema version, or a value that no longer parses (and it is dropped). */
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
-  /** Keeps `value` if the policy table keeps `key`'s family; otherwise does nothing. */
-  write(key: string, value: unknown): Promise<void>;
+  /** Keeps `value` if the policy table keeps `key`'s family and the copy is still this account's; resolves whether it did. */
+  write(key: string, value: unknown): Promise<boolean>;
   /** The trips that have anything kept, for the sweep of those past their window. */
   tripIds(): Promise<string[]>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
@@ -205,8 +205,8 @@ export async function openDeviceStore(
       }
     },
     async write(key, value) {
-      if (!policyFor(key)?.persist) return;
-      await adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION }, accountKey);
+      if (!policyFor(key)?.persist) return false;
+      return adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION }, accountKey);
     },
     async tripIds() {
       return [...new Set((await adapter.keys()).map(tripIdOf).filter((id) => id !== null))];

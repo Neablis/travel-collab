@@ -89,3 +89,40 @@ test("a trip under way reads offline: board, notebook list, a page, and back", a
   await expect(page.getByRole("heading", { name: "Notebooks", exact: true, level: 1 })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/trips/${tripId}/pages$`));
 });
+
+// PR 900 review: the entry Next pushed kept its own screen's tree, and after the reconnect's refresh Next no
+// longer held that screen: back to it offline fetched, and ended on the browser's offline page.
+test("back to a screen opened online still reads offline after the signal has been and gone", async ({ page, context }) => {
+  test.slow();
+  const tripName = e2eTripName("OfflineBack");
+  const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+  await page.goto("/home");
+  await page.getByRole("link", { name: tripName }).click();
+  await boardHydrated(page);
+  await expect.poll(async () => (await keptKeys(page, tripId)).some((key) => key.includes(":pageView:"))).toBe(true);
+  const list = page.getByRole("heading", { name: "Notebooks", exact: true, level: 1 });
+
+  // Online, so the list's history entry is Next's own.
+  await page.getByRole("button", { name: "Notebooks" }).click();
+  await page.getByRole("link", { name: /Browse all notebooks/ }).click();
+  await expect(list).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByRole("region", { name: "Your notebooks" }).getByRole("link", { name: /^Overview/ }).click();
+  await expect(page.getByRole("heading", { name: /^Overview/, level: 1 })).toBeVisible();
+  const refreshed = page.waitForResponse(
+    (response) => response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname.startsWith(`/trips/${tripId}/pages/`),
+  );
+  await context.setOffline(false);
+  await (await refreshed).finished();
+  const bar = page.getByText(/^Offline — /);
+  await expect(bar).toHaveCount(0);
+
+  await context.setOffline(true);
+  await expect(bar).toBeVisible();
+  await page.goBack();
+  await expect(list).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  expect(page.url()).not.toContain("chrome-error");
+});
