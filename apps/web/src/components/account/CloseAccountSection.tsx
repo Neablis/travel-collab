@@ -9,6 +9,7 @@ import { Text } from "@/components/ui/text";
 import { forgetAskConversationsOf } from "@/lib/askOwnership";
 import { clearSignedInHint } from "@/lib/sessionHint";
 import { FreshCheckOnDemand } from "./FreshCheckOnDemand";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **Close account, at the foot of Profile** (2026-12-12 decision 3).
 //
@@ -45,8 +46,7 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
     setBusy(true);
     setFailed(false);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/account/close", { method: "POST" });
+      const res = await send({ path: "/api/account/close", method: "POST" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT });
       if (res.status === 403) {
         // Two-step sign-in is on and wants a fresh check; retry after it.
         setConfirming(false);

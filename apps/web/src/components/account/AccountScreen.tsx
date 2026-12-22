@@ -23,6 +23,7 @@ import { Text } from "@/components/ui/text";
 import type { AccountPlanChoice, AccountPlanState } from "@/lib/accountPlan";
 import { HOME_PATH } from "@/lib/homePath";
 import { clearSignedInHint } from "@/lib/sessionHint";
+import { send } from "@/lib/net";
 
 // SPEC §34.4 — Account is a page with tabs, not a Sheet.
 //
@@ -97,8 +98,7 @@ function PremiumSecurity({ revision }: { revision: number }) {
 
   useEffect(() => {
     let live = true;
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    fetch("/api/account/plan")
+    send({ path: "/api/account/plan" })
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => {
         if (!live) return;

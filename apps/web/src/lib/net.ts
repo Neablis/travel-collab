@@ -26,6 +26,7 @@ export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError
  * own planning data is `trip` even when it starts from a snapshot or a saved day.
  */
 export type Family =
+  | "account"
   | "admin"
   | "assistant"
   | "chat"
@@ -54,6 +55,9 @@ export const OPT_OUT_REASON = {
   OWN_QUEUE: "never optimistic here: the board's units keep their own queue (ADR-066)",
   ASSISTANT: "never optimistic: an assistant call",
   ADMIN: "never optimistic: an admin action",
+  ACCOUNT: "never optimistic: an account, token or connected-app write",
+  AUTH: "never optimistic: a sign-in or second-step write",
+  MONEY: "never optimistic: a billing write",
   COVER_LINK: "never optimistic: a pasted cover link needs the server's refusal reason",
 } as const;
 

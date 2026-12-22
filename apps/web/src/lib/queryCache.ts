@@ -177,8 +177,8 @@ function writeOutstandingFor(key: CacheKey): boolean {
  * Open a write scope. Clears what is cached under `prefix` now, and suspends
  * caching for it until the matching `endWrite`.
  *
- * Pair it with `endWrite` in a `finally`, which is what `send()` (`net.ts`) does
- * around every write that names a `scope`.
+ * Pair it with `endWrite`. `send()` (`net.ts`) closes the scope when the response
+ * headers arrive (its `finally`), before the caller has read the body.
  */
 export function beginWrite(prefix: string): void {
   invalidate(prefix);

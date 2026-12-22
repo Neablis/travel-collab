@@ -169,7 +169,7 @@ test("passes against the checked-in config, and every rejection names the rule t
   // `lib/apiClient.ts` rejected (the client modules lost their exemption) and one
   // in `lib/net.ts` left clean; `XMLHttpRequest`, `EventSource`, `WebSocket`,
   // `navigator.sendBeacon` and `window.fetch` rejected; and the line that counts
-  // the `eslint-disable`s switching the wall off against its ceiling of 33.
+  // the `eslint-disable`s switching the wall off against its ceiling (33 then, 13 since part 4).
   //
   // **95 → 100 on 2026-12-21**: the fetch wall's five aliased forms (`const w = window;
   // w.fetch`, a cast `(window as X).fetch`, an aliased `sendBeacon`, `window.XMLHttpRequest`,
@@ -290,7 +290,7 @@ test("goes red when the packages' config stops reaching package tests", () => {
 });
 
 // ADR-099: the fetch wall's disables may only fall. The ceiling is a number in the wall, and
-// nothing else would notice a thirty-fourth `eslint-disable` going in: each one is, on its own,
+// nothing else would notice a fourteenth `eslint-disable` going in: each one is, on its own,
 // a plausible exception with a plausible reason.
 test("goes red when one more eslint-disable switches the fetch wall off than the ceiling allows", () => {
   const probe = join(WEB, "src", "lib", `__fetch_wall_disable_probe_${process.pid}_fixture__.ts`);
@@ -301,7 +301,7 @@ test("goes red when one more eslint-disable switches the fetch wall off than the
     );
     const { status, stderr } = runWall();
     assert.equal(status, 1, "expected the wall to fail with one disable over the ceiling");
-    assert.match(stderr, /34 eslint-disable lines switch the fetch wall off, above the ceiling of 33/);
+    assert.match(stderr, /14 eslint-disable lines switch the fetch wall off, above the ceiling of 13/);
   } finally {
     rmSync(probe, { force: true });
   }
@@ -316,7 +316,7 @@ test("counts a bare eslint-disable as a bypass of the fetch wall", () => {
     writeFileSync(probe, '/* eslint-disable */\nexport const probe = () => fetch("/api/x");\n');
     const { status, stderr } = runWall();
     assert.equal(status, 1, "expected the wall to fail with a bare disable over the ceiling");
-    assert.match(stderr, /34 eslint-disable lines switch the fetch wall off, above the ceiling of 33/);
+    assert.match(stderr, /14 eslint-disable lines switch the fetch wall off, above the ceiling of 13/);
   } finally {
     rmSync(probe, { force: true });
   }
@@ -331,7 +331,7 @@ test("does not count a disable in a file the fetch wall already exempts", () => 
     );
     const { status, stdout, stderr } = runWall();
     assert.equal(status, 0, `expected the wall to pass; stderr:\n${stderr}`);
-    assert.match(stdout, /lint wall OK: 33 eslint-disable lines switch the fetch wall off/);
+    assert.match(stdout, /lint wall OK: 13 eslint-disable lines switch the fetch wall off/);
   } finally {
     rmSync(probe, { force: true });
   }

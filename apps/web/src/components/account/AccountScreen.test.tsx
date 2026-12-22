@@ -66,8 +66,17 @@ function mount(tab?: string) {
   return render(<AccountScreen />);
 }
 
-beforeEach(() => push.mockClear());
-afterEach(cleanup);
+// `PremiumSecurity` reads the plan itself, outside the stubbed panels. The read used to fail
+// quietly on its relative URL in jsdom; through `send()` it reaches the unit lane's own-origin
+// guard, so answer it, with a refusal the screen already copes with.
+beforeEach(() => {
+  push.mockClear();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("accountTabFrom", () => {
   it("reads the three tabs", () => {

@@ -85,6 +85,9 @@ const ok = <T,>(value: T) => ({ ok: true as const, value });
 const chipText = (el: HTMLElement) => el.textContent?.replace("▾", "");
 
 beforeEach(() => {
+  // Plan and referral reads a screen makes on the side (`useAiEntitled`, `useReferralLink`) go through
+  // `send()` to the page's own origin, which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   vi.useFakeTimers({ shouldAdvanceTime: true });
   searchPlaybooksMock.mockReset().mockResolvedValue(ok(response()));
   searchPlacesMock.mockReset().mockResolvedValue(ok([{ kind: "city", city: "Kyoto", days: 3 }]));
@@ -92,6 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   cleanup();
   session = undefined;
   // The screen writes its state into the URL; a test that set `?rating=4`

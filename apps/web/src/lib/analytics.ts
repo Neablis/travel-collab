@@ -2,9 +2,13 @@
 // `track()`, and the two paths the Umami script and its collect endpoint are
 // served from on our own origin.
 //
-// Nothing here may reach the network or the environment at import.
+// Nothing here makes a request at import. It does import `lib/net` (every
+// browser request goes through `send()`, ADR-099), and so `config`, which reads
+// `process.env` at import, and `queryCache`. None of them may carry zod: this
+// file is on every page's first load (`analyticsFirstLoad.test.ts`).
 
 import type { ClientEvent } from "./analyticsEvents";
+import { send } from "@/lib/net";
 
 /**
  * Where the tracker script is served from: ours, through the route handler
@@ -46,10 +50,7 @@ export interface AnalyticsIdentity {
  */
 export async function readAnalyticsIdentity(): Promise<AnalyticsIdentity | undefined> {
   try {
-    // eslint-disable-next-line no-restricted-globals -- apiClient carries zod and this runs in the root layout's first load (see above)
-    const res = await fetch(new URL("/api/analytics/identity", window.location.origin).toString(), {
-      credentials: "same-origin",
-    });
+    const res = await send({ path: "/api/analytics/identity", credentials: "same-origin" });
     if (res.status !== 200) return undefined;
     return (await res.json()) as AnalyticsIdentity;
   } catch {

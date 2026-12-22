@@ -20,7 +20,7 @@ describe("CloseAccountSection", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, init?: RequestInit) => {
-        calls.push({ url: String(url), method: init?.method ?? "GET" });
+        calls.push({ url: new URL(String(url), "http://localhost").pathname, method: init?.method ?? "GET" });
         return new Response(JSON.stringify({ closed: true }), { status: 200 });
       }),
     );

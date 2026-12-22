@@ -162,6 +162,9 @@ beforeEach(() => {
 });
 
 beforeEach(() => {
+  // Plan and referral reads a screen makes on the side (`useAiEntitled`, `useReferralLink`) go through
+  // `send()` to the page's own origin, which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   // `createBaseMap` installs one for its 0×0-tile-cover fix; jsdom has none.
   vi.stubGlobal(
     "ResizeObserver",
@@ -761,7 +764,7 @@ describe("a shared day", () => {
       expect(await screen.findByTestId("reviews-empty")).toBeTruthy();
       expect(screen.queryByTestId("review-needs-plan")).toBeNull();
       expect(screen.queryByTestId("review-form")).toBeNull();
-      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/account/plan");
+      expect(fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname)).not.toContain("/api/account/plan");
     });
   });
 

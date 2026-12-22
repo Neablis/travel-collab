@@ -91,8 +91,14 @@ function menuItems(): string[] {
   return screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
+  // Plan and referral reads a screen makes on the side (`useAiEntitled`, `useReferralLink`) go through
+  // `send()` to the page's own origin, which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   meId = "dev-alice";
   chosenColor = null;
   tripOnline = null;

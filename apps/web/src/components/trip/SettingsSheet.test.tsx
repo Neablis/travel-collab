@@ -64,9 +64,15 @@ import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 
 const tripId = "6e9a2c9e-3f7a-4b6e-9d3f-2b1a5c8d7e6f";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
+  // Session, plan and referral reads on the side go through `send()` to the page's own origin,
+  // which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   pushMock.mockReset();
   sendTripCommandMock.mockReset();
   duplicateTripMock.mockReset();

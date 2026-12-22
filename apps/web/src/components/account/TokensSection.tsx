@@ -28,6 +28,7 @@ import { ToggleChip } from "@/components/ui/toggle-chip";
 import { fetchTrips } from "@/lib/apiClient";
 import { FreshCheckOnDemand } from "./FreshCheckOnDemand";
 import { ScopeSummary, ShowAllToggle, useActiveOnly } from "./securityList";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **The Tokens section in Account settings** (M22 Phase 3).
 //
@@ -195,8 +196,7 @@ export function TokensSection({ premium }: { premium: boolean | null }) {
 
   useEffect(() => {
     let live = true;
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    fetch("/api/account/tokens")
+    send({ path: "/api/account/tokens" })
       .then((res) => (res.ok ? (res.json() as Promise<{ tokens: ApiToken[] }>) : null))
       .then((body) => {
         if (!live) return;
@@ -224,19 +224,22 @@ export function TokensSection({ premium }: { premium: boolean | null }) {
     setBusy(true);
     setError(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/account/tokens", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          scopes,
-          // Was hardcoded `null` — the whole of DRIFT D12 (§34.1: *"Which trips
-          // is the one thing the design asks the build for"*).
-          tripIds: tripScope === "all" ? null : tripIds,
-          expiresInDays: days,
-        }),
-      });
+      const res = await send(
+        {
+          path: "/api/account/tokens",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            scopes,
+            // Was hardcoded `null` — the whole of DRIFT D12 (§34.1: *"Which trips
+            // is the one thing the design asks the build for"*).
+            tripIds: tripScope === "all" ? null : tripIds,
+            expiresInDays: days,
+          }),
+        },
+        { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT },
+      );
       // By name, as on the consent page: only this 403 is one a check can clear.
       const refusal = res.status === 403 ? ((await res.json().catch(() => null)) as { error?: unknown } | null) : null;
       if (refusal?.error === "fresh-check-required") {
@@ -302,8 +305,7 @@ export function TokensSection({ premium }: { premium: boolean | null }) {
   }
 
   async function revoke(tokenId: string) {
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    const res = await fetch(`/api/account/tokens/${tokenId}`, { method: "DELETE" });
+    const res = await send({ path: `/api/account/tokens/${tokenId}`, method: "DELETE" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT });
     if (!res.ok) {
       setError("That token could not be revoked.");
       return;

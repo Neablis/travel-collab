@@ -259,6 +259,8 @@ describe("LaunchOverlay", () => {
   // Past the CSS fail-safe the sheet has already faded, and drawing it again
   // would be decision 6's blank-frame flicker.
   it("stands down without a moment when hydration lands past the fail-safe", () => {
+    // The session read is not what is under test; it fails, as a relative fetch did in jsdom.
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 500 }));
     launchedMsAgo(3500);
     document.documentElement.setAttribute("data-launch", "");
     document.cookie = `${WELCOME_COOKIE}=signin; Path=/`;
