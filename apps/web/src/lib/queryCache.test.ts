@@ -1116,3 +1116,16 @@ describe("the device copy after a refusal or a delete", () => {
     expect(answer.ok).toBe(false);
   });
 });
+
+// PR 899 review: the warm's own write sat inside the shared request, so a screen joining it waited on IndexedDB.
+describe("a reader joining a read that is being kept", () => {
+  it("has its answer without waiting for the keeping", async () => {
+    const slow = deferredReader(1);
+    const keeping = vi.fn(() => new Promise<void>(() => undefined));
+    void cachedRead(tripKeys.history(TRIP), slow.read, { keepWith: keeping });
+    const joined = cachedRead(tripKeys.history(TRIP), slow.read);
+    slow.release();
+    expect(await joined).toEqual({ ok: true, value: 1 });
+    expect(keeping).toHaveBeenCalledWith(1);
+  });
+});

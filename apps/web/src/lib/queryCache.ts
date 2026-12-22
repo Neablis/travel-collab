@@ -72,7 +72,12 @@ type Entry = {
 };
 
 /** A read on the wire, tagged so a later one can tell whether it is still its own. */
-type Pending = { token: number; promise: Promise<ApiResult<unknown>> };
+type Pending = {
+  token: number;
+  promise: Promise<ApiResult<unknown>>;
+  /** Set as the answer arrives: it was still current, so a `keepWith` reader may keep it. */
+  current: boolean;
+};
 
 const entries = new Map<CacheKey, Entry>();
 const inFlight = new Map<CacheKey, Pending>();
@@ -415,8 +420,13 @@ export function attachDeviceStore(store: DeviceStore | null): void {
 }
 
 /** Whether `store` is still the attached copy: false after a sign-out or an account change detached it. */
-export function isDeviceStore(store: DeviceStore): boolean {
+export function isAttachedDeviceStore(store: DeviceStore): boolean {
   return device === store;
+}
+
+/** Whether the server has refused `tripId` since it last answered for it: nothing of it is to be kept. */
+export function isTripRefused(tripId: string): boolean {
+  return refusedTrips.has(tripId);
 }
 
 /**
@@ -689,9 +699,10 @@ export function cachedRead<T>(
   // A reader joining a read on the wire shares its NETWORK answer, not its policy: whether a
   // failure is then answered from the device depends on what the joiner asked for.
   const pending = inFlight.get(key);
-  if (pending !== undefined) return pending.promise.then((result) => settle(key, result, authoritative)) as Promise<ApiResult<T>>;
+  if (pending !== undefined) return answer(pending, keepWith, key, authoritative);
 
   const token = ++clock;
+  const entry = { token, current: false } as Pending;
   const request = (async (): Promise<ApiResult<T>> => {
     try {
       const result = await read();
@@ -704,7 +715,7 @@ export function cachedRead<T>(
         if (inMemory) latest.set(key, result);
         if (keepWith === undefined) keepOnDevice(key, result.value);
         if (inMemory) emitChange();
-        if (keepWith !== undefined) await keepWith(result.value);
+        entry.current = true;
       }
       if (result.ok) {
         if (tripId !== null) offlineStatus.clearServed(tripId, key);
@@ -719,8 +730,25 @@ export function cachedRead<T>(
     }
   })();
 
-  inFlight.set(key, { token, promise: request as Promise<ApiResult<unknown>> });
-  return request.then((result) => settle(key, result, authoritative));
+  entry.promise = request as Promise<ApiResult<unknown>>;
+  inFlight.set(key, entry);
+  return answer(entry, keepWith, key, authoritative);
+}
+
+/**
+ * One reader's answer from a shared read. Keeping it is that reader's own step, after the network's
+ * answer, so a reader joining a warm's read does not wait on the warm's write to the device.
+ */
+async function answer<T>(
+  pending: Pending,
+  keepWith: ((value: T) => Promise<void>) | undefined,
+  key: CacheKey,
+  authoritative: boolean,
+): Promise<ApiResult<T>> {
+  const result = (await pending.promise) as ApiResult<T>;
+  // Only an answer that was taken as current: one a write overtook is not kept under a fresh time.
+  if (result.ok && pending.current && keepWith !== undefined) await keepWith(result.value).catch(() => undefined);
+  return settle(key, result, authoritative);
 }
 
 /** What a reader gets for the network's answer: with no network, the device's copy unless the read must be the server's own word. */

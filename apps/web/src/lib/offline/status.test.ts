@@ -54,4 +54,13 @@ describe("offlineStatus", () => {
     offlineStatus.noteSaved(TRIP, 999);
     expect(listener).toHaveBeenCalledTimes(1);
   });
+
+  it("forgets every key once the signal is back, so an old age cannot come back", () => {
+    offlineStatus.noteServed(TRIP, 100, "a");
+    offlineStatus.clearAllServed();
+    offlineStatus.noteServed(TRIP, 300, "b");
+    offlineStatus.noteServed(TRIP, 400, "c");
+    offlineStatus.clearServed(TRIP, "b");
+    expect(offlineStatus.getSnapshot().served).toEqual({ [TRIP]: 400 });
+  });
 });

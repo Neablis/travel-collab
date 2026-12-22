@@ -58,6 +58,7 @@ export const offlineStatus = {
   },
   /** The signal is back: what was shown from the device may be read again from the network. */
   clearAllServed(): void {
+    servedKeys.clear();
     if (Object.keys(snapshot.served).length > 0) set({ ...snapshot, served: {} });
   },
   /** The trip's copy is gone (a refusal, a sweep, a detach): what it said about itself goes too. */
