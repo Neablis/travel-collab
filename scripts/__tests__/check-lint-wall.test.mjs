@@ -15,9 +15,8 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WALL = join(REPO_ROOT, "scripts", "check-lint-wall.mjs");
 const WEB = join(REPO_ROOT, "apps", "web");
 
-// Each call spawns the real wall, which shells out to ESLint once per fixture — about
-// 16s a run. That is the price of testing a wall rather than a pure function, and it is
-// why this file has four runs rather than one per assertion.
+// Each call spawns the real wall, which lints every fixture. That is the price of testing
+// a wall rather than a pure function, and it is why assertions share runs.
 //
 // The sabotaged config MUST live directly in apps/web: flat config resolves `files`
 // patterns against the config file's own directory, so a config in a temp dir elsewhere
@@ -246,7 +245,7 @@ test("reports that it could not run, rather than a clean sheet, when eslint cann
   const { status, stdout, stderr } = runWallWithConfig('throw new Error("fixture: broken eslint config");\n');
   assert.notEqual(status, 0);
   const output = stdout + stderr;
-  assert.match(output, /LINT WALL CANNOT RUN: eslint produced no JSON report/);
+  assert.match(output, /LINT WALL CANNOT RUN: eslint produced no report/);
   // Only the WEB config is broken here. The packages' lane (KI-2026-09-02-c)
   // lints through the root config, which still starts, so its verdicts are real
   // and are excluded; no web fixture may claim a rejection.
@@ -294,7 +293,7 @@ test("goes red when the packages' config stops reaching package tests", () => {
 // nothing else would notice a thirty-fourth `eslint-disable` going in: each one is, on its own,
 // a plausible exception with a plausible reason.
 test("goes red when one more eslint-disable switches the fetch wall off than the ceiling allows", () => {
-  const probe = join(WEB, "src", "lib", `__fetch_wall_disable_probe_${process.pid}__.ts`);
+  const probe = join(WEB, "src", "lib", `__fetch_wall_disable_probe_${process.pid}_fixture__.ts`);
   try {
     writeFileSync(
       probe,
@@ -312,7 +311,7 @@ test("goes red when one more eslint-disable switches the fetch wall off than the
 // count above would never see it. And a disable in a file the wall exempts anyway (a test) is not a
 // bypass, so it must not eat the headroom the real ones are counted against.
 test("counts a bare eslint-disable as a bypass of the fetch wall", () => {
-  const probe = join(WEB, "src", "lib", `__fetch_wall_bare_probe_${process.pid}__.ts`);
+  const probe = join(WEB, "src", "lib", `__fetch_wall_bare_probe_${process.pid}_fixture__.ts`);
   try {
     writeFileSync(probe, '/* eslint-disable */\nexport const probe = () => fetch("/api/x");\n');
     const { status, stderr } = runWall();
@@ -324,7 +323,7 @@ test("counts a bare eslint-disable as a bypass of the fetch wall", () => {
 });
 
 test("does not count a disable in a file the fetch wall already exempts", () => {
-  const probe = join(WEB, "src", "lib", `__fetch_wall_exempt_probe_${process.pid}__.test.ts`);
+  const probe = join(WEB, "src", "lib", `__fetch_wall_exempt_probe_${process.pid}_fixture__.test.ts`);
   try {
     writeFileSync(
       probe,

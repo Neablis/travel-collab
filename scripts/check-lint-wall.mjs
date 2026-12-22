@@ -1,67 +1,52 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import Module, { createRequire } from "node:module";
+import { delimiter, join } from "node:path";
 
-// **ESLint is invoked directly, not through `pnpm --filter web exec`**, and
-// both reasons are measured rather than stylistic.
+// **ESLint runs in this process, through its Node API**, and the reason is
+// measured. This wall lints one fixture per check, about 100 of them, and its own
+// test (`scripts/__tests__/check-lint-wall.test.mjs`) runs the whole wall eight
+// times. A spawned `eslint` per fixture cost ~1.6s of startup and config loading
+// each, so one wall run took 157s and `test / scripts` overran its 10 minute job.
+// One engine per lane loads its config once.
 //
-// SPEED. This wall lints one fixture per check and its own test
-// (`scripts/__tests__/check-lint-wall.test.mjs`) runs the whole wall several
-// times over sabotaged configs — about 87 eslint invocations in all. Measured
-// 2026-09-23: linting one fixture costs 2889ms through `pnpm --filter web
-// exec` and 1600ms through the shim — ~1.3s of every call was pnpm starting up
-// and resolving a workspace it had already resolved. That test file alone ran
-// for **243 seconds**, which was 60% of `pnpm test` — more than the entire web
-// vitest suite (123s) — and every other file in `scripts/__tests__` finishes
-// in under 7s.
-//
-// IT ALSO FIXES KI-2026-09-08-b. That entry records this script being
-// unrunnable in a cloud session: it "hardcodes `pnpm --filter web exec`
-// internally and so has no way to receive the flag" that works around the
-// pnpm-major skew, so it printed thirteen `LINT WALL CANNOT RUN` lines and
-// exited 1 — which "reads exactly like thirteen wall failures and is not".
-// With no pnpm in the path there is no flag to pass.
-// `apps/web`'s own `.bin` shim, NOT the binary inside eslint's package.
-//
-// Resolving the package and running `node <eslint>/bin/eslint.js` directly is
-// the obvious move and it does not work: under pnpm's strict layout the plugins
-// are not reachable from `apps/web`, and eslint dies with *"couldn't find the
-// plugin eslint-plugin-react-hooks"* (measured, exit 2, no report). The shim is
-// what sets up that resolution — it is the same thing `pnpm exec` arranges,
-// minus pnpm's own startup.
-const ESLINT_BIN = join(process.cwd(), "apps", "web", "node_modules", ".bin", "eslint");
+// The API resolves a config's plugins only with the `NODE_PATH` that pnpm's
+// `.bin/eslint` shim exports (without it: *"couldn't find the plugin
+// eslint-plugin-react-hooks"*, measured 2026-12-22), so it is read from the shim.
+// A shim that stops saying so fails loudly, as `LINT WALL CANNOT RUN`.
+const ROOT = process.cwd();
+const shimPaths = ["apps/web", "."].flatMap((dir) => {
+  const shim = join(ROOT, dir, "node_modules", ".bin", "eslint");
+  return existsSync(shim) ? (/export NODE_PATH="([^"$]+)"/.exec(readFileSync(shim, "utf8"))?.[1].split(delimiter) ?? []) : [];
+});
+process.env.NODE_PATH = [...shimPaths, process.env.NODE_PATH].filter(Boolean).join(delimiter);
+Module._initPaths();
+// Without the type-aware block: `eslint.type-aware.mjs` says why.
+process.env.TC_LINT_SKIP_TYPE_AWARE = "1";
 
 /**
- * Runs eslint from `apps/web` and returns its stdout.
- *
- * Throws exactly as `execSync` did on a non-zero exit, which both callers
- * already depend on: eslint exits 1 for "found problems" AND for "could not
- * start", and telling those apart is what the `-o <file>` report and the
- * print-config parse below are for.
+ * Runs `use` against `lane`'s ESLint, from `lane`'s directory: flat config
+ * resolves against it, and `import/no-restricted-paths` reads the process's.
+ * Rejects when ESLint could not answer at all (a config that will not load),
+ * which callers must not read as a verdict.
  */
-function eslint(args, input, { lane = WEB_LANE } = {}) {
-  return execFileSync(lane.bin, args, {
-    cwd: lane.cwd,
-    stdio: "pipe",
-    input,
-    // Without the type-aware block: `eslint.type-aware.mjs` says why.
-    env: { ...process.env, TC_LINT_SKIP_TYPE_AWARE: "1" },
-  }).toString();
+async function inLane(lane, use) {
+  process.chdir(join(ROOT, lane.cwd));
+  try {
+    if (lane.engine === undefined) {
+      const { ESLint } = createRequire(join(ROOT, lane.cwd, "package.json"))("eslint");
+      lane.engine = new ESLint({ cwd: process.cwd(), ...(lane.config && { overrideConfigFile: lane.config }) });
+    }
+    return await use(lane.engine);
+  } finally {
+    process.chdir(ROOT);
+  }
 }
 
 // KI-2026-09-05-s: this wall is itself covered by scripts/__tests__/check-lint-wall.test.mjs,
 // which runs it against deliberately sabotaged copies of apps/web/eslint.config.mjs. That test
 // needs to point eslint at a config other than the checked-in one; `LINT_WALL_ESLINT_CONFIG`
-// (a path relative to apps/web) is the only seam it uses. Unset — i.e. in `pnpm lint` — the
-// command line is exactly what it always was.
-// An ARGUMENT LIST now rather than a string fragment, because the commands
-// below are no longer built by string concatenation — a path with a space in
-// it used to be a latent bug here and cannot be one now.
-const configArgs = process.env.LINT_WALL_ESLINT_CONFIG
-  ? ["--config", process.env.LINT_WALL_ESLINT_CONFIG]
-  : [];
-
+// (a path relative to apps/web) is the only seam it uses. Unset — i.e. in `pnpm lint` —
+// ESLint finds the checked-in config itself.
 // TWO LINT LANES (KI-2026-09-02-c). `apps/web` is linted by its own config from
 // its own directory; the six `packages/*` by the root `eslint.config.mjs`, with
 // the root's eslint (a root devDependency, so its plugins resolve from there).
@@ -69,15 +54,8 @@ const configArgs = process.env.LINT_WALL_ESLINT_CONFIG
 // seam: `LINT_WALL_PACKAGES_ESLINT_CONFIG` is a path relative to the repo root,
 // for the same reason the web one is relative to `apps/web` — flat config
 // resolves `files` against the config file's own directory.
-const WEB_LANE = { bin: ESLINT_BIN, cwd: "apps/web", prefix: "apps/web/", configArgs };
-const PACKAGES_LANE = {
-  bin: join(process.cwd(), "node_modules", ".bin", "eslint"),
-  cwd: ".",
-  prefix: "",
-  configArgs: process.env.LINT_WALL_PACKAGES_ESLINT_CONFIG
-    ? ["--config", process.env.LINT_WALL_PACKAGES_ESLINT_CONFIG]
-    : [],
-};
+const WEB_LANE = { cwd: "apps/web", prefix: "apps/web/", config: process.env.LINT_WALL_ESLINT_CONFIG };
+const PACKAGES_LANE = { cwd: ".", prefix: "", config: process.env.LINT_WALL_PACKAGES_ESLINT_CONFIG };
 
 // Which RULE rejected a fixture, not merely "eslint exited non-zero".
 //
@@ -94,11 +72,11 @@ const PACKAGES_LANE = {
 // server-side file instead (apps/web/src/server/ai/__name__.ts), so both
 // need to be overridable rather than duplicating this helper.
 //
-// THE FIXTURE NEVER TOUCHES THE DISK (KI-2026-09-23-g). It is piped to eslint
-// on stdin, and `--stdin-filename` gives it the path it would have had, which
+// THE FIXTURE NEVER TOUCHES THE DISK (KI-2026-09-23-g). It is handed to eslint
+// as text, and `filePath` gives it the path it would have had, which
 // is all flat config needs: `files`/`ignores` blocks, the
 // `import/no-restricted-paths` zones and relative-import resolution all key off
-// that name, not off a file existing there (measured 2026-09-24 — a stdin
+// that name, not off a file existing there (measured 2026-09-24 — a text
 // fixture named `src/server/ai/__probe__.ts` importing the gateway draws both
 // `no-restricted-imports` and `import/no-restricted-paths`, and one named under
 // `node_modules/` draws the same "File ignored" warning a real file does). It
@@ -106,35 +84,20 @@ const PACKAGES_LANE = {
 // with a FIXED name, so a `tsc --noEmit` or ESLint pass over `src` in the same
 // checkout reported errors in files that were gone when anyone looked, and two
 // wall runs at once deleted each other's fixtures.
-function lintFixture(name, source, { dir = "src/app", ext = "tsx", lane = WEB_LANE, file } = {}) {
+async function lintFixture(name, source, { dir = "src/app", ext = "tsx", lane = WEB_LANE, file } = {}) {
   // `file` names the fixture exactly, for a wall whose glob is a FILE NAME
   // (`sitemap.ts`, `page.tsx`): the `__name__` shape can never match one.
   const relative = file ?? `${dir}/__${name}__.${ext}`;
   const fixture = `${lane.prefix}${relative}`;
-  // `-o` rather than reading stdout: when the linted file has problems `pnpm exec` appends
-  // its own `[ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL] ...` line to STDOUT, so the report is not
-  // the last thing there and no bracket-matching heuristic survives it.
-  const reportDir = mkdtempSync(join(tmpdir(), "tc-lint-wall-"));
-  const reportPath = join(reportDir, "eslint.json");
   let report;
   try {
-    try {
-      eslint([...lane.configArgs, "-f", "json", "-o", reportPath, "--stdin", "--stdin-filename", relative], source, {
-        lane,
-      });
-    } catch {
-      // eslint exits 1 both when it reports an error and when it fails to start. Only the
-      // former leaves a report behind; the latter is caught by the read/parse below.
-    }
-    report = JSON.parse(readFileSync(reportPath, "utf8"));
+    report = await inLane(lane, (eslint) => eslint.lintText(source, { filePath: relative }));
   } catch {
     // Not a wall verdict at all — eslint never ran. Reporting this as "the wall
     // fired" is exactly the blindness this helper exists to remove.
-    console.error(`LINT WALL CANNOT RUN: eslint produced no JSON report for ${fixture}`);
+    console.error(`LINT WALL CANNOT RUN: eslint produced no report for ${fixture}`);
     process.exitCode = 1;
     return { fixture, ranEslint: false, errorRuleIds: [] };
-  } finally {
-    rmSync(reportDir, { recursive: true, force: true });
   }
 
   const errorRuleIds = report.flatMap((file) =>
@@ -167,13 +130,13 @@ function expectClean(result, label) {
 }
 
 expectRejectedBy(
-  lintFixture("lint_wall_fixture", 'import "@tc/domain";\nexport default function Fixture() { return null; }\n'),
+  await lintFixture("lint_wall_fixture", 'import "@tc/domain";\nexport default function Fixture() { return null; }\n'),
   "no-restricted-imports",
   "forbidden @tc/domain import from UI correctly rejected",
 );
 
 expectClean(
-  lintFixture(
+  await lintFixture(
     "lint_wall_predict_fixture",
     'import { predictCommand } from "@tc/predict";\nexport default function Fixture() { void predictCommand; return null; }\n',
   ),
@@ -181,7 +144,7 @@ expectClean(
 );
 
 expectRejectedBy(
-  lintFixture("lint_wall_server_fixture", 'import "@/server/flags";\nexport default function Fixture() { return null; }\n'),
+  await lintFixture("lint_wall_server_fixture", 'import "@/server/flags";\nexport default function Fixture() { return null; }\n'),
   "no-restricted-imports",
   "@/server/* import from UI correctly rejected",
 );
@@ -199,7 +162,7 @@ expectRejectedBy(
 //
 // Three fixtures, because the claim is three-part: one hole open, two shut.
 expectClean(
-  lintFixture(
+  await lintFixture(
     "admin_server_fixture",
     'import "@/server/entitlements/admin";\nexport default function Fixture() { return null; }\n',
     { dir: "src/app/admin" },
@@ -208,7 +171,7 @@ expectClean(
 );
 
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "admin_domain_fixture",
     'import "@tc/domain";\nexport default function Fixture() { return null; }\n',
     { dir: "src/app/admin" },
@@ -218,7 +181,7 @@ expectRejectedBy(
 );
 
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "admin_authconfig_fixture",
     'import "@/lib/authConfig";\nexport default function Fixture() { return null; }\n',
     { dir: "src/app/admin" },
@@ -235,25 +198,25 @@ expectRejectedBy(
 const FIXTURE_BODY = "\nexport default function fixture() { return []; }\n";
 
 expectClean(
-  lintFixture("sitemap_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
+  await lintFixture("sitemap_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
   "sitemap.ts may import @/server/* (the exemption is open)",
 );
 expectClean(
-  lintFixture("robots_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/robots.ts" }),
+  await lintFixture("robots_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/robots.ts" }),
   "robots.ts may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("sitemap_domain", `import "@tc/domain";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
+  await lintFixture("sitemap_domain", `import "@tc/domain";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
   "no-restricted-imports",
   "sitemap.ts still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("sitemap_authconfig", `import "@/lib/authConfig";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
+  await lintFixture("sitemap_authconfig", `import "@/lib/authConfig";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
   "no-restricted-imports",
   "sitemap.ts still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  lintFixture("manifest_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/manifest.ts" }),
+  await lintFixture("manifest_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/manifest.ts" }),
   "no-restricted-imports",
   "a neighbouring metadata file (manifest.ts) gets no exemption",
 );
@@ -262,25 +225,25 @@ expectRejectedBy(
 // files: both may import `@/server/*`, neither may reach the domain or build an
 // Auth.js instance, and a route under the same prefix gets nothing.
 expectClean(
-  lintFixture("m_e_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
+  await lintFixture("m_e_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
   "m/e/route.ts may import @/server/* (the exemption is open)",
 );
 expectClean(
-  lintFixture("m_s_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/s.js/route.ts" }),
+  await lintFixture("m_s_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/s.js/route.ts" }),
   "m/s.js/route.ts may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("m_e_domain", `import "@tc/domain";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
+  await lintFixture("m_e_domain", `import "@tc/domain";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
   "no-restricted-imports",
   "m/e/route.ts still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("m_e_authconfig", `import "@/lib/authConfig";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
+  await lintFixture("m_e_authconfig", `import "@/lib/authConfig";${FIXTURE_BODY}`, { file: "src/app/m/e/route.ts" }),
   "no-restricted-imports",
   "m/e/route.ts still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  lintFixture("m_other_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/other/route.ts" }),
+  await lintFixture("m_other_server", `import "@/server/analytics/proxy";${FIXTURE_BODY}`, { file: "src/app/m/other/route.ts" }),
   "no-restricted-imports",
   "another route under src/app/m gets no exemption (the glob must not widen to m/**)",
 );
@@ -294,41 +257,41 @@ const PAGE_BODY = "\nexport default function Fixture() { return null; }\n";
 const DAY_PAGE = "src/app/playbooks/live/day/[savedDayId]/page.tsx";
 
 expectClean(
-  lintFixture("playbooks_page_server", `import "@/server/playbooks";${PAGE_BODY}`, { file: DAY_PAGE }),
+  await lintFixture("playbooks_page_server", `import "@/server/playbooks";${PAGE_BODY}`, { file: DAY_PAGE }),
   "a playbooks page may import @/server/* (the exemption is open)",
 );
 expectClean(
-  lintFixture("playbooks_root_page_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("playbooks_root_page_server", `import "@/server/playbooks";${PAGE_BODY}`, {
     file: "src/app/playbooks/live/(discover)/page.tsx",
   }),
   "the Discover page may import @/server/*",
 );
 expectRejectedBy(
-  lintFixture("playbooks_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: DAY_PAGE }),
+  await lintFixture("playbooks_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: DAY_PAGE }),
   "no-restricted-imports",
   "a playbooks page still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("playbooks_page_authconfig", `import "@/lib/authConfig";${PAGE_BODY}`, { file: DAY_PAGE }),
+  await lintFixture("playbooks_page_authconfig", `import "@/lib/authConfig";${PAGE_BODY}`, { file: DAY_PAGE }),
   "no-restricted-imports",
   "a playbooks page still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  lintFixture("playbooks_helper_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("playbooks_helper_server", `import "@/server/playbooks";${PAGE_BODY}`, {
     file: "src/app/playbooks/live/day/[savedDayId]/helper.tsx",
   }),
   "no-restricted-imports",
   "a non-page file beside a playbooks page gets no exemption",
 );
 expectRejectedBy(
-  lintFixture("playbooks_layout_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("playbooks_layout_server", `import "@/server/playbooks";${PAGE_BODY}`, {
     file: "src/app/playbooks/[copy]/layout.tsx",
   }),
   "no-restricted-imports",
   "the cached copy's layout gets no exemption (it reads no session)",
 );
 expectRejectedBy(
-  lintFixture("trips_page_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("trips_page_server", `import "@/server/playbooks";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/page.tsx",
   }),
   "no-restricted-imports",
@@ -343,26 +306,26 @@ const APP_LAYOUT = "src/app/(app)/layout.tsx";
 const LIBRARY_LAYOUT = "src/app/playbooks/live/layout.tsx";
 
 expectClean(
-  lintFixture("library_layout_server", `import "@/server/servedSession";${PAGE_BODY}`, { file: LIBRARY_LAYOUT }),
+  await lintFixture("library_layout_server", `import "@/server/servedSession";${PAGE_BODY}`, { file: LIBRARY_LAYOUT }),
   "the library's live layout may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("library_layout_domain", `import "@tc/domain";${PAGE_BODY}`, { file: LIBRARY_LAYOUT }),
+  await lintFixture("library_layout_domain", `import "@tc/domain";${PAGE_BODY}`, { file: LIBRARY_LAYOUT }),
   "no-restricted-imports",
   "the library's live layout still may not import @tc/domain",
 );
 
 expectClean(
-  lintFixture("app_layout_server", `import "@/server/entitlements/resolver";${PAGE_BODY}`, { file: APP_LAYOUT }),
+  await lintFixture("app_layout_server", `import "@/server/entitlements/resolver";${PAGE_BODY}`, { file: APP_LAYOUT }),
   "the (app) layout may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("app_layout_domain", `import "@tc/domain";${PAGE_BODY}`, { file: APP_LAYOUT }),
+  await lintFixture("app_layout_domain", `import "@tc/domain";${PAGE_BODY}`, { file: APP_LAYOUT }),
   "no-restricted-imports",
   "the (app) layout still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("trips_layout_server", `import "@/server/entitlements/resolver";${PAGE_BODY}`, {
+  await lintFixture("trips_layout_server", `import "@/server/entitlements/resolver";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/layout.tsx",
   }),
   "no-restricted-imports",
@@ -377,35 +340,35 @@ expectRejectedBy(
 const TRIP_BOARD_PAGE = "src/app/(app)/trips/[tripId]/(board)/page.tsx";
 
 expectClean(
-  lintFixture("trip_board_page_server", `import "@/server/tripFirstData";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
+  await lintFixture("trip_board_page_server", `import "@/server/tripFirstData";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
   "the trip board page may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("trip_board_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
+  await lintFixture("trip_board_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
   "no-restricted-imports",
   "the trip board page still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("trip_board_page_authconfig", `import "@/lib/authConfig";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
+  await lintFixture("trip_board_page_authconfig", `import "@/lib/authConfig";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
   "no-restricted-imports",
   "the trip board page still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  lintFixture("trip_board_helper_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
+  await lintFixture("trip_board_helper_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/(board)/helper.tsx",
   }),
   "no-restricted-imports",
   "a non-page file beside the trip board page gets no exemption",
 );
 expectRejectedBy(
-  lintFixture("trip_board_loading_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
+  await lintFixture("trip_board_loading_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/(board)/loading.tsx",
   }),
   "no-restricted-imports",
   "the (board) group's loading.tsx gets no exemption",
 );
 expectRejectedBy(
-  lintFixture("trip_notebook_page_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
+  await lintFixture("trip_notebook_page_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/pages/[pageId]/page.tsx",
   }),
   "no-restricted-imports",
@@ -418,21 +381,21 @@ expectRejectedBy(
 const HOME_PAGE = "src/app/(app)/home/page.tsx";
 
 expectClean(
-  lintFixture("home_page_server", `import "@/server/listedTrips";${PAGE_BODY}`, { file: HOME_PAGE }),
+  await lintFixture("home_page_server", `import "@/server/listedTrips";${PAGE_BODY}`, { file: HOME_PAGE }),
   "the (app) Home page may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("home_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: HOME_PAGE }),
+  await lintFixture("home_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: HOME_PAGE }),
   "no-restricted-imports",
   "the (app) Home page still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("home_page_authconfig", `import "@/lib/authConfig";${PAGE_BODY}`, { file: HOME_PAGE }),
+  await lintFixture("home_page_authconfig", `import "@/lib/authConfig";${PAGE_BODY}`, { file: HOME_PAGE }),
   "no-restricted-imports",
   "the (app) Home page still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  lintFixture("account_page_server", `import "@/server/listedTrips";${PAGE_BODY}`, {
+  await lintFixture("account_page_server", `import "@/server/listedTrips";${PAGE_BODY}`, {
     file: "src/app/(app)/account/page.tsx",
   }),
   "no-restricted-imports",
@@ -445,16 +408,16 @@ expectRejectedBy(
 const OAUTH_PAGE = "src/app/oauth/authorize/page.tsx";
 
 expectClean(
-  lintFixture("oauth_page_server", `import "@/server/oauth/authorizeRequest";${PAGE_BODY}`, { file: OAUTH_PAGE }),
+  await lintFixture("oauth_page_server", `import "@/server/oauth/authorizeRequest";${PAGE_BODY}`, { file: OAUTH_PAGE }),
   "the OAuth consent page may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("oauth_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: OAUTH_PAGE }),
+  await lintFixture("oauth_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: OAUTH_PAGE }),
   "no-restricted-imports",
   "the OAuth consent page still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("oauth_helper_server", `import "@/server/oauth/authorizeRequest";${PAGE_BODY}`, {
+  await lintFixture("oauth_helper_server", `import "@/server/oauth/authorizeRequest";${PAGE_BODY}`, {
     file: "src/app/oauth/authorize/helper.ts",
   }),
   "no-restricted-imports",
@@ -468,16 +431,16 @@ expectRejectedBy(
 const PUBLIC_NOTEBOOK_PAGE = "src/app/(front)/n/[token]/page.tsx";
 
 expectClean(
-  lintFixture("public_notebook_page_server", `import "@/server/access/pageShares";${PAGE_BODY}`, { file: PUBLIC_NOTEBOOK_PAGE }),
+  await lintFixture("public_notebook_page_server", `import "@/server/access/pageShares";${PAGE_BODY}`, { file: PUBLIC_NOTEBOOK_PAGE }),
   "the public notebook page may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
-  lintFixture("public_notebook_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: PUBLIC_NOTEBOOK_PAGE }),
+  await lintFixture("public_notebook_page_domain", `import "@tc/domain";${PAGE_BODY}`, { file: PUBLIC_NOTEBOOK_PAGE }),
   "no-restricted-imports",
   "the public notebook page still may not import @tc/domain",
 );
 expectRejectedBy(
-  lintFixture("public_notebook_screen_server", `import "@/server/access/pageShares";${PAGE_BODY}`, {
+  await lintFixture("public_notebook_screen_server", `import "@/server/access/pageShares";${PAGE_BODY}`, {
     file: "src/components/access/PublicNotebookScreen.tsx",
   }),
   "no-restricted-imports",
@@ -495,7 +458,7 @@ expectRejectedBy(
 // so it is named per rule: an exit-code-only check here could not tell one of the two
 // halves going missing from both being present.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_gateway_fixture",
     'import { aiModel } from "@/server/ai/gateway";\nexport function forbidden() { return aiModel(); }\n',
     { dir: "src/server/ai", ext: "ts" },
@@ -510,7 +473,7 @@ expectRejectedBy(
 // above passes — which is exactly why it is cheap to assert, and exactly what
 // would have gone unchecked if a later export were added the same way.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_gateway_classifier_fixture",
     'import { aiClassifierModel } from "@/server/ai/gateway";\nexport function forbidden() { return aiClassifierModel(); }\n',
     { dir: "src/server/ai", ext: "ts" },
@@ -527,7 +490,7 @@ expectRejectedBy(
 // comparing) alongside the alias pattern; this fixture proves the relative
 // spelling is rejected too, not just the alias one.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_gateway_relative_fixture",
     'import { aiModel } from "./gateway";\nexport function forbidden() { return aiModel(); }\n',
     { dir: "src/server/ai", ext: "ts" },
@@ -544,12 +507,12 @@ expectRejectedBy(
 // glob escapes its brackets, and a fixture is what proves the escape matches.
 const UNSPLASH_IMPORT = 'import { getCoverPhotos } from "@/server/external/unsplash";\nexport const forbidden = getCoverPhotos;\n';
 expectRejectedBy(
-  lintFixture("unsplash_server_fixture", UNSPLASH_IMPORT, { dir: "src/server", ext: "ts" }),
+  await lintFixture("unsplash_server_fixture", UNSPLASH_IMPORT, { dir: "src/server", ext: "ts" }),
   "no-restricted-imports",
   "unsplash: a server module outside the cover routes correctly rejected",
 );
 expectRejectedBy(
-  lintFixture("unsplash_relative_fixture", 'import { getCoverPhotos } from "../unsplash";\nexport const forbidden = getCoverPhotos;\n', {
+  await lintFixture("unsplash_relative_fixture", 'import { getCoverPhotos } from "../unsplash";\nexport const forbidden = getCoverPhotos;\n', {
     dir: "src/server/external/weather",
     ext: "ts",
   }),
@@ -557,26 +520,26 @@ expectRejectedBy(
   'unsplash: a relative "../unsplash" from a sibling port correctly rejected',
 );
 expectRejectedBy(
-  lintFixture("unsplash_trip_route_fixture", UNSPLASH_IMPORT, { file: "src/app/api/trips/[tripId]/route.ts" }),
+  await lintFixture("unsplash_trip_route_fixture", UNSPLASH_IMPORT, { file: "src/app/api/trips/[tripId]/route.ts" }),
   "no-restricted-imports",
   "unsplash: the trip read route (a page view) correctly rejected",
 );
 expectClean(
-  lintFixture("unsplash_cover_route_fixture", UNSPLASH_IMPORT, { file: "src/app/api/trips/[tripId]/cover/search/route.ts" }),
+  await lintFixture("unsplash_cover_route_fixture", UNSPLASH_IMPORT, { file: "src/app/api/trips/[tripId]/cover/search/route.ts" }),
   "unsplash: a trip cover route may import the port",
 );
 expectClean(
-  lintFixture("unsplash_saved_day_cover_fixture", UNSPLASH_IMPORT, { file: "src/app/api/saved-days/[savedDayId]/cover/route.ts" }),
+  await lintFixture("unsplash_saved_day_cover_fixture", UNSPLASH_IMPORT, { file: "src/app/api/saved-days/[savedDayId]/cover/route.ts" }),
   "unsplash: a saved day's cover route may import the port",
 );
 expectClean(
-  lintFixture("unsplash_saved_day_cover_search_fixture", UNSPLASH_IMPORT, {
+  await lintFixture("unsplash_saved_day_cover_search_fixture", UNSPLASH_IMPORT, {
     file: "src/app/api/saved-days/[savedDayId]/cover/search/route.ts",
   }),
   "unsplash: a saved day's cover search may import the port",
 );
 expectRejectedBy(
-  lintFixture("unsplash_saved_day_read_fixture", UNSPLASH_IMPORT, { file: "src/app/api/saved-days/[savedDayId]/route.ts" }),
+  await lintFixture("unsplash_saved_day_read_fixture", UNSPLASH_IMPORT, { file: "src/app/api/saved-days/[savedDayId]/route.ts" }),
   "no-restricted-imports",
   "unsplash: the shared-day read route (a page view) correctly rejected",
 );
@@ -584,19 +547,19 @@ expectRejectedBy(
 // block restates `no-restricted-imports` without the Unsplash patterns — so
 // what holds it is the wall's path zone, which that block leaves in place.
 expectRejectedBy(
-  lintFixture("unsplash_day_page_fixture", UNSPLASH_IMPORT, { file: DAY_PAGE }),
+  await lintFixture("unsplash_day_page_fixture", UNSPLASH_IMPORT, { file: DAY_PAGE }),
   "import/no-restricted-paths",
   "unsplash: the server-rendered day page (inside the playbooks page exemption) correctly rejected",
 );
 expectClean(
-  lintFixture("unsplash_port_fixture", 'import { createUnsplash } from "./unsplash";\nexport const own = createUnsplash;\n', {
+  await lintFixture("unsplash_port_fixture", 'import { createUnsplash } from "./unsplash";\nexport const own = createUnsplash;\n', {
     dir: "src/server/external/unsplash",
     ext: "ts",
   }),
   "unsplash: the port's own files import each other",
 );
 expectRejectedBy(
-  lintFixture("unsplash_cover_gateway_fixture", 'import { aiModel } from "@/server/ai/gateway";\nexport const forbidden = aiModel;\n', {
+  await lintFixture("unsplash_cover_gateway_fixture", 'import { aiModel } from "@/server/ai/gateway";\nexport const forbidden = aiModel;\n', {
     file: "src/app/api/trips/[tripId]/cover/route.ts",
   }),
   "no-restricted-imports",
@@ -621,7 +584,7 @@ expectRejectedBy(
 // reported that the check was not repeatable. The three real-file assertions
 // further down are that check, made repeatable.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_kernel_next_fixture",
     'import type { NextRequest } from "next/server";\nexport type Forbidden = NextRequest;\n',
     { dir: "src/server/assistant", ext: "ts" },
@@ -631,7 +594,7 @@ expectRejectedBy(
 );
 
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_kernel_db_fixture",
     'import { db } from "@/server/db/client";\nexport function forbidden() { return db; }\n',
     { dir: "src/server/assistant", ext: "ts" },
@@ -643,7 +606,7 @@ expectRejectedBy(
 // The hop the denylist missed, half one: `@/server/playbooks` is not a database
 // module by name, and imports `./db/client` at line 17.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_kernel_playbooks_fixture",
     'import { discoverDays } from "@/server/playbooks";\nexport function forbidden() { return discoverDays; }\n',
     { dir: "src/server/assistant", ext: "ts" },
@@ -654,7 +617,7 @@ expectRejectedBy(
 
 // Half two: `@/server/savedDays`, which imports `./db/client` at line 12.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_kernel_saveddays_fixture",
     'import { readableSavedDay } from "@/server/savedDays";\nexport function forbidden() { return readableSavedDay; }\n',
     { dir: "src/server/assistant", ext: "ts" },
@@ -668,7 +631,7 @@ expectRejectedBy(
 // here by `import/no-restricted-paths` resolving the import first. Named per
 // rule so one of the two halves going missing cannot hide behind the other.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "lint_wall_kernel_relative_fixture",
     'import { discoverDays } from "../playbooks";\nexport function forbidden() { return discoverDays; }\n',
     { dir: "src/server/assistant", ext: "ts" },
@@ -683,7 +646,7 @@ expectRejectedBy(
 // relative import of the kernel's own sibling, which `import/no-restricted-paths`
 // would close along with everything else if its `except` were wrong.
 expectClean(
-  lintFixture(
+  await lintFixture(
     "lint_wall_kernel_allowed_fixture",
     'import { tripRegionOf } from "@/server/geocoding/region";\n' +
       'import { newPageBuffer } from "./deps";\n' +
@@ -695,7 +658,7 @@ expectClean(
 
 // Some assertions below check "this exact real file's effective config",
 // which a fixture cannot express — a fixture is, by construction, a file at
-// some OTHER path. `--print-config` reports the no-restricted-imports rule
+// some OTHER path. `calculateConfigForFile` reports the no-restricted-imports rule
 // ESLint would actually apply to a given real file; this reads its
 // `patterns` array (or `[]` if the rule doesn't apply to that file at all —
 // several blocks ignore all of src/server/**, so absence is a valid "not
@@ -703,11 +666,9 @@ expectClean(
 // Returns `null` — distinct from `[]`, which means "resolved, and nothing restricted" —
 // when ESLint could not answer at all. Callers must not read that as "not restricted",
 // which is the same trap `lintFixture` closes above.
-function noRestrictedImportPatterns(relativePath) {
-  let printed;
+async function noRestrictedImportPatterns(relativePath) {
   try {
-    printed = eslint([...configArgs, "--print-config", relativePath]);
-    const resolvedConfig = JSON.parse(printed);
+    const resolvedConfig = await inLane(WEB_LANE, (eslint) => eslint.calculateConfigForFile(relativePath));
     const restrictedImports = resolvedConfig.rules?.["no-restricted-imports"];
     return Array.isArray(restrictedImports?.[1]?.patterns) ? restrictedImports[1].patterns : [];
   } catch {
@@ -741,7 +702,7 @@ function restrictedByPattern(patterns, importPath) {
 // can't distinguish a scoped chokepoint from a blanket ban on the import
 // everywhere — the same gap the @tc/predict case above exists to close for
 // the domain wall.
-const modelSelectionPatterns = noRestrictedImportPatterns("src/server/ai/modelSelection.ts");
+const modelSelectionPatterns = await noRestrictedImportPatterns("src/server/ai/modelSelection.ts");
 if (modelSelectionPatterns === null) {
   // already reported by noRestrictedImportPatterns
 } else if (restricts(modelSelectionPatterns, "@/server/ai/gateway")) {
@@ -765,7 +726,7 @@ if (modelSelectionPatterns === null) {
 // this checks the same real-file resolved config the fix depends on staying
 // correct.
 for (const path of ["src/proxy.ts", "src/lib/authConfig.ts"]) {
-  const patterns = noRestrictedImportPatterns(path);
+  const patterns = await noRestrictedImportPatterns(path);
   if (patterns === null) continue; // already reported by noRestrictedImportPatterns
   const hasDomainWall = restricts(patterns, "@tc/domain") && restricts(patterns, "@/server/*");
   if (!hasDomainWall) {
@@ -791,7 +752,7 @@ for (const path of ["src/proxy.ts", "src/lib/authConfig.ts"]) {
 // shadowing, the deny-all reaches the file, and the allowlist reaches it too.
 {
   const path = "src/server/assistant/tools/read.ts";
-  const patterns = noRestrictedImportPatterns(path);
+  const patterns = await noRestrictedImportPatterns(path);
   if (patterns === null) {
     // already reported by noRestrictedImportPatterns
   } else {
@@ -826,7 +787,7 @@ for (const path of ["src/proxy.ts", "src/lib/authConfig.ts"]) {
 // the wall — a fixture at another path cannot say that.
 {
   const path = "src/server/assistant/admission.ts";
-  const patterns = noRestrictedImportPatterns(path);
+  const patterns = await noRestrictedImportPatterns(path);
   if (patterns === null) {
     // already reported by noRestrictedImportPatterns
   } else {
@@ -868,7 +829,7 @@ for (const path of ["src/proxy.ts", "src/lib/authConfig.ts"]) {
 // treatment as the import walls above — including the "too strict" half, which
 // is the one a fixture-only check would miss.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "test_quality_fixture",
     'import { screen } from "@testing-library/react";\n' +
       'it("fixture", () => {\n  expect(screen.getByRole("button")).toHaveClass("bg-danger");\n});\n',
@@ -884,7 +845,7 @@ expectRejectedBy(
 // distinguish a scoped wall from a blanket ban — the same gap the @tc/predict
 // case closes for the domain wall.
 expectClean(
-  lintFixture(
+  await lintFixture(
     "test_quality_ui_fixture",
     'import { screen } from "@testing-library/react";\n' +
       'it("fixture", () => {\n  expect(screen.getByRole("button")).toHaveClass("bg-danger");\n});\n',
@@ -896,7 +857,7 @@ expectClean(
 // `no-container` and `no-node-access` both fire on this one, so the rule is named:
 // either could go missing behind the other's non-zero exit.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "test_quality_container_fixture",
     'import { render } from "@testing-library/react";\n' +
       'it("fixture", () => {\n  const { container } = render(<div />);\n' +
@@ -916,7 +877,7 @@ expectRejectedBy(
 // fixture also trips `playwright/consistent-spacing-between-blocks`, a cosmetic rule,
 // so before the rule id was asserted this line stayed green with `expect-expect` off.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "test_quality_e2e_fixture",
     'import { test } from "@playwright/test";\n' +
       'test("fixture", async ({ page }) => {\n  await page.goto("/");\n});\n',
@@ -938,7 +899,7 @@ expectRejectedBy(
 // `// eslint-disable-next-line playwright/no-wait-for-timeout, no-restricted-properties -- <reason>`
 // on `page.waitForTimeout`, just `no-restricted-properties` on `bob.waitForTimeout`.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "sleep_wall_fixture",
     'import { test, expect } from "@playwright/test";\n\n' +
       'test("fixture", async ({ page }) => {\n  await page.waitForTimeout(500);\n' +
@@ -956,7 +917,7 @@ expectRejectedBy(
 // `no-restricted-properties` block in eslint.config.mjs closes that; this is
 // what stops it being replaced away by a later block setting the same rule.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "sleep_wall_named_page_fixture",
     'import { test, expect } from "@playwright/test";\n\n' +
       'test("fixture", async ({ browser }) => {\n  const bob = await browser.newPage();\n' +
@@ -972,7 +933,7 @@ expectRejectedBy(
 // fixture is the one that matters most: the wall is `no-restricted-globals`
 // precisely so it does not become the last block to set `no-restricted-syntax`
 // on a `.tsx` file, which would silently switch the element wall off.
-const fetchWallFixture = lintFixture(
+const fetchWallFixture = await lintFixture(
   "fetch_wall_fixture",
   'export async function load() {\n  return fetch("/api/trips");\n}\n' +
     "export default function Fixture() {\n  return <button>go</button>;\n}\n",
@@ -985,7 +946,7 @@ expectRejectedBy(
   "fetch wall: the element wall still applies to the same .tsx file",
 );
 expectClean(
-  lintFixture("fetch_wall_server_fixture", 'export async function probe() {\n  return fetch("https://example.test");\n}\n', {
+  await lintFixture("fetch_wall_server_fixture", 'export async function probe() {\n  return fetch("https://example.test");\n}\n', {
     dir: "src/server",
     ext: "ts",
   }),
@@ -999,14 +960,14 @@ expectClean(
 // and `WebSocket` as globals, `navigator.sendBeacon` and `window.fetch` as
 // properties (the global rule cannot see a member access).
 expectRejectedBy(
-  lintFixture("fetch_wall_client_fixture", 'export async function load() {\n  return fetch("/api/trips");\n}\n', {
+  await lintFixture("fetch_wall_client_fixture", 'export async function load() {\n  return fetch("/api/trips");\n}\n', {
     file: "src/lib/apiClient.ts",
   }),
   "no-restricted-globals",
   "fetch wall: a raw fetch in lib/apiClient.ts correctly rejected (the client modules are no longer exempt)",
 );
 expectClean(
-  lintFixture("fetch_wall_net_fixture", 'export async function load() {\n  return fetch("/api/trips");\n}\n', {
+  await lintFixture("fetch_wall_net_fixture", 'export async function load() {\n  return fetch("/api/trips");\n}\n', {
     file: "src/lib/net.ts",
   }),
   "fetch wall: lib/net.ts, the one choke point, may call fetch",
@@ -1030,7 +991,7 @@ for (const [name, source, ruleId, what] of [
   ["global_this_socket", 'export const x = new globalThis.WebSocket("wss://example.test");\n', "no-restricted-properties", "new globalThis.WebSocket()"],
 ]) {
   expectRejectedBy(
-    lintFixture(`fetch_wall_${name}_fixture`, source, { file: "src/lib/probe.ts" }),
+    await lintFixture(`fetch_wall_${name}_fixture`, source, { file: "src/lib/probe.ts" }),
     ruleId,
     `fetch wall: ${what} correctly rejected`,
   );
@@ -1090,7 +1051,7 @@ const FETCH_WALL_DISABLE_CEILING = 33;
 // them red. `packages/pages` because it is where the KI said a DOM-shaped test
 // would land; the globs cover every package.
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "package_test_quality_fixture",
     'import { expect, it } from "vitest";\n' +
       'it("fixture", () => {\n  expect({ className: "a" }).toHaveClass("bg-danger");\n});\n',
@@ -1104,7 +1065,7 @@ expectRejectedBy(
 // the first DOM-shaped one. `no-debugging-utils` ships at "warn" and is
 // promoted, as in `apps/web`; left a warning, this would read "fired: nothing".
 expectRejectedBy(
-  lintFixture(
+  await lintFixture(
     "package_debug_fixture",
     'import { screen } from "@testing-library/dom";\nimport { it } from "vitest";\n' +
       'it("fixture", () => {\n  screen.debug();\n});\n',
