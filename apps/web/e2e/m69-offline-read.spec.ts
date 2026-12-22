@@ -205,3 +205,33 @@ test("back to another view of a screen first drawn offline shows that screen", a
   await expect(board).toBeVisible();
   await expect(page.getByRole("heading", { name: /^Overview/, level: 1 })).toHaveCount(0);
 });
+
+// Mitchell's phone walk (2026-12-22): a swipe in airplane mode ended on the browser's offline page. Two swipes can
+// load a document. Pull-to-refresh reloads this one: headless Chromium has no such gesture, so what is asserted is
+// the style that turns it off. Back inside the document is Next's and the router's: it must not load anything.
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("offline, pull-to-refresh is off and Back from the trip to Home stays in the app", async ({ page, context }) => {
+    test.slow();
+    const tripName = e2eTripName("OfflineSwipe");
+    const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+    await page.goto("/home");
+    await page.getByRole("link", { name: tripName }).click();
+    await boardHydrated(page);
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+    await expect.poll(async () => (await keptKeys(page, tripId)).some((key) => key.includes(":pageView:"))).toBe(true);
+    const overscroll = () => page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY);
+    await expect.poll(overscroll).toBe("auto");
+
+    await context.setOffline(true);
+    await expect.poll(overscroll).toBe("contain");
+
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Your trips", level: 1 })).toBeVisible();
+    await expect.poll(overscroll).toBe("contain");
+
+    await context.setOffline(false);
+    await expect.poll(overscroll).toBe("auto");
+  });
+});
