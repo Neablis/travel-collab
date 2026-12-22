@@ -428,7 +428,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     turn?.done();
     if (scope !== undefined) endWrite(scope);
   }
-  if (landed && scope !== undefined) refillFromWrite(scope, res, options.removes);
+  if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
   if (landed && scope !== undefined && options.inOrder === true) {
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }
