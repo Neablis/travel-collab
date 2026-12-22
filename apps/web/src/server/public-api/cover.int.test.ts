@@ -142,6 +142,24 @@ describe("PUT /v1/trips/{tripId}/cover", () => {
   });
 });
 
+// PR 893: the app's route charges a link before fetching it; so must this one.
+describe("the image-link quota on /v1/trips/{tripId}/cover", () => {
+  it("429s with Retry-After once the person's links are used, and saves nothing", async () => {
+    vi.stubEnv("COVER_LINK_RATE_LIMIT_PER_USER_HOURLY", "1");
+    const person = await entitled();
+    const token = await tokenFor(person);
+    const first = await newTrip(token);
+    const second = await newTrip(token);
+    expect((await COVER.PUT(req(token, "PUT", { url: IMAGE_URL }), P(first))).status).toBe(200);
+    const res = await COVER.PUT(req(token, "PUT", { url: IMAGE_URL }), P(second));
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await res.json()).error.code).toBe("rate-limited");
+    expect(await rowsOf(second)).toEqual([]);
+    vi.unstubAllEnvs();
+  });
+});
+
 describe("PATCH and DELETE /v1/trips/{tripId}/cover", () => {
   it("moves the cover with { position } and leaves the image as it was", async () => {
     const tripId = await newTrip(secret);

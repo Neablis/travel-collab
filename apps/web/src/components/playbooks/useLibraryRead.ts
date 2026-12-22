@@ -78,7 +78,9 @@ export type LibraryRead<T> = {
    * Change what is on screen without asking the server, for a write THIS page
    * made whose answer it already holds — the day's cover, which the cover
    * route answers in full. Only for a part of `T` the `signature` does not
-   * read: the baseline is not moved, so it must not need to be.
+   * read: the baseline is not moved, so it must not need to be. A read still
+   * out when this is called gets the same update when it answers, because it
+   * may have been asked before the write; `update` must be safe to apply twice.
    */
   patch: (update: (value: T) => T) => void;
   acknowledgeChange: () => void;
@@ -111,9 +113,13 @@ export function useLibraryRead<T>(
   // is the "results for the previous keystroke" bug in its usual disguise.
   const generation = useRef(0);
 
+  // Every `patch` made, so a read can replay the ones made while it was out.
+  const patches = useRef<((value: T) => T)[]>([]);
+
   const run = useCallback(async (compare: boolean) => {
     const mine = ++generation.current;
     setLoading(true);
+    const since = patches.current.length;
     const result = await read();
     if (mine !== generation.current) return;
     setLoading(false);
@@ -127,14 +133,15 @@ export function useLibraryRead<T>(
     // Cleared on success, for PeopleSection's reason: a retry that worked must
     // not leave the previous failure sitting next to fresh, correct data.
     setError(null);
-    const next = signature(result.value);
+    const value = patches.current.slice(since).reduce((held, update) => update(held), result.value);
+    const next = signature(value);
     if (compare && onScreen.current !== null && onScreen.current !== next) setChanged(true);
     // Outside the `compare` guard on purpose: a refresh the caller made is
     // still what the reader is now looking at, so it becomes the new baseline.
     // Leaving the old signature here would report the caller's own write as an
     // external change on the NEXT reload instead — the bug moved, not fixed.
     onScreen.current = next;
-    setData(result.value);
+    setData(value);
   }, [read, signature]);
 
   // The `run` the initial value answers. A ref to the first render's callback,
@@ -167,7 +174,10 @@ export function useLibraryRead<T>(
     changed,
     reload: () => void run(true),
     refreshWithoutComparing: () => void run(false),
-    patch: (update) => setData((value) => (value === null ? value : update(value))),
+    patch: (update) => {
+      patches.current.push(update);
+      setData((value) => (value === null ? value : update(value)));
+    },
     acknowledgeChange: () => setChanged(false),
   };
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SetCoverPositionBody, SetUrlCoverBody, TripCoverResponse } from "@tc/contracts";
+import { chargeCoverLink } from "@/server/coverRoutes";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route, type HandlerContext } from "@/server/public-api/route";
@@ -55,6 +56,7 @@ export const { GET, PUT, PATCH, DELETE } = route({
     response: TripCoverResponse,
     handle: async (ctx) => {
       await ownDay(ctx);
+      await chargeCoverLink(ctx.actor.userId, ctx.responseHeaders);
       try {
         const cover = await setSavedDayCoverFromUrl(
           ctx.params["playbookId"]!,
