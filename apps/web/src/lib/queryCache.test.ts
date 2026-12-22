@@ -666,7 +666,7 @@ describe("the device copy", () => {
     clearQueryCache();
     await cachedRead(tripKeys.detail(TRIP), offline);
     expect(offlineStatus.getSnapshot().served[TRIP]).toBeDefined();
-    await cachedRead(tripKeys.globals(TRIP), reader({ days: [], cities: [], tags: [] }).read);
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read, { dedupeMs: 0 });
     expect(offlineStatus.getSnapshot().served[TRIP]).toBeUndefined();
   });
 
@@ -750,7 +750,7 @@ describe("the device copy", () => {
   });
 
   // A page another member deleted answers 404 on its own key; the rest of the trip is fine.
-  it.each([403, 404])("drops only that page's entry on a %i for a page key, and the healthy trip survives", async (status) => {
+  it.each([404])("drops only that page's entry on a %i for a page key, and the healthy trip survives", async (status) => {
     const PAGE = uuidFrom(7);
     const OTHER_PAGE = uuidFrom(8);
     const list = { pages: [], viewerId: null };
@@ -1003,5 +1003,129 @@ describe("the device copy", () => {
     } finally {
       remove();
     }
+  });
+});
+
+// PR 898 and PR 899 review: ways a copy said something the server had since taken back.
+describe("the device copy after a refusal or a delete", () => {
+  let adapter: StoreAdapter;
+  let store: DeviceStore;
+  const PAGE = uuidFrom(7);
+  const underway = () =>
+    tripDetailFixture({ tripId: TRIP, days: [{ dayId: uuidFrom(1), activityIds: [], date: "2027-06-11", costSubtotal: 0 }] });
+  const offline = (): Promise<ApiResult<never>> => Promise.resolve({ ok: false, error: { status: 0, message: "Network error" } });
+  const refused = (status: number) => (): Promise<ApiResult<never>> =>
+    Promise.resolve({ ok: false, error: { status, message: "nope" } });
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+  const page = (updatedAt: string, title = "Plan") => pageFixture({ id: PAGE, tripId: TRIP, title, updatedAt });
+  const view = (value: ReturnType<typeof page>) => ({ page: value, publicToken: null, publishable: false });
+  const list = (entries: ReturnType<typeof page>[]) => ({ pages: entries, viewerId: null });
+
+  beforeEach(async () => {
+    vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
+    offlineStatus.reset();
+    adapter = memoryAdapter();
+    store = await openDeviceStore("acct-a", adapter, () => Date.now());
+    attachDeviceStore(store);
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+  });
+  afterEach(() => {
+    attachDeviceStore(null);
+    offlineStatus.reset();
+  });
+
+  it("drops a deleted page from both its keys and from the notebook list", async () => {
+    const other = pageFixture({ tripId: TRIP, id: uuidFrom(8) });
+    await store.write(tripKeys.pages(TRIP), list([page("2027-06-01T00:00:00.000Z"), other]));
+    await store.write(tripKeys.page(TRIP, PAGE), page("2027-06-01T00:00:00.000Z"));
+    await store.write(tripKeys.pageView(TRIP, PAGE), view(page("2027-06-01T00:00:00.000Z")));
+    clearQueryCache();
+    await cachedRead(tripKeys.pageView(TRIP, PAGE), refused(404));
+    await settle();
+    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(TRIP), tripKeys.pages(TRIP)].sort());
+    const kept = (await store.read(tripKeys.pages(TRIP)))?.value as { pages: { id: string }[] };
+    expect(kept.pages.map((p) => p.id)).toEqual([other.id]);
+  });
+
+  it("drops the whole trip on a 403 for a page", async () => {
+    await store.write(tripKeys.page(TRIP, PAGE), page("2027-06-01T00:00:00.000Z"));
+    await cachedRead(tripKeys.page(TRIP, PAGE), refused(403));
+    await settle();
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("does not store a read sent before the refusal that answers after it, and serves nothing until a later success", async () => {
+    const slow = deferredReader({ days: [], cities: [], tags: [] });
+    const early = cachedRead(tripKeys.globals(TRIP), slow.read);
+    await cachedRead(tripKeys.pages(TRIP), refused(403));
+    slow.release();
+    await early;
+    await settle();
+    expect(await adapter.keys()).toEqual([]);
+
+    // Something the refused trip still has on disk (another tab wrote it) is not served either.
+    await store.write(tripKeys.access(TRIP), tripAccessFixture({ tripId: TRIP }));
+    expect((await cachedRead(tripKeys.access(TRIP), offline)).ok).toBe(false);
+
+    clearQueryCache();
+    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
+    await settle();
+    expect(await adapter.keys()).toContain(tripKeys.detail(TRIP));
+  });
+
+  it("keeps saying a page is from the device after another of the trip's reads lands", async () => {
+    await store.write(tripKeys.page(TRIP, PAGE), page("2027-06-01T00:00:00.000Z"));
+    clearQueryCache();
+    await cachedRead(tripKeys.page(TRIP, PAGE), offline);
+    await cachedRead(tripKeys.globals(TRIP), reader({ days: [], cities: [], tags: [] }).read);
+    expect(offlineStatus.getSnapshot().served[TRIP]).toBeDefined();
+  });
+
+  it("answers nothing from a copy detached while it was being read", async () => {
+    await store.write(tripKeys.page(TRIP, PAGE), page("2027-06-01T00:00:00.000Z"));
+    clearQueryCache();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const asked = vi.fn();
+    const read = store.read;
+    store.read = async (key) => {
+      asked();
+      await gate;
+      return read(key);
+    };
+    const reading = cachedRead(tripKeys.page(TRIP, PAGE), offline);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    attachDeviceStore(null);
+    release();
+    expect((await reading).ok).toBe(false);
+    expect(offlineStatus.getSnapshot().served[TRIP]).toBeUndefined();
+  });
+
+  it("does not put an older page over a newer one", async () => {
+    await cachedRead(tripKeys.page(TRIP, PAGE), reader(page("2027-06-09T00:00:00.000Z", "Newer")).read);
+    await settle();
+    primeCached(tripKeys.page(TRIP, PAGE), page("2027-06-02T00:00:00.000Z", "Older"));
+    await settle();
+    expect(((await store.read(tripKeys.page(TRIP, PAGE)))?.value as { title: string }).title).toBe("Newer");
+  });
+
+  it("does not stand the copy in for an answer that could not be read", async () => {
+    const answer = await cachedRead(tripKeys.detail(TRIP), () =>
+      Promise.resolve({ ok: false as const, error: { status: 0, message: "bad", code: "unreadable" } }), { dedupeMs: 0 });
+    expect(answer.ok).toBe(false);
+  });
+});
+
+// PR 899 review: the warm's own write sat inside the shared request, so a screen joining it waited on IndexedDB.
+describe("a reader joining a read that is being kept", () => {
+  it("has its answer without waiting for the keeping", async () => {
+    const slow = deferredReader(1);
+    const keeping = vi.fn(() => new Promise<void>(() => undefined));
+    void cachedRead(tripKeys.history(TRIP), slow.read, { keepWith: keeping });
+    const joined = cachedRead(tripKeys.history(TRIP), slow.read);
+    slow.release();
+    expect(await joined).toEqual({ ok: true, value: 1 });
+    expect(keeping).toHaveBeenCalledWith(1);
   });
 });

@@ -607,11 +607,17 @@ export function SharedDayScreen({
   };
   const removeCover = async () => {
     setCoverError(false);
-    const result = await clearSavedDayCover(savedDayId);
-    if (!result.ok) return setCoverError(true);
+    // The band goes as this is sent (`send()` applied it) and *Add cover* is drawn in its place, so
+    // focus moves now; a refusal brings the band back, and focus with it.
+    const focusCover = () => requestAnimationFrame(() => coverControl.current?.focus());
+    const removing = clearSavedDayCover(savedDayId);
+    focusCover();
+    const result = await removing;
+    if (!result.ok) {
+      setCoverError(true);
+      return void focusCover();
+    }
     feed.patch((view) => ({ ...view, cover: null }));
-    // The band went with the cover; *Add cover* is drawn in its place.
-    requestAnimationFrame(() => coverControl.current?.focus());
   };
 
   return (

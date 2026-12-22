@@ -71,6 +71,19 @@ describe("CloseAccountSection", () => {
     await waitFor(() => expect(keptAtSignOut).toEqual([]));
   });
 
+  // PR 898 review: sign-out waits on the wipe, and a second press got a 401 and said it was still open.
+  it("stays busy once sign-out has started, so the account cannot be closed twice", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ closed: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CloseAccountSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Close account" }));
+    const confirm = await screen.findByRole("button", { name: "Close my account" });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(signOut).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Close my account" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the account open and says so when the close fails", async () => {
     vi.stubGlobal(
       "fetch",

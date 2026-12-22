@@ -43,6 +43,7 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
   async function close() {
     setBusy(true);
     setFailed(false);
+    let leaving = false;
     try {
       const res = await send({ path: "/api/account/close", method: "POST" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT });
       if (res.status === 403) {
@@ -58,11 +59,13 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
       // Closed. This browser's session is already refused server-side (the
       // epoch moved); the one sign-out clears the cookie, the hint and the
       // device copy of this account's trips.
+      // Sign-out waits on the wipe before it leaves the page: the dialog stays busy until it does.
+      leaving = true;
       signOutHere(userId);
     } catch {
       setFailed(true);
     } finally {
-      setBusy(false);
+      if (!leaving) setBusy(false);
     }
   }
 

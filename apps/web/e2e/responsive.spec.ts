@@ -297,76 +297,80 @@ test.describe("responsive (narrow viewport)", () => {
   // broken build and were dropped for it. 320 is the narrowest real phone;
   // 640 is the band where the extra column shrinks the card, which is why
   // TripCard reserves to `md` and not `sm`.
-  for (const width of [320, 640]) {
-    test(`a long money figure cannot change a card's height at ${width}px (KI-56)`, async ({ page }) => {
-      const { tripId } = await page.request
-        .post("/api/trips", { data: { name: e2eTripName("Narrow cost") } })
-        .then((r) => r.json());
-      for (const command of commandsFor("threeDayTrip", tripId)) {
-        expect((await page.request.post(`/api/trips/${tripId}/commands`, { data: command })).ok()).toBe(true);
-      }
-      // A second trip, so there is a CARD to measure even on an otherwise
-      // empty account: one of the two is the hero, and since SPEC §35.2 the
-      // hero is not in the grid. Planned like the first, because a trip with
-      // no days shows its next steps where the cost line goes (M37) — so the
-      // card is picked by name, never as whichever trip sorts first.
-      const { tripId: heroId } = await page.request
-        .post("/api/trips", { data: { name: e2eTripName("Narrow cost hero") } })
-        .then((r) => r.json());
-      for (const command of commandsFor("threeDayTrip", heroId)) {
-        expect((await page.request.post(`/api/trips/${heroId}/commands`, { data: command })).ok()).toBe(true);
-      }
-
-      await page.setViewportSize({ width, height: 900 });
-      await page.goto("/home");
-      const card = page.getByTestId("trip-card").filter({ hasText: "Narrow cost" }).first();
-      await expect(card).toBeVisible();
-      // The line has actually landed — otherwise this would measure the
-      // reserved slot against itself and pass for the wrong reason.
-      await expect(card.getByText(/planned of|No budget yet/)).toBeVisible();
-
-      // Swap the real line for one long enough to wrap at this width and
-      // measure the CARD, which is what an anchored menu follows. Injecting
-      // the string is what makes this deterministic: it does not depend on a
-      // seeded trip happening to carry a large-figure currency.
-      const growth = await card.evaluate((el) => {
-        const slot = el.querySelector('div[class*="min-h-"]');
-        const line = slot?.firstElementChild;
-        if (!line) return null;
-        const height = () => el.getBoundingClientRect().height;
-        const original = line.textContent;
-        const before = height();
-        line.textContent = "¥12,345,678 planned of ¥50,000,000";
-        const after = height();
-        line.textContent = original;
-        return after - before;
-      });
-
-      expect(growth, "the card's cost-line slot was not found").not.toBeNull();
-      // 1px, not 3: this compares one rendered state against another in the
-      // same layout pass, with none of the reserved-vs-filled line-box
-      // residue the 1280px guard has to absorb. The defect is 20px.
-      expect(Math.abs(growth!)).toBeLessThan(1);
-    });
-  }
-
-  // The hero's own reservation, which is `sm` rather than `md` because its
-  // slot IS monotonic below `lg` (235px at 360, 402px at 500, 542px at 640).
-  // Only 360 is narrow enough to wrap, so unlike the card there is one width
-  // worth asserting. The hero sits ABOVE the trip grid, so any height it
-  // gains pushes every card and every menu anchored to one.
-  //
-  // **On an account of its own, and the grid inside `next-trip-hero` only**
-  // (KI-2026-10-28-a). Measured 3 failures in 20 on the shared account: twice
-  // `.hero-grid` resolved to two elements, because `home/loading.tsx` streams
-  // `NextTripHeroSkeleton` (the same class) first and Next's swap leaves both
-  // in the document for a moment; once the hero was another worker's trip,
-  // replaced by a newer one between the budget-line wait and the measurement,
-  // so the slot it read was the new hero's, still empty. One account, one
-  // trip, one hero: the next test's reasoning.
+  // **Every test below is on an account of its own.** Home draws each section six to a page and puts
+  // the trips under way first, so on the shared account the other specs' trips push these off page 1:
+  // the card tests failed that way once enough specs made a trip starting yesterday (PR 902).
   test.describe("on an account of its own", () => {
     test.use({ storageState: { cookies: [], origins: [] } });
 
+    for (const width of [320, 640]) {
+      test(`a long money figure cannot change a card's height at ${width}px (KI-56)`, async ({ page }) => {
+        await signInAsDevUser(page, freshUsername());
+        const { tripId } = await page.request
+          .post("/api/trips", { data: { name: e2eTripName("Narrow cost") } })
+          .then((r) => r.json());
+        for (const command of commandsFor("threeDayTrip", tripId)) {
+          expect((await page.request.post(`/api/trips/${tripId}/commands`, { data: command })).ok()).toBe(true);
+        }
+        // A second trip, so there is a CARD to measure even on an otherwise
+        // empty account: one of the two is the hero, and since SPEC §35.2 the
+        // hero is not in the grid. Planned like the first, because a trip with
+        // no days shows its next steps where the cost line goes (M37) — so the
+        // card is picked by name, never as whichever trip sorts first.
+        const { tripId: heroId } = await page.request
+          .post("/api/trips", { data: { name: e2eTripName("Narrow cost hero") } })
+          .then((r) => r.json());
+        for (const command of commandsFor("threeDayTrip", heroId)) {
+          expect((await page.request.post(`/api/trips/${heroId}/commands`, { data: command })).ok()).toBe(true);
+        }
+
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto("/home");
+        const card = page.getByTestId("trip-card").filter({ hasText: "Narrow cost" }).first();
+        await expect(card).toBeVisible();
+        // The line has actually landed — otherwise this would measure the
+        // reserved slot against itself and pass for the wrong reason.
+        await expect(card.getByText(/planned of|No budget yet/)).toBeVisible();
+
+        // Swap the real line for one long enough to wrap at this width and
+        // measure the CARD, which is what an anchored menu follows. Injecting
+        // the string is what makes this deterministic: it does not depend on a
+        // seeded trip happening to carry a large-figure currency.
+        const growth = await card.evaluate((el) => {
+          const slot = el.querySelector('div[class*="min-h-"]');
+          const line = slot?.firstElementChild;
+          if (!line) return null;
+          const height = () => el.getBoundingClientRect().height;
+          const original = line.textContent;
+          const before = height();
+          line.textContent = "¥12,345,678 planned of ¥50,000,000";
+          const after = height();
+          line.textContent = original;
+          return after - before;
+        });
+
+        expect(growth, "the card's cost-line slot was not found").not.toBeNull();
+        // 1px, not 3: this compares one rendered state against another in the
+        // same layout pass, with none of the reserved-vs-filled line-box
+        // residue the 1280px guard has to absorb. The defect is 20px.
+        expect(Math.abs(growth!)).toBeLessThan(1);
+      });
+    }
+
+    // The hero's own reservation, which is `sm` rather than `md` because its
+    // slot IS monotonic below `lg` (235px at 360, 402px at 500, 542px at 640).
+    // Only 360 is narrow enough to wrap, so unlike the card there is one width
+    // worth asserting. The hero sits ABOVE the trip grid, so any height it
+    // gains pushes every card and every menu anchored to one.
+    //
+    // **On an account of its own, and the grid inside `next-trip-hero` only**
+    // (KI-2026-10-28-a). Measured 3 failures in 20 on the shared account: twice
+    // `.hero-grid` resolved to two elements, because `home/loading.tsx` streams
+    // `NextTripHeroSkeleton` (the same class) first and Next's swap leaves both
+    // in the document for a moment; once the hero was another worker's trip,
+    // replaced by a newer one between the budget-line wait and the measurement,
+    // so the slot it read was the new hero's, still empty. One account, one
+    // trip, one hero: the next test's reasoning.
     test("a long money figure cannot change the hero's height at 360px (KI-56)", async ({ page }) => {
       await signInAsDevUser(page, freshUsername());
       const name = e2eTripName("Narrow hero");

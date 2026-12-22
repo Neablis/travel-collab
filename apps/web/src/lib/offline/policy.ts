@@ -35,7 +35,14 @@ const keep = (
   tail: string,
   shape: z.ZodType,
   writes: WriteMode,
-  { warm = true, refusal = "trip", refill, gone }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone"> = {},
+  {
+    warm = true,
+    refusal = "trip",
+    refill,
+    gone,
+    goneWith,
+    older,
+  }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "goneWith" | "older"> = {},
 ): PolicyRow => ({
   family,
   matches: under(tail),
@@ -45,6 +52,8 @@ const keep = (
   refusal,
   refill,
   gone,
+  goneWith,
+  older,
   parse: (value) => shape.parse(value),
 });
 
@@ -74,9 +83,25 @@ function refillList(kept: unknown, write: AppliedWrite): unknown {
   const listed = pages.some((entry) => entry.id === page.id);
   return {
     ...list,
-    pages: listed ? pages.map((entry) => (entry.id === page.id ? { ...entry, ...summary } : entry)) : [...pages, summary],
+    pages: listed ? pages.map((entry) => (entry.id === page.id ? merged(entry, summary) : entry)) : [...pages, summary],
   };
 }
+
+/** A listed notebook as the write left it. Its first line goes when it changed: the answer carries no new one. */
+function merged(entry: PageListEntry, summary: PageSummary): PageListEntry {
+  if (summary.updatedAt < entry.updatedAt) return entry;
+  const rest = { ...entry };
+  delete rest.preview;
+  return { ...(summary.updatedAt === entry.updatedAt ? entry : rest), ...summary };
+}
+
+/** A page is kept under both these keys, and a 404 on either means it is gone from both. */
+function pageKeys(key: string): string[] {
+  const [, tripId, , pageId] = /^trip:([^:]+):(page|pageView):(.+)$/.exec(key) ?? [];
+  return tripId === undefined || pageId === undefined ? [key] : [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
+}
+
+const olderPage = (kept: Page, next: Page): boolean => next.updatedAt < kept.updatedAt;
 
 /** The access list after a write: the one it answered with, else the kept one without the invite or guest it removed. */
 function refillAccess(kept: unknown, { answer, removed }: AppliedWrite): unknown {
@@ -105,6 +130,8 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
 offlinePolicy.push(
   keep("pageView", "pageView:", PageViewShape, "queue", {
     refusal: "key",
+    goneWith: pageKeys,
+    older: (kept, next) => olderPage((kept as PageView).page, (next as PageView).page),
     refill: (kept, write, key) => {
       const page = answeredPage(write);
       return page !== null && key === tripKeys.pageView(page.tripId, page.id) ? { ...(kept as PageView), page } : undefined;
@@ -113,6 +140,8 @@ offlinePolicy.push(
   keep("page", "page:", Page, "queue", {
     warm: false,
     refusal: "key",
+    goneWith: pageKeys,
+    older: (kept, next) => olderPage(kept as Page, next as Page),
     refill: (_kept, write, key) => {
       const page = answeredPage(write);
       return page !== null && key === tripKeys.page(page.tripId, page.id) ? page : undefined;

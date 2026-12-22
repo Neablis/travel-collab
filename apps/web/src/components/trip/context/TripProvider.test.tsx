@@ -2274,6 +2274,7 @@ describe("TripProvider fills the device copy", () => {
       </TripProvider>,
     );
     await waitFor(() => expect(store.write).toHaveBeenCalledWith(tripKeys.detail("x"), expect.objectContaining({ tripId: "x" })));
+    expect(deviceStoreMock).toHaveBeenCalled();
     expect(store.dropTrip).not.toHaveBeenCalled();
   });
 
@@ -2323,6 +2324,8 @@ describe("TripProvider fills the device copy", () => {
       await waitFor(() => expect(screen.getByTestId("trip").textContent).toBe("Rome 2027"));
       expect(deviceStoreMock).not.toHaveBeenCalled();
       act(() => onLine(true));
+      // The warm's own ask for the copy: the trip's read writes to it without the warm too.
+      await waitFor(() => expect(deviceStoreMock).toHaveBeenCalled());
       await waitFor(() => expect(store.write).toHaveBeenCalledWith(tripKeys.detail("x"), expect.objectContaining({ tripId: "x" })));
     } finally {
       onLine(true);
