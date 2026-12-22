@@ -1,4 +1,4 @@
-### KI-2026-12-22-h — The m42 story-cell e2e test timed out once at 1440 and passed on retry
+### KI-2026-12-22-i — The m42 story-cell e2e test timed out once at 1440 and passed on retry
 - **Severity:** cleanup (CI passed on the retry)
 - **Area:** `apps/web/e2e/m42-demo-trips.spec.ts:248` ("every story cell holds what it shows at 1440")
 - **Symptom / What happens:** the test hit its 30s timeout inside `page.evaluate` and passed on
