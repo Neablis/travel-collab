@@ -78,16 +78,16 @@ const PINNED = [
   `apiClient.ts:postTurnOutcome assistant ASSISTANT`,
   `apiClient.ts:applyAssistantProposal assistant ASSISTANT`,
   // pagesClient.ts
-  `pagesClient.ts:createPageShare page ${ID}`,
-  `pagesClient.ts:revokePageShare page ${NYC}`,
+  `pagesClient.ts:createPageShare share ${ID}`,
+  `pagesClient.ts:revokePageShare share ${NYC}`,
   `pagesClient.ts:createPage page ${ID}`,
   `pagesClient.ts:updatePage page ${NYC}`,
   `pagesClient.ts:deletePage page ${NYC}`,
   `pagesClient.ts:pageWrite page ${NYC}`,
   // savedNotebooksClient.ts
-  `savedNotebooksClient.ts:saveNotebookAsTemplate notebook ${NYC}`,
-  `savedNotebooksClient.ts:deleteSavedNotebook notebook ${NYC}`,
-  `savedNotebooksClient.ts:instantiateSavedNotebook notebook ${ID}`,
+  `savedNotebooksClient.ts:saveNotebookAsTemplate page ${NYC}`,
+  `savedNotebooksClient.ts:deleteSavedNotebook page ${NYC}`,
+  `savedNotebooksClient.ts:instantiateSavedNotebook page ${ID}`,
   // account, sign-in and the app lock (M69 part 4)
   `CloseAccountSection.tsx:CloseAccountSection account ACCOUNT`,
   `ConnectedAppsSection.tsx:ConnectedAppsSection account ACCOUNT`,

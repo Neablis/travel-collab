@@ -1871,8 +1871,28 @@ describe("a day's cover", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
     await userEvent.click(await within(band).findByRole("button", { name: "Save position" }));
     await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+    // Said outside the band, which went with the cover.
+    expect(screen.getByText("This cover was removed, so its position was not saved.")).toBeTruthy();
     const add = await screen.findByRole("button", { name: "Add cover" });
     await waitFor(() => expect(add.matches(":focus")).toBe(true));
+  });
+
+  it("leaves focus where a reader moved it while a slow position save was out", async () => {
+    withCover(true);
+    let answer!: (result: unknown) => void;
+    setPositionMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    await userEvent.click(await within(band).findByRole("button", { name: "Save position" }));
+    const elsewhere = screen.getByRole("button", { name: "Unpublish" });
+    act(() => elsewhere.focus());
+    await act(async () => answer(ok({ ...cover, position: 49 })));
+    await waitFor(() => expect(within(band).queryByRole("slider")).toBeNull());
+    // The refocus waits a frame; wait one past it.
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+    expect(elsewhere.matches(":focus")).toBe(true);
   });
 
   it("keeps the slider open and says so when the position cannot be saved", async () => {

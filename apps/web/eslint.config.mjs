@@ -834,10 +834,10 @@ export default [
     // This catches the property on ANY object. On `page.waitForTimeout` both
     // rules fire, so an exemption there names both.
     //
-    // Nothing else in this file sets `no-restricted-properties`. Flat config
-    // REPLACES a rule's options rather than merging them, so a later block that
-    // adds one for `e2e/**` must merge this entry into it, or it silently
-    // switches this off — `check-lint-wall.mjs` fixtures `bob.waitForTimeout`.
+    // No other block sets `no-restricted-properties` for `e2e/**` (the fetch
+    // wall sets it for `src` only). Flat config REPLACES a rule's options rather
+    // than merging them, so a later block that adds one for `e2e/**` must merge
+    // this entry into it, or it silently switches this off — `check-lint-wall.mjs` fixtures `bob.waitForTimeout`.
     files: ["e2e/**/*.ts"],
     rules: {
       "no-restricted-properties": [
