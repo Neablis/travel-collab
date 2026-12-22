@@ -689,6 +689,48 @@ describe("PeopleSection", () => {
       expect(screen.getByText("not yours to change")).toBeTruthy();
     });
 
+    // PR 897 review: a guest added while a toggle was out folded the toggle's unanswered value into
+    // what the section held, so the refusal did not take it back.
+    it("takes a refused guest toggle back after another guest was added meanwhile", async () => {
+      const real = await vi.importActual<typeof import("@/lib/apiClient")>("@/lib/apiClient");
+      const uncle: Guest = {
+        guestId: "guest_uncle",
+        tripId,
+        name: "Uncle",
+        travelling: true,
+        linkedUserId: null,
+        createdBy: "dev-alice",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      fetchTripAccessMock.mockResolvedValue({ ok: true, value: access({ guests: [uncle] }) });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (!String(url).includes("guest_uncle")) return new Response("{}", { status: 500 });
+          await gate;
+          return new Response(JSON.stringify({ error: { message: "nope" } }), { status: 403 });
+        }),
+      );
+      updateGuestMock.mockImplementation((...args: Parameters<typeof real.updateGuest>) => real.updateGuest(...args));
+      createGuestMock.mockResolvedValue({ ok: true, value: { ...uncle, guestId: "guest_aunt", name: "Aunt" } });
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Uncle");
+      openMenu("Uncle");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+      await waitFor(() => expect(within(rowBy("guest-row", "data-guest-id", "guest_uncle")).getByText("Not travelling")).toBeTruthy());
+
+      fireEvent.click(screen.getByRole("button", { name: "Add guest" }));
+      fireEvent.change(screen.getByLabelText("Guest name"), { target: { value: "Aunt" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+      await waitFor(() => expect(createGuestMock).toHaveBeenCalled());
+
+      await act(async () => release());
+      expect(await screen.findByText("nope")).toBeTruthy();
+      expect(within(rowBy("guest-row", "data-guest-id", "guest_uncle")).getByText("Travelling")).toBeTruthy();
+    });
+
     // Trip settings unmounts the section, and a refusal is not in the save light: it waits here.
     it("says a refusal that arrived after the section closed, the next time it opens", async () => {
       const first = render(<PeopleSection tripId={tripId} />);

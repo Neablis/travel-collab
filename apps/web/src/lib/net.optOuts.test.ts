@@ -10,7 +10,7 @@ import { OPT_OUT_REASON } from "@/lib/net";
 // here, which is the review moment; converting a write means deleting its row and
 // adding it to OPTIMISTIC; an `optimistic: false` that is not in the list, or one
 // whose reason changed, fails. M69 part 6 converted the cover writes (a trip's and a playbook
-// day's), the member and invite writes and a notebook's delete; what stays opted out is never-optimistic, a write
+// day's), the member, invite and guest writes and a notebook's delete; what stays opted out is never-optimistic, a write
 // with no cached read, one whose result only the server can compute, or one of the
 // "other" kinds (chat, polls, snapshots, reviews, publish, preferences) that
 // M69 leaves for later.
