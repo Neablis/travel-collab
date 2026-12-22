@@ -221,10 +221,13 @@ describe("ConsentScreen", () => {
   // M62 D8: with two-step sign-in on, Allow is refused without a recent second factor.
   it("opens the fresh check when Allow is refused with a 403, then allows once it passes", async () => {
     const decisions: string[] = [];
+    let factorsAsked = false;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, init?: RequestInit) => {
-        if (String(url) === "/api/account/mfa/factors") {
+        // By path: `send()` asks for an absolute URL.
+        if (new URL(String(url), "http://localhost").pathname === "/api/account/mfa/factors") {
+          factorsAsked = true;
           return Response.json({ enabled: true, factors: [], recoveryCodesLeft: 9 });
         }
         decisions.push((JSON.parse(String(init?.body)) as { decision: string }).decision);
@@ -243,6 +246,7 @@ describe("ConsentScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
 
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("https://evil.example/cb?code=tcc_x"));
+    expect(factorsAsked).toBe(true);
     expect(decisions).toEqual(["allow", "allow"]);
   });
 
@@ -262,7 +266,7 @@ describe("ConsentScreen", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL) =>
-        String(url) === "/api/account/mfa/factors"
+        new URL(String(url), "http://localhost").pathname === "/api/account/mfa/factors"
           ? Response.json({ enabled: true, factors: [], recoveryCodesLeft: 9 })
           : Response.json({ error: "fresh-check-required" }, { status: 403 }),
       ),

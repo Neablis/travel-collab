@@ -764,7 +764,7 @@ describe("a shared day", () => {
       expect(await screen.findByTestId("reviews-empty")).toBeTruthy();
       expect(screen.queryByTestId("review-needs-plan")).toBeNull();
       expect(screen.queryByTestId("review-form")).toBeNull();
-      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/account/plan");
+      expect(fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname)).not.toContain("/api/account/plan");
     });
   });
 
