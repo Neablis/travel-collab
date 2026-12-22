@@ -38,7 +38,8 @@ export function OfflineBar() {
   const showing = !online || (tripId !== null && status.served[tripId] !== undefined);
   return (
     // `data-offline-saved-at` is for the e2e spec, which asserts the bar and its time without parsing prose.
-    <div role="status" data-offline-saved-at={showing ? (savedAt ?? undefined) : undefined}>
+    // `data-offline-showing` turns pull-to-refresh off for the page (globals.css).
+    <div role="status" data-offline-showing={showing || undefined} data-offline-saved-at={showing ? (savedAt ?? undefined) : undefined}>
       {!showing ? null : (
         // `role="none"`: the region above is the status, and a screen reader should not meet two.
         <Banner variant="warning" role="none" className="mx-3 mt-2">
