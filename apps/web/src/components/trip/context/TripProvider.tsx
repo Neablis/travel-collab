@@ -1062,7 +1062,7 @@ export function TripProvider({
         readOnly,
         boardMode: mode,
         canEditBoard,
-        offline,
+        offlineReason: offline ? RECONNECT_TO_EDIT : null,
         draft,
         noteInvites,
         access,

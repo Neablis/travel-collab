@@ -71,7 +71,6 @@ import { isDemoTripId } from "@/lib/demoTrip";
 import { fetchPages } from "@/lib/pagesClient";
 import { cachedRead, DEDUPE } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
-import { RECONNECT_TO_EDIT } from "@/lib/net";
 import { useAssistantShape } from "@/components/assistant/useAssistantShape";
 import { useAssistantVisibility } from "@/components/assistant/useAssistantVisibility";
 import type { RailTab } from "@/components/assistant/AssistantRail";
@@ -195,7 +194,7 @@ function askErrorMessage(error: ApiError): string {
 }
 
 export function TripBoardScreen({ tripId }: { tripId: string }) {
-  const { trip, activeTrip, history, status, error, dispatch, dispatchBatch, applyOutcome, preview, pending, readOnly, myRole, canEditBoard, boardMode, draft, remoteRevision, confirmedSeq, suggestions: tripSuggestions, chatRev, accessLost, access, offline } = useTrip();
+  const { trip, activeTrip, history, status, error, dispatch, dispatchBatch, applyOutcome, preview, pending, readOnly, myRole, canEditBoard, boardMode, draft, remoteRevision, confirmedSeq, suggestions: tripSuggestions, chatRev, accessLost, access, offlineReason } = useTrip();
   // Read by the assistant's `onEvent` when a turn's changes were stored as
   // suggestions; a ref so the handler never holds a render-old list.
   const refreshSuggestions = useRef(tripSuggestions?.refresh);
@@ -1231,11 +1230,9 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
   // "view-only" is a viewer's word: a suggester's badge says Suggester and
   // their drags land in a draft (KI-2026-10-03-c).
   // With no signal `readOnly` is true for someone who may edit, and they are told why, not a role.
-  const readOnlyAssistantReason = offline
-    ? RECONNECT_TO_EDIT
-    : boardMode === "suggest"
-      ? "Suggesting doesn't include the assistant yet."
-      : "You have view-only access to this trip.";
+  const readOnlyAssistantReason =
+    offlineReason ??
+    (boardMode === "suggest" ? "Suggesting doesn't include the assistant yet." : "You have view-only access to this trip.");
 
   const submitAssistantAsk = async (text: string, answer?: AskAnswer) => {
     // A viewer's ask is refused here even though /ask itself admits a viewer

@@ -47,6 +47,8 @@ export function ConflictBar({
   const [seeing, setSeeing] = useState(false);
   const [choice, setChoice] = useState<"mine" | "theirs" | null>(null);
   const [stuck, setStuck] = useState(false);
+  // The wait is over and Keep mine is on its way: it can no longer be taken back or chosen over.
+  const [sending, setSending] = useState(false);
   // Choosing unmounts the focused button, so focus goes to Undo, and Undo gives it back.
   const undoRef = useRef<HTMLButtonElement>(null);
   const mineRef = useRef<HTMLButtonElement>(null);
@@ -72,8 +74,12 @@ export function ConflictBar({
         setChoice(null);
       };
       const taken = keep.current.onKeepMine?.();
-      if (taken instanceof Promise) void taken.then(settle);
-      else settle(taken);
+      if (!(taken instanceof Promise)) return settle(taken);
+      setSending(true);
+      void taken.then((put) => {
+        setSending(false);
+        settle(put);
+      });
     }, CONFLICT_UNDO_MS);
     return () => clearTimeout(timer);
   }, [choice]);
@@ -81,11 +87,13 @@ export function ConflictBar({
   const canChoose = onKeepMine !== undefined;
   const ready = !canChoose || conflict.adopted;
   const copy = () => void navigator.clipboard?.writeText(mineText).catch(() => undefined);
+  // A browser that cannot store the record holds it in memory, and must not be said to have saved it.
+  const kept = conflict.unkept ? "only until this page is reloaded" : "on this device";
   const why = !canChoose
-    ? "Your edits couldn't be saved here. They're kept on this device until you discard them."
+    ? `Your edits couldn't be saved here. They're kept ${conflict.unkept ? kept : "on this device until you discard them"}.`
     : conflict.kind === "changed"
-      ? "This page changed while your edits were waiting. Both versions are kept."
-      : `Your edits couldn't be saved: ${conflict.message}${/[.!?]$/.test(conflict.message) ? "" : "."} They're kept on this device.`;
+      ? `This page changed while your edits were waiting. Both versions are kept${conflict.unkept ? ` ${kept}` : ""}.`
+      : `Your edits couldn't be saved: ${conflict.message}${/[.!?]$/.test(conflict.message) ? "" : "."} They're kept ${kept}.`;
 
   return (
     <Banner
@@ -94,10 +102,13 @@ export function ConflictBar({
       data-testid="conflict-bar"
       actions={
         choice !== null ? (
+          // While sending it is the same button, pending: it takes no press, and focus stays on it.
           <Button
             ref={undoRef}
             variant="secondary"
             size="sm"
+            pending={sending}
+            pendingLabel="Keeping yours"
             onClick={() => {
               undone.current = choice;
               setChoice(null);
@@ -133,7 +144,7 @@ export function ConflictBar({
         )
       }
     >
-      {choice === null ? (stuck ? "Yours can't be put back on this page. It is still kept on this device." : why) : choice === "mine" ? "Keeping yours. Theirs is replaced." : canChoose ? "Keeping theirs. Yours is discarded." : "Discarding yours."}
+      {choice === null ? (stuck ? `Yours can't be put back on this page. It is still kept ${kept}.` : why) : choice === "mine" ? "Keeping yours. Theirs is replaced." : canChoose ? "Keeping theirs. Yours is discarded." : "Discarding yours."}
       {!canChoose && choice === null ? <p className="mt-2 whitespace-pre-wrap break-words">{mineText}</p> : null}
       {seeing && choice === null ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">

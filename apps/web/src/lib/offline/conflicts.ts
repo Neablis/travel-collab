@@ -35,6 +35,8 @@ export type ConflictRecord = {
   at: string;
   /** Whether the screen already shows the server's version beside these words. A replay's record is not adopted until a screen does. */
   adopted: boolean;
+  /** This browser cannot store it: it is held in memory, and a reload loses it. Filled by `record()`. */
+  unkept?: boolean;
   /** Who typed it: only that account's copy holds it. Filled by `record()`. */
   account?: string;
   /** Whose words these are (`OutboxEntry.lineage`), so later words typed on top of them replace them. */
@@ -73,12 +75,15 @@ export function createConflicts(source: Source, attached: () => string | null = 
       if (adapter === null) return false;
       // Another tab may have signed in as someone else and taken the copy: these words are not theirs.
       if ((await adapter.account()) !== (record.account ?? null)) return false;
-      const entry = { key: PREFIX + record.id, value: record, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION };
+      // A memory-only copy takes it, for `hydrate` to read back, but it is not kept and says so.
+      const held: ConflictRecord = adapter.volatile ? { ...record, unkept: true } : record;
+      if (adapter.volatile) set(snapshot.map((r) => (r.id === record.id ? held : r)));
+      const entry = { key: PREFIX + record.id, value: held, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION };
       if (!(await adapter.put(entry, record.account))) return false;
       unwritten.delete(record.id!);
       reading.forEach((read) => read.written.add(record.id!));
       announce();
-      return true;
+      return !adapter.volatile;
     } catch {
       return false;
     }
@@ -132,7 +137,7 @@ export function createConflicts(source: Source, attached: () => string | null = 
 
     /**
      * Keeps `record`, beside any already under its key. In memory first, so the
-     * bar shows at once. Resolves whether the DEVICE holds it: the outbox removes
+     * bar shows at once. Resolves whether the DEVICE holds it past a reload: the outbox removes
      * a refused write only on `true`.
      */
     async record(record: ConflictRecord): Promise<boolean> {

@@ -24,6 +24,13 @@ describe("the conflict record", () => {
     expect(reloaded.getSnapshot()).toEqual([expect.objectContaining(record("page:a"))]);
   });
 
+  // PR 902 review: a browser with no IndexedDB holds the copy in memory, which a reload loses.
+  it("does not count a memory-only copy as kept, and says so on the record", async () => {
+    const store = createConflicts(async () => ({ ...memoryAdapter(), volatile: true }));
+    expect(await store.record(record("page:a"))).toBe(false);
+    expect(store.getSnapshot()).toEqual([expect.objectContaining({ unkept: true })]);
+  });
+
   // A second refusal was typed on their version and does not hold the first one's words.
   it("keeps an unresolved record beside a later refusal for the same page, oldest first", async () => {
     const adapter = memoryAdapter();

@@ -178,13 +178,13 @@ describe("TripProvider — offline", () => {
     act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
   };
   function ReadOnlyProbe() {
-    const { readOnly, canEditBoard, offline, error, dispatch, dispatchBatch } = useTrip();
+    const { readOnly, canEditBoard, offlineReason, error, dispatch, dispatchBatch } = useTrip();
     const [batch, setBatch] = useState("unsent");
     return (
       <div>
         <span data-testid="readOnly">{String(readOnly)}</span>
         <span data-testid="canEdit">{String(canEditBoard)}</span>
-        <span data-testid="offline">{String(offline)}</span>
+        <span data-testid="offlineReason">{String(offlineReason)}</span>
         <span data-testid="error">{error ?? "none"}</span>
         <button onClick={() => void dispatch({ type: "AddDay", tripId: "x", dayId: "d9" } as never)}>dispatch</button>
         {/* Undo takes its own gate: history is not a queued edit. */}
@@ -206,7 +206,7 @@ describe("TripProvider — offline", () => {
     setOnLine(false);
     expect(screen.getByTestId("readOnly").textContent).toBe("true");
     expect(screen.getByTestId("canEdit").textContent).toBe("false");
-    expect(screen.getByTestId("offline").textContent).toBe("true");
+    expect(screen.getByTestId("offlineReason").textContent).toBe("Reconnect to edit");
 
     fireEvent.click(screen.getByRole("button", { name: "undo" }));
     expect(screen.getByTestId("error").textContent).toBe("Reconnect to edit");

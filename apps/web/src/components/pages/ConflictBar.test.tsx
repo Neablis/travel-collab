@@ -116,6 +116,26 @@ describe("ConflictBar", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 
+  // PR 902 review: the rename was already sent, yet Undo and then Keep theirs were still offered,
+  // and its answer landed over whichever was chosen.
+  it("offers nothing to take back or choose while Keep mine is being sent", async () => {
+    const { onKeepMine } = mount();
+    let answer!: (taken: boolean) => void;
+    onKeepMine.mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)));
+    await user().click(screen.getByRole("button", { name: "Keep mine" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(CONFLICT_UNDO_MS)));
+    for (const name of ["Undo", "Keep theirs", "Keep mine", "See both"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    await act(async () => answer(false));
+    expect(screen.getByRole("button", { name: "Keep theirs" })).toBeTruthy();
+  });
+
+  it("does not say the words are kept on this device when this browser cannot keep them", () => {
+    mount({ unkept: true });
+    const said = screen.getByRole("status").textContent;
+    expect(said).not.toContain("on this device");
+    expect(said).toContain("until this page is reloaded");
+  });
+
   it("ends a server's code with a full stop before the sentence after it", () => {
     mount({ kind: "refused", message: "not-found" });
     expect(screen.getByRole("status").textContent).toContain("couldn't be saved: not-found. They're kept");
