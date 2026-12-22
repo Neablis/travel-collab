@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-import { checkLinks } from "../check-preview-links.mjs";
+import { checkLinks, previewHrefs } from "../check-preview-links.mjs";
 import { GATED_REASON } from "../preview-auth.mjs";
 
 /** A stub preview: `routes` maps a path to a status, "drop" to close the socket unanswered, or a list of those, one per hit. A 3xx points at `/ok`. */
@@ -89,4 +89,9 @@ test("sends the credential to the preview, and only when one is given", async (t
   assert.deepEqual(await checkLinks({ baseUrl, hrefs: ["/a"], headers: { authorization: "Basic dTpw" } }), []);
   assert.equal((await checkLinks({ baseUrl, hrefs: ["/a"] })).length, 1);
   assert.deepEqual(seen, ["Basic dTpw", undefined]);
+});
+
+test("asks a preview for no live cell, which only production holds", () => {
+  const cells = [{ href: "/playbooks/day/a" }, { href: "/playbooks/day/b", live: "Portugal" }];
+  assert.deepEqual(previewHrefs({ cells }), ["/playbooks/day/a"]);
 });

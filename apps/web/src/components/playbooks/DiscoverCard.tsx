@@ -92,17 +92,17 @@ export function cityChips(
 const PREVIEW_FLOOR = ["", "min-h-5", "min-h-11", "min-h-17"] as const;
 
 /**
- * How much of the grid a card takes (2026-12-16, Mitchell: *"more variability
- * in the cards sizes … give the page more texture"*):
+ * How much of the grid a card takes, on `lg`'s three columns (2026-12-16,
+ * Mitchell: *"more variability in the cards sizes … give the page more
+ * texture"*):
  *
  * - `standard`: one cell.
- * - `tall`: one column, two rows from `sm` up — a covered day, whose photo
- *   takes the extra height.
- * - `feature`: the whole row from `sm` up (two columns there, three from
- *   `lg`), photo beside the words from `lg` — a covered day that is popular.
+ * - `tall`: one column, two rows, whose photo takes the extra height.
+ * - `wide`: two columns, one row.
+ * - `feature`: the whole row, photo beside the words.
  *
- * `wide` (two columns) is the size the M50 rhythm drew, kept for a caller that
- * wants it.
+ * On two columns (`sm`) `tall` and `feature` stand two rows and the rest are one
+ * cell; on one column every card is one cell.
  */
 export type CardSize = "feature" | "wide" | "tall" | "standard";
 
@@ -121,25 +121,38 @@ export function popularity(day: Pick<DiscoverDay, "adds" | "reviewCount" | "rati
 }
 
 /**
+ * The rows a Discover page is laid in on three columns, in turn: each fills
+ * whole rows when its cards are placed in order, so no mix of them leaves a
+ * hole. One turn and the first two again are the page's 24 cards.
+ */
+const BANDS: readonly (readonly CardSize[])[] = [
+  ["feature"],
+  ["tall", "standard", "standard", "standard", "standard"],
+  ["standard", "wide"],
+  ["standard", "standard", "tall", "standard", "standard"],
+  ["wide", "standard"],
+  ["standard", "standard", "standard"],
+];
+
+/**
  * **The size of every card on a Discover page, worked out from the days
  * themselves.**
  *
  * - No photo: always `standard`. A card of words has nothing to fill a bigger cell with.
- * - A photo and popular: `feature`. Popular is at least `FEATURE_FLOOR` and in
- *   the page's top fifth, at most one in every `FEATURE_EVERY` cards.
- * - Any other photo: every other one is `tall`, the rest `standard`, so covered
- *   days alternate between one cell and two.
+ * - Otherwise the page goes through `BANDS`, skipping one whose bigger card
+ *   would fall on a day with no photo, or that has too few days left to fill it.
+ * - A photo and popular, at the head of a row: `feature`, ahead of its turn.
+ *   Popular is at least `FEATURE_FLOOR` and in the page's top fifth.
+ * - At most one feature in every `FEATURE_EVERY` cards.
+ *
+ * Popularity alone cannot decide the features (Mitchell, 2026-12-22): most of
+ * the library has never been added to a trip, so none was ever drawn.
  *
  * **The cards keep the page's order, and leave no holes** (PR 880 review). The
  * grid's dense flow could fill a hole with a later card, which put it above an
  * earlier one, out of the sort and out of the tab order. So the grid flows in
- * order, and the sizes are picked so it needs nothing filled:
- *
- * - Below `lg` every card is one column wide (a feature stands two rows tall
- *   there, like a tall card), and cards one column wide never leave a hole.
- * - On `lg`'s three columns a feature takes a whole row, so it is only given
- *   where the next free cell starts an empty row; anywhere else it is drawn as
- *   any other photo day. `placeOnThree` walks the grid as the browser fills it.
+ * order over whole bands. Below `lg` every card is one column wide, and those
+ * never leave a hole.
  */
 export function discoverSizes(
   days: readonly Pick<DiscoverDay, "cover" | "adds" | "reviewCount" | "rating">[],
@@ -147,63 +160,32 @@ export function discoverSizes(
   const scores = days.map(popularity);
   const ranked = [...scores].sort((a, b) => b - a);
   // The page's top fifth: the score of the card at the 20% mark, at least one card.
-  const cut = ranked[Math.max(0, Math.ceil(days.length / 5) - 1)] ?? Infinity;
-  const grid = placeOnThree();
+  const cut = Math.max(FEATURE_FLOOR, ranked[Math.max(0, Math.ceil(days.length / 5) - 1)] ?? 0);
+  const sizes: CardSize[] = [];
+  let turn = 0;
   let lastFeature = -Infinity;
-  let covered = 0;
-  return days.map((day, i) => {
-    let size: CardSize = "standard";
-    if (day.cover !== null) {
-      const score = scores[i]!;
-      if (score >= FEATURE_FLOOR && score >= cut && i - lastFeature >= FEATURE_EVERY && grid.rowIsFree()) {
-        lastFeature = i;
-        size = "feature";
-      } else {
-        covered += 1;
-        size = covered % 2 === 1 ? "tall" : "standard";
+  while (sizes.length < days.length) {
+    const at = sizes.length;
+    const mayFeature = days[at]!.cover !== null && at - lastFeature >= FEATURE_EVERY;
+    let band: readonly CardSize[] | undefined;
+    if (mayFeature && scores[at]! >= cut) {
+      band = ["feature"];
+    } else {
+      const fits = (sizesInBand: readonly CardSize[]) =>
+        at + sizesInBand.length <= days.length &&
+        sizesInBand.every((size, i) => size === "standard" || (size === "feature" ? mayFeature : days[at + i]!.cover !== null));
+      const skip = BANDS.findIndex((_, i) => fits(BANDS[(turn + i) % BANDS.length]!));
+      if (skip !== -1) {
+        band = BANDS[(turn + skip) % BANDS.length]!;
+        turn += skip + 1;
       }
     }
-    grid.place(size);
-    return size;
-  });
-}
-
-/**
- * The `lg` grid's three columns, filled as CSS grid's in-order auto-placement
- * fills them: each card at the first free cell from where the last one went.
- * `rowIsFree` says whether a full-row card would go there without a hole.
- */
-function placeOnThree() {
-  const COLUMNS = 3;
-  const taken = new Set<string>();
-  const free = (row: number, col: number) => !taken.has(`${row},${col}`);
-  let row = 0;
-  let col = 0;
-  // Moves the cursor to the next free cell, row by row.
-  const next = () => {
-    while (!free(row, col)) {
-      col += 1;
-      if (col === COLUMNS) {
-        col = 0;
-        row += 1;
-      }
-    }
-  };
-  return {
-    rowIsFree() {
-      next();
-      return col === 0 && free(row, 1) && free(row, 2);
-    },
-    place(size: CardSize) {
-      next();
-      if (size === "feature") {
-        for (let c = 0; c < COLUMNS; c += 1) taken.add(`${row},${c}`);
-      } else {
-        taken.add(`${row},${col}`);
-        if (size === "tall") taken.add(`${row + 1},${col}`);
-      }
-    },
-  };
+    // One or two days left and no photo to widen: the last row runs short.
+    band ??= days.slice(at).map(() => "standard");
+    if (band[0] === "feature") lastFeature = at;
+    sizes.push(...band);
+  }
+  return sizes;
 }
 
 /**
@@ -386,7 +368,7 @@ export function DiscoverCard({
       level={headingLevel}
       className={cn(
         "text-md font-medium leading-snug",
-        wide && "sm:text-lg",
+        wide && "lg:text-lg",
         feature && "lg:text-xl",
         sea !== null && "line-clamp-3",
       )}
@@ -588,7 +570,7 @@ export function DiscoverCard({
       data-size={size}
       className={cn(
         "flex flex-col rounded-lg",
-        wide && "sm:col-span-2",
+        wide && "lg:col-span-2",
         // Below `lg` a feature is a tall card; on `lg` it takes the row (`discoverSizes`).
         feature && cn("sm:row-span-2 lg:col-span-3 lg:row-span-1", cover !== null && "lg:flex-row"),
         tall && "sm:row-span-2",
@@ -627,16 +609,19 @@ export function DiscoverCard({
           <CoverImage
             photo={cover}
             veil="strip"
+            // How wide the photo is drawn, which is not how wide the card is: a
+            // landscape photo cropped to a tall card's 360 by 465 is drawn about
+            // 700 wide, and naming the card's width got a small file blown up.
             sizes={
-              feature
-                ? "(min-width: 1024px) 560px, (min-width: 640px) 50vw, 100vw"
+              feature || tall
+                ? "(min-width: 640px) 720px, 100vw"
                 : wide
-                ? "(min-width: 1024px) 740px, 100vw"
-                : "(min-width: 1024px) 360px, (min-width: 640px) 50vw, 100vw"
+                  ? "(min-width: 1024px) 740px, (min-width: 640px) 50vw, 100vw"
+                  : "(min-width: 1024px) 360px, (min-width: 640px) 50vw, 100vw"
             }
             className={cn(
               "flex min-h-37.5 shrink-0 flex-col justify-end",
-              wide && "sm:min-h-56",
+              wide && "lg:min-h-56",
               // A tall card's spare height goes to its photo first.
               tall && "sm:min-h-64 sm:grow",
               // A tall card's photo below `lg`; beside the words from `lg`, half the row.
