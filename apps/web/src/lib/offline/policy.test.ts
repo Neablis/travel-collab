@@ -65,7 +65,7 @@ describe("writeModeFor: what a write does with no signal", () => {
 
   it("says nothing of a write the table has no row for: it fails as it always did", () => {
     expect(writeModeFor("account", [])).toBeNull();
-    expect(writeModeFor("page", [tripKeys.history(TRIP)])).toBeNull();
+    expect(writeModeFor("chat", [tripKeys.history(TRIP)])).toBeNull();
     expect(writeModeFor(undefined, [])).toBeNull();
   });
 });

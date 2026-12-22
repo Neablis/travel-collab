@@ -20,7 +20,8 @@ import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { conflicts } from "@/lib/offline/conflicts";
 import { outbox } from "@/lib/offline/outbox";
-import { updatePage } from "@/lib/pagesClient";
+import { deletePage, updatePage } from "@/lib/pagesClient";
+import { createGuest, createTripInvite, removeGuest, removeMember, revokeTripInvite, setTravelling, setTripCoverPosition } from "@/lib/apiClient";
 import { memoryAdapter, openDeviceStore, SCHEMA_VERSION } from "@/lib/offline/store";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -581,6 +582,36 @@ describe("send with no signal", () => {
     expect(toResult(err).error).toMatchObject({ status: 0, code: OFFLINE_REFUSED_CODE, message: "Reconnect to edit" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getSendFailures()).toEqual([]);
+  });
+
+  // These name no `target`: without a say from their family they went to the network, failed there, and
+  // stayed in the save light's Retry, which would later send a removal the person took as failed.
+  it.each([
+    ["marking a member not travelling", () => setTravelling(TRIP, "u1", false)],
+    ["removing a member", () => removeMember(TRIP, "u1")],
+    ["making an invite", () => createTripInvite(TRIP, { email: null, role: "editor" })],
+    ["revoking an invite", () => revokeTripInvite(TRIP, "inv_1")],
+    ["adding a guest", () => createGuest(TRIP, "Grandma")],
+    ["removing a guest", () => removeGuest(TRIP, "guest_1")],
+    ["deleting a notebook page", () => deletePage(TRIP, PAGE)],
+    ["moving the trip's cover", () => setTripCoverPosition(TRIP, 20)],
+  ])("refuses %s with Reconnect to edit, sends nothing, and leaves no failure to retry", async (_name, write) => {
+    const result = await write();
+    expect(result).toMatchObject({ ok: false, error: { status: 0, code: OFFLINE_REFUSED_CODE, message: "Reconnect to edit" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  // A write that failed with a signal is still unsent: Retry pressed without one must not lose it.
+  it("keeps a failed write listed when Retry is pressed with no signal", async () => {
+    setOnline(true);
+    fetchMock.mockResolvedValue(new Response("{}", { status: 500 }));
+    await removeMember(TRIP, "u1");
+    setOnline(false);
+    retryFailedSends();
+    await Promise.resolve();
+    expect(getSendFailures()).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a write the table says nothing of to fail as it always did", async () => {

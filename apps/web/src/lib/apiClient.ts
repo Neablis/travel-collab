@@ -407,7 +407,7 @@ export async function leaveTrip(tripId: string): Promise<ApiResult<{ ok: true }>
     }
     return { ok: true, value: { ok: true } };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -611,7 +611,7 @@ export async function createTripInvite(
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -637,7 +637,7 @@ export async function revokeTripInvite(
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -662,7 +662,7 @@ async function writeMember(
     );
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -762,7 +762,7 @@ async function writeGuest(
     const res = await send({ path, ...init }, { family: "trip", affects: [change], scope, removes });
     return await readV1Json(res, (data) => Guest.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -797,7 +797,7 @@ export async function createGuest(tripId: string, name: string): Promise<ApiResu
     );
     return await readV1Json(res, (data) => Guest.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 

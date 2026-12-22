@@ -34,10 +34,10 @@ export type PolicyRow = {
    */
   refusal?: "trip" | "key";
   /**
-   * A write family whose writes name no key, and which this row's `writes`
-   * answers for: the board's units.
+   * Write families whose writes name no key in `target`, and which this row's
+   * `writes` answers for: the board's units, the trip's settings, a new page.
    */
-  unkeyed?: string;
+  unkeyed?: readonly string[];
   /** The `code` of a 409 that means the document this family holds changed under a queued write. */
   changedCode?: string;
   /**
@@ -76,7 +76,8 @@ export function policyFor(key: string): PolicyRow | null {
  * of nothing else. A write names the device keys it changes (`target`); the first with
  * a row says it (`key` is then what the outbox merges on). A write that names
  * none is judged by its family, by the row that answers for it (`unkeyed`: the
- * board's units, refused since the board is read-only offline, D4). `null` is a
+ * board's units, refused since the board is read-only offline, D4; a member,
+ * guest or page delete, which the outbox cannot carry). `null` is a
  * write the table says nothing about, which fails as it always did.
  */
 export function writeModeFor(family: string | undefined, keys: readonly string[]): { mode: WriteMode; key: string | null } | null {
@@ -84,7 +85,7 @@ export function writeModeFor(family: string | undefined, keys: readonly string[]
     const row = policyFor(key);
     if (row?.persist) return { mode: row.writes, key };
   }
-  const row = offlinePolicy.find((candidate) => candidate.unkeyed !== undefined && candidate.unkeyed === family);
+  const row = offlinePolicy.find((candidate) => family !== undefined && candidate.unkeyed?.includes(family));
   return row ? { mode: row.writes, key: null } : null;
 }
 

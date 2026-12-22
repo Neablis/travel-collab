@@ -129,9 +129,10 @@ offlinePolicy.push(
       return page !== null && key === tripKeys.page(page.tripId, page.id) ? page : undefined;
     },
   }),
-  keep("pages", "pages", NotebookListShape, "refuse", { refill: refillList }),
+  keep("pages", "pages", NotebookListShape, "refuse", { unkeyed: ["page"], refill: refillList }),
   keep("detail", "detail", TripDetail, "refuse", {
-    unkeyed: "units",
+    // Everything else that changes a trip: its members, invites, guests, cover, snapshots and links.
+    unkeyed: ["units", "trip", "cover", "snapshot", "share"],
     refill: (_kept, { answer }, key) => {
       const detail = carried(answer, "detail") as TripDetail | undefined;
       return detail !== undefined && key === tripKeys.detail(detail.tripId) ? detail : undefined;

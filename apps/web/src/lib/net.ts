@@ -347,8 +347,10 @@ export function getSendFailures(): readonly SentFailure[] {
  * behind them, or it would be overtaken the same way.
  */
 export function retryFailedSends(): void {
-  const batch = [...failed].sort((a, b) => a.order - b.order);
-  setFailed([]);
+  // With no signal, a write the table refuses would be refused and lost, so it stays listed.
+  const kept = failed.filter(({ options }) => isOffline() && heldBy(options)?.mode === "refuse");
+  const batch = failed.filter((entry) => !kept.includes(entry)).sort((a, b) => a.order - b.order);
+  setFailed(kept);
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
   }
