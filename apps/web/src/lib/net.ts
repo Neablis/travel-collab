@@ -1,10 +1,9 @@
-import { PAGE_CHANGED_CODE } from "@tc/contracts";
 import { BASE_URL } from "@/config";
 import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
 import { conflicts } from "@/lib/offline/conflicts";
 import { attachedAccount, deviceCopy } from "@/lib/offline/device";
 import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
-import { writeModeFor } from "@/lib/offline/policy";
+import { policyFor, writeModeFor } from "@/lib/offline/rules";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
 // writes, polls and keepalive flushes all go through `send()`; the fetch wall
@@ -166,13 +165,6 @@ export type SendOptions = {
    * too large for that.
    */
   keepalive?: boolean;
-  /**
-   * The caller reports this write's failure to the person itself (the cover band
-   * and picker show their own message), so the save light must not count it a
-   * second time, nor offer a Retry that would change what the caller shows behind
-   * its back. The change still comes back off the cached reads.
-   */
-  selfReported?: true;
   /**
    * Queue on this write's keys: it goes on the wire after the writes already queued there, and later
    * writes to those keys queue behind it. The change still shows at once. Retry's (`retryFailedSends`).
@@ -362,6 +354,21 @@ export function retryFailedSends(): void {
   }
 }
 
+const retryListeners = new Set<{ scope: string; listener: () => void }>();
+
+/**
+ * Calls `listener` when a Retry's write under `scope` lands; returns the unsubscribe. Nobody awaits
+ * that write, so what it moved besides its own cached reads (a trip's per-person totals) is read
+ * again by whoever holds it, not by the screen that first sent it.
+ */
+export function subscribeRetriedWrites(scope: string, listener: () => void): () => void {
+  const entry = { scope, listener };
+  retryListeners.add(entry);
+  return () => {
+    retryListeners.delete(entry);
+  };
+}
+
 /** Forget the failed writes without sending them. For tests. */
 export function clearSendFailures(): void {
   confirmedOrder.clear();
@@ -525,7 +532,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     } else write?.rollback();
   } catch (err) {
     write?.rollback();
-    if (write && !options.selfReported) {
+    if (write) {
       recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error", order, null);
     }
     throw err;
@@ -534,7 +541,10 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     if (scope !== undefined) endWrite(scope);
   }
   if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
-  if (write && !res.ok && !options.selfReported) {
+  if (res.ok && scope !== undefined && options.inOrder === true) {
+    for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
+  }
+  if (write && !res.ok) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);
   }
   return res;
@@ -618,6 +628,10 @@ async function ownDoing(entry: OutboxEntry): Promise<Delivery | null> {
   return null;
 }
 
+/** Whether a refusal says the document itself moved under the queued write: the one a person chooses over. */
+const movedUnder = (entry: OutboxEntry, code: unknown): boolean =>
+  code !== undefined && code === policyFor(entry.key)?.changedCode;
+
 /** Sends one queued write, as `send()` would, and says what it came to. */
 async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
   const { path, method, headers, body } = entry.request;
@@ -639,7 +653,7 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
     if (res.status === 409) {
       // A 409 with no code is the trip moving under the request: the route asks for another try.
-      if (data.code !== PAGE_CHANGED_CODE) return { kind: "retry", only: "key" };
+      if (!movedUnder(entry, data.code)) return { kind: "retry", only: "key" };
       const own = rebased ? ({ kind: "retry", only: "key" } as const) : await ownDoing(entry);
       if (own !== null) return own;
     }
@@ -667,7 +681,7 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
   if (entry.account !== attachedAccount()) return false;
   return conflicts.record({
     key: entry.key,
-    kind: refused.code === PAGE_CHANGED_CODE ? "changed" : "refused",
+    kind: movedUnder(entry, refused.code) ? "changed" : "refused",
     mine,
     base: typeof base === "string" ? base : null,
     message: refused.message,

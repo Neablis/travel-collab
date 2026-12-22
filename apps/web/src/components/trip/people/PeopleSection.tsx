@@ -231,10 +231,12 @@ export function PeopleSection({
   // writes. `null` while the access read is still out, the way the members'
   // list is.
   //
-  // A write's own answer folds in on top (see `runGuestWrite`) until the
-  // re-read that write triggered lands and replaces the list wholesale —
-  // the folded answer is provisional by construction.
-  const [guests, setGuests] = useState<Guest[] | null>(provided?.guests ?? null);
+  // A guest write shows on `access` before its answer, as a member write does.
+  // The answer then folds in (see `runGuestWrite`) until the re-read that
+  // write triggered lands and replaces the list wholesale.
+  const guests = access?.guests ?? null;
+  const shown = useRef(access);
+  shown.current = access;
   const [guestError, setGuestError] = useState<string | null>(null);
   const [addingGuest, setAddingGuest] = useState(false);
   const [guestName, setGuestName] = useState("");
@@ -246,26 +248,32 @@ export function PeopleSection({
   const held = useRef<TripAccess | null>(provided ?? null);
   const adopt = useCallback((value: TripAccess) => {
     if (isOlder(value, held.current)) return;
-    held.current = value;
-    setAccess(value);
-    // Adopted with the access read, in the same render — no second read, and
-    // no extra render cycle of its own. A provisional `guest_temp-…` row
+    // A provisional `guest_temp-…` row
     // rides along: its POST is still in flight, and the POST's answer (or
     // failure) reconciles it — the swap looks for the temp id, the rollback
     // removes it. Without this the wholesale replace drops the optimistic
     // row, the in-flight swap has nothing to swap into, and a quick re-add
     // can land twice (the server has no name uniqueness). Temp ids are
     // client-minted, so they can never collide with the server's list.
-    setGuests((current) => {
-      const pending = (current ?? []).filter(
-        (g) => g.guestId.startsWith("guest_temp-") && !value.guests.some((n) => n.guestId === g.guestId),
-      );
-      return [...value.guests, ...pending];
-    });
+    const pending = (held.current?.guests ?? []).filter(
+      (g) => g.guestId.startsWith("guest_temp-") && !value.guests.some((n) => n.guestId === g.guestId),
+    );
+    held.current = pending.length === 0 ? value : { ...value, guests: [...value.guests, ...pending] };
+    setAccess(held.current);
     reportInvites.current?.(value.invites.some((i) => i.status === "pending"));
     // Cleared on success: a retry that worked must not leave the previous
     // failure sitting next to fresh, correct data.
     setError(null);
+  }, []);
+
+  /** Changes the guest list on screen: a write's answer, or a guest still being created. */
+  const foldGuests = useCallback((change: (list: Guest[]) => Guest[]) => {
+    const now = shown.current;
+    if (now === null) return;
+    const next = { ...now, guests: change(now.guests) };
+    shown.current = next;
+    held.current = next;
+    setAccess(next);
   }, []);
 
   const load = useCallback(async () => {
@@ -304,7 +312,7 @@ export function PeopleSection({
         setGuestError(result.error.message);
         return false;
       }
-      setGuests((current) => apply(current ?? [], result.value));
+      foldGuests((list) => apply(list, result.value));
       setGuestError(null);
       onAccessChanged?.();
       return true;
@@ -341,7 +349,7 @@ export function PeopleSection({
       createdBy: "",
       createdAt: "",
     };
-    setGuests((current) => [...(current ?? []), provisional]);
+    foldGuests((list) => [...list, provisional]);
     setGuestError(null);
     const ok = await runGuestWrite(
       () => createGuest(tripId, name),
@@ -354,7 +362,7 @@ export function PeopleSection({
     } else {
       // The write failed: the provisional row goes, and the error below says
       // what the server answered.
-      setGuests((current) => (current ?? []).filter((g) => g.guestId !== tempId));
+      foldGuests((list) => list.filter((g) => g.guestId !== tempId));
     }
   }
 
@@ -366,14 +374,12 @@ export function PeopleSection({
   }
 
   async function linkGuestToMember(guest: Guest, userId: string) {
-    if (
-      await runGuestWrite(
-        () => linkGuest(tripId, guest.guestId, userId),
-        (list, answered) => list.map((g) => (g.guestId === answered.guestId ? answered : g)),
-      )
-    ) {
-      setLinkingGuest(null);
-    }
+    // Closed at once: the row shows the link before the answer, and a refusal is said under the list.
+    setLinkingGuest(null);
+    await runGuestWrite(
+      () => linkGuest(tripId, guest.guestId, userId),
+      (list, answered) => list.map((g) => (g.guestId === answered.guestId ? answered : g)),
+    );
   }
 
   /** Runs a member write and applies the `TripAccess` it answers with. */
@@ -407,8 +413,9 @@ export function PeopleSection({
 
   async function confirm(action: Confirming) {
     setBusy(true);
-    // These two show at once, so their dialog does not stay over the list while the server answers.
-    if (action.kind === "revoke" || action.kind === "remove") setConfirming(null);
+    // All but leaving show at once, so their dialog does not stay over the list while the server answers.
+    // Leaving has nothing to show: it ends on Home, and only once the server has let you go.
+    if (action.kind !== "leave") setConfirming(null);
     try {
       if (action.kind === "revoke") {
         const result = await revokeTripInvite(tripId, action.invite.inviteId);

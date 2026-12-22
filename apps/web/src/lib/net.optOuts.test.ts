@@ -41,10 +41,6 @@ const PINNED = [
   // members, invites, guests
   `apiClient.ts:createTripInvite trip ${ID}`,
   `apiClient.ts:createGuest trip ${ID}`,
-  `apiClient.ts:updateGuest trip ${NOREAD}`,
-  `apiClient.ts:removeGuest trip ${NOREAD}`,
-  `apiClient.ts:linkGuest trip ${NOREAD}`,
-  `apiClient.ts:unlinkGuest trip ${NOREAD}`,
   `apiClient.ts:acceptInvite trip ${ID}`,
   // suggestions
   `apiClient.ts:createTripSuggestion trip ${NYC}`,
@@ -119,6 +115,7 @@ const PINNED = [
 const OPTIMISTIC = [
   `apiClient.ts:revokeTripInvite trip`,
   `apiClient.ts:writeMember trip`,
+  `apiClient.ts:writeGuest trip`,
   `apiClient.ts:putCover cover`,
   `apiClient.ts:deleteCover cover`,
   `apiClient.ts:setTripCoverPosition cover`,
@@ -143,10 +140,7 @@ const NAMED_BY_THE_PLAN = [
   "createTripInvite",
   "revokeTripInvite",
   "writeMember",
-  "updateGuest",
-  "removeGuest",
-  "linkGuest",
-  "unlinkGuest",
+  "writeGuest",
   "resolveSuggestionChange",
   "acceptSuggestionChanges",
   "restoreTripSnapshot",
@@ -217,15 +211,14 @@ function scan(source: string, file: string): Scan {
   }
   // The row scan above only finds opt-outs that exist. A write that has none, or whose opt-out
   // lives in a const elsewhere, shows up there as nothing at all, so look at every `send(` for a
-  // request that is not a plain read. The one pass-through is `writeGuest`'s `...optOut`: its
-  // callers hold the flat literals, and the rows above pin them.
+  // request that is not a plain read.
   for (const { text, index } of sendCalls(source)) {
     const mayWrite = /method|\.\.\./.test(text);
     const affects = /\baffects\s*:/.test(text);
     if (affects) {
       optimistic.push(`${basename(file)}:${enclosingFunction(source, index)} ${/family: "([\w-]+)"/.exec(text)?.[1] ?? "?"}`);
     }
-    if (mayWrite && !affects && !/optimistic\s*:\s*false/.test(text) && !/\.\.\.optOut\b/.test(text)) {
+    if (mayWrite && !affects && !/optimistic\s*:\s*false/.test(text)) {
       problems.push(`${file}:${enclosingFunction(source, index)}: a write with no flat opt-out`);
     }
   }

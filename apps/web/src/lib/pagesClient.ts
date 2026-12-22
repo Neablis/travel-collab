@@ -10,6 +10,7 @@ import {
   type UpdatePageInput,
 } from "@tc/contracts";
 import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult, affect } from "@/lib/net";
+import "@/lib/offline/policy";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
 import { cachedRead, type CachedReadOptions } from "@/lib/queryCache";

@@ -1,5 +1,5 @@
 import type { TripDetail, TripGlobals } from "@tc/contracts";
-import { keepsTrip, policyFor, tripIdOf } from "@/lib/offline/policy";
+import { inTripWindow, policyFor, tripIdOf } from "@/lib/offline/rules";
 import { offlineStatus } from "@/lib/offline/status";
 import { tripKeys } from "@/lib/queryKeys";
 
@@ -9,7 +9,7 @@ import { tripKeys } from "@/lib/queryKeys";
  * network answer can fall back to what was last seen.
  *
  * The store knows nothing of screens or families. What it keeps, and how a kept
- * value is re-read, comes from the policy table (`policy.ts`); this file only
+ * value is re-read, comes from the policy table (`policy.ts`, asked through `rules.ts`); this file only
  * holds bytes, drops what it must not return, and forgets another account's.
  */
 
@@ -161,6 +161,9 @@ export async function openDeviceStore(
   adapter: StoreAdapter = defaultAdapter(),
   now: () => number = Date.now,
 ): Promise<DeviceStore> {
+  // Nothing can be re-read without the table's rows, so they are loaded before a copy exists. Here
+  // and not at the top of the file: this file is on the analytics mount's path, which carries no zod.
+  await import("@/lib/offline/policy");
   const owner = await adapter.account();
   if (owner !== accountKey) {
     // Also when nobody has claimed it: entries with no owner are not ours to read.
@@ -214,7 +217,7 @@ export async function sweepExpired(store: DeviceStore, clock: { at: number; devi
     const detail = await store.read(tripKeys.detail(tripId));
     const globals = await store.read(tripKeys.globals(tripId));
     if (detail === null || globals === null) continue;
-    if (!keepsTrip(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
+    if (!inTripWindow(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
       await store.dropTrip(tripId);
       offlineStatus.forget(tripId);
     }

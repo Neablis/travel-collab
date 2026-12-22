@@ -268,6 +268,93 @@ describe("the Guests section", () => {
   });
 });
 
+// M69: a guest write shows on the list before the server answers, through the
+// same hook the member writes use, and comes back off on a refusal.
+describe("a guest write shows before the server answers", () => {
+  afterEach(() => clearSendFailures());
+
+  /** Holds the next request for `path` until released, then refuses it. */
+  function held(method: "patch" | "delete" | "post", path: string): () => void {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http[method](`/api/v1/trips/:tripId/guests/:guestId${path}`, async () => {
+        await gate;
+        return HttpResponse.json({ error: { code: "internal", message: "no" } }, { status: 500 });
+      }),
+    );
+    return release;
+  }
+
+  async function guestRow(overrides?: Partial<Guest>): Promise<HTMLElement> {
+    server.use(...makeTripHandlers(guestDetail, { guests: [guestFixture("Grandma", overrides)] }));
+    render(<PeopleSection tripId={guestDetail.tripId} />);
+    return screen.findByTestId("guest-row");
+  }
+
+  function choose(row: HTMLElement, item: string) {
+    fireEvent.click(within(row).getByRole("button", { name: /^Actions for / }));
+    fireEvent.click(screen.getByRole("menuitem", { name: item }));
+  }
+
+  it("rename", async () => {
+    const row = await guestRow();
+    const release = held("patch", "");
+    let renaming!: Promise<unknown>;
+    act(() => {
+      renaming = updateGuest(guestDetail.tripId, "guest_mock_grandma", { name: " Gran " });
+    });
+    expect(within(row).getByText("Gran")).toBeTruthy();
+    release();
+    await act(async () => void (await renaming));
+    expect(within(row).getByText("Grandma")).toBeTruthy();
+  });
+
+  it("travelling", async () => {
+    const row = await guestRow();
+    const release = held("patch", "");
+    choose(row, "Mark as not travelling");
+    expect(within(row).getByText("Not travelling")).toBeTruthy();
+    expect(screen.getByText("Costs are split across 3 travellers.")).toBeTruthy();
+    release();
+    await within(row).findByText("Travelling");
+  });
+
+  it("remove", async () => {
+    const row = await guestRow();
+    const release = held("delete", "");
+    choose(row, "Remove guest…");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await screen.findByText("Guests · 0");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    release();
+    await screen.findByText("Guests · 1");
+  });
+
+  it("link", async () => {
+    const row = await guestRow();
+    const release = held("post", "/link");
+    choose(row, "Link to a member…");
+    const dialog = await screen.findByRole("dialog", { name: "Link Grandma to a member" });
+    fireEvent.change(within(dialog).getByLabelText("Member"), { target: { value: "dev-bob" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Link$/ }));
+    await within(screen.getByTestId("guest-row")).findByText(/linked to Bob/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    release();
+    await waitFor(() => expect(within(screen.getByTestId("guest-row")).queryByText(/linked to/)).toBeNull());
+  });
+
+  it("unlink", async () => {
+    const row = await guestRow({ linkedUserId: "dev-bob" });
+    const release = held("post", "/unlink");
+    choose(row, "Unlink…");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^Unlink$/ }));
+    await waitFor(() => expect(within(screen.getByTestId("guest-row")).queryByText(/linked to/)).toBeNull());
+    release();
+    await within(screen.getByTestId("guest-row")).findByText(/linked to Bob/);
+  });
+});
+
 describe("the mock's guest writes refuse as the v1 routes do", () => {
   const status = async (result: Promise<ApiResult<unknown>>) => {
     const answered = await result;

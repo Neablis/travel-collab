@@ -378,16 +378,6 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toHaveLength(1);
   });
 
-  it("is not counted a second time when the caller reports it itself, though the change still comes back off the read", async () => {
-    primeCached(key, COVER);
-    fetchMock.mockResolvedValueOnce(refused(500));
-    await send(PATCH(80), { ...AFFECTS_COVER, selfReported: true });
-    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
-    await send(PATCH(80), { ...AFFECTS_COVER, selfReported: true }).catch(() => {});
-    expect(peekCached(key)).toEqual(COVER);
-    expect(getSendFailures()).toEqual([]);
-  });
-
   it("is sent again by Retry with the same key and the same body, and leaves the list once it lands", async () => {
     primeCached(key, COVER);
     fetchMock.mockResolvedValueOnce(refused(500));

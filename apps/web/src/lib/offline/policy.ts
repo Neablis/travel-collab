@@ -1,8 +1,11 @@
-import { Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
+import { PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
 import { tripNow, type TripNowClock } from "@tc/pages";
 import { z } from "zod";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
+import { offlinePolicy, setTripWindow, type AppliedWrite, type PolicyRow, type WriteMode } from "@/lib/offline/rules";
 import { tripKeys } from "@/lib/queryKeys";
+
+export * from "@/lib/offline/rules";
 
 /**
  * **The one policy table** (ADR-098 decision 4). Each row names a key family
@@ -12,47 +15,6 @@ import { tripKeys } from "@/lib/queryKeys";
  * shared read path does the rest. No screen and no data handler carries offline
  * code of its own.
  */
-
-/** `queue`: the write waits on the device and is sent later (`outbox.ts`). `refuse`: the write is not sent, and the screen says *Reconnect to edit*. `send()` acts on it. */
-export type WriteMode = "queue" | "refuse";
-
-/** A write the server took: its JSON answer, and the cache keys of what it deleted. */
-export type AppliedWrite = { answer: unknown; removed: readonly string[] };
-
-export type PolicyRow = {
-  /** For a reader of the table, and for a test's failure message. */
-  family: string;
-  matches: (key: string) => boolean;
-  /** Whether the answer is written to the device copy. A `false` row records a decision to leave the family out. */
-  persist: boolean;
-  /** Whether opening a trip online fills this family (part 8). */
-  warm: boolean;
-  writes: WriteMode;
-  /**
-   * What a 403 or 404 on this family's key says is gone. Default `"trip"`: the
-   * trip itself, so its whole copy goes. `"key"` for a family whose own entry
-   * can vanish (a page another member deleted) while the trip is healthy.
-   */
-  refusal?: "trip" | "key";
-  /**
-   * A write family whose writes name no key, and which this row's `writes`
-   * answers for: the board's units.
-   */
-  unkeyed?: string;
-  /**
-   * What a write that went through says this family now is, for the copy kept under `key`: the new
-   * value, or `undefined` when its answer says nothing about it and the copy stays as last seen.
-   * This is the only way a write changes a copy, apart from dropping what it deleted.
-   */
-  refill?: (kept: unknown, write: AppliedWrite, key: string) => unknown;
-  /**
-   * A value of this family that says its whole trip is gone, so nothing of the trip is kept. Asked of
-   * what a read returned and of what a write refilled.
-   */
-  gone?: (value: unknown) => boolean;
-  /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
-  parse: (value: unknown) => unknown;
-};
 
 const NotebookListShape = z.object({
   pages: z.array(PageListEntry),
@@ -73,9 +35,17 @@ const keep = (
   tail: string,
   shape: z.ZodType,
   writes: WriteMode,
-  { warm = true, refusal = "trip", refill, gone, unkeyed }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "unkeyed"> = {},
+  {
+    warm = true,
+    refusal = "trip",
+    refill,
+    gone,
+    unkeyed,
+    changedCode,
+  }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "unkeyed" | "changedCode"> = {},
 ): PolicyRow => ({
   unkeyed,
+  changedCode,
   family,
   matches: under(tail),
   persist: true,
@@ -141,9 +111,10 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
  * The board's families refuse writes offline (D4: the board is read-only) and a
  * notebook page's queue (its text is typed on, and kept, offline).
  */
-export const offlinePolicy: PolicyRow[] = [
+offlinePolicy.push(
   keep("pageView", "pageView:", PageViewShape, "queue", {
     refusal: "key",
+    changedCode: PAGE_CHANGED_CODE,
     refill: (kept, write, key) => {
       const page = answeredPage(write);
       return page !== null && key === tripKeys.pageView(page.tripId, page.id) ? { ...(kept as PageView), page } : undefined;
@@ -152,6 +123,7 @@ export const offlinePolicy: PolicyRow[] = [
   keep("page", "page:", Page, "queue", {
     warm: false,
     refusal: "key",
+    changedCode: PAGE_CHANGED_CODE,
     refill: (_kept, write, key) => {
       const page = answeredPage(write);
       return page !== null && key === tripKeys.page(page.tripId, page.id) ? page : undefined;
@@ -170,44 +142,7 @@ export const offlinePolicy: PolicyRow[] = [
   keep("access", "access", TripAccess, "refuse", { refill: refillAccess }),
   leaveOut("history", "history"),
   leaveOut("weather", "weather"),
-];
-
-/** Add a row; returns the call that takes it out again, for a test. */
-export function registerPolicyRow(row: PolicyRow): () => void {
-  offlinePolicy.push(row);
-  return () => {
-    const at = offlinePolicy.indexOf(row);
-    if (at >= 0) offlinePolicy.splice(at, 1);
-  };
-}
-
-/** The row that speaks for `key`, or `null` for a family the table does not name. */
-export function policyFor(key: string): PolicyRow | null {
-  return offlinePolicy.find((row) => row.matches(key)) ?? null;
-}
-
-/**
- * What a write does with no signal (ADR-098 decision 2), asked of the table and
- * of nothing else. A write names the device keys it changes (`target`); the first with
- * a row says it (`key` is then what the outbox merges on). A write that names
- * none is judged by its family, by the row that answers for it (`unkeyed`: the
- * board's units, refused since the board is read-only offline, D4). `null` is a
- * write the table says nothing about, which fails as it always did.
- */
-export function writeModeFor(family: string | undefined, keys: readonly string[]): { mode: WriteMode; key: string | null } | null {
-  for (const key of keys) {
-    const row = policyFor(key);
-    if (row?.persist) return { mode: row.writes, key };
-  }
-  const row = offlinePolicy.find((candidate) => candidate.unkeyed !== undefined && candidate.unkeyed === family);
-  return row ? { mode: row.writes, key: null } : null;
-}
-
-/** The trip a key belongs to, or `null` for a key outside any trip's family. */
-export function tripIdOf(key: string): string | null {
-  const match = /^trip:([^:]+):/.exec(key);
-  return match?.[1] ?? null;
-}
+);
 
 /** Days after its last day that a trip's copy is still kept (D3). Dropping it is `warm.ts`'s (part 8). */
 export const KEEP_DAYS_AFTER_END = 3;
@@ -229,8 +164,9 @@ export function keepsTrip(trip: TripDetail, globals: TripGlobals | null, clock: 
   return daysBetween(last, now.firstDayToday) <= KEEP_DAYS_AFTER_END;
 }
 
+setTripWindow(keepsTrip);
+
 function daysBetween(from: string, to: string): number {
   const ms = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
   return Math.round((ms(to) - ms(from)) / 86_400_000);
 }
-
