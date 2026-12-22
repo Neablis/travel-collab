@@ -187,3 +187,8 @@ here two days later.
   deferred it ("share chip later"). The idea: render the chip and provider on the share page's
   stop rows from the field the API already sends, so no contract change. Never the code.
   Recorded in `docs/milestones/M44-a-stop-knows-what-was-booked.md` under Out of scope.
+
+- **Offer Retry after a refusal (asked 2026-12-22).** Mitchell decided for now that a write the
+  server refuses (a 4xx such as 403 or 422) rolls back and shows *Couldn't save* with no Retry;
+  Retry stays for a lost connection, 5xx, 408 and 429 (M69, ADR-099). The idea, to build later:
+  offer Retry after a refusal too, for the case where what caused it has since changed.
