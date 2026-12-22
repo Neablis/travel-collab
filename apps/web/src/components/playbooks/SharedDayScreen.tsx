@@ -213,6 +213,18 @@ async function readDay(savedDayId: string): Promise<ApiResult<SharedDayView>> {
 // Not the cover: only its author changes it, and from this page.
 const signature = (value: SharedDayView) => `${value.day.visibility}:${value.day.adds}`;
 
+/**
+ * Focus `target` on the next frame, unless the reader has since put focus
+ * somewhere of their own: a slow save must not pull them back. What was focused
+ * and is now gone leaves it on `<body>`, and `within` covers what still stands.
+ */
+function focusUnlessMovedOn(target: React.RefObject<HTMLElement | null>, within?: React.RefObject<HTMLElement | null>) {
+  requestAnimationFrame(() => {
+    const at = document.activeElement;
+    if (at === null || at === document.body || within?.current?.contains(at)) target.current?.focus();
+  });
+}
+
 // The page's own width, which the cover band alone breaks out of (M37 part 5):
 // the day page's `<main>` no longer sets it, so the band can run edge to edge
 // without a `100vw` that a scrollbar would turn into a sideways scroll.
@@ -289,6 +301,7 @@ export function SharedDayScreen({
   // day's cover routes. Only its author ever opens it.
   const [choosingCover, setChoosingCover] = useState(false);
   const [coverError, setCoverError] = useState(false);
+  const [coverGone, setCoverGone] = useState(false);
   // *Add cover* or the cover's own *Edit cover*, whichever the page has now. A
   // pick or a removal swaps one for the other under the open dialog, so the
   // one that opened it is gone when it closes, and focus would fall to `<body>`.
@@ -581,7 +594,10 @@ export function SharedDayScreen({
   // The author's way into the picker: a faint *Add cover* beside Share on a
   // day with none, the photo's own menu on a day with one (`CoverMenu`).
   // Nobody else is offered either; the routes refuse them regardless.
-  const openPicker = () => setChoosingCover(true);
+  const openPicker = () => {
+    setCoverGone(false);
+    setChoosingCover(true);
+  };
   // A saved position is patched into the page's cover, as a pick is, so the
   // band, and nothing else, keeps it without a read. A day another tab took
   // the cover from answers `no-cover`: nothing to move, so the band says it is
@@ -590,9 +606,10 @@ export function SharedDayScreen({
     const result = await setSavedDayCoverPosition(savedDayId, position);
     if (!result.ok) {
       if (result.error.message === "no-cover") {
+        setCoverGone(true);
         feed.patch((view) => ({ ...view, cover: null }));
         // The band went with the cover, as in `removeCover`.
-        requestAnimationFrame(() => coverControl.current?.focus());
+        focusUnlessMovedOn(coverControl);
       }
       return false;
     }
@@ -605,7 +622,7 @@ export function SharedDayScreen({
     if (!result.ok) return setCoverError(true);
     feed.patch((view) => ({ ...view, cover: null }));
     // The band went with the cover; *Add cover* is drawn in its place.
-    requestAnimationFrame(() => coverControl.current?.focus());
+    focusUnlessMovedOn(coverControl);
   };
 
   return (
@@ -631,6 +648,7 @@ export function SharedDayScreen({
       <div className={cn("flex flex-col gap-4", cover !== null && COLUMN)}>
         <SyncFailure read={feed} what="this day" />
         {coverError && <Banner variant="warning">Couldn’t remove the cover. Try again.</Banner>}
+        {coverGone && <Banner variant="warning">This cover was removed, so its position was not saved.</Banner>}
         <LibraryMoved read={feed}>
           This day has changed since you opened it — its author published, withdrew or someone took it.
         </LibraryMoved>
@@ -1370,10 +1388,11 @@ function CoverBand({
   // The position being tried while repositioning; `null` when not. The
   // author's *Reposition* is the trip band's, on every viewport (M69 D8).
   const [draft, setDraft] = useState<number | null>(null);
+  const band = useRef<HTMLDivElement>(null);
   const done = () => {
     setDraft(null);
     // The menu's trigger is gone while the slider is open: back to it, not <body>.
-    requestAnimationFrame(() => controlRef.current?.focus());
+    focusUnlessMovedOn(controlRef, band);
   };
   const save = async (position: number) => {
     const saved = await onSavePosition(position);
@@ -1381,7 +1400,7 @@ function CoverBand({
     return saved;
   };
   return (
-    <div data-testid="day-cover">
+    <div ref={band} data-testid="day-cover">
       <CoverImage photo={draft === null ? cover : { ...cover, position: draft }} veil="paper" priority sizes="100vw" className="h-90 md:h-110">
         {onCoverAction !== null && draft === null && (
           <CoverMenu
