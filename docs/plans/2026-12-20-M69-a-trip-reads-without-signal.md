@@ -69,7 +69,7 @@ Facts the parts share (the survey, 2026-12-20):
 | `components/cover/CoverMenu.tsx` | `CoverAction` :17 (already has `"reposition"`) | none expected | **new** `components/cover/CoverMenu.test.tsx` only if the menu changes |
 | `apps/web/e2e/m37-playbook-cover.spec.ts` or **new** `apps/web/e2e/m69-day-cover-reposition.spec.ts` | model: `apps/web/e2e/m49-cover-reposition.spec.ts` :96, :142 | drag + save + reload + Discover card; keyboard + Esc sends no PATCH; a 390px phone drag (m37 :101 is the phone precedent) | itself |
 
-Gate boxes: *Day Reposition (e2e)*, *Day Reposition on a phone*.
+Gate boxes: *Day Reposition (e2e)*, *No day Reposition on a phone*.
 
 **Preview walk:** sign in as a playbook's author, open the day, hover the cover band → *Edit cover* → *Reposition*, drag, *Save position*, reload; check its Discover card. Repeat at phone width with a finger drag.
 
