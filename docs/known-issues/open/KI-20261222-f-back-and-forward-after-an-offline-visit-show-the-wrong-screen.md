@@ -1,4 +1,4 @@
-### KI-2026-12-22 — online Back and Forward after an offline visit can show the screen of another address
+### KI-2026-12-22-f — online Back and Forward after an offline visit can show the screen of another address
 - **Severity:** correctness (the address and the screen disagree until a link or a reload).
 - **Area:** `apps/web/src/components/offline/OfflineTripRouter.tsx`, Next's history restore.
 - **Symptom / What happens:** enter a trip from the trip list, open the notebook list, lose the signal, open a page, get the signal back, then press Back: the address is the list's, the screen still the page. Two more presses in, `/pages` can show the board.
