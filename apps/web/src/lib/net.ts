@@ -303,8 +303,8 @@ let nextOrder = 0;
 // one sent later than it landed is already out of date, however late it answers.
 const confirmedOrder = new Map<CacheKey, Map<string, number>>();
 const failureListeners = new Set<() => void>();
-// Per key, the newest write queued on it, settled once that write has its answer. A key with no
-// entry has nothing queued, and a write to it goes at once.
+// Per key, or per key and part, the newest write queued on it, settled once that write has its
+// answer. With no entry nothing is queued, and a write goes at once.
 const queued = new Map<CacheKey, Promise<void>>();
 
 /** Takes a place at the back of the queue on `keys`: wait for `before`, then call `done` once answered. */
@@ -516,9 +516,13 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
       )
     : null;
   if (scope !== undefined) beginWrite(scope);
-  // Taken now, before anything is awaited, so the queue is in call order.
+  // Taken now, before anything is awaited, so the queue is in call order. A write queues behind any
+  // other to the same part of a key (a double toggle must land as clicked), and behind whole keys
+  // once a Retry has queued on them.
   const keys = affects.map(({ key }) => key);
-  const turn = optimistic && (options.inOrder === true || keys.some((key) => queued.has(key))) ? enqueue(keys) : null;
+  const parts = affects.flatMap(({ key, part }) => (part === undefined ? [] : [`${key} ${part}`]));
+  const wholeKeys = options.inOrder === true || keys.some((key) => queued.has(key)) ? keys : [];
+  const turn = optimistic && wholeKeys.length + parts.length > 0 ? enqueue([...wholeKeys, ...parts]) : null;
   let res: Response;
   try {
     if (turn?.before !== undefined) await turn.before;
