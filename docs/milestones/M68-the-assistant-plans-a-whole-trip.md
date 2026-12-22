@@ -182,7 +182,7 @@ decisions, numbered after the last. ADR-096 records 11 to 16 and 18.
     they are no longer used, but we keep the historic costs and usages with them."* So Opus is
     deprecated, not removed: no tier selects it, and its `modelRates` row stays so historic costs
     and usage remain priceable. The code has no explicit deprecated status yet
-    (`KI-20261213-no-explicit-deprecated-status-for-models.md`).
+    (`KI-20261213-k-no-explicit-deprecated-status-for-models.md`).
 14. **Bake-off candidates. SUPERSEDED 2026-12-13** by the lineup below (the original list was
     DeepSeek V3.x, Qwen3 (largest instruct), Kimi K2 and GLM-4.6, against today's Sonnet and
     Haiku as the baseline).
@@ -194,7 +194,7 @@ decisions, numbered after the last. ADR-096 records 11 to 16 and 18.
     against Sonnet 5.5: `minimax/minimax-m3`, `z-ai/glm-5.2`, `minimax/minimax-m4`,
     `google/gemini-3.7-flash`. Kimi K2 no longer exists on OpenRouter. The ids and rates in
     `modelRates.ts` were typed from this relay and are unchecked
-    (`KI-20261213-openrouter-assumptions-never-verified-live.md`).
+    (`KI-20261213-h-openrouter-assumptions-never-verified-live.md`).
 15. **Pass bar.** The eval score is within 5% of today's model for that tier, and at least 98%
     of tool calls are valid. The cheapest model that passes takes the tier.
 16. **Fallback.** OpenRouter's fallback list for a tier ends with today's Anthropic model for
@@ -242,10 +242,10 @@ Recorded so the walk and the retro do not rediscover them:
   about 91k to 106k input tokens over 7 steps, against 90k over 6 for passes of 4. The 150k input
   cap was not raised (a cost decision for Mitchell); about 44k is left at 8 stops a day.
 - **Four known issues filed 2026-12-13** (pointers, not restated here):
-  `KI-20261213-openrouter-host-not-pinned-price-from-served-host.md`,
-  `KI-20261213-openrouter-assumptions-never-verified-live.md`,
-  `KI-20261213-sonnet-cache-read-rate-is-double-openrouters.md`,
-  `KI-20261213-bake-off-dry-run-prints-nothing-without-eval-confirm.md`.
+  `KI-20261213-i-openrouter-host-not-pinned-price-from-served-host.md`,
+  `KI-20261213-h-openrouter-assumptions-never-verified-live.md`,
+  `KI-20261213-j-sonnet-cache-read-rate-is-double-openrouters.md`,
+  `KI-20261213-d-bake-off-dry-run-prints-nothing-without-eval-confirm.md`.
 - **"No Opus left" is not literally true:** `modelRates.ts` keeps the Opus 5.5 row on purpose
   (append-only history for ledger rows written since 2026-10-10) and `config.test.ts` names the
   id, so the box stays open until Mitchell reads the wording as satisfied or amends it.
@@ -380,11 +380,11 @@ rests on his word.
 - **Read the promoted tiers back from the ledger** and re-measure tokens per stop and the plan
   turn's input: `ai-usage` skill; Mitchell's call when.
 - **The `≤ 120 output tokens a stop` check** is untuned for the schedule tool; no entry yet.
-- **Known issues from the bake-off, all open:** KI-20261213-c, KI-20261213-openrouter-assumptions-never-verified-live,
-  KI-20261213-openrouter-host-not-pinned-price-from-served-host, KI-20261213-sonnet-cache-read-rate-is-double-openrouters,
-  KI-20261213-no-explicit-deprecated-status-for-models, KI-20261213-eval-exits-1-even-when-the-bake-off-passes,
-  KI-20261213-bake-off-dry-run-prints-nothing-without-eval-confirm,
-  KI-20261213-cloud-node-fetch-ignores-the-proxy-without-node-use-env-proxy.
+- **Known issues from the bake-off, all open:** KI-20261213-c, KI-20261213-h-openrouter-assumptions-never-verified-live,
+  KI-20261213-i-openrouter-host-not-pinned-price-from-served-host, KI-20261213-j-sonnet-cache-read-rate-is-double-openrouters,
+  KI-20261213-k-no-explicit-deprecated-status-for-models, KI-20261213-f-eval-exits-1-even-when-the-bake-off-passes,
+  KI-20261213-d-bake-off-dry-run-prints-nothing-without-eval-confirm,
+  KI-20261213-e-cloud-node-fetch-ignores-the-proxy-without-node-use-env-proxy.
 - **M65 resumes** as the next milestone, then M53.
 
 ## Spend

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
-import { forget, publishedDay } from "./helpers";
+import { fingerOn, forget, publishedDay } from "./helpers";
 
 // M69 D8: the author of a playbook day repositions its cover from the band's
 // own menu, as an editor does on a trip (`m49-cover-reposition.spec.ts`): by
@@ -158,15 +158,10 @@ test.describe("on a 390px phone", () => {
       // A touch drag: the slider listens for pointer events, which a finger raises.
       const box = (await slider.boundingBox())!;
       const x = box.x + box.width / 2;
-      const session = await page.context().newCDPSession(page);
-      const touch = (type: "touchStart" | "touchMove" | "touchEnd", y: number) =>
-        session.send("Input.dispatchTouchEvent", {
-          type,
-          touchPoints: type === "touchEnd" ? [] : [{ x, y }],
-        });
-      await touch("touchStart", box.y + 120);
-      for (const dy of [160, 200, 240]) await touch("touchMove", box.y + dy);
-      await touch("touchEnd", box.y + 240);
+      const finger = await fingerOn(page);
+      await finger.down(x, box.y + 120);
+      await finger.move(x, box.y + 240, 3);
+      await finger.up();
       await expect.poll(() => framing(bandPhoto(band))).toBeLessThan(50);
       const dragged = await framing(bandPhoto(band));
 

@@ -33,7 +33,7 @@ export async function saveNotebookAsTemplate(input: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
-      { family: "notebook", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { savedNotebook: unknown };
@@ -48,7 +48,7 @@ export async function deleteSavedNotebook(savedNotebookId: string): Promise<ApiR
   try {
     const res = await send(
       { path: `/api/saved-notebooks/${savedNotebookId}`, method: "DELETE" },
-      { family: "notebook", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };
@@ -63,7 +63,7 @@ export async function instantiateSavedNotebook(tripId: string, savedNotebookId: 
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/saved-notebooks/${savedNotebookId}`, method: "POST" },
-      { family: "notebook", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID, scope },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID, scope },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
