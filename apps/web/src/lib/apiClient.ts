@@ -1053,6 +1053,20 @@ export function setSavedDayCover(savedDayId: string, candidate: CoverCandidate):
   return putCover(savedDayCoverPath(savedDayId), candidate);
 }
 
+/** Moves the day's cover to `position` (0–100; its author only), and answers the stored cover. */
+export async function setSavedDayCoverPosition(savedDayId: string, position: number): Promise<ApiResult<TripCover>> {
+  try {
+    const res = await fetch(apiUrl(savedDayCoverPath(savedDayId)), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ position }),
+    });
+    return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
+  } catch (err) {
+    return networkError(err);
+  }
+}
+
 /** Removes the day's cover (its author only). */
 export function clearSavedDayCover(savedDayId: string): Promise<ApiResult<null>> {
   return deleteCover(savedDayCoverPath(savedDayId));

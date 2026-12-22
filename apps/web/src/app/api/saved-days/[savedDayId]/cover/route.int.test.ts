@@ -66,7 +66,7 @@ vi.mock("@/server/external/unsplash", async (importOriginal) => {
   };
 });
 
-const { GET: COVER_GET, PUT, DELETE } = await import("./route");
+const { GET: COVER_GET, PUT, PATCH, DELETE } = await import("./route");
 const { GET: SEARCH } = await import("./search/route");
 const { GET: READ_DAY, DELETE: DELETE_DAY } = await import("../route");
 const { POST: PUBLISH, DELETE: UNPUBLISH } = await import("../publish/route");
@@ -151,6 +151,15 @@ const pick = (savedDayId: string, candidate: CoverCandidate) =>
   );
 const clear = (savedDayId: string) =>
   DELETE(new Request(`http://test/api/saved-days/${savedDayId}/cover`, { method: "DELETE" }), at(savedDayId));
+const move = (savedDayId: string, body: unknown = { position: 20 }) =>
+  PATCH(
+    new Request(`http://test/api/saved-days/${savedDayId}/cover`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    at(savedDayId),
+  );
 const coverRead = (savedDayId: string) =>
   COVER_GET(new Request("http://test/x", { headers: anonymous() }), at(savedDayId));
 
@@ -286,6 +295,45 @@ describe("picking and clearing", () => {
     await settle();
     expect(offlineCoverPhotos.pings).toEqual([first!.downloadLocation]);
     expect((await dayCover(savedDayId)) as TripCover).toMatchObject({ unsplashId: first!.id });
+  });
+});
+
+describe("moving a playbook day's cover", () => {
+  it("lets the author set the position, which every read of the day then shows", async () => {
+    const savedDayId = await saveDay();
+    await publish(savedDayId);
+    const [first] = await candidates(savedDayId);
+    expect((await pick(savedDayId, first!)).status).toBe(200);
+
+    const res = await move(savedDayId, { position: 20 });
+    expect(res.status).toBe(200);
+    expect(TripCoverResponse.parse(await res.json()).cover).toMatchObject({ unsplashId: first!.id, position: 20 });
+    currentUserId = OTHER;
+    expect(await dayCover(savedDayId)).toMatchObject({ position: 20 });
+    expect((await card(savedDayId))?.cover).toMatchObject({ position: 20 });
+  });
+
+  it("refuses another reader of a published day, and leaves the position alone", async () => {
+    const savedDayId = await saveDay();
+    await publish(savedDayId);
+    const [first] = await candidates(savedDayId);
+    expect((await pick(savedDayId, first!)).status).toBe(200);
+
+    currentUserId = OTHER;
+    const res = await move(savedDayId, { position: 5 });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "not-the-author" });
+    expect(await dayCover(savedDayId)).toMatchObject({ position: 50 });
+  });
+
+  it("404s no-cover for a day with none, and 400s a position out of range", async () => {
+    const savedDayId = await saveDay();
+    const none = await move(savedDayId);
+    expect(none.status).toBe(404);
+    expect(await none.json()).toEqual({ error: "no-cover" });
+    const [first] = await candidates(savedDayId);
+    expect((await pick(savedDayId, first!)).status).toBe(200);
+    expect((await move(savedDayId, { position: 101 })).status).toBe(400);
   });
 });
 

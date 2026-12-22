@@ -25,6 +25,7 @@ const fetchCoverMock = vi.fn();
 const searchCoversMock = vi.fn();
 const setCoverMock = vi.fn();
 const clearCoverMock = vi.fn();
+const setPositionMock = vi.fn();
 
 vi.mock("@/lib/apiClient", () => ({
   fetchSavedDay: (...a: unknown[]) => fetchSavedDayMock(...a),
@@ -44,6 +45,7 @@ vi.mock("@/lib/apiClient", () => ({
   searchSavedDayCovers: (...a: unknown[]) => searchCoversMock(...a),
   setSavedDayCover: (...a: unknown[]) => setCoverMock(...a),
   clearSavedDayCover: (...a: unknown[]) => clearCoverMock(...a),
+  setSavedDayCoverPosition: (...a: unknown[]) => setPositionMock(...a),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: pushMock }) }));
 // Who is reading. `undefined` (not known yet) unless a test says otherwise —
@@ -153,6 +155,7 @@ beforeEach(() => {
   searchCoversMock.mockReset().mockResolvedValue(ok([]));
   setCoverMock.mockReset();
   clearCoverMock.mockReset().mockResolvedValue(ok(null));
+  setPositionMock.mockReset();
 });
 
 beforeEach(() => {
@@ -1742,8 +1745,9 @@ describe("a day's cover", () => {
   });
 
   // M49 decision 10, amended 2026-10-25: no cover buttons on the photo; the
-  // photo itself opens a menu, as the trip's band does, with no Reposition.
-  it("offers its author the photo as a menu of Change cover and Remove, and Change cover opens the picker on this day's routes", async () => {
+  // photo itself opens a menu, as the trip's band does; M69 D8 added its
+  // Reposition, from 768px up.
+  it("offers its author the photo as a menu of Change cover, Reposition and Remove, and Change cover opens the picker on this day's routes", async () => {
     withCover(true);
     searchCoversMock.mockResolvedValue(ok([]));
     renderDay();
@@ -1751,7 +1755,7 @@ describe("a day's cover", () => {
     expect(within(band).queryByRole("button", { name: /change cover|remove/i })).toBeNull();
     await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
     await screen.findByRole("menu");
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Change cover", "Remove"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Change cover", "Reposition", "Remove"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Change cover" }));
     const dialog = await screen.findByRole("dialog", { name: "Cover photo" });
     // Trip settings' picker: the same search row, the same cover menu.
@@ -1761,6 +1765,23 @@ describe("a day's cover", () => {
     // The page's cover, handed in: shown at once, and not read again.
     expect(within(dialog).getByRole("button", { name: "Edit cover" })).toBeTruthy();
     expect(fetchCoverMock).not.toHaveBeenCalled();
+  });
+
+  // On a phone the band only overflows sideways, so a vertical move changes
+  // nothing on screen (Mitchell, 2026-12-22).
+  it("offers no Reposition on a phone", async () => {
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      matches: media === "(max-width: 767px)",
+      media,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    withCover(true);
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await screen.findByRole("menu");
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Change cover", "Remove"]);
   });
 
   it("is the page it always was without one, for a reader: no photo and no cover controls", async () => {
@@ -1807,6 +1828,78 @@ describe("a day's cover", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     const edit = within(band).getByRole("button", { name: "Edit cover" });
     await waitFor(() => expect(edit.matches(":focus")).toBe(true));
+  });
+
+  it("repositions the cover from the menu: the slider saves through the day's route, and a Cancel stores nothing", async () => {
+    withCover(true);
+    setPositionMock.mockResolvedValue(ok({ ...cover, position: 49 }));
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    const slider = await within(band).findByRole("slider", { name: "Cover position" });
+    // The menu is replaced by the slider while it is open.
+    expect(within(band).queryByRole("button", { name: "Edit cover" })).toBeNull();
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.click(within(band).getByRole("button", { name: "Save position" }));
+    await waitFor(() => expect(setPositionMock).toHaveBeenCalledWith(DAY_ID, cover.position - 1));
+    await waitFor(() => expect(within(band).queryByRole("slider")).toBeNull());
+    expect(slider.isConnected).toBe(false);
+    await waitFor(() => expect(within(band).getByRole("button", { name: "Edit cover" }).matches(":focus")).toBe(true));
+
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    // The band now holds what the server answered: a reopened slider starts at
+    // the saved 49, not the position the page was read with.
+    const reopened = await within(band).findByRole("slider", { name: "Cover position" });
+    expect(reopened.getAttribute("aria-valuenow")).toBe(String(cover.position - 1));
+    await userEvent.click(await within(band).findByRole("button", { name: "Cancel" }));
+    expect(setPositionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the band when the day's cover was taken in another tab: the position save answers no-cover", async () => {
+    withCover(true);
+    setPositionMock.mockResolvedValue({ ok: false, error: { status: 404, message: "no-cover" } });
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    await userEvent.click(await within(band).findByRole("button", { name: "Save position" }));
+    await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+    // Said outside the band, which went with the cover.
+    expect(screen.getByText("This cover was removed, so its position was not saved.")).toBeTruthy();
+    const add = await screen.findByRole("button", { name: "Add cover" });
+    await waitFor(() => expect(add.matches(":focus")).toBe(true));
+  });
+
+  it("leaves focus where a reader moved it while a slow position save was out", async () => {
+    withCover(true);
+    let answer!: (result: unknown) => void;
+    setPositionMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    await userEvent.click(await within(band).findByRole("button", { name: "Save position" }));
+    const elsewhere = screen.getByRole("button", { name: "Unpublish" });
+    act(() => elsewhere.focus());
+    await act(async () => answer(ok({ ...cover, position: 49 })));
+    await waitFor(() => expect(within(band).queryByRole("slider")).toBeNull());
+    // The refocus waits a frame; wait one past it.
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+    expect(elsewhere.matches(":focus")).toBe(true);
+  });
+
+  it("keeps the slider open and says so when the position cannot be saved", async () => {
+    withCover(true);
+    setPositionMock.mockResolvedValue({ ok: false, error: { status: 500, message: "boom" } });
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reposition" }));
+    await userEvent.click(await within(band).findByRole("button", { name: "Save position" }));
+    expect(await within(band).findByRole("alert")).toBeTruthy();
+    expect(within(band).getByRole("slider", { name: "Cover position" })).toBeTruthy();
   });
 
   it("removes the cover from the photo's menu, leaving Add cover with focus on it", async () => {
