@@ -7,6 +7,8 @@ import { executeTripCommand } from "@/server/commands";
 import { serverConfig } from "@/server/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, savedDayCovers, savedDays } from "@/server/db/schema";
+import { fetchRemoteImage } from "@/server/external/remoteImage/fetchImage";
+import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { offlineCoverPhotos } from "@/server/external/unsplash/offline";
 import { dayPageView, publishedDaysPage } from "@/server/publicLibrary";
 import { clearSavedDayCover, setSavedDayCover } from "@/server/savedDayCovers";
@@ -53,6 +55,9 @@ vi.mock("@/server/libraryCache", async (importOriginal) => {
     },
   };
 });
+
+// The guarded fetcher is stubbed: no test here reaches the internet.
+vi.mock("@/server/external/remoteImage/fetchImage", () => ({ fetchRemoteImage: vi.fn() }));
 
 const portCalls = vi.fn();
 vi.mock("@/server/external/unsplash", async (importOriginal) => {
@@ -187,6 +192,65 @@ async function card(savedDayId: string) {
   expect(res.status).toBe(200);
   return DiscoverResponse.parse(await res.json()).days.find((d) => d.savedDayId === savedDayId);
 }
+
+const putLink = (savedDayId: string, body: unknown) =>
+  PUT(
+    new Request(`http://test/api/saved-days/${savedDayId}/cover`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    at(savedDayId),
+  );
+
+// M69 D9-D11: an image link, for the day's author.
+describe("PUT /api/saved-days/:id/cover with an image link", () => {
+  const LINK = "https://photos.example.com/market.jpg";
+
+  beforeEach(async () => {
+    vi.mocked(fetchRemoteImage).mockReset();
+    vi.mocked(fetchRemoteImage).mockResolvedValue(undefined as never);
+    vi.stubEnv("COVER_PROXY_SECRET", "test-proxy-secret");
+    await db.delete(rateLimitCounters).where(like(rateLimitCounters.bucket, "cover-link-%"));
+  });
+
+  it("stores a checked link with its credit for the author, centred", async () => {
+    const savedDayId = await saveDay();
+    const res = await putLink(savedDayId, { url: LINK, credit: { name: "Ana Reis" } });
+    expect(res.status).toBe(200);
+    expect(TripCoverResponse.parse(await res.json()).cover).toMatchObject({
+      source: "url",
+      url: LINK,
+      credit: { name: "Ana Reis", url: null },
+      position: 50,
+    });
+    expect(fetchRemoteImage).toHaveBeenCalledWith(LINK);
+    expect(await dayCover(savedDayId)).toMatchObject({ source: "url", url: LINK });
+  });
+
+  it("answers a refused link with 422 and its reason, storing nothing", async () => {
+    vi.mocked(fetchRemoteImage).mockRejectedValue(new RemoteImageRefused("private-address", "10.0.0.1"));
+    const savedDayId = await saveDay();
+    const res = await putLink(savedDayId, { url: "https://internal.example.com/a.jpg" });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "cover-url-rejected", reason: "private-address" });
+    expect(await dayCover(savedDayId)).toBeNull();
+  });
+
+  it("refuses the 31st link of the hour with a 429, and another person with a 403 before the fetch", async () => {
+    const savedDayId = await saveDay();
+    await publish(savedDayId);
+    for (let i = 0; i < 30; i += 1) expect((await putLink(savedDayId, { url: `${LINK}?n=${i}` })).status).toBe(200);
+    const refused = await putLink(savedDayId, { url: `${LINK}?n=30` });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ reason: "user" });
+    expect(fetchRemoteImage).toHaveBeenCalledTimes(30);
+
+    currentUserId = OTHER;
+    expect((await putLink(savedDayId, { url: LINK })).status).toBe(403);
+    expect(fetchRemoteImage).toHaveBeenCalledTimes(30);
+  });
+});
 
 describe("who may change a playbook day's cover", () => {
   it("is the author alone: another reader of a published day gets 403 on all three writes", async () => {

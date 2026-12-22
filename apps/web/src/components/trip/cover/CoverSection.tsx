@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { TripCover } from "@tc/contracts";
 import { CoverPicker, type CoverApi } from "@/components/cover/CoverPicker";
-import { clearTripCover, searchTripCovers, setTripCover } from "@/lib/apiClient";
+import { clearTripCover, searchTripCovers, setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
 import { peekCached, primeCached } from "@/lib/queryCache";
 import { coverKeys } from "@/lib/queryKeys";
 import { readTripCover } from "./useTripCover";
@@ -50,6 +50,11 @@ export function CoverSection({
       // the next open paints it with no second read.
       set: async (candidate) => {
         const result = await setTripCover(tripId, candidate);
+        if (result.ok) primeCached(key, result.value);
+        return result;
+      },
+      setUrl: async (input) => {
+        const result = await setTripCoverFromUrl(tripId, input);
         if (result.ok) primeCached(key, result.value);
         return result;
       },

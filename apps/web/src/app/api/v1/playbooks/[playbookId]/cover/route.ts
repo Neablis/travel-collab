@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SetCoverPositionBody, TripCover, TripCoverResponse } from "@tc/contracts";
+import { SetCoverPositionBody, SetUrlCoverBody, TripCoverResponse } from "@tc/contracts";
+import { chargeCoverLink } from "@/server/coverRoutes";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route, type HandlerContext } from "@/server/public-api/route";
@@ -19,9 +20,6 @@ import {
 // Unsplash stays in the app, whose search would spend Caesura's quota on
 // another program's behalf. Moving and clearing work on either kind, as they
 // do for trips.
-
-/** What `PUT` takes: the URL cover's own fields, without the path we mint. */
-const SetUrlCoverBody = TripCover.options[1].pick({ url: true, alt: true, credit: true, position: true });
 
 /**
  * The day, when the caller is its author. Anything else — missing, private
@@ -58,6 +56,7 @@ export const { GET, PUT, PATCH, DELETE } = route({
     response: TripCoverResponse,
     handle: async (ctx) => {
       await ownDay(ctx);
+      await chargeCoverLink(ctx.actor.userId, ctx.responseHeaders);
       try {
         const cover = await setSavedDayCoverFromUrl(
           ctx.params["playbookId"]!,

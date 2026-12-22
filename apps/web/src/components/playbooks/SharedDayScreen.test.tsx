@@ -24,6 +24,7 @@ const pushMock = vi.fn();
 const fetchCoverMock = vi.fn();
 const searchCoversMock = vi.fn();
 const setCoverMock = vi.fn();
+const setCoverUrlMock = vi.fn();
 const clearCoverMock = vi.fn();
 const setPositionMock = vi.fn();
 
@@ -44,6 +45,7 @@ vi.mock("@/lib/apiClient", () => ({
   fetchSavedDayCover: (...a: unknown[]) => fetchCoverMock(...a),
   searchSavedDayCovers: (...a: unknown[]) => searchCoversMock(...a),
   setSavedDayCover: (...a: unknown[]) => setCoverMock(...a),
+  setSavedDayCoverFromUrl: (...a: unknown[]) => setCoverUrlMock(...a),
   clearSavedDayCover: (...a: unknown[]) => clearCoverMock(...a),
   setSavedDayCoverPosition: (...a: unknown[]) => setPositionMock(...a),
 }));
@@ -154,6 +156,7 @@ beforeEach(() => {
   fetchCoverMock.mockReset().mockResolvedValue(ok(null));
   searchCoversMock.mockReset().mockResolvedValue(ok([]));
   setCoverMock.mockReset();
+  setCoverUrlMock.mockReset();
   clearCoverMock.mockReset().mockResolvedValue(ok(null));
   setPositionMock.mockReset();
 });
@@ -1828,6 +1831,22 @@ describe("a day's cover", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     const edit = within(band).getByRole("button", { name: "Edit cover" });
     await waitFor(() => expect(edit.matches(":focus")).toBe(true));
+  });
+
+  // M69 D9: the author's *Use an image link*, on this day's route.
+  it("takes an image link from its author on this day's route and patches the band in", async () => {
+    const linked = { ...cover, source: "url" as const, url: "https://photos.example.com/kamo.jpg", credit: null, position: 50 };
+    fetchSavedDayMock.mockResolvedValue(ok({ savedDay: savedDay(), isAuthor: true, moderation: null }));
+    setCoverUrlMock.mockResolvedValue(ok(linked));
+    renderDay();
+    await userEvent.click(await screen.findByRole("button", { name: "Add cover" }));
+    const dialog = await screen.findByRole("dialog", { name: "Cover photo" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use an image link" }));
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Image link" }), "https://photos.example.com/kamo.jpg{Enter}");
+    await waitFor(() =>
+      expect(setCoverUrlMock).toHaveBeenCalledWith(DAY_ID, { url: "https://photos.example.com/kamo.jpg", alt: null, credit: null }),
+    );
+    await screen.findByTestId("day-cover");
   });
 
   it("repositions the cover from the menu: the slider saves through the day's route, and a Cancel stores nothing", async () => {

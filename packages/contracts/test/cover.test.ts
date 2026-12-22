@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CoverCandidate, SetCoverPositionBody, TripCover, TripSummary, UNSPLASH_HOME, unsplashCreditHref } from "../src/index.ts";
+import { CoverCandidate, SetCoverPositionBody, SetUrlCoverBody, TripCover, TripSummary, UNSPLASH_HOME, unsplashCreditHref } from "../src/index.ts";
 
 describe("unsplashCreditHref", () => {
   // Unsplash's guidelines: every credit link carries the registered app name
@@ -90,5 +90,20 @@ describe("TripCover", () => {
       position: 50,
     });
     expect(TripCover.safeParse({ source: "url", alt: "A harbour" }).success).toBe(false);
+  });
+});
+
+describe("SetUrlCoverBody", () => {
+  it("takes a link with an optional alt and credit, and refuses an empty link, a nameless credit and a body with no link", () => {
+    expect(SetUrlCoverBody.parse({ url: "https://example.com/a.jpg" })).toMatchObject({ url: "https://example.com/a.jpg" });
+    const full = {
+      url: "https://example.com/a.jpg",
+      alt: "A harbour",
+      credit: { name: "Ana", url: "https://example.com/ana" },
+    };
+    expect(SetUrlCoverBody.parse(full)).toMatchObject(full);
+    expect(SetUrlCoverBody.safeParse({ url: "" }).success).toBe(false);
+    expect(SetUrlCoverBody.safeParse({ url: "https://example.com/a.jpg", credit: { name: "" } }).success).toBe(false);
+    expect(SetUrlCoverBody.safeParse({}).success).toBe(false);
   });
 });

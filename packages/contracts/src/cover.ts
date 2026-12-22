@@ -109,6 +109,15 @@ export const TripCover = z.discriminatedUnion("source", [
 ]);
 export type TripCover = z.infer<typeof TripCover>;
 
+/**
+ * What setting a cover from an image link takes: the URL cover's own fields,
+ * without the `proxySrc` the server mints. `PUT /api/v1/trips/:tripId/cover`
+ * and `/api/v1/playbooks/:playbookId/cover` (M49), and, from M69, the app's
+ * `PUT /api/trips/:tripId/cover` and `/api/saved-days/:savedDayId/cover`.
+ */
+export const SetUrlCoverBody = TripCover.options[1].pick({ url: true, alt: true, credit: true, position: true });
+export type SetUrlCoverBody = z.infer<typeof SetUrlCoverBody>;
+
 /** The body that moves a cover's framing, and nothing else about it. */
 export const SetCoverPositionBody = z.object({
   position: CoverPosition,
