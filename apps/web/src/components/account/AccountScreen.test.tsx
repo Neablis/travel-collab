@@ -1,4 +1,8 @@
-import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import "fake-indexeddb/auto";
+import { tripDetailFixture } from "@tc/factories";
+import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
+import { tripKeys } from "@/lib/queryKeys";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountScreen, accountTabFrom } from "./AccountScreen";
 import { loadAskDraft, loadAskThread, saveAskDraft, saveAskThread } from "@/components/assistant/askThreadStore";
@@ -19,6 +23,16 @@ vi.mock("./useSessionUser", () => ({ useSessionUser: () => ({ id: "user-a", emai
 
 const signOutMock = vi.fn();
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
+
+// Sign-out must go through `signOutHere`, which wipes the device copy first
+// (ADR-098 decision 6): a path that calls next-auth directly leaves it behind.
+// The copy is on disk and attached to nothing, as on a page with no AppShell.
+async function keepATripOnDevice() {
+  const adapter = openIndexedDbAdapter();
+  const store = await openDeviceStore("acct-a", adapter);
+  await store.write(tripKeys.detail("11111111-1111-4111-8111-111111111111"), tripDetailFixture());
+  return adapter;
+}
 
 // The panels self-fetch and have their own suites; stubbing them keeps this
 // file about the tabs. Each renders a marker so "which panel is mounted" is
@@ -243,14 +257,25 @@ describe("AccountScreen", () => {
     expect(screen.getAllByRole("button", { name: /sign out/i })).toHaveLength(1);
   });
 
-  it("signs out to the landing, clearing the signed-in hint first", () => {
+  it("signs out to the landing, clearing the signed-in hint first", async () => {
     document.cookie = "tc_signed_in=1; Path=/";
     mount();
     fireEvent.click(screen.getByTestId("account-sign-out"));
     // With the hint left behind, the landing's script would send the visitor
     // straight back to Home (ADR-078).
-    expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" });
+    await waitFor(() => expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" }));
     expect(document.cookie).not.toContain("tc_signed_in");
+  });
+
+  it("empties the trips kept on this device before it signs out", async () => {
+    const adapter = await keepATripOnDevice();
+    let keptAtSignOut: string[] | null = null;
+    signOutMock.mockImplementation(async () => {
+      keptAtSignOut = await adapter.keys();
+    });
+    mount();
+    fireEvent.click(screen.getByTestId("account-sign-out"));
+    await waitFor(() => expect(keptAtSignOut).toEqual([]));
   });
 
   // PR 426 review, finding 1: a shared browser keeps nothing this account

@@ -89,6 +89,8 @@ import {
   type ApiError,
   type ApiResult,
 } from "@/lib/net";
+// Puts the offline policy's rows in the table the shared read path asks (`offline/rules.ts`).
+import "@/lib/offline/policy";
 import { ALL_KEYS, clearQueryCache } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { CitySearchResponse, PlaceSearchResponse, type CityMatch, type PlaceMatch } from "@/lib/cities";
@@ -202,7 +204,7 @@ export async function fetchTripDetail(tripId: string): Promise<ApiResult<TripDet
     const data = (await res.json()) as { trip: unknown };
     return { ok: true, value: TripDetail.parse(data.trip) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -393,9 +395,11 @@ export async function duplicateTrip(tripId: string): Promise<ApiResult<{ tripId:
  */
 export async function leaveTrip(tripId: string): Promise<ApiResult<{ ok: true }>> {
   try {
+    const scope = tripKeys.all(tripId);
     const res = await send(
       { path: `/api/trips/${tripId}/membership`, method: "DELETE" },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ },
+      // The whole trip goes from the device: it is no longer this person's to read.
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, removes: [scope] },
     );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -418,7 +422,7 @@ export async function resetDemoData(): Promise<ApiResult<{ tripId: string }>> {
   try {
     const res = await send(
       { path: "/api/dev/reset-demo-data", method: "POST" },
-      { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN, scope },
+      { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN, scope, removes: [scope] },
     );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
@@ -586,7 +590,7 @@ export async function fetchTripAccess(tripId: string): Promise<ApiResult<TripAcc
     const res = await send({ path: `/api/trips/${tripId}/access` });
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -628,6 +632,7 @@ export async function revokeTripInvite(
           })),
         ],
         scope,
+        removes: [tripKeys.accessInvite(tripId, inviteId)],
       },
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
@@ -750,10 +755,11 @@ async function writeGuest(
   path: string,
   init: RequestInit,
   change: Affect,
+  removes?: readonly string[],
 ): Promise<ApiResult<Guest>> {
   const scope = tripKeys.all(tripId);
   try {
-    const res = await send({ path, ...init }, { family: "trip", affects: [change], scope });
+    const res = await send({ path, ...init }, { family: "trip", affects: [change], scope, removes });
     return await readV1Json(res, (data) => Guest.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -812,6 +818,7 @@ export function removeGuest(tripId: string, guestId: string): Promise<ApiResult<
     guestPath(tripId, guestId),
     { method: "DELETE" },
     guestAffect(tripId, guestId, "", (guests) => guests.filter((g) => g.guestId !== guestId)),
+    [tripKeys.accessGuest(tripId, guestId)],
   );
 }
 
@@ -1406,7 +1413,7 @@ export async function fetchTripGlobals(tripId: string): Promise<ApiResult<TripGl
     const res = await send({ path: `/api/trips/${tripId}/globals` });
     return await readJson(res, (data) => TripGlobals.parse((data as { globals: unknown }).globals));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 

@@ -1,13 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { signOut } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
-import { forgetAskConversationsOf } from "@/lib/askOwnership";
-import { clearSignedInHint } from "@/lib/sessionHint";
+import { signOutHere } from "@/lib/signOutHere";
 import { FreshCheckOnDemand } from "./FreshCheckOnDemand";
 import { send, OPT_OUT_REASON } from "@/lib/net";
 
@@ -45,6 +43,7 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
   async function close() {
     setBusy(true);
     setFailed(false);
+    let leaving = false;
     try {
       const res = await send({ path: "/api/account/close", method: "POST" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT });
       if (res.status === 403) {
@@ -58,15 +57,15 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
         return;
       }
       // Closed. This browser's session is already refused server-side (the
-      // epoch moved); signing out clears the cookie and the hint, and the
-      // account's conversations stay behind, as sign-out's own path does.
-      if (userId) forgetAskConversationsOf(userId);
-      clearSignedInHint();
-      await signOut({ callbackUrl: "/" });
+      // epoch moved); the one sign-out clears the cookie, the hint and the
+      // device copy of this account's trips.
+      // Sign-out waits on the wipe before it leaves the page: the dialog stays busy until it does.
+      leaving = true;
+      signOutHere(userId);
     } catch {
       setFailed(true);
     } finally {
-      setBusy(false);
+      if (!leaving) setBusy(false);
     }
   }
 

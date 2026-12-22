@@ -1,5 +1,5 @@
 import { newPageDoc } from "@tc/contracts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import * as pagesClientModule from "@/lib/pagesClient";
@@ -14,6 +14,7 @@ import {
   fetchPageView,
   fetchPages,
   fetchPublishPreview,
+  readPageView,
   fetchTripPageShares,
   resetPageToDefault,
   revokePageShare,
@@ -21,7 +22,8 @@ import {
   updatePage,
 } from "@/lib/pagesClient";
 import { pageFixture } from "@tc/factories";
-import { cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
+import { attachDeviceStore, deviceWorkDone, cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { makePagesHandlers } from "@/mocks/handlers";
 
@@ -70,6 +72,94 @@ describe("pagesClient", () => {
     await updatePage(TRIP_ID, page.id, { title: "Renamed" });
     await updatePage(TRIP_ID, page.id, { title: "x".repeat(70_000) }, { keepalive: true });
     expect(seen).toEqual([true, false, false]);
+  });
+
+  /** A copy holding the list and two pages, attached, as a warm would leave it. */
+  async function warmed() {
+    const page = pageFixture({ tripId: TRIP_ID, title: "Before" });
+    const other = pageFixture({ tripId: TRIP_ID, id: "00000000-0000-4000-8000-000000000009", title: "Other" });
+    server.use(...makePagesHandlers([page, other]));
+    const store = await openDeviceStore("acct-a", memoryAdapter());
+    await store.write(tripKeys.pages(TRIP_ID), { pages: [page, other], viewerId: null });
+    for (const each of [page, other]) await store.write(tripKeys.pageView(TRIP_ID, each.id), { page: each, publicToken: null, publishable: true });
+    attachDeviceStore(store);
+    const titles = async () =>
+      ((await store.read(tripKeys.pages(TRIP_ID)))?.value as { pages: { title: string }[] }).pages.map((p) => p.title);
+    const has = async (id: string) => (await store.read(tripKeys.pageView(TRIP_ID, id))) !== null;
+    const landed = () => deviceWorkDone();
+    return { page, other, store, titles, has, landed };
+  }
+
+  it("a rename shows its new title in the notebook list kept on the device", async () => {
+    const { page, titles, landed } = await warmed();
+    await updatePage(TRIP_ID, page.id, { title: "After" });
+    await landed();
+    attachDeviceStore(null);
+    expect(await titles()).toEqual(["After", "Other"]);
+  });
+
+  it("an unload flush takes nothing off the device", async () => {
+    const { page, other, titles, has, landed } = await warmed();
+    await updatePage(TRIP_ID, page.id, { title: "After" }, { keepalive: true });
+    await landed();
+    attachDeviceStore(null);
+    expect([await has(page.id), await has(other.id)]).toEqual([true, true]);
+    expect(await titles()).toHaveLength(2);
+  });
+
+  it("adding a notebook leaves the list and every page readable from the device", async () => {
+    const { page, other, titles, has, landed } = await warmed();
+    const created = await createPage(TRIP_ID, { title: "New", context: { tripId: TRIP_ID }, content: newPageDoc() });
+    if (!created.ok) throw new Error(created.error.message);
+    await landed();
+    attachDeviceStore(null);
+    expect([await has(page.id), await has(other.id)]).toEqual([true, true]);
+    expect(await titles()).toEqual(["Before", "Other", "New"]);
+  });
+
+  it("a delete takes its own page and list entry off the device, and nothing else", async () => {
+    const { page, other, titles, has, landed } = await warmed();
+    await deletePage(TRIP_ID, page.id);
+    await landed();
+    attachDeviceStore(null);
+    expect([await has(page.id), await has(other.id)]).toEqual([false, true]);
+    expect(await titles()).toEqual(["Other"]);
+  });
+
+  // Sign out is pressed as an autosave answers: the copy it wipes must not get the page back.
+  it("an autosave answering after the copy is detached writes nothing to it", async () => {
+    const { page, store, landed } = await warmed();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const read = vi.fn(async (key: string) => (await gate, store.read(key)));
+    const write = vi.fn(async () => false);
+    attachDeviceStore({ ...store, read, write });
+    await updatePage(TRIP_ID, page.id, { title: "After" });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    attachDeviceStore(null);
+    release();
+    await landed();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  // The page you just edited must stay readable offline: dropping its copy and waiting for a
+  // read would leave it the one page the traveller cannot open on the next bad signal.
+  it("an applied autosave leaves the saved page readable from the device, not missing", async () => {
+    const page = pageFixture({ tripId: TRIP_ID, title: "Before" });
+    server.use(...makePagesHandlers([page]));
+    const store = await openDeviceStore("acct-a", memoryAdapter());
+    await store.write(tripKeys.pageView(TRIP_ID, page.id), { page, publicToken: "tok", publishable: true });
+    await store.write(tripKeys.page(TRIP_ID, page.id), page);
+    attachDeviceStore(store);
+    await updatePage(TRIP_ID, page.id, { title: "After" });
+    await vi.waitFor(async () => expect((await store.read(tripKeys.pageView(TRIP_ID, page.id)))?.value).toMatchObject({ page: { title: "After" } }));
+
+    server.use(http.get("/api/trips/:tripId/pages/:pageId", () => HttpResponse.error()));
+    clearQueryCache();
+    const offline = await readPageView(TRIP_ID, page.id);
+    attachDeviceStore(null);
+    expect(offline).toMatchObject({ ok: true, value: { publicToken: "tok", page: { title: "After" } } });
+    expect((await store.read(tripKeys.page(TRIP_ID, page.id)))?.value).toMatchObject({ title: "After" });
   });
 
   it("fetches a single page by id, and 404s for an unknown id", async () => {
@@ -128,6 +218,7 @@ describe("pagesClient totality — no helper ever rejects", () => {
     fetchPages: () => fetchPages(TRIP_ID),
     fetchPage: () => fetchPage(TRIP_ID, PAGE_ID),
     fetchPageView: () => fetchPageView(TRIP_ID, PAGE_ID),
+    readPageView: () => readPageView(TRIP_ID, PAGE_ID),
     fetchPublishPreview: () => fetchPublishPreview(TRIP_ID, PAGE_ID),
     fetchPageShares: () => fetchPageShares(TRIP_ID, PAGE_ID),
     fetchTripPageShares: () => fetchTripPageShares(TRIP_ID),
@@ -253,5 +344,48 @@ describe("notebook writes invalidate the trip's cached reads", () => {
     await write;
 
     expect(await cached()).toBe("fresh");
+  });
+});
+
+// The page screen's read of a page goes through the read cache under its own key
+// (M69 part 7), so the device copy can hold it and answer for it with no signal.
+describe("readPageView", () => {
+  beforeEach(() => clearQueryCache());
+  afterEach(() => clearQueryCache());
+
+  it("reads through the page view's cache key, once inside the window, and again after a write to the trip", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let reads = 0;
+    server.use(
+      http.get("*/api/trips/:tripId/pages/:pageId", () => {
+        reads += 1;
+        return HttpResponse.json({ page, publicToken: "tok", publishable: true });
+      }),
+      http.patch("*/api/trips/:tripId/pages/:pageId", () => HttpResponse.json({ page })),
+    );
+
+    const first = await readPageView(TRIP_ID, page.id);
+    await readPageView(TRIP_ID, page.id);
+    expect(reads).toBe(1);
+    if (!first.ok) throw new Error("expected ok");
+    expect(peekCached(tripKeys.pageView(TRIP_ID, page.id))).toEqual({ page, publicToken: "tok", publishable: true });
+
+    await updatePage(TRIP_ID, page.id, { title: "Renamed" });
+    await readPageView(TRIP_ID, page.id);
+    expect(reads).toBe(2);
+  });
+
+  it("can be made to read the server again at once", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let reads = 0;
+    server.use(
+      http.get("*/api/trips/:tripId/pages/:pageId", () => {
+        reads += 1;
+        return HttpResponse.json({ page });
+      }),
+    );
+    await readPageView(TRIP_ID, page.id);
+    await readPageView(TRIP_ID, page.id, { dedupeMs: 0 });
+    expect(reads).toBe(2);
   });
 });

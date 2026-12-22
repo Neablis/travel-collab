@@ -1,5 +1,5 @@
 import { BASE_URL } from "@/config";
-import { applyOptimistic, beginWrite, endWrite, type CacheKey } from "@/lib/queryCache";
+import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
 // writes, polls and keepalive flushes all go through `send()`; the fetch wall
@@ -137,6 +137,11 @@ export type SendOptions = {
    * the cached reads under it are cleared on the way out, whatever the outcome.
    */
   scope?: string;
+  /**
+   * The cached entries this write deletes (key prefixes). Their device copies go when it lands; every
+   * other copy under `scope` stays, rewritten from the answer where the policy table can.
+   */
+  removes?: readonly CacheKey[];
 };
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
@@ -424,6 +429,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     turn?.done();
     if (scope !== undefined) endWrite(scope);
   }
+  if (landed && scope !== undefined) refillFromWrite(scope, res, options.removes);
   if (landed && scope !== undefined && options.inOrder === true) {
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }
@@ -446,7 +452,10 @@ async function refusalReason(res: Response): Promise<string | undefined> {
 
 /** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
 export function networkError(err: unknown): { ok: false; error: ApiError } {
-  return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  const message = err instanceof Error ? err.message : "Network error";
+  // `unreadable`: the server did answer. By name, not `instanceof`: no zod here (`offline/rules.ts`).
+  const unreadable = err instanceof Error && err.name === "ZodError" ? { code: "unreadable" } : {};
+  return { ok: false, error: { status: 0, message, ...unreadable } };
 }
 
 /**

@@ -10,8 +10,10 @@ import {
   type UpdatePageInput,
 } from "@tc/contracts";
 import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult, affect } from "@/lib/net";
+import "@/lib/offline/policy";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
+import { cachedRead, type CachedReadOptions } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 
 // INVARIANT: every helper below RESOLVES an ApiResult and never rejects —
@@ -119,6 +121,16 @@ export async function fetchPageView(tripId: string, pageId: string): Promise<Api
   } catch (err) {
     return networkError(err);
   }
+}
+
+/**
+ * `fetchPageView` through the read cache, under `tripKeys.pageView`: the notebook
+ * page screen's read. Keyed so that a copy of it can be kept on the device and
+ * answer when the network does not (ADR-098); the key is spelled here once, not
+ * at each caller. Pass `{ dedupeMs: 0 }` to read the server again at once.
+ */
+export function readPageView(tripId: string, pageId: string, options?: CachedReadOptions): Promise<ApiResult<PageView>> {
+  return cachedRead(tripKeys.pageView(tripId, pageId), () => fetchPageView(tripId, pageId), options);
 }
 
 export async function fetchPage(tripId: string, pageId: string): Promise<ApiResult<Page>> {
@@ -279,6 +291,7 @@ export async function deletePage(tripId: string, pageId: string): Promise<ApiRes
           },
         ],
         scope,
+        removes: [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)],
       },
     );
     if (!res.ok) return await refusal(res);

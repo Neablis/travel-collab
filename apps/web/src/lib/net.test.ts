@@ -10,7 +10,7 @@ import {
   retryFailedSends,
   send,
 } from "@/lib/net";
-import { setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
+import { fetchTripDetail, setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
 import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 
@@ -573,6 +573,12 @@ describe("the idempotency key", () => {
 });
 
 describe("networkError", () => {
+  // PR 898 review: a 200 of the wrong shape read as "no network", and old device data stood in for it.
+  it("marks an answer that did not parse apart from a request that got none", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ trip: {} }), { status: 200 }));
+    expect(await fetchTripDetail(TRIP)).toMatchObject({ ok: false, error: { status: 0, code: "unreadable" } });
+  });
+
   it("is status 0 with the error's message, or a stock one for a non-error", () => {
     expect(networkError(new Error("offline"))).toEqual({ ok: false, error: { status: 0, message: "offline" } });
     expect(networkError("x")).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
