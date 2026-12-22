@@ -307,7 +307,7 @@ injects are never added: on 2026-12-13 the bake-off's OpenRouter calls got 401
 command (`NODE_USE_ENV_PROXY=1 pnpm --filter web eval ...`); vitest workers
 inherit it. Verified with a Node `fetch` to `openrouter.ai/api/v1/auth/key`: 401
 by default, 200 with the variable. The real fix is setting it in the cloud
-environment; see `docs/known-issues/open/KI-20261213-cloud-node-fetch-ignores-the-proxy-without-node-use-env-proxy.md`.
+environment; see `docs/known-issues/open/KI-20261213-e-cloud-node-fetch-ignores-the-proxy-without-node-use-env-proxy.md`.
 
 What this used to cost us: the Map lens's tiles could not be seen from a
 container's browser. That is no longer a limit on e2e (see *the e2e lane does

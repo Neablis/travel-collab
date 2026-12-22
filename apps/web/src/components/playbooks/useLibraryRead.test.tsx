@@ -33,6 +33,21 @@ describe("useLibraryRead's changed signal", () => {
     expect(result.current.changed).toBe(false);
   });
 
+  // PR 892: a read asked before the page's own save answers after it, holding
+  // what was there before, and must not put that back on screen.
+  it("keeps a patch made while a read was in flight", async () => {
+    const read = vi.fn<() => Promise<ApiResult<string>>>().mockResolvedValue(ok("a"));
+    const { result } = renderHook(() => useLibraryRead(read, signature));
+    await waitFor(() => expect(result.current.data).toBe("a"));
+
+    let answer!: (value: ApiResult<string>) => void;
+    read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    act(() => result.current.reload());
+    act(() => result.current.patch((value) => `${value}+mine`));
+    await act(async () => answer(ok("b")));
+    expect(result.current.data).toBe("b+mine");
+  });
+
   it("says nothing when a reload brings back the same answer", async () => {
     const read = vi.fn<() => Promise<ApiResult<string>>>().mockResolvedValue(ok("a"));
     const { result } = renderHook(() => useLibraryRead(read, signature));

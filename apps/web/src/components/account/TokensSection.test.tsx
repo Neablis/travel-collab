@@ -219,11 +219,14 @@ describe("the one-time reveal", () => {
   // second factor and says so with a 403. The form must not lose what was typed.
   it("opens the fresh check on a 403 and sends the same token again once it passes", async () => {
     const posts: unknown[] = [];
+    let factorsAsked = false;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, init?: RequestInit) => {
         const method = init?.method ?? "GET";
-        if (String(url) === "/api/account/mfa/factors") {
+        // By path: `send()` asks for an absolute URL.
+        if (new URL(String(url), "http://localhost").pathname === "/api/account/mfa/factors") {
+          factorsAsked = true;
           return Response.json({ enabled: true, factors: [], recoveryCodesLeft: 9 });
         }
         if (method === "POST") {
@@ -246,6 +249,7 @@ describe("the one-time reveal", () => {
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
 
     await screen.findByTestId("token-revealed");
+    expect(factorsAsked).toBe(true);
     expect(checkWithCode).toHaveBeenCalledWith("otp", "123456");
     expect(posts).toHaveLength(2);
     expect(posts[1]).toEqual(posts[0]);
