@@ -1,4 +1,4 @@
-import { OPT_OUT_REASON, send } from "@/lib/net";
+import { clearSendFailures, OPT_OUT_REASON, retryFailedSends, send } from "@/lib/net";
 import { leaveTrip, removeGuest, revokeTripInvite } from "@/lib/apiClient";
 import { deletePage } from "@/lib/pagesClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -661,6 +661,15 @@ describe("the device copy", () => {
     expect(offlineStatus.getSnapshot().served[TRIP]).toBeUndefined();
   });
 
+  // PR 898 review: another tab's account owns the copy, so the write is skipped.
+  it("says nothing of having saved a trip when the copy is another account's and nothing was written", async () => {
+    await adapter.setAccount("acct-b");
+    primeCached(tripKeys.detail(TRIP), underway());
+    await settle();
+    expect(await adapter.keys()).toEqual([]);
+    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
+  });
+
   it("says nothing of having saved a family the device does not keep", async () => {
     await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
     await settle();
@@ -846,6 +855,22 @@ describe("the device copy", () => {
       await write({ ok: true }, { method: "DELETE", removes: [tripKeys.page(TRIP, GONE), tripKeys.pageView(TRIP, GONE)] });
       expect((await adapter.keys()).sort()).toEqual(keys().filter((key) => !key.endsWith(GONE)).sort());
       expect(await titles()).toEqual(["Before"]);
+    });
+
+    // PR 898 review: the first DELETE committed and its answer was lost, so the Retry reads 404.
+    it("drops what a retried delete deleted when the server says it is already gone", async () => {
+      await kept();
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+      await send(
+        { path: "/api/x", method: "DELETE" },
+        { family: "page", affects: [{ key: "k" }], scope: tripKeys.all(TRIP), removes: [tripKeys.page(TRIP, GONE), tripKeys.pageView(TRIP, GONE)] },
+      );
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "gone" }), { status: 404 })));
+      retryFailedSends();
+      await settle();
+      vi.unstubAllGlobals();
+      clearSendFailures();
+      expect((await adapter.keys()).sort()).toEqual(keys().filter((key) => !key.endsWith(GONE)).sort());
     });
 
     it("leaves the device alone when the write did not go through", async () => {
