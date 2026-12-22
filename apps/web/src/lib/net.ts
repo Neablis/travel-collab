@@ -128,6 +128,11 @@ export type SendOptions = {
    */
   inOrder?: true;
   /**
+   * For a write that opted out: the cached reads it replaces all the same. It shows nothing early, but it
+   * takes its turn behind the writes queued on them, and once it lands drops the failed ones it overtook.
+   */
+  supersedes?: readonly Pick<Affect, "key" | "part">[];
+  /**
    * A write scope to hold open around the request (`queryCache.beginWrite`), so
    * the cached reads under it are cleared on the way out, whatever the outcome.
    */
@@ -149,8 +154,11 @@ export function apiUrl(path: string): string {
   return new URL(path, origin).toString();
 }
 
-/** A write `send()` could not confirm, held for the save light's Retry. */
-export type SentFailure = { id: number; at: string; message: string };
+/**
+ * A write `send()` could not confirm, held for the save light's Retry. `refused` is a retry the server
+ * answered for good (403, 409...): nobody awaits it, so the light says why, and Retry only lets it go.
+ */
+export type SentFailure = { id: number; at: string; message: string; refused?: true };
 
 type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number };
 
@@ -163,6 +171,8 @@ let nextOrder = 0;
 // one sent later than it landed is already out of date, however late it answers.
 const confirmedOrder = new Map<CacheKey, Map<string, number>>();
 const failureListeners = new Set<() => void>();
+// The optimistic writes still waiting for their answer, by `order`: the save light counts them as saving.
+const unanswered = new Set<number>();
 // Per key, or per key and part, the newest write queued on it, settled once that write has its
 // answer. With no entry nothing is queued, and a write goes at once.
 const queued = new Map<CacheKey, Promise<void>>();
@@ -187,7 +197,18 @@ function setFailed(next: readonly Failed[]): void {
   failureListeners.forEach((listener) => listener());
 }
 
-/** Calls `listener` when a write fails or a retry takes one off the list; returns the unsubscribe. */
+/** How many optimistic writes have no answer yet. */
+export function getPendingSends(): number {
+  return unanswered.size;
+}
+
+function setUnanswered(order: number, waiting: boolean): void {
+  if (waiting) unanswered.add(order);
+  else unanswered.delete(order);
+  failureListeners.forEach((listener) => listener());
+}
+
+/** Calls `listener` when a write is sent, answered, fails or leaves the failed list; returns the unsubscribe. */
 export function subscribeSendFailures(listener: () => void): () => void {
   failureListeners.add(listener);
   return () => {
@@ -207,7 +228,7 @@ export function getSendFailures(): readonly SentFailure[] {
  * behind them, or it would be overtaken the same way.
  */
 export function retryFailedSends(): void {
-  const batch = [...failed].sort((a, b) => a.order - b.order);
+  const batch = failed.filter((entry) => !entry.refused).sort((a, b) => a.order - b.order);
   setFailed([]);
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
@@ -233,6 +254,7 @@ export function subscribeRetriedWrites(scope: string, listener: () => void): () 
 export function clearSendFailures(): void {
   confirmedOrder.clear();
   queued.clear();
+  unanswered.clear();
   setFailed([]);
 }
 
@@ -253,12 +275,15 @@ function recordFailure(
   order: number,
   status: number | null,
 ): void {
-  if (!retryable(status)) return;
+  const refused = !retryable(status);
+  // The first send's refusal is its caller's to report. A retry has no caller.
+  if (refused && !options.inOrder) return;
   const overtaken = (options.affects ?? []).some(({ key, part = "" }) =>
     [...(confirmedOrder.get(key) ?? [])].some(([landed, at]) => at > order && part.startsWith(landed)),
   );
   if (overtaken) return;
-  setFailed([...failed, { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order }]);
+  const entry = { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order };
+  setFailed([...failed, refused ? { ...entry, refused } : entry]);
 }
 
 /**
@@ -269,12 +294,12 @@ function recordFailure(
  *
  * This works per key and `Affect.part`, not per field of the request body.
  */
-function dropSuperseded(affects: readonly Affect[], order: number): void {
+function dropSuperseded(affects: readonly Pick<Affect, "key" | "part">[], order: number): void {
   for (const { key, part = "" } of affects) {
     const parts = confirmedOrder.get(key) ?? new Map<string, number>();
     confirmedOrder.set(key, parts.set(part, Math.max(parts.get(part) ?? 0, order)));
   }
-  const covers = (older: Affect) =>
+  const covers = (older: Pick<Affect, "key" | "part">) =>
     affects.some(({ key, part = "" }) => older.key === key && (older.part ?? "").startsWith(part));
   const next = failed.filter((entry) => !(entry.order < order && (entry.options.affects ?? []).some(covers)));
   if (next.length !== failed.length) setFailed(next);
@@ -363,23 +388,30 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     : null;
   if (scope !== undefined) beginWrite(scope);
   // Taken now, before anything is awaited, so the queue is in call order. A write queues behind any
-  // other to the same part of a key (a double toggle must land as clicked), and behind whole keys
-  // once a Retry has queued on them.
-  const keys = affects.map(({ key }) => key);
-  const parts = affects.flatMap(({ key, part }) => (part === undefined ? [] : [`${key} ${part}`]));
-  const wholeKeys = options.inOrder === true || keys.some((key) => queued.has(key)) ? keys : [];
-  const turn = optimistic && wholeKeys.length + parts.length > 0 ? enqueue([...wholeKeys, ...parts]) : null;
+  // other to the same part of a key (a double toggle must land as clicked), behind the whole key where
+  // it names no part, and behind whole keys once a Retry has queued on them.
+  const replaced = optimistic ? affects : isWrite && options.keepalive !== true ? (options.supersedes ?? []) : [];
+  const keys = replaced.map(({ key }) => key);
+  const parts = replaced.flatMap(({ key, part }) => (part === undefined ? [] : [`${key} ${part}`]));
+  const whole =
+    options.inOrder === true || keys.some((key) => queued.has(key))
+      ? keys
+      : replaced.flatMap(({ key, part }) => (part === undefined ? [key] : []));
+  const turn = whole.length + parts.length > 0 ? enqueue([...new Set([...whole, ...parts])]) : null;
+  if (write) setUnanswered(order, true);
   let res: Response;
+  let landed: boolean;
   try {
     if (turn?.before !== undefined) await turn.before;
     // A bare read keeps the one-argument call it always made.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
+    // A retried DELETE answered 404: the first one committed and its answer was lost.
+    landed = res.ok || (res.status === 404 && options.inOrder === true && method === "DELETE");
     // Settled before the scope closes, so the entries it clears are the ones the
     // surviving writes' layers no longer sit on.
-    if (res.ok) {
-      write?.confirm();
-      if (write) dropSuperseded(affects, order);
-    } else write?.rollback();
+    if (landed) write?.confirm();
+    else write?.rollback();
+    if (landed && replaced.length > 0) dropSuperseded(replaced, order);
   } catch (err) {
     write?.rollback();
     if (write) {
@@ -387,16 +419,24 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     }
     throw err;
   } finally {
+    if (write) setUnanswered(order, false);
     turn?.done();
     if (scope !== undefined) endWrite(scope);
   }
-  if (res.ok && scope !== undefined && options.inOrder === true) {
+  if (landed && scope !== undefined && options.inOrder === true) {
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }
-  if (write && !res.ok) {
-    recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);
+  if (write && !landed) {
+    const reason = options.inOrder === true && !retryable(res.status) ? await refusalReason(res) : undefined;
+    recordFailure({ path, ...init }, options, reason ?? (res.statusText || `Refused (${res.status})`), order, res.status);
   }
   return res;
+}
+
+/** What a refusal's body says, in either shape a route answers with. A clone, so the caller can still read it. */
+async function refusalReason(res: Response): Promise<string | undefined> {
+  const body = (await res.clone().json().catch(() => null)) as { error?: string | { message?: string } } | null;
+  return typeof body?.error === "string" ? body.error : body?.error?.message;
 }
 
 // The two failure shapes every client module resolves to, shared so
