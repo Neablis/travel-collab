@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEDUPE,
+  applyOptimistic,
+  holdLatest,
+  peekLatest,
   beginWrite,
   cachedRead,
   clearQueryCache,
@@ -357,6 +360,177 @@ describe("primeCached", () => {
     const after = cachedRead(key, fresh.read, { dedupeMs: 0 });
     again.release();
     expect(await after).toEqual({ ok: true, value: { members: 3 } });
+  });
+});
+
+// M69 part 6 (ADR-099 decision 3): a write that has been sent and not answered is a
+// layer over the stored entry, never an edit of it.
+describe("optimistic layers", () => {
+  const key = tripKeys.access(TRIP);
+  const plus = (n: number) => ({ key, apply: (current: unknown) => ({ ...(current as object), [`w${n}`]: n }) });
+
+  it("shows on the stored entry at once, to a peek and to a read inside the window alike", async () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([plus(1)]);
+    expect(peekCached(key)).toEqual({ members: 1, w1: 1 });
+    expect(await cachedRead(key, reader({ members: 9 }).read)).toEqual({ ok: true, value: { members: 1, w1: 1 } });
+  });
+
+  it("is a layer and not an edit: taking it back leaves the stored entry exactly as it was", () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([plus(1)]).rollback();
+    expect(peekCached(key)).toEqual({ members: 1 });
+  });
+
+  it("answers the same object until something changes, which useSyncExternalStore requires", () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([plus(1)]);
+    expect(peekCached(key)).toBe(peekCached(key));
+  });
+
+  it("tells the subscribers when a layer arrives and when it leaves", () => {
+    primeCached(key, { members: 1 });
+    const heard = vi.fn();
+    subscribeQueryCache(heard);
+    const write = applyOptimistic([plus(1)]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    write.rollback();
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("replays the layers that are left when one is taken back, in the order they were applied", () => {
+    primeCached(key, { members: 1 });
+    const first = applyOptimistic([plus(1)]);
+    applyOptimistic([plus(2)]);
+    first.rollback();
+    expect(peekCached(key)).toEqual({ members: 1, w2: 2 });
+  });
+
+  it("makes a confirmed write part of the stored entry, so the screen does not step back", () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([plus(1)]).confirm();
+    expect(peekCached(key)).toEqual({ members: 1, w1: 1 });
+  });
+
+  it("keeps the later write on top when its confirm comes first, and writes both in the order they were made", () => {
+    primeCached(key, { members: 1 });
+    const set = (n: number) => ({ key, apply: (current: unknown) => ({ ...(current as object), at: n }) });
+    const first = applyOptimistic([set(30)]);
+    const second = applyOptimistic([set(70)]);
+    second.confirm();
+    expect(peekCached(key)).toEqual({ members: 1, at: 70 });
+    first.confirm();
+    expect(peekCached(key)).toEqual({ members: 1, at: 70 });
+    // Gone as layers: nothing left to fold, and the entry holds the later value.
+    first.rollback();
+    expect(peekCached(key)).toEqual({ members: 1, at: 70 });
+  });
+
+  it("writes a confirmed later layer into the entry once the earlier one is taken back", () => {
+    primeCached(key, { members: 1 });
+    const first = applyOptimistic([plus(1)]);
+    const second = applyOptimistic([plus(2)]);
+    second.confirm();
+    first.rollback();
+    expect(peekCached(key)).toEqual({ members: 1, w2: 2 });
+    // Stored, not still a layer: a later rollback of nothing leaves it.
+    invalidate(tripKeys.all(TRIP));
+    expect(peekCached(key)).toBeUndefined();
+  });
+
+  it("is replaced by the server's own answer once it is primed", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus(1)]);
+    write.confirm();
+    primeCached(key, { members: 2 });
+    expect(peekCached(key)).toEqual({ members: 2 });
+  });
+
+  it("is settled once: a second settle changes nothing", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus(1)]);
+    write.confirm();
+    write.rollback();
+    expect(peekCached(key)).toEqual({ members: 1, w1: 1 });
+  });
+
+  it("keeps an entry an invalidation asked to drop while a layer is on it, and drops it when the layer settles", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus(1)]);
+    invalidate(tripKeys.all(TRIP));
+    expect(peekCached(key)).toEqual({ members: 1, w1: 1 });
+    write.confirm();
+    expect(peekCached(key)).toBeUndefined();
+  });
+
+  it("shows nothing for a key with no stored read, and the layer when a read lands", async () => {
+    applyOptimistic([plus(1)]);
+    expect(peekCached(key)).toBeUndefined();
+    await cachedRead(key, reader({ members: 1 }).read);
+    expect(peekCached(key)).toEqual({ members: 1, w1: 1 });
+  });
+
+  it("survives an apply that throws: the read is shown without that write", () => {
+    primeCached(key, { members: 1 });
+    applyOptimistic([
+      {
+        key,
+        apply: () => {
+          throw new Error("shape not expected");
+        },
+      },
+    ]);
+    expect(peekCached(key)).toEqual({ members: 1 });
+  });
+
+  it("is gone when the cache is cleared, and settling it afterwards does not touch a later entry", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus(1)]);
+    clearQueryCache();
+    primeCached(key, { members: 5 });
+    write.rollback();
+    expect(peekCached(key)).toEqual({ members: 5 });
+  });
+});
+
+// What a screen paints over its own state (`useCachedValue`): the newest value anyone gave
+// the key, which an invalidation does not take away (M69 part 6).
+describe("peekLatest", () => {
+  const key = tripKeys.access(TRIP);
+  const plus = { key, apply: (current: unknown) => ({ ...(current as object), w: 1 }) };
+
+  it("keeps the confirmed value after the write's scope clears the entry", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus]);
+    beginWrite(tripKeys.all(TRIP));
+    write.confirm();
+    endWrite(tripKeys.all(TRIP));
+    expect(peekCached(key)).toBeUndefined();
+    expect(peekLatest(key)).toEqual({ members: 1, w: 1 });
+  });
+
+  it("goes back to the value from before a refused write, not to the optimistic one", () => {
+    primeCached(key, { members: 1 });
+    const write = applyOptimistic([plus]);
+    beginWrite(tripKeys.all(TRIP));
+    write.rollback();
+    endWrite(tripKeys.all(TRIP));
+    expect(peekLatest(key)).toEqual({ members: 1 });
+  });
+
+  it("takes a screen's own newer value, and a later write is shown over that one, with no entry stored", () => {
+    primeCached(key, { members: 1 });
+    holdLatest(key, { members: 2 });
+    invalidate(tripKeys.all(TRIP));
+    applyOptimistic([plus]);
+    expect(peekLatest(key)).toEqual({ members: 2, w: 1 });
+    expect(peekLatest(key)).toBe(peekLatest(key));
+  });
+
+  it("is forgotten when the cache is cleared", () => {
+    holdLatest(key, { members: 2 });
+    clearQueryCache();
+    expect(peekLatest(key)).toBeUndefined();
   });
 });
 

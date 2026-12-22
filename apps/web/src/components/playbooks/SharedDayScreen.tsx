@@ -44,6 +44,8 @@ import {
   unpublishSavedDay,
   type ApiResult,
 } from "@/lib/apiClient";
+import { useCachedValue } from "@/lib/useCachedValue";
+import { coverKeys } from "@/lib/queryKeys";
 import type { SharedDayView } from "@/lib/sharedDayView";
 import { takePlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { addDayToNewTrip, type NewTripLatch } from "@/lib/addDayToNewTrip";
@@ -309,6 +311,8 @@ export function SharedDayScreen({
   // one that opened it is gone when it closes, and focus would fall to `<body>`.
   const coverControl = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
+  // The page's cover, with the writes still on their way to it applied.
+  const cover = useCachedValue(coverKeys.savedDay(savedDayId), feed.data?.cover) ?? null;
   const coverApi = useMemo<CoverApi>(
     () => ({
       read: () => fetchSavedDayCover(savedDayId),
@@ -550,7 +554,7 @@ export function SharedDayScreen({
     );
   }
 
-  const { day, isAuthor, author, moderation, cover, description, tags, linkedTags } = feed.data;
+  const { day, isAuthor, author, moderation, description, tags, linkedTags } = feed.data;
   // The title's description to a screen reader, as on a Discover card.
   const describedBy = description === null ? undefined : descriptionId;
   const facts = savedDayFacts(day.stops, day.dayCount);
@@ -621,11 +625,16 @@ export function SharedDayScreen({
   };
   const removeCover = async () => {
     setCoverError(false);
-    const result = await clearSavedDayCover(savedDayId);
-    if (!result.ok) return setCoverError(true);
+    // The band goes as this is sent (`send()` applied it) and *Add cover* is drawn in its place, so
+    // focus moves now; a refusal brings the band back, and focus with it unless the reader has moved on.
+    const removing = clearSavedDayCover(savedDayId);
+    requestAnimationFrame(() => coverControl.current?.focus());
+    const result = await removing;
+    if (!result.ok) {
+      setCoverError(true);
+      return focusUnlessMovedOn(coverControl);
+    }
     feed.patch((view) => ({ ...view, cover: null }));
-    // The band went with the cover; *Add cover* is drawn in its place.
-    focusUnlessMovedOn(coverControl);
   };
 
   return (
@@ -650,7 +659,7 @@ export function SharedDayScreen({
 
       <div className={cn("flex flex-col gap-4", cover !== null && COLUMN)}>
         <SyncFailure read={feed} what="this day" />
-        {coverError && <Banner variant="warning">Couldn’t remove the cover. Try again.</Banner>}
+        {coverError && cover !== null && <Banner variant="warning">Couldn’t remove the cover. Try again.</Banner>}
         {coverGone && <Banner variant="warning">This cover was removed, so its position was not saved.</Banner>}
         <LibraryMoved read={feed}>
           This day has changed since you opened it — its author published, withdrew or someone took it.

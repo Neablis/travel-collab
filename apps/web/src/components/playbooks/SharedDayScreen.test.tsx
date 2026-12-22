@@ -74,6 +74,7 @@ vi.mock("maplibre-gl", () => {
 });
 
 import { SharedDayScreen, ledgerLabel } from "./SharedDayScreen";
+import { retryFailedSends } from "@/lib/net";
 import { pendingPlaybookAddDay, rememberPlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { holdReview } from "./reviewQueue";
 
@@ -1934,6 +1935,113 @@ describe("a day's cover", () => {
     expect(clearCoverMock).toHaveBeenCalledWith(DAY_ID);
     const add = screen.getByRole("button", { name: "Add cover" });
     await waitFor(() => expect(add.matches(":focus")).toBe(true));
+  });
+
+  // M69 part 6 (ADR-099): a day's cover shows before the server answers. The
+  // write itself is the real client's, held at the wire, so that `send()`'s
+  // optimism is what is on screen.
+  describe("is optimistic", () => {
+    let release!: () => void;
+    let real: typeof import("@/lib/apiClient");
+
+    beforeEach(async () => {
+      real = await vi.importActual<typeof import("@/lib/apiClient")>("@/lib/apiClient");
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          await gate;
+          return new Response(JSON.stringify({ error: "nope" }), { status: 500 });
+        }),
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    // PR 897 review: the refusal took focus back from wherever the reader had gone.
+    it("leaves focus alone on a refused removal once the reader has moved elsewhere", async () => {
+      withCover(true);
+      clearCoverMock.mockImplementation((...args: Parameters<typeof real.clearSavedDayCover>) => real.clearSavedDayCover(...args));
+      renderDay();
+      const band = await screen.findByTestId("day-cover");
+      await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add cover" }).matches(":focus")).toBe(true));
+      // Outside the screen: what is on it moves between the two layouts.
+      const elsewhere = document.body.appendChild(document.createElement("input"));
+      act(() => elsewhere.focus());
+      release();
+      expect(await screen.findByText("Couldn’t remove the cover. Try again.")).toBeTruthy();
+      // Past the frame the screen would have moved it in.
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(elsewhere.matches(":focus")).toBe(true);
+      elsewhere.remove();
+    });
+
+    it("takes a removed cover off the page before the answer, and puts it back on a refusal", async () => {
+      withCover(true);
+      clearCoverMock.mockImplementation((...args: Parameters<typeof real.clearSavedDayCover>) => real.clearSavedDayCover(...args));
+      renderDay();
+      const band = await screen.findByTestId("day-cover");
+      await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+
+      await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+      // Not on <body> while the answer is out: the band's controls went with it.
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add cover" }).matches(":focus")).toBe(true));
+      release();
+      expect(await screen.findByTestId("day-cover")).toBeTruthy();
+      expect(await screen.findByText("Couldn’t remove the cover. Try again.")).toBeTruthy();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Edit cover" }).matches(":focus")).toBe(true));
+
+      // The save light's Retry landing: nothing is left to say.
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+      await act(async () => retryFailedSends());
+      await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+      expect(screen.queryByText("Couldn’t remove the cover. Try again.")).toBeNull();
+    });
+
+    it("moves a repositioned cover before the answer, and puts it back on a refusal", async () => {
+      withCover(true);
+      renderDay();
+      const band = await screen.findByTestId("day-cover");
+      const photo = () => within(band).getByRole("img").style.objectPosition;
+      let saving!: Promise<unknown>;
+      // The write alone, not through the slider, which holds its own draft until the answer.
+      act(() => {
+        saving = real.setSavedDayCoverPosition(DAY_ID, 10);
+      });
+      expect(photo()).toBe("center 10%");
+      release();
+      await act(async () => void (await saving));
+      expect(photo()).toBe(`center ${cover.position}%`);
+    });
+
+    it("shows a picked photo before the answer, and takes it back on a refusal", async () => {
+      const candidate: CoverCandidate = {
+        id: cover.unsplashId,
+        urls: cover.urls,
+        alt: cover.alt,
+        photographerName: cover.photographerName,
+        photographerUrl: cover.photographerUrl,
+        photoPageUrl: cover.photoPageUrl,
+        downloadLocation: "https://api.unsplash.com/photos/x/download",
+      };
+      fetchSavedDayMock.mockResolvedValue(ok({ savedDay: savedDay(), isAuthor: true, moderation: null, cover: null }));
+      searchCoversMock.mockResolvedValue(ok([candidate]));
+      setCoverMock.mockImplementation((...args: Parameters<typeof real.setSavedDayCover>) => real.setSavedDayCover(...args));
+      renderDay();
+      await userEvent.click(await screen.findByRole("button", { name: "Add cover" }));
+      const dialog = await screen.findByRole("dialog", { name: "Cover photo" });
+      await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search photos" }), "kyoto");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Search" }));
+      await userEvent.click(await within(dialog).findByRole("button", { name: "Use photo by Aiko Tanaka" }));
+
+      // Behind the open picker, so it is not in the accessibility tree.
+      expect(await screen.findByTestId("day-cover")).toBeTruthy();
+      release();
+      await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+      expect(await within(dialog).findByText("That didn't work. Try again.")).toBeTruthy();
+    });
   });
 
   it("removes the cover in the picker, and closing focuses Add cover", async () => {

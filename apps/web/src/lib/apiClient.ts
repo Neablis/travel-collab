@@ -79,6 +79,8 @@ import { z } from "zod";
 // provider. `poll.ts` itself imports no registry module.
 import { PollResults, type PollVoteBody } from "@tc/pages/macros/primitives/poll";
 import {
+  affect,
+  type Affect,
   apiUrl,
   networkError,
   OPT_OUT_REASON,
@@ -86,10 +88,9 @@ import {
   send,
   type ApiError,
   type ApiResult,
-  type SendOptions,
 } from "@/lib/net";
 import { ALL_KEYS, clearQueryCache } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { CitySearchResponse, PlaceSearchResponse, type CityMatch, type PlaceMatch } from "@/lib/cities";
 import {
   DiscoverResponse,
@@ -394,7 +395,7 @@ export async function leaveTrip(tripId: string): Promise<ApiResult<{ ok: true }>
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/membership`, method: "DELETE" },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ },
     );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -602,7 +603,7 @@ export async function createTripInvite(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID, scope },
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
@@ -618,7 +619,16 @@ export async function revokeTripInvite(
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/invites/${inviteId}`, method: "DELETE" },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      {
+        family: "trip",
+        affects: [
+          accessAffect(tripId, `invite:${inviteId}:`, (access) => ({
+            ...access,
+            invites: access.invites.map((i) => (i.inviteId === inviteId ? { ...i, status: "revoked" } : i)),
+          })),
+        ],
+        scope,
+      },
     );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
@@ -637,12 +647,13 @@ async function writeMember(
   tripId: string,
   userId: string,
   init: RequestInit,
+  change: Affect,
 ): Promise<ApiResult<TripAccess>> {
   const scope = tripKeys.all(tripId);
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/members/${encodeURIComponent(userId)}`, ...init },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "trip", affects: [change], scope },
     );
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
@@ -650,12 +661,22 @@ async function writeMember(
   }
 }
 
+/** A write to the trip's cached `TripAccess`, on the part of it `part` names (`Affect.part`). */
+const accessAffect = (tripId: string, part: string, apply: (access: TripAccess) => TripAccess): Affect => ({
+  ...affect(tripKeys.access(tripId), apply),
+  part,
+});
+
 const patchMember = (tripId: string, userId: string, body: SetTravellingInput | ChangeRoleInput) =>
-  writeMember(tripId, userId, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  writeMember(
+    tripId,
+    userId,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    accessAffect(tripId, `member:${userId}:${Object.keys(body).join()}`, (access) => ({
+      ...access,
+      members: access.members.map((m) => (m.userId === userId ? { ...m, ...body } : m)),
+    })),
+  );
 
 /** Travellers spec D4: the owner for anyone, a member for themselves. */
 export function setTravelling(tripId: string, userId: string, travelling: boolean): Promise<ApiResult<TripAccess>> {
@@ -673,7 +694,15 @@ export function changeMemberRole(
 
 /** KI-65's owner-only removal. Leaving a trip yourself is `leaveTrip`. */
 export function removeMember(tripId: string, userId: string): Promise<ApiResult<TripAccess>> {
-  return writeMember(tripId, userId, { method: "DELETE" });
+  return writeMember(
+    tripId,
+    userId,
+    { method: "DELETE" },
+    accessAffect(tripId, `member:${userId}:`, (access) => ({
+      ...access,
+      members: access.members.filter((m) => m.userId !== userId),
+    })),
+  );
 }
 
 // ── Trip guests (guests spec P1) ─────────────────────────────────────────────
@@ -711,7 +740,8 @@ export async function fetchGuests(tripId: string): Promise<ApiResult<Guest[]>> {
 }
 
 /**
- * The guest writes, each answered with the guest it changed. A guest moves
+ * The writes to a guest already on the trip, each answered with the guest it
+ * changed and shown on the trip's cached `TripAccess` at once. A guest moves
  * the trip's costed detail — part 2 counts them toward per-person totals —
  * so like the member writes they clear the trip's cached reads in a `finally`.
  */
@@ -719,19 +749,26 @@ async function writeGuest(
   tripId: string,
   path: string,
   init: RequestInit,
-  optOut: SendOptions,
+  change: Affect,
 ): Promise<ApiResult<Guest>> {
   const scope = tripKeys.all(tripId);
   try {
-    const res = await send(
-      { path, ...init },
-      { ...optOut, scope },
-    );
+    const res = await send({ path, ...init }, { family: "trip", affects: [change], scope });
     return await readV1Json(res, (data) => Guest.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
   }
 }
+
+/** A write to the guest list in the trip's cached `TripAccess`; `fields` names what of this guest it changes. */
+const guestAffect = (tripId: string, guestId: string, fields: string, change: (guests: Guest[]) => Guest[]): Affect =>
+  accessAffect(tripId, `guest:${guestId}:${fields}`, (access) => ({ ...access, guests: change(access.guests) }));
+
+/** `guestAffect` for a write that sets fields of one guest. */
+const guestSet = (tripId: string, guestId: string, set: Partial<Guest>): Affect =>
+  guestAffect(tripId, guestId, Object.keys(set).join(), (guests) =>
+    guests.map((g) => (g.guestId === guestId ? { ...g, ...set } : g)),
+  );
 
 function guestPath(tripId: string, guestId?: string): string {
   const base = `/api/v1/trips/${tripId}/guests`;
@@ -745,13 +782,24 @@ const jsonBody = (body: unknown): RequestInit => ({
 });
 
 /** Name a guest on the trip. The name is trimmed server-side; 1-120 chars. */
-export function createGuest(tripId: string, name: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId), jsonBody({ name }), { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID });
+export async function createGuest(tripId: string, name: string): Promise<ApiResult<Guest>> {
+  const scope = tripKeys.all(tripId);
+  try {
+    const res = await send(
+      { path: guestPath(tripId), ...jsonBody({ name }) },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID, scope },
+    );
+    return await readV1Json(res, (data) => Guest.parse(data));
+  } catch (err) {
+    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  }
 }
 
 /** Rename a guest, or change whether they are travelling. */
 export function updateGuest(tripId: string, guestId: string, patch: UpdateGuestInput): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId, guestId), { ...jsonBody(patch), method: "PATCH" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
+  // The server trims a name; show it as it will be stored.
+  const set = patch.name === undefined ? patch : { ...patch, name: patch.name.trim() };
+  return writeGuest(tripId, guestPath(tripId, guestId), { ...jsonBody(patch), method: "PATCH" }, guestSet(tripId, guestId, set));
 }
 
 /**
@@ -759,7 +807,12 @@ export function updateGuest(tripId: string, guestId: string, patch: UpdateGuestI
  * way a departed member's picks stay (ADR-065 D6).
  */
 export function removeGuest(tripId: string, guestId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId, guestId), { method: "DELETE" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
+  return writeGuest(
+    tripId,
+    guestPath(tripId, guestId),
+    { method: "DELETE" },
+    guestAffect(tripId, guestId, "", (guests) => guests.filter((g) => g.guestId !== guestId)),
+  );
 }
 
 /**
@@ -767,12 +820,12 @@ export function removeGuest(tripId: string, guestId: string): Promise<ApiResult<
  * other member may claim for themselves only (the self-claim flow).
  */
 export function linkGuest(tripId: string, guestId: string, userId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, `${guestPath(tripId, guestId)}/link`, jsonBody({ userId }), { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
+  return writeGuest(tripId, `${guestPath(tripId, guestId)}/link`, jsonBody({ userId }), guestSet(tripId, guestId, { linkedUserId: userId }));
 }
 
 /** Unclaim a guest record. Owner only. */
 export function unlinkGuest(tripId: string, guestId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, `${guestPath(tripId, guestId)}/unlink`, { method: "POST" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
+  return writeGuest(tripId, `${guestPath(tripId, guestId)}/unlink`, { method: "POST" }, guestSet(tripId, guestId, { linkedUserId: null }));
 }
 
 /**
@@ -908,7 +961,7 @@ export async function resolveSuggestionChange(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.SERVER_RESULT, scope },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: CreatedSuggestion.parse(await res.json()).changes };
@@ -935,7 +988,7 @@ export async function acceptSuggestionChanges(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ changeIds }),
       },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.SERVER_RESULT, scope },
     );
     if (!res.ok) return await refusal(res, (body) => (typeof body.changeId === "string" ? { changeId: body.changeId } : {}));
     return { ok: true, value: CreatedSuggestion.parse(await res.json()).changes };
@@ -1000,8 +1053,29 @@ async function searchCovers(path: string, q: string, page: number): Promise<Cove
   }
 }
 
-/** PUT `candidate` to a cover route, answering the cover as stored. */
-async function putCover(path: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
+/**
+ * The cover a pick will be stored as, so the screen can show it before the
+ * server answers: the candidate's own fields, framed at the centre, which is
+ * where the server puts a new photo (`coverValues`).
+ */
+function coverFromCandidate(candidate: CoverCandidate): TripCover {
+  return {
+    source: "unsplash",
+    unsplashId: candidate.id,
+    urls: candidate.urls,
+    alt: candidate.alt,
+    photographerName: candidate.photographerName,
+    photographerUrl: candidate.photographerUrl,
+    photoPageUrl: candidate.photoPageUrl,
+    position: 50,
+  };
+}
+
+/**
+ * PUT `candidate` to a cover route, answering the cover as stored. `key` names
+ * the cover being changed (`coverKeys`), which is shown from it.
+ */
+async function putCover(path: string, candidate: CoverCandidate, key: string): Promise<CoverResult<TripCover>> {
   try {
     const res = await send(
       {
@@ -1010,7 +1084,7 @@ async function putCover(path: string, candidate: CoverCandidate): Promise<CoverR
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ candidate }),
       },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "cover", affects: [affect<TripCover | null>(key, () => coverFromCandidate(candidate))] },
     );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
@@ -1020,7 +1094,8 @@ async function putCover(path: string, candidate: CoverCandidate): Promise<CoverR
 }
 
 /** PUT an image link to a cover route, answering the cover as stored, or the refusal with its reason. */
-async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
+async function putCoverUrl(path: string, input: CoverLinkInput, key: string): Promise<CoverResult<TripCover>> {
+  const supersedes = [{ key }];
   try {
     const res = await send(
       {
@@ -1029,7 +1104,7 @@ async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverRe
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK, supersedes },
     );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
@@ -1038,12 +1113,12 @@ async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverRe
   }
 }
 
-/** DELETE a cover route's cover. */
-async function deleteCover(path: string): Promise<ApiResult<null>> {
+/** DELETE a cover route's cover. `key` is as for `putCover`. */
+async function deleteCover(path: string, key: string): Promise<ApiResult<null>> {
   try {
     const res = await send(
       { path: path, method: "DELETE" },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "cover", affects: [affect<TripCover | null>(key, () => null)] },
     );
     return await readJson(res, () => null);
   } catch (err) {
@@ -1063,12 +1138,12 @@ export function searchTripCovers(tripId: string, q: string, page = 1): Promise<C
 
 /** Makes `candidate` the trip's cover, and answers the stored cover. */
 export function setTripCover(tripId: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
-  return putCover(tripCoverPath(tripId), candidate);
+  return putCover(tripCoverPath(tripId), candidate, coverKeys.trip(tripId));
 }
 
 /** Makes the image at a link the trip's cover (an editor); the server checks it is one. Spends the link quota. */
 export function setTripCoverFromUrl(tripId: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
-  return putCoverUrl(tripCoverPath(tripId), input);
+  return putCoverUrl(tripCoverPath(tripId), input, coverKeys.trip(tripId));
 }
 
 /** Moves the trip's cover to `position` (0–100), and answers the stored cover. */
@@ -1081,7 +1156,7 @@ export async function setTripCoverPosition(tripId: string, position: number): Pr
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ position }),
       },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "cover", affects: [{ key: coverKeys.trip(tripId) }] },
     );
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
@@ -1091,7 +1166,7 @@ export async function setTripCoverPosition(tripId: string, position: number): Pr
 
 /** Removes the trip's cover. */
 export function clearTripCover(tripId: string): Promise<ApiResult<null>> {
-  return deleteCover(tripCoverPath(tripId));
+  return deleteCover(tripCoverPath(tripId), coverKeys.trip(tripId));
 }
 
 /** A playbook day's cover, or `null` for none, for anyone who may open the day. */
@@ -1110,12 +1185,12 @@ export function searchSavedDayCovers(
 
 /** Makes `candidate` the day's cover (its author only), and answers the stored cover. */
 export function setSavedDayCover(savedDayId: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
-  return putCover(savedDayCoverPath(savedDayId), candidate);
+  return putCover(savedDayCoverPath(savedDayId), candidate, coverKeys.savedDay(savedDayId));
 }
 
 /** Makes the image at a link the day's cover (its author only); the server checks it is one. Spends the link quota. */
 export function setSavedDayCoverFromUrl(savedDayId: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
-  return putCoverUrl(savedDayCoverPath(savedDayId), input);
+  return putCoverUrl(savedDayCoverPath(savedDayId), input, coverKeys.savedDay(savedDayId));
 }
 
 /** Moves the day's cover to `position` (0–100; its author only), and answers the stored cover. */
@@ -1128,7 +1203,7 @@ export async function setSavedDayCoverPosition(savedDayId: string, position: num
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ position }),
       },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "cover", affects: [{ key: coverKeys.savedDay(savedDayId) }] },
     );
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
@@ -1138,7 +1213,7 @@ export async function setSavedDayCoverPosition(savedDayId: string, position: num
 
 /** Removes the day's cover (its author only). */
 export function clearSavedDayCover(savedDayId: string): Promise<ApiResult<null>> {
-  return deleteCover(savedDayCoverPath(savedDayId));
+  return deleteCover(savedDayCoverPath(savedDayId), coverKeys.savedDay(savedDayId));
 }
 
 // ── Named snapshots (M40 part 2) ─────────────────────────────────────────────
@@ -1221,7 +1296,7 @@ export async function restoreTripSnapshot(tripId: string, snapshotId: string): P
   try {
     const res = await send(
       { path: `${snapshotsPath(tripId)}/${snapshotId}/restore`, method: "POST" },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.SERVER_RESULT, scope },
     );
     return await readJson(res, (data) => parseOutcome(data as { detail: unknown; history: unknown }));
   } catch (err) {
@@ -1490,7 +1565,7 @@ export async function insertSavedDay(
           ? {}
           : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startingAt: options.startingAt }) }),
       },
-      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.SERVER_RESULT, scope },
     );
     return await readJson(res, (data) => parseOutcome(data as { detail: unknown; history: unknown }));
   } catch (err) {

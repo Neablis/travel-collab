@@ -98,8 +98,9 @@ import {
   updatePreferences,
   type ApiResult,
 } from "@/lib/apiClient";
-import { cachedRead, clearQueryCache, writesOpen } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
+import { clearSendFailures, getSendFailures } from "@/lib/net";
+import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
 import { historyFixture, tripDetailFixture, tripSummaryFactory } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
@@ -1707,5 +1708,93 @@ describe("createTripSuggestion", () => {
     );
     const result = await createTripSuggestion(TRIP_ID, draft);
     expect(result).toEqual({ ok: false, error: { status: 409, message: "nope" } });
+  });
+});
+
+// M69 part 6 (ADR-099): the cover and trip writes the plan names show on the cached read
+// before the server answers, and take it back if the server refuses.
+describe("optimistic cover writes", () => {
+  const cover = {
+    source: "unsplash",
+    unsplashId: "p1",
+    urls: { raw: "https://images.unsplash.com/r", regular: "https://images.unsplash.com/g", small: "https://images.unsplash.com/s" },
+    alt: null,
+    photographerName: "Ada",
+    photographerUrl: "https://unsplash.com/@ada",
+    photoPageUrl: "https://unsplash.com/photos/p1",
+    position: 50,
+  } as const;
+
+  afterEach(() => {
+    clearQueryCache();
+    clearSendFailures();
+  });
+
+  /** A server that holds its answer until `release`, so the screen's state in between can be read. */
+  function gate(handler: (request: Request) => Response) {
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { release, respond: async ({ request }: { request: Request }) => (await open, handler(request)) };
+  }
+
+  it("moves the cached cover to the new position before the server answers, and keeps it once it does", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), cover);
+    const server_ = gate(() => HttpResponse.json({ cover: { ...cover, position: 80 } }));
+    server.use(http.patch("*/api/trips/:tripId/cover", server_.respond));
+    const sending = setTripCoverPosition(TRIP_ID, 80);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual({ ...cover, position: 80 });
+    server_.release();
+    expect(await sending).toMatchObject({ ok: true, value: { position: 80 } });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual({ ...cover, position: 80 });
+  });
+
+  it("puts the cover back when the server refuses the position", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), cover);
+    server.use(http.patch("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no-cover" }, { status: 404 })));
+    expect(await setTripCoverPosition(TRIP_ID, 80)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
+  });
+
+  it("shows a picked photo at the centre, and no cover at all for a removal, before the server answers", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), { ...cover, unsplashId: "old", position: 10 });
+    const picked = gate(() => HttpResponse.json({ cover }));
+    server.use(http.put("*/api/trips/:tripId/cover", picked.respond));
+    const candidate = { id: "p1", urls: cover.urls, alt: null, photographerName: "Ada", photographerUrl: cover.photographerUrl, photoPageUrl: cover.photoPageUrl, downloadLocation: "https://api.unsplash.com/photos/p1/download" };
+    const pick = setTripCover(TRIP_ID, candidate);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
+    picked.release();
+    await pick;
+
+    const removed = gate(() => HttpResponse.json({}));
+    server.use(http.delete("*/api/trips/:tripId/cover", removed.respond));
+    const removal = clearTripCover(TRIP_ID);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toBeNull();
+    removed.release();
+    await removal;
+  });
+
+  it("puts the cover back when a pick or a removal fails, and lists each for Retry", async () => {
+    const old = { ...cover, unsplashId: "old", position: 10 };
+    primeCached(coverKeys.trip(TRIP_ID), old);
+    server.use(
+      http.put("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no" }, { status: 500 })),
+      http.delete("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no" }, { status: 500 })),
+    );
+    const candidate = { id: "p1", urls: cover.urls, alt: null, photographerName: "Ada", photographerUrl: cover.photographerUrl, photoPageUrl: cover.photoPageUrl, downloadLocation: "https://api.unsplash.com/photos/p1/download" };
+    expect(await setTripCover(TRIP_ID, candidate)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
+    expect(await clearTripCover(TRIP_ID)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
+    expect(getSendFailures()).toHaveLength(2);
+    clearSendFailures();
+  });
+
+  it("does not touch a playbook day's cover, which the screen holds itself", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), cover);
+    server.use(http.patch("*/api/saved-days/:id/cover", () => HttpResponse.json({ cover })));
+    await setSavedDayCoverPosition(UUID, 80);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
   });
 });

@@ -9,7 +9,7 @@ import {
   RestorePageInput,
   type UpdatePageInput,
 } from "@tc/contracts";
-import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
+import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult, affect } from "@/lib/net";
 import type { PublicDoc } from "./publicDoc";
 import { fitsKeepalive } from "@/lib/keepalive";
 import { tripKeys } from "@/lib/queryKeys";
@@ -248,13 +248,11 @@ export async function updatePage(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       },
-      {
-        family: "page",
-        optimistic: false,
-        reason: OPT_OUT_REASON.NOT_YET_CONVERTED,
-        scope,
-        keepalive: options.keepalive === true && fitsKeepalive(patch),
-      },
+      // `PageScreen` holds the page it shows and offers the person's text again on a refusal, so
+      // there is no cached read to show a save on. A flush from `pagehide` is never optimistic.
+      options.keepalive === true
+        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch) }
+        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
@@ -269,7 +267,19 @@ export async function deletePage(tripId: string, pageId: string): Promise<ApiRes
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}`, method: "DELETE" },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      {
+        family: "page",
+        affects: [
+          {
+            ...affect<NotebookList>(tripKeys.pages(tripId), (list) => ({
+              ...list,
+              pages: list.pages.filter((p) => p.id !== pageId),
+            })),
+            part: `page:${pageId}:`,
+          },
+        ],
+        scope,
+      },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };
@@ -327,7 +337,7 @@ async function pageWrite<T>(tripId: string, path: string, body: unknown, read: (
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.SERVER_RESULT, scope },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: read(await res.json()) };
