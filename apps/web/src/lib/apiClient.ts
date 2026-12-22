@@ -78,8 +78,17 @@ import { z } from "zod";
 // homepage's first load, which reaches this client through the preferences
 // provider. `poll.ts` itself imports no registry module.
 import { PollResults, type PollVoteBody } from "@tc/pages/macros/primitives/poll";
-import { BASE_URL } from "@/config";
-import { ALL_KEYS, beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
+import {
+  apiUrl,
+  networkError,
+  OPT_OUT_REASON,
+  refusal,
+  send,
+  type ApiError,
+  type ApiResult,
+  type SendOptions,
+} from "@/lib/net";
+import { ALL_KEYS, clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { CitySearchResponse, PlaceSearchResponse, type CityMatch, type PlaceMatch } from "@/lib/cities";
 import {
@@ -102,8 +111,7 @@ import {
 } from "@/lib/reports";
 import type { ContentReport, DroppedInsert, ReportStatus, TripCommandUnit } from "@tc/contracts";
 
-export type ApiError = { status: number; message: string; code?: string };
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
+export type { ApiError, ApiResult } from "@/lib/net";
 
 // INVARIANT: every helper below RESOLVES an ApiResult and never rejects.
 // `status: 0` is the shape for "the request never produced a response" — a
@@ -119,43 +127,6 @@ export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError
 // to that list.
 
 export type BoardCommand = Exclude<TripCommand, { type: "CreateTrip" }>;
-
-// Browsers resolve relative URLs against the page; Node's fetch (jsdom tests)
-// rejects them. Resolve explicitly against the window origin, falling back to
-// the dev config (Task 0) when no DOM is present.
-export function apiUrl(path: string): string {
-  const origin =
-    typeof window !== "undefined" && window.location.origin !== "null"
-      ? window.location.origin
-      : BASE_URL;
-  return new URL(path, origin).toString();
-}
-
-// The two failure shapes every client module here resolves to, shared so
-// `pagesClient` and `savedNotebooksClient` read a failure the way this module
-// does rather than each keeping a copy (#223 review).
-
-/** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
-export function networkError(err: unknown): { ok: false; error: ApiError } {
-  return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-}
-
-/**
- * A not-ok response: the body's `error` field when there is one, the status
- * text when there is not. `code` when the route sent one: two refusals can
- * share a status and want different handling (a 409 `page-changed` must not be
- * retried, a stream conflict may be). `extra` reads any field one route adds
- * from the same body, which can only be read once.
- */
-export async function refusal<E extends object = object>(
-  res: Response,
-  extra?: (body: Record<string, unknown>) => E,
-): Promise<{ ok: false; error: ApiError & E }> {
-  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: unknown };
-  const code = typeof data.code === "string" ? { code: data.code } : {};
-  const more = extra?.(data as Record<string, unknown>) ?? ({} as E);
-  return { ok: false, error: { status: res.status, message: data.error ?? res.statusText, ...code, ...more } };
-}
 
 // Task 7.2 (M10 Phase 7): the new-trip wizard's real step, factored out of
 // what was app/page.tsx's own inline form-submit handler so NewTripWizard can
@@ -176,11 +147,15 @@ export async function createTrip(input: {
   // fetch left the wizard stuck "submitting" with no error shown. Every other
   // helper now carries it too, for the same reason — see the module invariant.
   try {
-    const res = await fetch(apiUrl("/api/trips"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: "/api/trips",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       // `code` is carried for the same reason `sendTripCommand` carries it: the
@@ -207,7 +182,7 @@ export async function createTrip(input: {
  */
 export async function fetchTrips(): Promise<ApiResult<ListedTripSummary[]>> {
   try {
-    const res = await fetch(apiUrl("/api/trips"));
+    const res = await send({ path: "/api/trips" });
     return await readJson(res, (data) =>
       ((data as { trips: unknown[] }).trips ?? []).map((t) => ListedTripSummary.parse(t)),
     );
@@ -218,7 +193,7 @@ export async function fetchTrips(): Promise<ApiResult<ListedTripSummary[]>> {
 
 export async function fetchTripDetail(tripId: string): Promise<ApiResult<TripDetail>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}`));
+    const res = await send({ path: `/api/trips/${tripId}` });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: { status: res.status, message: data.error ?? res.statusText } };
@@ -232,7 +207,7 @@ export async function fetchTripDetail(tripId: string): Promise<ApiResult<TripDet
 
 export async function fetchTripHistory(tripId: string): Promise<ApiResult<TripHistory>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/history`));
+    const res = await send({ path: `/api/trips/${tripId}/history` });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: { status: res.status, message: data.error ?? res.statusText } };
@@ -256,7 +231,7 @@ export async function fetchTripEvents(
   after: number,
 ): Promise<ApiResult<TripEventsPage>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/events?after=${after}`));
+    const res = await send({ path: `/api/trips/${tripId}/events?after=${after}` });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: { status: res.status, message: data.error ?? res.statusText } };
@@ -269,7 +244,7 @@ export async function fetchTripEvents(
 
 export async function fetchTripDetailAt(tripId: string, seq: number): Promise<ApiResult<TripDetail>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/history/${seq}`));
+    const res = await send({ path: `/api/trips/${tripId}/history/${seq}` });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: { status: res.status, message: data.error ?? res.statusText } };
@@ -292,17 +267,20 @@ export async function sendTripCommand(
   options: { idempotencyKey?: string } = {},
 ): Promise<ApiResult<CommandOutcome>> {
   const scope = tripKeys.all(command.tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${command.tripId}/commands`), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        // ADR-066: the queued unit's key, so a resend is not applied twice.
-        ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+    const res = await send(
+      {
+        path: `/api/trips/${command.tripId}/commands`,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // ADR-066: the queued unit's key, so a resend is not applied twice.
+          ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+        },
+        body: JSON.stringify(command),
       },
-      body: JSON.stringify(command),
-    });
+      { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE, scope },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       return {
@@ -314,8 +292,6 @@ export async function sendTripCommand(
     return { ok: true, value: parseOutcome(data) };
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -353,14 +329,16 @@ async function postBatch(
   options: { keepalive?: boolean },
 ): Promise<ApiResult<CommandOutcome>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/commands/batch`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      ...(options.keepalive ? { keepalive: true } : {}),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/commands/batch`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE, scope, keepalive: options.keepalive ? true : undefined },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       return {
@@ -372,8 +350,6 @@ async function postBatch(
     return { ok: true, value: parseOutcome(data) };
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -382,7 +358,10 @@ async function postBatch(
 // both just need the new id to navigate to.
 export async function duplicateTrip(tripId: string): Promise<ApiResult<{ tripId: string }>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/duplicate`), { method: "POST" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/duplicate`, method: "POST" },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       // `code` is carried for the same reason `sendTripCommand` carries it: the
@@ -413,7 +392,10 @@ export async function duplicateTrip(tripId: string): Promise<ApiResult<{ tripId:
  */
 export async function leaveTrip(tripId: string): Promise<ApiResult<{ ok: true }>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/membership`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/membership`, method: "DELETE" },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: { status: res.status, message: data.error ?? res.statusText } };
@@ -432,9 +414,11 @@ export async function resetDemoData(): Promise<ApiResult<{ tripId: string }>> {
   // account has and reseeds the demo. A per-trip scope would be the wrong shape
   // — there is no one trip it moved.
   const scope = ALL_KEYS;
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl("/api/dev/reset-demo-data"), { method: "POST" });
+    const res = await send(
+      { path: "/api/dev/reset-demo-data", method: "POST" },
+      { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN, scope },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       // `code` is carried for the same reason `sendTripCommand` carries it: the
@@ -449,7 +433,6 @@ export async function resetDemoData(): Promise<ApiResult<{ tripId: string }>> {
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
   } finally {
-    endWrite(scope);
     clearQueryCache();
   }
 }
@@ -463,7 +446,7 @@ export async function resetDemoData(): Promise<ApiResult<{ tripId: string }>> {
 /** The newest messages, the caller's unread count, and whether they may post. */
 export async function fetchChat(tripId: string): Promise<ApiResult<ChatPage>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/chat`), { cache: "no-store" });
+    const res = await send({ path: `/api/trips/${tripId}/chat`, cache: "no-store" });
     if (!res.ok) return await refusal(res);
     return { ok: true, value: ChatPage.parse(await res.json()) };
   } catch (err) {
@@ -490,12 +473,16 @@ export const CHAT_POST_TIMEOUT_MS = 15_000;
  */
 export async function postChatMessage(tripId: string, input: PostChatMessage): Promise<ApiResult<ChatMessage>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/chat`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-      signal: AbortSignal.timeout(CHAT_POST_TIMEOUT_MS),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/chat`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(CHAT_POST_TIMEOUT_MS),
+      },
+      { family: "chat", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: ChatMessage.parse(((await res.json()) as { message: unknown }).message) };
   } catch (err) {
@@ -515,7 +502,10 @@ export async function deleteChatMessage(tripId: string, messageId: string): Prom
 
 async function writeChatMessage(tripId: string, messageId: string, init: RequestInit): Promise<ApiResult<ChatMessage>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/chat/${messageId}`), init);
+    const res = await send(
+      { path: `/api/trips/${tripId}/chat/${messageId}`, ...init },
+      { family: "chat", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: ChatMessage.parse(((await res.json()) as { message: unknown }).message) };
   } catch (err) {
@@ -526,11 +516,15 @@ async function writeChatMessage(tripId: string, messageId: string, init: Request
 /** Move the caller's read cursor to `messageId`; the server only ever moves it forward. */
 export async function markChatRead(tripId: string, messageId: string): Promise<ApiResult<null>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/chat/read`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messageId } satisfies MarkChatRead),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/chat/read`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId } satisfies MarkChatRead),
+      },
+      { family: "chat", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: null };
   } catch (err) {
@@ -546,7 +540,13 @@ export async function markChatRead(tripId: string, messageId: string): Promise<A
 
 async function callPoll(tripId: string, pollId: string, init: RequestInit, suffix = ""): Promise<ApiResult<PollResults>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/polls/${pollId}${suffix}`), { cache: "no-store", ...init });
+    const res = await send(
+      { path: `/api/trips/${tripId}/polls/${pollId}${suffix}`, cache: "no-store", ...init },
+      // `fetchPoll` is the one read here; a vote, a close and a reopen are writes.
+      init.method === undefined
+        ? { family: "poll" }
+        : { family: "poll", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: PollResults.parse(await res.json()) };
   } catch (err) {
@@ -582,7 +582,7 @@ async function readJson<T>(res: Response, parse: (data: unknown) => T): Promise<
 
 export async function fetchTripAccess(tripId: string): Promise<ApiResult<TripAccess>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/access`));
+    const res = await send({ path: `/api/trips/${tripId}/access` });
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -594,18 +594,19 @@ export async function createTripInvite(
   input: CreateInviteInput,
 ): Promise<ApiResult<TripInvite>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/invites`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/invites`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -614,14 +615,14 @@ export async function revokeTripInvite(
   inviteId: string,
 ): Promise<ApiResult<TripInvite>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/invites/${inviteId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/invites/${inviteId}`, method: "DELETE" },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     return await readJson(res, (data) => TripInvite.parse((data as { invite: unknown }).invite));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -638,14 +639,14 @@ async function writeMember(
   init: RequestInit,
 ): Promise<ApiResult<TripAccess>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/members/${encodeURIComponent(userId)}`), init);
+    const res = await send(
+      { path: `/api/trips/${tripId}/members/${encodeURIComponent(userId)}`, ...init },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -702,7 +703,7 @@ async function readV1Json<T>(res: Response, parse: (data: unknown) => T): Promis
  */
 export async function fetchGuests(tripId: string): Promise<ApiResult<Guest[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/v1/trips/${tripId}/guests`));
+    const res = await send({ path: `/api/v1/trips/${tripId}/guests` });
     return await readV1Json(res, (data) => Guest.array().parse((data as { items: unknown }).items));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -714,16 +715,21 @@ export async function fetchGuests(tripId: string): Promise<ApiResult<Guest[]>> {
  * the trip's costed detail — part 2 counts them toward per-person totals —
  * so like the member writes they clear the trip's cached reads in a `finally`.
  */
-async function writeGuest(tripId: string, path: string, init: RequestInit): Promise<ApiResult<Guest>> {
+async function writeGuest(
+  tripId: string,
+  path: string,
+  init: RequestInit,
+  optOut: SendOptions,
+): Promise<ApiResult<Guest>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(path), init);
+    const res = await send(
+      { path, ...init },
+      { ...optOut, scope },
+    );
     return await readV1Json(res, (data) => Guest.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -740,12 +746,12 @@ const jsonBody = (body: unknown): RequestInit => ({
 
 /** Name a guest on the trip. The name is trimmed server-side; 1-120 chars. */
 export function createGuest(tripId: string, name: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId), jsonBody({ name }));
+  return writeGuest(tripId, guestPath(tripId), jsonBody({ name }), { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID });
 }
 
 /** Rename a guest, or change whether they are travelling. */
 export function updateGuest(tripId: string, guestId: string, patch: UpdateGuestInput): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId, guestId), { ...jsonBody(patch), method: "PATCH" });
+  return writeGuest(tripId, guestPath(tripId, guestId), { ...jsonBody(patch), method: "PATCH" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
 }
 
 /**
@@ -753,7 +759,7 @@ export function updateGuest(tripId: string, guestId: string, patch: UpdateGuestI
  * way a departed member's picks stay (ADR-065 D6).
  */
 export function removeGuest(tripId: string, guestId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, guestPath(tripId, guestId), { method: "DELETE" });
+  return writeGuest(tripId, guestPath(tripId, guestId), { method: "DELETE" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
 }
 
 /**
@@ -761,12 +767,12 @@ export function removeGuest(tripId: string, guestId: string): Promise<ApiResult<
  * other member may claim for themselves only (the self-claim flow).
  */
 export function linkGuest(tripId: string, guestId: string, userId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, `${guestPath(tripId, guestId)}/link`, jsonBody({ userId }));
+  return writeGuest(tripId, `${guestPath(tripId, guestId)}/link`, jsonBody({ userId }), { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
 }
 
 /** Unclaim a guest record. Owner only. */
 export function unlinkGuest(tripId: string, guestId: string): Promise<ApiResult<Guest>> {
-  return writeGuest(tripId, `${guestPath(tripId, guestId)}/unlink`, { method: "POST" });
+  return writeGuest(tripId, `${guestPath(tripId, guestId)}/unlink`, { method: "POST" }, { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED });
 }
 
 /**
@@ -779,7 +785,7 @@ export function unlinkGuest(tripId: string, guestId: string): Promise<ApiResult<
  */
 export async function fetchInviteLanding(token: string): Promise<ApiResult<InviteLanding>> {
   try {
-    const res = await fetch(apiUrl(`/api/invites/${encodeURIComponent(token)}`), { cache: "no-store" });
+    const res = await send({ path: `/api/invites/${encodeURIComponent(token)}`, cache: "no-store" });
     if (res.ok || res.status === 404 || res.status === 410) {
       const data = (await res.json()) as { landing: unknown };
       return { ok: true, value: InviteLanding.parse(data.landing) };
@@ -798,7 +804,7 @@ export async function fetchInviteLanding(token: string): Promise<ApiResult<Invit
  */
 export async function fetchInvitePreview(token: string): Promise<ApiResult<TripPreview>> {
   try {
-    const res = await fetch(apiUrl(`/api/invites/${encodeURIComponent(token)}/preview`), { cache: "no-store" });
+    const res = await send({ path: `/api/invites/${encodeURIComponent(token)}/preview`, cache: "no-store" });
     return await readJson(res, (data) => TripPreview.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -807,9 +813,13 @@ export async function fetchInvitePreview(token: string): Promise<ApiResult<TripP
 
 export async function acceptInvite(token: string): Promise<ApiResult<{ tripId: string }>> {
   try {
-    const res = await fetch(apiUrl(`/api/invites/${encodeURIComponent(token)}/accept`), {
-      method: "POST",
-    });
+    const res = await send(
+      {
+        path: `/api/invites/${encodeURIComponent(token)}/accept`,
+        method: "POST",
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     return await readJson(res, (data) => ({ tripId: (data as { tripId: string }).tripId }));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -844,11 +854,15 @@ export async function createTripSuggestion(
   input: CreateSuggestionInput,
 ): Promise<{ ok: true; value: SuggestionChange[] } | { ok: false; error: SuggestionRefusal }> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/suggestions`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/suggestions`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res, (body) => (typeof body.index === "number" ? { index: body.index } : {}));
     return { ok: true, value: CreatedSuggestion.parse(await res.json()).changes };
   } catch (err) {
@@ -862,7 +876,7 @@ export async function createTripSuggestion(
  */
 export async function fetchTripSuggestions(tripId: string): Promise<ApiResult<TripSuggestionsResponse>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/suggestions`), { cache: "no-store" });
+    const res = await send({ path: `/api/trips/${tripId}/suggestions`, cache: "no-store" });
     if (!res.ok) return await refusal(res);
     return { ok: true, value: TripSuggestionsResponse.parse(await res.json()) };
   } catch (err) {
@@ -886,19 +900,20 @@ export async function resolveSuggestionChange(
   action: ResolveSuggestionChangeInput["action"],
 ): Promise<ApiResult<SuggestionChange[]>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/suggestions/changes/${changeId}`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/suggestions/changes/${changeId}`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: CreatedSuggestion.parse(await res.json()).changes };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -912,19 +927,20 @@ export async function acceptSuggestionChanges(
   changeIds: AcceptSuggestionChangesInput["changeIds"],
 ): Promise<{ ok: true; value: SuggestionChange[] } | { ok: false; error: ApiError & { changeId?: string } }> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/suggestions/changes/accept`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ changeIds }),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/suggestions/changes/accept`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changeIds }),
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     if (!res.ok) return await refusal(res, (body) => (typeof body.changeId === "string" ? { changeId: body.changeId } : {}));
     return { ok: true, value: CreatedSuggestion.parse(await res.json()).changes };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -965,7 +981,7 @@ const savedDayCoverPath = (savedDayId: string) => `/api/saved-days/${savedDayId}
 /** GET a cover route: the stored cover, or `null` for none. */
 async function readCover(path: string): Promise<ApiResult<TripCover | null>> {
   try {
-    const res = await fetch(apiUrl(path));
+    const res = await send({ path: path });
     return await readJson(res, (data) => TripCoverResponse.parse(data).cover);
   } catch (err) {
     return networkError(err);
@@ -976,7 +992,7 @@ async function readCover(path: string): Promise<ApiResult<TripCover | null>> {
 async function searchCovers(path: string, q: string, page: number): Promise<CoverResult<CoverCandidate[]>> {
   try {
     const params = new URLSearchParams({ q, page: String(page) });
-    const res = await fetch(apiUrl(`${path}/search?${params.toString()}`));
+    const res = await send({ path: `${path}/search?${params.toString()}` });
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => CoverSearchResponse.parse(data).results);
   } catch (err) {
@@ -987,11 +1003,15 @@ async function searchCovers(path: string, q: string, page: number): Promise<Cove
 /** PUT `candidate` to a cover route, answering the cover as stored. */
 async function putCover(path: string, candidate: CoverCandidate): Promise<CoverResult<TripCover>> {
   try {
-    const res = await fetch(apiUrl(path), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ candidate }),
-    });
+    const res = await send(
+      {
+        path: path,
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ candidate }),
+      },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
@@ -1002,11 +1022,15 @@ async function putCover(path: string, candidate: CoverCandidate): Promise<CoverR
 /** PUT an image link to a cover route, answering the cover as stored, or the refusal with its reason. */
 async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
   try {
-    const res = await fetch(apiUrl(path), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: path,
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK },
+    );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
@@ -1017,7 +1041,10 @@ async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverRe
 /** DELETE a cover route's cover. */
 async function deleteCover(path: string): Promise<ApiResult<null>> {
   try {
-    const res = await fetch(apiUrl(path), { method: "DELETE" });
+    const res = await send(
+      { path: path, method: "DELETE" },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, () => null);
   } catch (err) {
     return networkError(err);
@@ -1047,11 +1074,15 @@ export function setTripCoverFromUrl(tripId: string, input: CoverLinkInput): Prom
 /** Moves the trip's cover to `position` (0–100), and answers the stored cover. */
 export async function setTripCoverPosition(tripId: string, position: number): Promise<ApiResult<TripCover>> {
   try {
-    const res = await fetch(apiUrl(tripCoverPath(tripId)), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ position }),
-    });
+    const res = await send(
+      {
+        path: tripCoverPath(tripId),
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ position }),
+      },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
     return networkError(err);
@@ -1090,11 +1121,15 @@ export function setSavedDayCoverFromUrl(savedDayId: string, input: CoverLinkInpu
 /** Moves the day's cover to `position` (0–100; its author only), and answers the stored cover. */
 export async function setSavedDayCoverPosition(savedDayId: string, position: number): Promise<ApiResult<TripCover>> {
   try {
-    const res = await fetch(apiUrl(savedDayCoverPath(savedDayId)), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ position }),
-    });
+    const res = await send(
+      {
+        path: savedDayCoverPath(savedDayId),
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ position }),
+      },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
   } catch (err) {
     return networkError(err);
@@ -1117,7 +1152,7 @@ const SnapshotBody = z.object({ snapshot: TripSnapshot });
 /** The trip's snapshots, newest first. */
 export async function fetchTripSnapshots(tripId: string): Promise<ApiResult<TripSnapshot[]>> {
   try {
-    const res = await fetch(apiUrl(snapshotsPath(tripId)), { cache: "no-store" });
+    const res = await send({ path: snapshotsPath(tripId), cache: "no-store" });
     return await readJson(res, (data) => TripSnapshotsResponse.parse(data).snapshots);
   } catch (err) {
     return networkError(err);
@@ -1127,11 +1162,15 @@ export async function fetchTripSnapshots(tripId: string): Promise<ApiResult<Trip
 /** Save the trip as it stands on the server now. A refusal carries `too-many-snapshots` at the cap. */
 export async function saveTripSnapshot(tripId: string, input: CreateSnapshotInput): Promise<ApiResult<TripSnapshot>> {
   try {
-    const res = await fetch(apiUrl(snapshotsPath(tripId)), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: snapshotsPath(tripId),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "snapshot", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => SnapshotBody.parse(data).snapshot);
   } catch (err) {
     return networkError(err);
@@ -1145,11 +1184,15 @@ export async function renameTripSnapshot(
   input: RenameSnapshotInput,
 ): Promise<ApiResult<TripSnapshot>> {
   try {
-    const res = await fetch(apiUrl(`${snapshotsPath(tripId)}/${snapshotId}`), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: `${snapshotsPath(tripId)}/${snapshotId}`,
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "snapshot", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => SnapshotBody.parse(data).snapshot);
   } catch (err) {
     return networkError(err);
@@ -1159,7 +1202,10 @@ export async function renameTripSnapshot(
 /** Delete a snapshot for good. */
 export async function deleteTripSnapshot(tripId: string, snapshotId: string): Promise<ApiResult<null>> {
   try {
-    const res = await fetch(apiUrl(`${snapshotsPath(tripId)}/${snapshotId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `${snapshotsPath(tripId)}/${snapshotId}`, method: "DELETE" },
+      { family: "snapshot", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, () => null);
   } catch (err) {
     return networkError(err);
@@ -1172,14 +1218,14 @@ export async function deleteTripSnapshot(tripId: string, snapshotId: string): Pr
  */
 export async function restoreTripSnapshot(tripId: string, snapshotId: string): Promise<ApiResult<CommandOutcome>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`${snapshotsPath(tripId)}/${snapshotId}/restore`), { method: "POST" });
+    const res = await send(
+      { path: `${snapshotsPath(tripId)}/${snapshotId}/restore`, method: "POST" },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     return await readJson(res, (data) => parseOutcome(data as { detail: unknown; history: unknown }));
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -1187,7 +1233,7 @@ export async function restoreTripSnapshot(tripId: string, snapshotId: string): P
 
 export async function fetchTripShares(tripId: string): Promise<ApiResult<TripShare[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/shares`));
+    const res = await send({ path: `/api/trips/${tripId}/shares` });
     return await readJson(res, (data) =>
       ((data as { shares: unknown[] }).shares ?? []).map((s) => TripShare.parse(s)),
     );
@@ -1198,7 +1244,10 @@ export async function fetchTripShares(tripId: string): Promise<ApiResult<TripSha
 
 export async function createTripShare(tripId: string): Promise<ApiResult<TripShare>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/shares`), { method: "POST" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/shares`, method: "POST" },
+      { family: "share", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     return await readJson(res, (data) => TripShare.parse((data as { share: unknown }).share));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1207,7 +1256,10 @@ export async function createTripShare(tripId: string): Promise<ApiResult<TripSha
 
 export async function revokeTripShare(tripId: string, shareId: string): Promise<ApiResult<TripShare>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/shares/${shareId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/shares/${shareId}`, method: "DELETE" },
+      { family: "share", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => TripShare.parse((data as { share: unknown }).share));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1221,7 +1273,7 @@ export async function revokeTripShare(tripId: string, shareId: string): Promise<
  */
 export async function fetchSharedTrip(token: string): Promise<ApiResult<SharedTripView>> {
   try {
-    const res = await fetch(apiUrl(`/api/shares/${encodeURIComponent(token)}`));
+    const res = await send({ path: `/api/shares/${encodeURIComponent(token)}` });
     return await readJson(res, (data) => SharedTripView.parse((data as { trip: unknown }).trip));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1241,9 +1293,13 @@ export function shareLink(token: string): string {
  */
 export async function cloneSharedTrip(token: string): Promise<ApiResult<{ tripId: string }>> {
   try {
-    const res = await fetch(apiUrl(`/api/shares/${encodeURIComponent(token)}/clone`), {
-      method: "POST",
-    });
+    const res = await send(
+      {
+        path: `/api/shares/${encodeURIComponent(token)}/clone`,
+        method: "POST",
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     return await readJson(res, (data) => ({ tripId: (data as { tripId: string }).tripId }));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1272,7 +1328,7 @@ export async function cloneSharedTrip(token: string): Promise<ApiResult<{ tripId
  */
 export async function fetchTripGlobals(tripId: string): Promise<ApiResult<TripGlobals>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/globals`));
+    const res = await send({ path: `/api/trips/${tripId}/globals` });
     return await readJson(res, (data) => TripGlobals.parse((data as { globals: unknown }).globals));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1290,7 +1346,7 @@ export async function fetchTripGlobals(tripId: string): Promise<ApiResult<TripGl
  */
 export async function fetchTripWeather(tripId: string, { today = false }: { today?: boolean } = {}): Promise<ApiResult<TripWeather>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/weather${today ? "?today=1" : ""}`));
+    const res = await send({ path: `/api/trips/${tripId}/weather${today ? "?today=1" : ""}` });
     return await readJson(res, (data) => TripWeatherResponse.parse(data).weather);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1326,7 +1382,7 @@ export type AccountPreferencesRead = PreferencesResponse & { isAdmin: boolean };
  */
 export async function fetchPreferences(): Promise<ApiResult<AccountPreferencesRead>> {
   try {
-    const res = await fetch(apiUrl("/api/account/preferences"));
+    const res = await send({ path: "/api/account/preferences" });
     return await readJson(res, (data) => {
       const body = data as { isAdmin?: unknown };
       return { ...PreferencesResponse.parse(data), isAdmin: body.isAdmin === true };
@@ -1349,11 +1405,15 @@ export async function updatePreferences(
   patch: UpdateUserPreferences,
 ): Promise<ApiResult<UserPreferences>> {
   try {
-    const res = await fetch(apiUrl("/api/account/preferences"), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
+    const res = await send(
+      {
+        path: "/api/account/preferences",
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      },
+      { family: "preferences", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => PreferencesResponse.parse(data).preferences);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1364,7 +1424,7 @@ export async function updatePreferences(
 
 export async function fetchSavedDays(): Promise<ApiResult<SavedDay[]>> {
   try {
-    const res = await fetch(apiUrl("/api/saved-days"));
+    const res = await send({ path: "/api/saved-days" });
     return await readJson(res, (data) =>
       ((data as { savedDays: unknown[] }).savedDays ?? []).map((d) => SavedDay.parse(d)),
     );
@@ -1375,11 +1435,15 @@ export async function fetchSavedDays(): Promise<ApiResult<SavedDay[]>> {
 
 export async function createSavedDay(input: CreateSavedDayInput): Promise<ApiResult<SavedDay>> {
   try {
-    const res = await fetch(apiUrl("/api/saved-days"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: "/api/saved-days",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "saved-day", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+    );
     return await readJson(res, (data) => SavedDay.parse((data as { savedDay: unknown }).savedDay));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1396,7 +1460,10 @@ export async function createSavedDay(input: CreateSavedDayInput): Promise<ApiRes
  */
 export async function deleteSavedDay(savedDayId: string): Promise<ApiResult<{ ok: true }>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/saved-days/${savedDayId}`, method: "DELETE" },
+      { family: "saved-day", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, () => ({ ok: true as const }));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1414,19 +1481,20 @@ export async function insertSavedDay(
   options: { startingAt?: string } = {},
 ): Promise<ApiResult<CommandOutcome>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/saved-days/${savedDayId}`), {
-      method: "POST",
-      ...(options.startingAt === undefined
-        ? {}
-        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startingAt: options.startingAt }) }),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/saved-days/${savedDayId}`,
+        method: "POST",
+        ...(options.startingAt === undefined
+          ? {}
+          : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startingAt: options.startingAt }) }),
+      },
+      { family: "trip", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED, scope },
+    );
     return await readJson(res, (data) => parseOutcome(data as { detail: unknown; history: unknown }));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }
 
@@ -1456,7 +1524,7 @@ export async function fetchSavedDay(
   }>
 > {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}`));
+    const res = await send({ path: `/api/saved-days/${savedDayId}` });
     return await readJson(res, (data) => {
       const body = data as {
         savedDay: unknown;
@@ -1503,7 +1571,10 @@ export async function fetchSavedDay(
 /** Puts one of YOUR days into the public library. 404 if it is not yours. */
 export async function publishSavedDay(savedDayId: string): Promise<ApiResult<SavedDay>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}/publish`), { method: "POST" });
+    const res = await send(
+      { path: `/api/saved-days/${savedDayId}/publish`, method: "POST" },
+      { family: "publish", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => SavedDay.parse((data as { savedDay: unknown }).savedDay));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1513,7 +1584,10 @@ export async function publishSavedDay(savedDayId: string): Promise<ApiResult<Sav
 /** Takes it back out. The author's control over their own content, not M12's. */
 export async function unpublishSavedDay(savedDayId: string): Promise<ApiResult<SavedDay>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}/publish`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/saved-days/${savedDayId}/publish`, method: "DELETE" },
+      { family: "publish", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => SavedDay.parse((data as { savedDay: unknown }).savedDay));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1531,7 +1605,7 @@ export async function unpublishSavedDay(savedDayId: string): Promise<ApiResult<S
  */
 export async function searchCities(q: string): Promise<ApiResult<CityMatch[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/cities?q=${encodeURIComponent(q)}`));
+    const res = await send({ path: `/api/cities?q=${encodeURIComponent(q)}` });
     return await readJson(res, (data) => CitySearchResponse.parse(data).cities);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1545,7 +1619,7 @@ export async function searchCities(q: string): Promise<ApiResult<CityMatch[]>> {
  */
 export async function searchPlaces(q: string): Promise<ApiResult<PlaceMatch[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/places?q=${encodeURIComponent(q)}`));
+    const res = await send({ path: `/api/places?q=${encodeURIComponent(q)}` });
     return await readJson(res, (data) => PlaceSearchResponse.parse(data).places);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1563,7 +1637,7 @@ export async function searchPlaces(q: string): Promise<ApiResult<PlaceMatch[]>> 
  */
 export async function searchPlacesWithWorld(q: string): Promise<ApiResult<PlaceSearchResponse>> {
   try {
-    const res = await fetch(apiUrl(`/api/places?q=${encodeURIComponent(q)}&world=1`));
+    const res = await send({ path: `/api/places?q=${encodeURIComponent(q)}&world=1` });
     return await readJson(res, (data) => PlaceSearchResponse.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1589,7 +1663,7 @@ export async function fetchNearbyStops(
     params.set("lng", String(query.lng));
   }
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/nearby-stops?${params.toString()}`));
+    const res = await send({ path: `/api/trips/${tripId}/nearby-stops?${params.toString()}` });
     return await readJson(res, (data) => NearbyStopsResponse.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1635,7 +1709,7 @@ export async function searchPlaybooks(query: DiscoverSearch): Promise<ApiResult<
   if (query.visibility && query.visibility !== "all") params.set("visibility", query.visibility);
   if (query.after) params.set("after", query.after);
   try {
-    const res = await fetch(apiUrl(`/api/playbooks?${params.toString()}`));
+    const res = await send({ path: `/api/playbooks?${params.toString()}` });
     return await readJson(res, (data) => DiscoverResponse.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1645,7 +1719,7 @@ export async function searchPlaybooks(query: DiscoverSearch): Promise<ApiResult<
 /** The leaderboard (M11b link 7): everyone, ranked on the adds ledger. */
 export async function fetchLeaderboard(): Promise<ApiResult<LeaderboardResponse>> {
   try {
-    const res = await fetch(apiUrl("/api/playbooks/board"));
+    const res = await send({ path: "/api/playbooks/board" });
     return await readJson(res, (data) => LeaderboardResponse.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1655,7 +1729,7 @@ export async function fetchLeaderboard(): Promise<ApiResult<LeaderboardResponse>
 /** One person's public profile (M11b link 8) — every number derived. */
 export async function fetchPublicProfile(userId: string): Promise<ApiResult<PublicProfileResponse>> {
   try {
-    const res = await fetch(apiUrl(`/api/playbooks/profile/${encodeURIComponent(userId)}`));
+    const res = await send({ path: `/api/playbooks/profile/${encodeURIComponent(userId)}` });
     return await readJson(res, (data) => PublicProfileResponse.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1667,7 +1741,7 @@ export async function fetchPublicProfile(userId: string): Promise<ApiResult<Publ
 /** A shared day's rating rail: the summary, the visible reviews, and the reader's own. */
 export async function fetchReviews(savedDayId: string): Promise<ApiResult<SavedDayReviewsResponse>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}/reviews`));
+    const res = await send({ path: `/api/saved-days/${savedDayId}/reviews` });
     return await readJson(res, (data) => SavedDayReviewsResponse.parse(data));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1694,11 +1768,15 @@ export async function putReview(
   input: PutReviewInput,
 ): Promise<ApiResult<PutReviewOutcome>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}/reviews`), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: `/api/saved-days/${savedDayId}/reviews`,
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "review", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (res.status === 409) {
       const body = ReviewDayChanged.safeParse(await res.json().catch(() => null));
       if (body.success) return { ok: true, value: { kind: "day-changed", changed: body.data } };
@@ -1716,7 +1794,10 @@ export async function putReview(
 /** Withdraw the caller's own review; answers with the fresh summary. */
 export async function deleteReview(savedDayId: string): Promise<ApiResult<ReviewSummary>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-days/${savedDayId}/reviews`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/saved-days/${savedDayId}/reviews`, method: "DELETE" },
+      { family: "review", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => ReviewSummary.parse((data as { summary: unknown }).summary));
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1730,11 +1811,15 @@ export async function deleteReview(savedDayId: string): Promise<ApiResult<Review
  */
 export async function createReport(input: CreateReportInput): Promise<ApiResult<ContentReport>> {
   try {
-    const res = await fetch(apiUrl("/api/reports"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: "/api/reports",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "report", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     return await readJson(res, (data) => CreateReportResponse.parse(data).report);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1746,7 +1831,7 @@ export async function fetchAdminReports(
   status: ReportStatus = "open",
 ): Promise<ApiResult<AdminReportQueueItem[]>> {
   try {
-    const res = await fetch(apiUrl(`/api/admin/reports?status=${encodeURIComponent(status)}`));
+    const res = await send({ path: `/api/admin/reports?status=${encodeURIComponent(status)}` });
     return await readJson(res, (data) => AdminReportsResponse.parse(data).reports);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -1759,11 +1844,15 @@ export async function actOnReport(
   action: AdminReportAction,
 ): Promise<ApiResult<ContentReport>> {
   try {
-    const res = await fetch(apiUrl(`/api/admin/reports/${reportId}`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(action),
-    });
+    const res = await send(
+      {
+        path: `/api/admin/reports/${reportId}`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(action),
+      },
+      { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN },
+    );
     return await readJson(res, (data) => AdminReportActionResponse.parse(data).report);
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
@@ -2171,14 +2260,18 @@ export async function askAssistant(
   draft?: ProposalDraft,
 ): Promise<ApiResult<{ text: string }>> {
   try {
-    const res = await fetch(apiUrl(askPath(where)), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      // The device's zone: a trip day with none of its own is read on it, as
-      // Home's badge reads it (ADR-080 decision 1).
-      body: JSON.stringify({ messages, scope: where.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(draft !== undefined && { draft }) }),
-      signal,
-    });
+    const res = await send(
+      {
+        path: askPath(where),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // The device's zone: a trip day with none of its own is read on it, as
+        // Home's badge reads it (ADR-080 decision 1).
+        body: JSON.stringify({ messages, scope: where.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(draft !== undefined && { draft }) }),
+        signal,
+      },
+      { family: "assistant", optimistic: false, reason: OPT_OUT_REASON.ASSISTANT },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       return {
@@ -2275,11 +2368,15 @@ export async function askAssistant(
  */
 export async function stopAsk(tripId: string, turnId: string): Promise<ApiResult<null>> {
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/ask/stop`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ turnId }),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/ask/stop`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ turnId }),
+      },
+      { family: "assistant", optimistic: false, reason: OPT_OUT_REASON.ASSISTANT },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: null };
   } catch (err) {
@@ -2303,7 +2400,7 @@ export async function fetchPersonaGraph(surface: string, tripId?: string): Promi
   const query = new URLSearchParams({ surface });
   if (tripId !== undefined) query.set("tripId", tripId);
   try {
-    const res = await fetch(apiUrl(`/api/admin/assistant/personas?${query.toString()}`));
+    const res = await send({ path: `/api/admin/assistant/personas?${query.toString()}` });
     return await readJson(res, (data) => data as PersonaGraphResponse);
   } catch (err) {
     return networkError(err);
@@ -2313,7 +2410,7 @@ export async function fetchPersonaGraph(surface: string, tripId?: string): Promi
 /** One turn's ledger trace, for the Debug breakdown (M57 part 5); operators only. */
 export async function fetchTurnTrace(turnId: string): Promise<ApiResult<TurnTrace>> {
   try {
-    const res = await fetch(apiUrl(`/api/admin/assistant/turns/${encodeURIComponent(turnId)}`));
+    const res = await send({ path: `/api/admin/assistant/turns/${encodeURIComponent(turnId)}` });
     return await readJson(res, (data) => (data as { trace: TurnTrace }).trace);
   } catch (err) {
     return networkError(err);
@@ -2329,12 +2426,15 @@ export async function fetchTurnTrace(turnId: string): Promise<ApiResult<TurnTrac
 export async function postTurnOutcome(turnId: string | undefined, kind: ClientOutcomeKind): Promise<ApiResult<null>> {
   if (turnId === undefined) return { ok: true, value: null };
   try {
-    const res = await fetch(apiUrl("/api/ask/outcome"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ turnId, kind }),
-      keepalive: true,
-    });
+    const res = await send(
+      {
+        path: "/api/ask/outcome",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ turnId, kind }),
+      },
+      { family: "assistant", optimistic: false, reason: OPT_OUT_REASON.ASSISTANT, keepalive: true },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: null };
   } catch (err) {
@@ -2362,18 +2462,21 @@ export async function applyAssistantProposal(
   turnId?: string,
 ): Promise<ApiResult<PlanOutcome>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/ask/apply`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        proposalId: proposal.proposalId,
-        ...(turnId === undefined ? {} : { turnId }),
-        commands: proposal.commands,
-        inserts: proposal.inserts,
-      }),
-    });
+    const res = await send(
+      {
+        path: `/api/trips/${tripId}/ask/apply`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          proposalId: proposal.proposalId,
+          ...(turnId === undefined ? {} : { turnId }),
+          commands: proposal.commands,
+          inserts: proposal.inserts,
+        }),
+      },
+      { family: "assistant", optimistic: false, reason: OPT_OUT_REASON.ASSISTANT, scope },
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       return { ok: false, error: { status: res.status, message: data.error ?? res.statusText, code: data.code } };
@@ -2392,7 +2495,5 @@ export async function applyAssistantProposal(
     };
   } catch (err) {
     return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
-  } finally {
-    endWrite(scope);
   }
 }

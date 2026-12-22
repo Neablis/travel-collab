@@ -1,6 +1,5 @@
 import { Page, SavedNotebook, SavedNotebookListResponse, type SavedNotebookSummary } from "@tc/contracts";
-import { apiUrl, networkError, refusal, type ApiResult } from "@/lib/apiClient";
-import { beginWrite, endWrite } from "@/lib/queryCache";
+import { networkError, OPT_OUT_REASON, refusal, send, type ApiResult } from "@/lib/net";
 import { tripKeys } from "@/lib/queryKeys";
 
 // The signed-in person's saved notebooks (M14 link 10). `pagesClient.ts`' two
@@ -12,7 +11,7 @@ import { tripKeys } from "@/lib/queryKeys";
 /** The signed-in person's saved notebooks, without their documents. */
 export async function fetchSavedNotebooks(): Promise<ApiResult<SavedNotebookSummary[]>> {
   try {
-    const res = await fetch(apiUrl("/api/saved-notebooks"));
+    const res = await send({ path: "/api/saved-notebooks" });
     if (!res.ok) return await refusal(res);
     return { ok: true, value: SavedNotebookListResponse.parse(await res.json()).savedNotebooks };
   } catch (err) {
@@ -27,11 +26,15 @@ export async function saveNotebookAsTemplate(input: {
   title?: string;
 }): Promise<ApiResult<SavedNotebook>> {
   try {
-    const res = await fetch(apiUrl("/api/saved-notebooks"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const res = await send(
+      {
+        path: "/api/saved-notebooks",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { savedNotebook: unknown };
     return { ok: true, value: SavedNotebook.parse(data.savedNotebook) };
@@ -43,7 +46,10 @@ export async function saveNotebookAsTemplate(input: {
 /** Remove one of your templates. Notebooks already made from it are untouched. */
 export async function deleteSavedNotebook(savedNotebookId: string): Promise<ApiResult<{ ok: true }>> {
   try {
-    const res = await fetch(apiUrl(`/api/saved-notebooks/${savedNotebookId}`), { method: "DELETE" });
+    const res = await send(
+      { path: `/api/saved-notebooks/${savedNotebookId}`, method: "DELETE" },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+    );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: { ok: true } };
   } catch (err) {
@@ -54,15 +60,15 @@ export async function deleteSavedNotebook(savedNotebookId: string): Promise<ApiR
 /** A new notebook in `tripId`, made from one of your templates. */
 export async function instantiateSavedNotebook(tripId: string, savedNotebookId: string): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
-  beginWrite(scope);
   try {
-    const res = await fetch(apiUrl(`/api/trips/${tripId}/saved-notebooks/${savedNotebookId}`), { method: "POST" });
+    const res = await send(
+      { path: `/api/trips/${tripId}/saved-notebooks/${savedNotebookId}`, method: "POST" },
+      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID, scope },
+    );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
     return { ok: true, value: Page.parse(data.page) };
   } catch (err) {
     return networkError(err);
-  } finally {
-    endWrite(scope);
   }
 }

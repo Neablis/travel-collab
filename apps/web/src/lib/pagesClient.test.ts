@@ -55,6 +55,23 @@ describe("pagesClient", () => {
     expect(result.value.createdAt).toBeTruthy();
   });
 
+  // An unload write rides `send()` with `keepalive` (ADR-099), unless the patch is past the
+  // 64 KiB cap, where `keepalive` would make the browser reject it outright.
+  it("updatePage sends with keepalive only when asked and the patch fits", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    const seen: boolean[] = [];
+    server.use(
+      http.patch("*/api/trips/:tripId/pages/:pageId", ({ request }) => {
+        seen.push(request.keepalive);
+        return HttpResponse.json({ page });
+      }),
+    );
+    await updatePage(TRIP_ID, page.id, { title: "Renamed" }, { keepalive: true });
+    await updatePage(TRIP_ID, page.id, { title: "Renamed" });
+    await updatePage(TRIP_ID, page.id, { title: "x".repeat(70_000) }, { keepalive: true });
+    expect(seen).toEqual([true, false, false]);
+  });
+
   it("fetches a single page by id, and 404s for an unknown id", async () => {
     const page = pageFixture({ tripId: TRIP_ID });
     server.use(...makePagesHandlers([page]));

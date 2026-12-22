@@ -1,4 +1,4 @@
-import { apiUrl } from "@/lib/apiClient";
+import { apiUrl } from "@/lib/net";
 
 /** `/n/<token>`, absolute, which is what is copied and sent (M58). */
 export function publicNotebookLink(token: string): string {

@@ -1,4 +1,4 @@
-import type { ApiResult } from "@/lib/apiClient";
+import type { ApiResult } from "@/lib/net";
 
 /**
  * A read-through cache for the typed API client: in-flight de-duplication plus
@@ -177,8 +177,8 @@ function writeOutstandingFor(key: CacheKey): boolean {
  * Open a write scope. Clears what is cached under `prefix` now, and suspends
  * caching for it until the matching `endWrite`.
  *
- * Pair it with `endWrite` in a `finally`, which is what
- * `apiClient.ts`/`pagesClient.ts` do around every trip write.
+ * Pair it with `endWrite` in a `finally`, which is what `send()` (`net.ts`) does
+ * around every write that names a `scope`.
  */
 export function beginWrite(prefix: string): void {
   invalidate(prefix);

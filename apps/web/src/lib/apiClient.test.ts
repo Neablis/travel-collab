@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { setupServer } from "msw/node";
 import { HttpResponse, http } from "msw";
 import * as apiClientModule from "@/lib/apiClient";
+import { apiUrl } from "@/lib/net";
 import {
   acceptInvite,
   applyAssistantProposal,
@@ -97,7 +98,7 @@ import {
   updatePreferences,
   type ApiResult,
 } from "@/lib/apiClient";
-import { cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { cachedRead, clearQueryCache, writesOpen } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
 import { historyFixture, tripDetailFixture, tripSummaryFactory } from "@tc/factories";
@@ -212,6 +213,22 @@ describe("apiClient", () => {
     const r = await sendTripUnits(fixture.tripId, [{ key: "unit-1", commands: [...commands] }]);
     expect(r.ok).toBe(true);
     expect(body).toEqual({ units: [{ key: "unit-1", commands }] });
+  });
+
+  // The unload flush rides `send()` with `keepalive`, never an outbox (ADR-099).
+  it("sendTripUnits sends with keepalive only when asked", async () => {
+    const fixture = tripDetailFixture();
+    const seen: boolean[] = [];
+    server.use(
+      http.post("/api/trips/:tripId/commands/batch", ({ request }) => {
+        seen.push(request.keepalive);
+        return HttpResponse.json({ ok: true, tripId: fixture.tripId, detail: fixture, history: historyFixture(fixture.tripId) });
+      }),
+    );
+    const units = [{ key: "unit-1", commands: [{ type: "AddDay", tripId: fixture.tripId, dayId: "44444444-4444-4444-8444-444444444444" } as const] }];
+    await sendTripUnits(fixture.tripId, units, { keepalive: true });
+    await sendTripUnits(fixture.tripId, units);
+    expect(seen).toEqual([true, false]);
   });
 
   it("surfaces HTTP errors as typed results", async () => {
@@ -392,11 +409,11 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
   stopAsk: () => stopAsk(TRIP_ID, UUID),
 };
 
-// Pure URL builders, and the two failure-shape builders every client module
-// shares — they touch no network, so totality is not a claim about them.
+// Pure link and frame builders — they touch no network, so totality is not a
+// claim about them.
 // Anything else exported as a function has to be in the table above.
 const NON_FETCHING_EXPORTS = new Set([
-  "apiUrl", "inviteLink", "shareLink", "askEventsFromFrame", "withoutRetracted", "networkError", "refusal",
+  "inviteLink", "shareLink", "askEventsFromFrame", "withoutRetracted",
 ]);
 
 // **The screen→client seam was covered; the client→URL seam was not.**
@@ -776,7 +793,7 @@ describe("apiClient totality — no helper ever rejects", () => {
   // nothing would say so.
   it("HttpResponse.error() makes a bare fetch reject, not resolve", async () => {
     server.use(http.all("*", () => HttpResponse.error()));
-    await expect(fetch(apiClientModule.apiUrl("/api/trips"))).rejects.toThrow();
+    await expect(fetch(apiUrl("/api/trips"))).rejects.toThrow();
   });
 
   it.each(Object.keys(FETCHING_HELPERS))(
@@ -1004,6 +1021,23 @@ describe("trip writes invalidate the trip's cached reads", () => {
 
     const still = await cachedRead(tripKeys.detail(other), async () => ({ ok: true, value: "refetched" }));
     expect(still.ok && still.value).toBe("theirs");
+  });
+
+  // The reset deletes every trip the account has, so its write scope is the whole cache, not one
+  // trip's keys: while it is in flight a read of ANY trip must not be stored (PR 175). The
+  // `clearQueryCache()` after it covers only what was cached before.
+  it("resetDemoData holds a write scope open over every trip while it is in flight", async () => {
+    const other = "33333333-3333-4333-8333-333333333333";
+    let during: boolean | null = null;
+    server.use(
+      http.post(apiUrl("/api/dev/reset-demo-data"), () => {
+        during = writesOpen(tripKeys.all(other));
+        return HttpResponse.json({ tripId: TRIP_ID });
+      }),
+    );
+    await resetDemoData();
+    expect(during).toBe(true);
+    expect(writesOpen(tripKeys.all(other))).toBe(false);
   });
 });
 
