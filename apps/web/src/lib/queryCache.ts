@@ -1,6 +1,6 @@
 import type { ApiResult } from "@/lib/net";
 import { inTripWindow, policyFor, tripIdOf, type TripDetail, type TripGlobals, type AppliedWrite } from "@/lib/offline/rules";
-import { offlineStatus } from "@/lib/offline/status";
+import { NO_TRIP, offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 
@@ -572,7 +572,7 @@ async function answerFromDevice<T>(key: CacheKey, failure: ApiResult<T>): Promis
   // Asked again: a sign-out or a refusal can overtake the read.
   if (kept === null || refusedNow()) return failure;
   const { value, savedAt } = kept as { value: unknown; savedAt: number };
-  if (tripId !== null) offlineStatus.noteServed(tripId, savedAt, key);
+  offlineStatus.noteServed(tripId ?? NO_TRIP, savedAt, key);
   return { ok: true, value: value as T };
 }
 
@@ -630,6 +630,16 @@ async function applyToDevice(store: DeviceStore, prefix: string, applied: Applie
       offlineStatus.forget(tripId);
       await unlist(store, tripId);
     }
+  }
+  // A write that says the trip is gone takes it out of the lists even with no detail kept to refill:
+  // a trip outside the window is listed and nothing else.
+  const written = tripIdOf(prefix);
+  if (written !== null) {
+    const key = tripKeys.detail(written);
+    const row = policyFor(key);
+    // A `gone` family's new value is all in the answer, so there is no kept one to hand it.
+    const next = row?.refill?.(undefined, applied, key);
+    if (next !== undefined && row?.gone?.(next)) return forgetTrip(store, written);
   }
   for (const key of await store.keys(prefix)) {
     const row = policyFor(key);
@@ -735,7 +745,7 @@ export function cachedRead<T>(
         entry.current = true;
       }
       if (result.ok) {
-        if (tripId !== null) offlineStatus.clearServed(tripId, key);
+        offlineStatus.clearServed(tripId ?? NO_TRIP, key);
       } else if (result.error.status === 403 || result.error.status === 404) {
         forgetOnDevice(key, result.error.status);
       }

@@ -52,7 +52,8 @@ export type PolicyRow = {
   refill?: (kept: unknown, write: AppliedWrite, key: string) => unknown;
   /**
    * A value of this family that says its whole trip is gone, so nothing of the trip is kept. Asked of
-   * what a read returned and of what a write refilled.
+   * what a read returned and of what a write refilled. Such a row's `refill` is also asked with nothing
+   * kept, so it must build its value from the write alone.
    */
   gone?: (value: unknown) => boolean;
   /**

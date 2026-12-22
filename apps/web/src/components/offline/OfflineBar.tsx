@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { Banner } from "@/components/ui/banner";
-import { offlineStatus, type OfflineSnapshot } from "@/lib/offline/status";
+import { NO_TRIP, offlineStatus, type OfflineSnapshot } from "@/lib/offline/status";
 import { useOnline } from "@/lib/useOnline";
 
 /**
@@ -21,8 +21,9 @@ import { useOnline } from "@/lib/useOnline";
  * The time is that of the trip the page is on: the oldest copy actually being
  * shown, if a read has been answered from the device (the honest answer: part of
  * a screen may be older than the rest); otherwise when this browser last saved
- * it. With neither, or on a page that is no trip's (Home, Account), it says only
- * that there is no signal, rather than name a trip or a time it does not know.
+ * it. Home is no trip's page: while its list is the device's copy it says so, and
+ * how old that is. With no time to give, there or on any other page (Account), it
+ * says only that there is no signal, rather than name one it does not know.
  *
  * The status region is always mounted and only its text comes and goes: a live
  * region is announced for what changes inside it, and one that appears with its
@@ -31,11 +32,14 @@ import { useOnline } from "@/lib/useOnline";
 export function OfflineBar() {
   const online = useOnline();
   const status = useSyncExternalStore(offlineStatus.subscribe, offlineStatus.getSnapshot, offlineStatus.getSnapshot);
-  const tripId = /^\/trips\/([^/]+)/.exec(usePathname() ?? "")?.[1] ?? null;
-  const savedAt = tripId === null ? null : shownSavedAt(status, tripId);
+  const pathname = usePathname() ?? "";
+  const tripId = /^\/trips\/([^/]+)/.exec(pathname)?.[1] ?? null;
+  // Whose copy this page shows: its trip's, or on Home the list's, which is no trip's.
+  const subject = tripId ?? (pathname === "/home" ? NO_TRIP : null);
+  const savedAt = subject === null ? null : shownSavedAt(status, subject);
   // The browser says it has signal on a captive portal or weak data while every read still fails. A
   // read answered from the device copy is a copy shown, however `onLine` reads, and says so.
-  const showing = !online || (tripId !== null && status.served[tripId] !== undefined);
+  const showing = !online || (subject !== null && status.served[subject] !== undefined);
   return (
     // `data-offline-saved-at` is for the e2e spec, which asserts the bar and its time without parsing prose.
     // `data-offline-showing` turns pull-to-refresh off for the page (globals.css).
@@ -43,7 +47,9 @@ export function OfflineBar() {
       {!showing ? null : (
         // `role="none"`: the region above is the status, and a screen reader should not meet two.
         <Banner variant="warning" role="none" className="mx-3 mt-2">
-          {savedAt === null ? "Offline — you have no signal" : `Offline — showing your trip as saved at ${clockTime(savedAt)}`}
+          {savedAt === null
+            ? "Offline — you have no signal"
+            : `Offline — showing your ${tripId === null ? "trips" : "trip"} as saved at ${clockTime(savedAt)}`}
         </Banner>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { clearSendFailures, OPT_OUT_REASON, retryFailedSends, send } from "@/lib/net";
-import { leaveTrip, removeGuest, revokeTripInvite } from "@/lib/apiClient";
+import { leaveTrip, removeGuest, revokeTripInvite, sendTripCommand } from "@/lib/apiClient";
 import { deletePage } from "@/lib/pagesClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1084,6 +1084,14 @@ describe("the device copy after a refusal or a delete", () => {
     ["the person leaves", async () => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })));
       await leaveTrip(TRIP);
+      vi.unstubAllGlobals();
+    }],
+    // A trip outside the device window is listed but has no detail kept for a refill to find gone.
+    ["the owner deletes, with no detail kept,", async () => {
+      await store.dropTrip(TRIP);
+      const answer = { ok: true, tripId: TRIP, detail: { ...underway(), status: "deleted" }, history: null };
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 })));
+      await sendTripCommand({ type: "DeleteTrip", tripId: TRIP });
       vi.unstubAllGlobals();
     }],
   ])("takes a trip %s out of the kept list", async (_name, lose) => {
