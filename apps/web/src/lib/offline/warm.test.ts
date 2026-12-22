@@ -7,7 +7,7 @@ import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } f
 import { offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore, beginWrite, cachedRead, clearQueryCache, endWrite, peekCached } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { warmSteps, warmTrip } from "@/lib/offline/warm";
 
@@ -16,10 +16,12 @@ const fetchTripGlobalsMock = vi.fn();
 const fetchTripAccessMock = vi.fn();
 const fetchPagesMock = vi.fn();
 const fetchPageViewMock = vi.fn();
+const fetchTripsMock = vi.fn();
 vi.mock("@/lib/apiClient", () => ({
   fetchTripDetail: (...a: unknown[]) => fetchTripDetailMock(...a),
   fetchTripGlobals: (...a: unknown[]) => fetchTripGlobalsMock(...a),
   fetchTripAccess: (...a: unknown[]) => fetchTripAccessMock(...a),
+  fetchTrips: (...a: unknown[]) => fetchTripsMock(...a),
 }));
 vi.mock("@/lib/pagesClient", () => ({
   fetchPages: (...a: unknown[]) => fetchPagesMock(...a),
@@ -58,6 +60,7 @@ beforeEach(async () => {
   fetchTripGlobalsMock.mockResolvedValue(ok(seed.globals));
   fetchTripAccessMock.mockResolvedValue(ok(seed.access));
   fetchPagesMock.mockResolvedValue(ok(seed.pages));
+  fetchTripsMock.mockResolvedValue(ok([]));
   fetchPageViewMock.mockImplementation(async (_trip: string, pageId: string) =>
     ok({ page: { ...seed.overview!, id: pageId }, publicToken: null, publishable: true }),
   );
@@ -66,7 +69,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   detachAccount();
-  for (const mock of [fetchTripDetailMock, fetchTripGlobalsMock, fetchTripAccessMock, fetchPagesMock, fetchPageViewMock]) mock.mockReset();
+  for (const mock of [fetchTripDetailMock, fetchTripGlobalsMock, fetchTripAccessMock, fetchPagesMock, fetchPageViewMock, fetchTripsMock]) mock.mockReset();
 });
 
 describe("warmTrip", () => {
@@ -79,6 +82,8 @@ describe("warmTrip", () => {
     expect(await kept(tripKeys.globals(TRIP))).toBeDefined();
     expect(await kept(tripKeys.access(TRIP))).toBeDefined();
     expect(await kept(tripKeys.pages(TRIP))).toBeDefined();
+    // Home's list too: the app can be opened on a trip and Home never loaded before the signal goes.
+    expect(await kept(accountKeys.trips)).toEqual([]);
     expect(await kept(tripKeys.pageView(TRIP, FIRST_DATA_OVERVIEW_ID))).toMatchObject({ publishable: true });
     // The board's history is outside the policy: not kept, not even read.
     expect(await kept(tripKeys.history(TRIP))).toBeUndefined();

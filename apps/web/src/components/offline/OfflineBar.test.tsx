@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let pathname: string | null = null;
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
 
+import "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
+import { attachDeviceStore, cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { accountKeys } from "@/lib/queryKeys";
 import { OfflineBar } from "./OfflineBar";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -104,6 +108,26 @@ describe("OfflineBar", () => {
     act(() => offlineStatus.noteServed(TRIP, at(9, 5)));
     act(() => setOnLine(true));
     expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  // A list is no trip's own. On weak signal Home's read is answered with the kept one, which may be
+  // older than the list the server drew, so it must say so though the browser reads online.
+  it("says so on Home while the list is the device's copy, and stops once the network answers", async () => {
+    pathname = "/home";
+    const store = await openDeviceStore("acct-a", memoryAdapter(), () => at(9, 5));
+    await store.write(accountKeys.trips, []);
+    attachDeviceStore(store);
+    clearQueryCache();
+    render(<OfflineBar />);
+    await act(async () => {
+      await cachedRead(accountKeys.trips, async () => ({ ok: false, error: { status: 0, message: "Network error" } }), { inMemory: false });
+    });
+    expect(screen.getByRole("status").textContent).toBe("Offline — showing your trips as saved at 09:05");
+    await act(async () => {
+      await cachedRead(accountKeys.trips, async () => ({ ok: true, value: [] }), { inMemory: false });
+    });
+    expect(screen.getByRole("status").textContent).toBe("");
+    attachDeviceStore(null);
   });
 
   it("names no time when it has none, rather than guess one", () => {

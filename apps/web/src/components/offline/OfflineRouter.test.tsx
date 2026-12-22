@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -38,7 +38,9 @@ vi.mock("@/components/trip/context/FocusProvider", () => ({ FocusProvider: ({ ch
 vi.mock("@/components/trip/context/EditorHost", () => ({ EditorHost: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/trip/context/LensRouter", () => ({ LensRouter: ({ children }: { children: React.ReactNode }) => children }));
 
-import { OfflineTripRouter } from "./OfflineTripRouter";
+vi.mock("@/components/home/HomeScreen", () => ({ HomeScreen: () => <p>home screen</p> }));
+
+import { loadOfflineScreens, OfflineRouter } from "./OfflineRouter";
 
 function setOnLine(value: boolean) {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
@@ -72,15 +74,17 @@ function mount() {
       <a href={`/trips/${TRIP}/pages`} download>Download</a>
       <a href={`/trips/${TRIP}/settings`}>Settings</a>
       <a href={`/trips/${OTHER}/pages`}>Other trip</a>
+      <a href="/home">Home</a>
       <a href="https://example.com/trips/x">Away</a>
       <a href={`/trips/${TRIP}/pages`} target="_blank">New tab</a>
-      <OfflineTripRouter tripId={TRIP}>
+      <OfflineRouter>
         <p>server screen</p>
-      </OfflineTripRouter>
+      </OfflineRouter>
     </>,
   );
 }
 
+beforeAll(loadOfflineScreens);
 beforeEach(() => {
   refresh.mockReset();
   replace.mockReset();
@@ -93,7 +97,7 @@ afterEach(() => {
   setOnLine(true);
 });
 
-describe("OfflineTripRouter", () => {
+describe("OfflineRouter", () => {
   it("draws the server's screen and takes no click while there is a signal", () => {
     mount();
     expect(click(screen.getByRole("link", { name: "Notebook" }))).toBe(false);
@@ -125,7 +129,6 @@ describe("OfflineTripRouter", () => {
 
   it.each([
     ["a route outside the table", "Settings"],
-    ["another trip", "Other trip"],
     ["another origin", "Away"],
     ["a new tab", "New tab"],
   ])("leaves %s to the browser", (_name, label) => {
@@ -133,6 +136,17 @@ describe("OfflineTripRouter", () => {
     act(() => setOnLine(false));
     expect(click(screen.getByRole("link", { name: label }))).toBe(false);
     expect(screen.getByText("server screen")).toBeTruthy();
+  });
+
+  // KI-2026-12-22-h: a router per trip could not draw Home, nor another trip from it.
+  it("draws Home, then a trip from it, when the signal is gone", () => {
+    mount();
+    act(() => setOnLine(false));
+    expect(click(screen.getByRole("link", { name: "Home" }))).toBe(true);
+    expect(screen.getByText("home screen")).toBeTruthy();
+    expect(click(screen.getByRole("link", { name: "Other trip" }))).toBe(true);
+    expect(screen.getByText("notebook list")).toBeTruthy();
+    expect(window.location.pathname).toBe(`/trips/${OTHER}/pages`);
   });
 
   it("leaves a modified click to the browser", () => {
@@ -310,6 +324,24 @@ describe("OfflineTripRouter", () => {
     act(() => setOnLine(true));
     expect(replace).toHaveBeenCalledWith(`/trips/${TRIP}/pages/p-1?from=overview`, { scroll: false });
     expect(refresh).not.toHaveBeenCalled();
+    expect(screen.getByText("server screen")).toBeTruthy();
+  });
+
+  // It outlives the screen it drew over now, so a move Next makes itself has to take the screen back.
+  it("gives way when Next moves to a route outside the table", () => {
+    const tree = () => (
+      <>
+        <a href={`/trips/${TRIP}/pages`}>Notebook</a>
+        <OfflineRouter>
+          <p>server screen</p>
+        </OfflineRouter>
+      </>
+    );
+    const view = render(tree());
+    act(() => setOnLine(false));
+    click(screen.getByRole("link", { name: "Notebook" }));
+    window.history.pushState(null, "", "/plans");
+    view.rerender(tree());
     expect(screen.getByText("server screen")).toBeTruthy();
   });
 

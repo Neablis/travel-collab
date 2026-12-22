@@ -7,6 +7,7 @@ import { useWarmTrip } from "@/lib/offline/warm";
 
 const fetchTripDetailMock = vi.fn();
 vi.mock("@/lib/apiClient", () => ({
+  fetchTrips: async () => ({ ok: false, error: { status: 500, message: "no" } }),
   fetchTripDetail: (...a: unknown[]) => fetchTripDetailMock(...a),
   fetchTripGlobals: async () => ({ ok: false, error: { status: 500, message: "no" } }),
   fetchTripAccess: async () => ({ ok: false, error: { status: 500, message: "no" } }),

@@ -14,6 +14,9 @@ export type OfflineSnapshot = {
   readonly served: Readonly<Record<string, number>>;
 };
 
+/** The id `served` notes a key under when it is no trip's own: Home's list of trips. */
+export const NO_TRIP = "";
+
 const EMPTY: OfflineSnapshot = { savedAt: {}, served: {} };
 
 let snapshot: OfflineSnapshot = EMPTY;
