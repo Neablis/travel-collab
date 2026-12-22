@@ -220,6 +220,31 @@ describe("OfflineTripRouter", () => {
       expect(next).not.toHaveBeenCalled();
     });
 
+    // PR 900 review: stopped, the traversal left Next's idea of the address on the screen before, so the
+    // board drew from the notebook's URL and its tabs wrote it. A null-state replace has Next adopt it.
+    it("hands Next the address it drew on a traversal it stopped", () => {
+      mount();
+      act(() => setOnLine(false));
+      click(screen.getByRole("link", { name: "Notebook" }));
+      const replaced = vi.spyOn(window.history, "replaceState");
+      act(() => {
+        window.history.pushState(null, "", `/trips/${TRIP}?view=Plan`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      expect(replaced.mock.calls).toEqual([[null, "", window.location.href]]);
+      replaced.mockRestore();
+    });
+
+    // PR 900 review: an offline link from a scrolled notebook opened the next screen part-way down.
+    it("opens a screen it draws from a click at the top", () => {
+      const scrolled = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+      mount();
+      act(() => setOnLine(false));
+      click(screen.getByRole("link", { name: "Notebook" }));
+      expect(scrolled).toHaveBeenCalledWith(0, 0);
+      scrolled.mockRestore();
+    });
+
     it("leaves a traversal between queries of the server's screen to Next", () => {
       window.history.replaceState(null, "", `/trips/${TRIP}?view=map`);
       mount();
