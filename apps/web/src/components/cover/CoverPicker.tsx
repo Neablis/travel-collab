@@ -177,6 +177,11 @@ export function CoverPicker({
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+  // While any write is out, no other is offered: the slower answer would land over it.
+  const writing = busy || linking;
+  // Writes that have been stored. A read asked before the last of them is out of date.
+  const writes = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLSpanElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -189,8 +194,9 @@ export function CoverPicker({
   useEffect(() => {
     if (known && readAttempt === 0) return;
     let cancelled = false;
+    const asked = writes.current;
     void api.read().then((result) => {
-      if (cancelled) return;
+      if (cancelled || writes.current !== asked) return;
       if (result.ok) setCover(result.value);
       else setReadFailed(true);
     });
@@ -302,6 +308,7 @@ export function CoverPicker({
     const result = await api.set(candidate);
     setBusy(false);
     if (!result.ok) return fail(result.error, "pick");
+    writes.current += 1;
     setCover(result.value);
     setReadFailed(false);
     onChange?.(result.value);
@@ -314,6 +321,7 @@ export function CoverPicker({
     const result = await api.clear();
     setBusy(false);
     if (!result.ok) return fail(result.error, "remove");
+    writes.current += 1;
     refocus.current = "after-remove";
     setCover(null);
     onChange?.(null);
@@ -379,7 +387,7 @@ export function CoverPicker({
             {/* The cover is its own control (`CoverMenu`): no Remove button
                 beside it. *Change cover* is the search below, so it goes
                 there; without one (covers unavailable) only *Remove* is left. */}
-            {canEdit && !busy && (
+            {canEdit && !writing && (
               <CoverMenu
                 actions={unavailable ? ["remove"] : ["change", "remove"]}
                 onAction={(action) => (action === "change" ? searchRef.current?.focus() : void remove())}
@@ -444,7 +452,7 @@ export function CoverPicker({
                           key={candidate.id}
                           candidate={candidate}
                           selected={cover?.source === "unsplash" && cover.unsplashId === candidate.id}
-                          disabled={busy}
+                          disabled={writing}
                           onPick={() => void pick(candidate)}
                         />
                       ))}
@@ -481,7 +489,9 @@ export function CoverPicker({
         <LinkMode
           setUrl={api.setUrl}
           disabled={busy}
+          onChecking={setLinking}
           onSet={(next) => {
+            writes.current += 1;
             setCover(next);
             setReadFailed(false);
             onChange?.(next);
@@ -503,10 +513,12 @@ export function CoverPicker({
 function LinkMode({
   setUrl,
   disabled,
+  onChecking,
   onSet,
 }: {
   setUrl: CoverApi["setUrl"];
   disabled: boolean;
+  onChecking: (checking: boolean) => void;
   onSet: (cover: TripCover) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -520,6 +532,7 @@ function LinkMode({
   const linkRef = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const fieldsId = useId();
+  const rightsId = useId();
 
   useEffect(() => {
     if (open) linkRef.current?.focus();
@@ -538,12 +551,19 @@ function LinkMode({
     setChecking(true);
     setError(null);
     const name = creditName.trim();
+    // A link with nobody to name would be dropped without a word.
+    if (name === "" && creditLink.trim() !== "") {
+      setChecking(false);
+      return setError("Add a credit name to go with the credit link.");
+    }
+    onChecking(true);
     const result = await setUrl({
       url,
       alt: alt.trim() || null,
       credit: name === "" ? null : { name, url: creditLink.trim() || null },
     });
     setChecking(false);
+    onChecking(false);
     if (!result.ok) return setError(linkFailureCopy(result.error));
     onSet(result.value);
     setOpen(false);
@@ -581,7 +601,8 @@ function LinkMode({
         size="sm"
         aria-expanded={open}
         aria-controls={fieldsId}
-        onClick={() => (open ? close() : setOpen(true))}
+        // Folding it away mid-check would hide the answer.
+        onClick={() => (checking ? undefined : open ? close() : setOpen(true))}
         className="self-start font-semibold text-ink"
       >
         Use an image link
@@ -603,8 +624,12 @@ function LinkMode({
             onChange={(e) => setLink(e.currentTarget.value)}
             placeholder="https://"
             maxLength={2048}
+            aria-describedby={rightsId}
+            readOnly={checking}
           />
-          <Text variant="muted">Use an image you have the right to share.</Text>
+          <Text id={rightsId} variant="muted">
+            Use an image you have the right to share.
+          </Text>
           <div className="flex gap-2">
             <Input
               aria-label="Credit name (optional)"
@@ -612,6 +637,7 @@ function LinkMode({
               onChange={(e) => setCreditName(e.currentTarget.value)}
               placeholder="Credit name (optional)"
               maxLength={200}
+              readOnly={checking}
             />
             <Input
               aria-label="Credit link (optional)"
@@ -620,6 +646,7 @@ function LinkMode({
               onChange={(e) => setCreditLink(e.currentTarget.value)}
               placeholder="Credit link (optional)"
               maxLength={2048}
+              readOnly={checking}
             />
           </div>
           <Input
@@ -628,6 +655,7 @@ function LinkMode({
             onChange={(e) => setAlt(e.currentTarget.value)}
             placeholder="Description (optional)"
             maxLength={1000}
+            readOnly={checking}
           />
           {checking && (
             <p role="status" className="text-sm text-slate">
@@ -640,7 +668,7 @@ function LinkMode({
             </p>
           )}
           <div className="flex gap-2">
-            <Button type="submit" variant="secondary" disabled={disabled || checking || link.trim() === ""}>
+            <Button type="submit" variant="secondary" pending={checking} disabled={disabled || link.trim() === ""}>
               Use this image
             </Button>
             <Button type="button" variant="ghost" onClick={close} disabled={checking}>

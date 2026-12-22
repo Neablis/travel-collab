@@ -1,4 +1,4 @@
-import { send } from "@/lib/net";
+import { OPT_OUT_REASON, send } from "@/lib/net";
 import { leaveTrip, removeGuest, revokeTripInvite } from "@/lib/apiClient";
 import { deletePage } from "@/lib/pagesClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -824,7 +824,7 @@ describe("the device copy", () => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
       await send(
         { path: "/api/x", method },
-        { family: "units", optimistic: false, reason: "test", scope: tripKeys.all(TRIP), removes },
+        { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE, scope: tripKeys.all(TRIP), removes },
       );
       vi.unstubAllGlobals();
       await settle();
@@ -899,7 +899,7 @@ describe("the device copy", () => {
       answering({ detail });
       return send(
         { path: "/api/x", method: "POST" },
-        { family: "units", optimistic: false, reason: "test", scope: tripKeys.all(TRIP) },
+        { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE, scope: tripKeys.all(TRIP) },
       );
     };
     afterEach(() => vi.unstubAllGlobals());

@@ -11,6 +11,7 @@ import {
 import { drawsOnPricedPlan, entitlementsFor } from "./entitlements/resolver";
 import { RemoteImageRefused } from "./external/remoteImage/guard";
 import { UpstreamError } from "./external/upstream";
+import { PublicApiError } from "./public-api/commands";
 import { consumeQuota, coverLinkQuota, quotaRefusal, unsplashPickQuota, unsplashSearchQuota } from "./quota";
 import { readBody } from "./readBody";
 
@@ -134,6 +135,18 @@ export async function coverPick(
     }
   });
   return Response.json(TripCoverResponse.parse({ cover }));
+}
+
+/**
+ * `coverFromUrl`'s charge for the public API's cover PUTs, which answer in the
+ * v1 envelope: throws the refusal, so call it before anything is fetched.
+ */
+export async function chargeCoverLink(userId: string, responseHeaders: Headers): Promise<void> {
+  const decision = await consumeQuota(coverLinkQuota(), userId);
+  if (decision.allowed) return;
+  responseHeaders.set("Retry-After", String(decision.retryAfterSeconds));
+  if (decision.reason === "unavailable") throw new PublicApiError(503, "Try again shortly.", "service-unavailable");
+  throw new PublicApiError(429, "Too many image links. Try again later.", "rate-limited");
 }
 
 /**
