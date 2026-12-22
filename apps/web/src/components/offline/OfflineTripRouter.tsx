@@ -22,9 +22,11 @@ const drawnState = () => ({ tcDrawn: true });
  * This is the one place a client screen is drawn offline. No screen and no data
  * handler carries an offline branch of its own: they read through the cache,
  * which answers from the device. Online it renders `children` and does nothing.
- * When the signal returns it `router.refresh()`es and keeps what it drew on
- * screen until that lands, so the server's version replaces it with no wrong
- * screen between.
+ * When the signal returns it `router.replace()`s the address and keeps what it
+ * drew on screen until that lands, so the server's version replaces it with no
+ * wrong screen between. Not `router.refresh()`: Next's tree is still that of the
+ * screen left, and a refresh stores this address's data under it, which Back
+ * then shows (KI-2026-12-22-f).
  *
  * Links to the screen already shown (and `#hash` links) are left alone, and a
  * screen is keyed by its path, so `?view=` / `?day=` changes do not remount it.
@@ -37,9 +39,9 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
   const online = useOnline();
   // The address being drawn from the table, or null while Next's own tree is on screen.
   const [drawn, setDrawn] = useState<string | null>(null);
-  // True from the refresh being asked for until the server's tree has landed.
+  // True from the navigation being asked for until the server's tree has landed.
   const [settling, setSettling] = useState(false);
-  const [refreshPending, startTransition] = useTransition();
+  const [navigationPending, startTransition] = useTransition();
   // What was on screen before the event in hand: at `popstate` the address has already moved.
   const shown = useRef({ drawn, pathname: "" });
   shown.current = { drawn, pathname: usePathname() };
@@ -74,16 +76,18 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
     };
     const onPopState = (event: PopStateEvent) => {
       const url = new URL(window.location.href);
+      const drawnHere = (event.state as { tcDrawn?: boolean } | null)?.tcDrawn === true;
       if (navigator.onLine) {
         // An entry drawn here carries another screen's tree, which Next would show under this address.
-        if ((event.state as { tcDrawn?: boolean } | null)?.tcDrawn !== true) return;
+        if (!drawnHere) return;
         event.stopImmediatePropagation();
         router.replace(url.pathname + url.search + url.hash, { scroll: false });
         return;
       }
       if (!draw(url)) return;
       // Between queries of Next's own screen it has the tree already, and drawing one would remount it.
-      if (shown.current.drawn === null && url.pathname === shown.current.pathname) return;
+      // Not for an entry drawn here: its tree is another screen's, whatever its path.
+      if (!drawnHere && shown.current.drawn === null && url.pathname === shown.current.pathname) return;
       // Next would traverse to the entry and fetch what it lacks, and fall back to a page load.
       event.stopImmediatePropagation();
       // Stopped, so its `usePathname` and query still name the screen left: a replace has it adopt this one.
@@ -106,16 +110,15 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
   useEffect(() => {
     if (!online || drawn === null || settling) return;
     setSettling(true);
-    // A traversal drawn here never reached Next, so its idea of the address is stale; a null state has it adopt this one.
-    window.history.replaceState(null, "", window.location.href);
-    startTransition(() => router.refresh());
+    const { pathname, search, hash } = window.location;
+    startTransition(() => router.replace(pathname + search + hash, { scroll: false }));
   }, [online, drawn, settling, router]);
 
   useEffect(() => {
-    if (!settling || refreshPending) return;
+    if (!settling || navigationPending) return;
     setSettling(false);
     setDrawn(null);
-  }, [settling, refreshPending]);
+  }, [settling, navigationPending]);
 
   const route = drawn === null ? null : drawTripRoute(tripId, new URL(drawn, window.location.origin));
   const title = route?.title;
