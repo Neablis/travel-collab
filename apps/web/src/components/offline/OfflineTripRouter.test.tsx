@@ -252,6 +252,21 @@ describe("OfflineTripRouter", () => {
       scrolled.mockRestore();
     });
 
+    // M69 last review: an entry drawn here carries another screen's tree even when only its query differs from
+    // the screen Next shows, as after a reconnect that left the address on the notebook list.
+    it("draws an entry drawn here though its path is the server screen's", () => {
+      mount();
+      act(() => setOnLine(false));
+      click(screen.getByRole("link", { name: "Notebook" }));
+      const drawn = window.history.state as unknown;
+      act(() => setOnLine(true));
+      act(() => setOnLine(false));
+      next.mockReset();
+      act(() => void window.dispatchEvent(new PopStateEvent("popstate", { state: drawn })));
+      expect(screen.getByText("notebook list")).toBeTruthy();
+      expect(next).not.toHaveBeenCalled();
+    });
+
     it("leaves a traversal between queries of the server's screen to Next", () => {
       window.history.replaceState(null, "", `/trips/${TRIP}?view=map`);
       mount();
@@ -285,20 +300,23 @@ describe("OfflineTripRouter", () => {
     });
   });
 
-  it("drops what it drew and refreshes when the signal returns", () => {
+  // KI-2026-12-22-f: Next's tree is still the screen left, so `router.refresh()` there stored this address's
+  // data under that screen, and Back showed it. A navigation to the address reads its own tree.
+  it("drops what it drew and has Next navigate to the address when the signal returns", () => {
     mount();
     act(() => setOnLine(false));
-    click(screen.getByRole("link", { name: "Notebook" }));
-    expect(refresh).not.toHaveBeenCalled();
+    click(screen.getByRole("link", { name: "A page" }));
+    expect(replace).not.toHaveBeenCalled();
     act(() => setOnLine(true));
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith(`/trips/${TRIP}/pages/p-1?from=overview`, { scroll: false });
+    expect(refresh).not.toHaveBeenCalled();
     expect(screen.getByText("server screen")).toBeTruthy();
   });
 
-  it("does not refresh on a return of signal when it drew nothing", () => {
+  it("does not navigate on a return of signal when it drew nothing", () => {
     mount();
     act(() => setOnLine(false));
     act(() => setOnLine(true));
-    expect(refresh).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
   });
 });

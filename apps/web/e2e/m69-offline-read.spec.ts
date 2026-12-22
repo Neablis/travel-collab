@@ -77,7 +77,7 @@ test("a trip under way reads offline: board, notebook list, a page, and back", a
   expect(page.url()).not.toContain("chrome-error");
 
   // The signal returns while on the notebook list, a screen the board under it is not: the router asks the server
-  // for this address (`router.refresh()`, a navigation request, not a prefetch) and ends on the same screen.
+  // for this address (`router.replace()`, a navigation request, not a prefetch) and ends on the same screen.
   const refreshed = page.waitForRequest((request) => {
     const url = new URL(request.url());
     const headers = request.headers();
@@ -125,4 +125,83 @@ test("back to a screen opened online still reads offline after the signal has be
   await page.goBack();
   await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
   expect(page.url()).not.toContain("chrome-error");
+});
+
+// KI-2026-12-22-f: the reconnect refreshed an address Next held another screen's tree for, and Next then
+// restored that screen's entry with this one's data: the list's address, the page still on screen.
+test("online Back and Forward after an offline visit show the screen of the address", async ({ page, context }) => {
+  test.slow();
+  const tripName = e2eTripName("OfflineHistory");
+  const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+  await page.goto("/home");
+  await page.getByRole("link", { name: tripName }).click();
+  await boardHydrated(page);
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  await expect.poll(async () => (await keptKeys(page, tripId)).some((key) => key.includes(":pageView:"))).toBe(true);
+  const list = page.getByRole("heading", { name: "Notebooks", exact: true, level: 1 });
+  const overview = page.getByRole("heading", { name: /^Overview/, level: 1 });
+  const board = page.getByRole("heading", { name: tripName, level: 1 });
+
+  await page.getByRole("button", { name: "Notebooks" }).click();
+  await page.getByRole("link", { name: /Browse all notebooks/ }).click();
+  await expect(list).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByRole("region", { name: "Your notebooks" }).getByRole("link", { name: /^Overview/ }).click();
+  await expect(overview).toBeVisible();
+  const refreshed = page.waitForResponse(
+    (response) => response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname.startsWith(`/trips/${tripId}/pages/`),
+  );
+  await context.setOffline(false);
+  await (await refreshed).finished();
+  await expect(page.getByText(/^Offline — /)).toHaveCount(0);
+  await expect(overview).toBeVisible();
+
+  await page.goBack();
+  await expect(list).toBeVisible();
+  await page.goBack();
+  await expect(board).toBeVisible();
+  await page.goForward();
+  await expect(list).toBeVisible();
+  await page.goForward();
+  await expect(overview).toBeVisible();
+  await page.goBack();
+  await expect(list).toBeVisible();
+});
+
+// M69 last review: an entry drawn offline carries another screen's tree, also when the screen Next shows after
+// the reconnect has its path and only the query differs. The phone's tab bar links one screen by `?view=`.
+test("back to another view of a screen first drawn offline shows that screen", async ({ page, context }) => {
+  test.slow();
+  const tripName = e2eTripName("OfflineViews");
+  const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+  await page.goto("/home");
+  await page.getByRole("link", { name: tripName }).click();
+  await boardHydrated(page);
+  await expect.poll(async () => (await keptKeys(page, tripId)).some((key) => key.includes(":pageView:"))).toBe(true);
+  const board = page.getByRole("heading", { name: tripName, level: 1 });
+  await page.getByRole("button", { name: "Notebooks" }).click();
+  await page.getByRole("link", { name: /Browse all notebooks/ }).click();
+  await page.getByRole("region", { name: "Your notebooks" }).getByRole("link", { name: /^Overview/ }).click();
+  await expect(page.getByRole("heading", { name: /^Overview/, level: 1 })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // The board drawn from the page, then another view of it: two entries holding the page's tree.
+  await context.setOffline(true);
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link").first().click();
+  await expect(board).toBeVisible();
+  await page.locator(`a[href="/trips/${tripId}?view=Plan"]`).click();
+  await expect(page).toHaveURL(/view=Plan/);
+  const refreshed = page.waitForResponse(
+    (response) => response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname === `/trips/${tripId}`,
+  );
+  await context.setOffline(false);
+  await (await refreshed).finished();
+  await expect(page.getByText(/^Offline — /)).toHaveCount(0);
+
+  await context.setOffline(true);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/trips/${tripId}$`));
+  await expect(board).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Overview/, level: 1 })).toHaveCount(0);
 });
