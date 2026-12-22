@@ -50,6 +50,7 @@ import { cn } from "@/lib/cn";
 import { cityPath, dayPath, daySegment, linkedTagPath } from "@/lib/playbookUrls";
 import { dayLength, savedDayFacts, DAY_LENGTH_LABELS } from "@/lib/savedDayFacts";
 import { toClockLabel, toClockRange } from "@/lib/time";
+import { useIsPhone } from "@/lib/useIsPhone";
 import { useTimeFormat } from "@/components/account/PreferencesProvider";
 import { backQuery } from "./backQuery";
 import { LibraryMoved, SyncFailure } from "./ReadStates";
@@ -1386,7 +1387,10 @@ function CoverBand({
   describedBy: string | undefined;
 }) {
   // The position being tried while repositioning; `null` when not. The
-  // author's *Reposition* is the trip band's, on every viewport (M69 D8).
+  // author's *Reposition* is the trip band's (M69 D8), and is not offered on a
+  // phone, where the band only overflows sideways so a move changes nothing on
+  // screen (Mitchell, 2026-12-22).
+  const isPhone = useIsPhone();
   const [draft, setDraft] = useState<number | null>(null);
   const band = useRef<HTMLDivElement>(null);
   const done = () => {
@@ -1404,7 +1408,7 @@ function CoverBand({
       <CoverImage photo={draft === null ? cover : { ...cover, position: draft }} veil="paper" priority sizes="100vw" className="h-90 md:h-110">
         {onCoverAction !== null && draft === null && (
           <CoverMenu
-            actions={["change", "reposition", "remove"]}
+            actions={isPhone ? ["change", "remove"] : ["change", "reposition", "remove"]}
             onAction={(action) => (action === "reposition" ? setDraft(cover.position) : onCoverAction(action))}
             triggerRef={controlRef}
             caption="top-right"

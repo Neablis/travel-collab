@@ -1746,7 +1746,7 @@ describe("a day's cover", () => {
 
   // M49 decision 10, amended 2026-10-25: no cover buttons on the photo; the
   // photo itself opens a menu, as the trip's band does; M69 D8 added its
-  // Reposition, on every viewport.
+  // Reposition, from 768px up.
   it("offers its author the photo as a menu of Change cover, Reposition and Remove, and Change cover opens the picker on this day's routes", async () => {
     withCover(true);
     searchCoversMock.mockResolvedValue(ok([]));
@@ -1765,6 +1765,23 @@ describe("a day's cover", () => {
     // The page's cover, handed in: shown at once, and not read again.
     expect(within(dialog).getByRole("button", { name: "Edit cover" })).toBeTruthy();
     expect(fetchCoverMock).not.toHaveBeenCalled();
+  });
+
+  // On a phone the band only overflows sideways, so a vertical move changes
+  // nothing on screen (Mitchell, 2026-12-22).
+  it("offers no Reposition on a phone", async () => {
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      matches: media === "(max-width: 767px)",
+      media,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    withCover(true);
+    renderDay();
+    const band = await screen.findByTestId("day-cover");
+    await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+    await screen.findByRole("menu");
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Change cover", "Remove"]);
   });
 
   it("is the page it always was without one, for a reader: no photo and no cover controls", async () => {
