@@ -1,9 +1,9 @@
-import { PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
+import { ListedTripSummary, PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
 import { tripNow, type TripNowClock } from "@tc/pages";
 import { z } from "zod";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
 import { offlinePolicy, setTripWindow, type AppliedWrite, type PolicyRow, type WriteMode } from "@/lib/offline/rules";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 
 export * from "@/lib/offline/rules";
 
@@ -60,6 +60,24 @@ const keep = (
   older,
   parse: (value) => shape.parse(value),
 });
+
+const TripList = z.array(ListedTripSummary);
+
+/** Home's list: no trip's own key, so it is not under `keep`. A 404 on it says nothing about a trip. */
+const tripList: PolicyRow = {
+  family: "trips",
+  matches: (key) => key === accountKeys.trips,
+  persist: true,
+  warm: true,
+  writes: "refuse",
+  refusal: "key",
+  withoutTrip: (value, tripId) => {
+    const trips = value as ListedTripSummary[];
+    const kept = trips.filter((trip) => trip.tripId !== tripId);
+    return kept.length === trips.length ? undefined : kept;
+  },
+  parse: (value) => TripList.parse(value),
+};
 
 /** `answer[field]`, when a write's answer carries one. */
 function carried(answer: unknown, field: string): unknown {
@@ -165,6 +183,7 @@ offlinePolicy.push(
   }),
   keep("globals", "globals", TripGlobals, "refuse"),
   keep("access", "access", TripAccess, "refuse", { refill: refillAccess }),
+  tripList,
   leaveOut("history", "history"),
   leaveOut("weather", "weather"),
 );

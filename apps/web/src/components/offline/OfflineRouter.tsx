@@ -2,22 +2,34 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
-import { drawTripRoute } from "@/components/offline/tripRoutes";
 import { takePopstate } from "@/lib/popstateFirst";
 import { useOnline } from "@/lib/useOnline";
+import { whenIdle } from "@/lib/whenIdle";
+
+type Screens = typeof import("@/components/offline/offlineScreens");
+/** The route table, once its code is here: offline, what was not loaded in time cannot be fetched. */
+let screens: Screens | null = null;
+
+/** Loads the screens the router draws. */
+export async function loadOfflineScreens(): Promise<void> {
+  screens ??= await import("@/components/offline/offlineScreens");
+}
 
 /** The mark on a history entry whose screen was drawn here. Next keeps it until it navigates for itself. */
 const drawnState = () => ({ tcDrawn: true });
 
 /**
- * **Moving between a trip's screens with no signal** (ADR-098 decision 5, M69
- * D2). Next fetches a screen's server payload to navigate; offline that fetch
- * fails and the browser shows its own offline page, though every screen of the
- * trip is a client component the device copy can fill. So, while the browser
- * says it is offline, a click on a link to another screen of THIS trip is taken
- * here (capture phase, before Next's own handler), the address is pushed with
- * `history.pushState`, and the screen is drawn from the route table
- * (`tripRoutes.tsx`). Back and forward (`popstate`) are drawn the same way.
+ * **Moving between Home and a trip's screens with no signal** (ADR-098 decision
+ * 5, M69 D2). Next fetches a screen's server payload to navigate; offline that
+ * fetch fails and the browser shows its own offline page, though these screens
+ * are client components the device copy can fill. So, while the browser says it
+ * is offline, a click on a link to one of them is taken here (capture phase,
+ * before Next's own handler), the address is pushed with `history.pushState`,
+ * and the screen is drawn from the route table (`offlineScreens.tsx`). Back and
+ * forward (`popstate`) are drawn the same way.
+ *
+ * Mounted once, over every app screen (`(app)/layout.tsx`), so it outlives the
+ * screen it left: a router per trip could not draw Home from one.
  *
  * This is the one place a client screen is drawn offline. No screen and no data
  * handler carries an offline branch of its own: they read through the cache,
@@ -34,7 +46,7 @@ const drawnState = () => ({ tcDrawn: true });
  * drawn: swapping its tree for the table's would remount it.
  * The tab title is set from the route table; the pages' own `metadata` is not run.
  */
-export function OfflineTripRouter({ tripId, children }: { tripId: string; children: React.ReactNode }) {
+export function OfflineRouter({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const online = useOnline();
   // The address being drawn from the table, or null while Next's own tree is on screen.
@@ -44,10 +56,23 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
   const [navigationPending, startTransition] = useTransition();
   // What was on screen before the event in hand: at `popstate` the address has already moved.
   const shown = useRef({ drawn, pathname: "" });
-  shown.current = { drawn, pathname: usePathname() };
+  const pathname = usePathname();
+  shown.current = { drawn, pathname };
 
   useEffect(() => {
-    const draw = (url: URL) => drawTripRoute(tripId, url) !== null;
+    if (!online) return;
+    // A failed load leaves those screens online-only; the next return of signal tries again.
+    return whenIdle(() => void loadOfflineScreens().catch(() => undefined));
+  }, [online]);
+
+  // Next moved for itself (a route outside the table it could still serve): its tree is the screen now.
+  useEffect(() => {
+    if (pathname !== window.location.pathname) return;
+    setDrawn((at) => (at !== null && new URL(at, window.location.origin).pathname !== pathname ? null : at));
+  }, [pathname]);
+
+  useEffect(() => {
+    const draw = (url: URL) => (screens?.drawRoute(url) ?? null) !== null;
     const onClick = (event: MouseEvent) => {
       if (navigator.onLine || event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -105,7 +130,7 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       document.removeEventListener("click", onClick, true);
       stopTaking();
     };
-  }, [tripId, router]);
+  }, [router]);
 
   useEffect(() => {
     if (!online || drawn === null || settling) return;
@@ -120,7 +145,7 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
     setDrawn(null);
   }, [settling, navigationPending]);
 
-  const route = drawn === null ? null : drawTripRoute(tripId, new URL(drawn, window.location.origin));
+  const route = drawn === null ? null : (screens?.drawRoute(new URL(drawn, window.location.origin)) ?? null);
   const title = route?.title;
   useEffect(() => {
     if (title !== undefined) document.title = title;

@@ -56,6 +56,14 @@ export const tripKeys = {
 } as const;
 
 /**
+ * What belongs to the signed-in person and to no one trip. `trips` is Home's list (`GET /api/trips`);
+ * outside `tripKeys`, so no write to one trip's prefix drops it from the device.
+ */
+export const accountKeys = {
+  trips: "trips:list",
+} as const;
+
+/**
  * A trip's cover photo (M37), deliberately **outside** `tripKeys.all`'s family.
  * A cover is trip metadata with its own routes, not a command (M37 D1), so no
  * planning command or page edit can move it — and under `trip:<id>:` every

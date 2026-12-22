@@ -18,7 +18,7 @@ import {
   writesSettled,
   attachDeviceStore,
 } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import type { ApiResult } from "@/lib/apiClient";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
@@ -1071,6 +1071,29 @@ describe("the device copy after a refusal or a delete", () => {
     expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(TRIP), tripKeys.pages(TRIP)].sort());
     const kept = (await store.read(tripKeys.pages(TRIP)))?.value as { pages: { id: string }[] };
     expect(kept.pages.map((p) => p.id)).toEqual([other.id]);
+  });
+
+  const LISTED = {
+    status: "active",
+    members: [{ userId: "u-1", role: "owner" }],
+    createdAt: "2027-06-01T00:00:00.000Z",
+  };
+  // Home is drawn from the kept list offline, so a trip that is gone may not go on being named there.
+  it.each([
+    ["the server refuses", async () => void (await cachedRead(tripKeys.detail(TRIP), refused(403)))],
+    ["the person leaves", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })));
+      await leaveTrip(TRIP);
+      vi.unstubAllGlobals();
+    }],
+  ])("takes a trip %s out of the kept list", async (_name, lose) => {
+    const summary = (tripId: string, name: string) => ({ ...LISTED, tripId, name });
+    await store.write(accountKeys.trips, [summary(TRIP, "Lost"), summary(uuidFrom(9), "Kept")]);
+    clearQueryCache();
+    await lose();
+    await settle();
+    const kept = (await store.read(accountKeys.trips))?.value as { name: string }[];
+    expect(kept.map((trip) => trip.name)).toEqual(["Kept"]);
   });
 
   it("drops the whole trip on a 403 for a page", async () => {

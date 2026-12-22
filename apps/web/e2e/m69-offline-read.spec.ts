@@ -33,6 +33,24 @@ async function keptKeys(page: Page, tripId: string): Promise<string[]> {
   );
 }
 
+/** Whether the device copy holds the trip list, which is no trip's key. */
+async function keptList(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () =>
+      new Promise<boolean>((resolve, reject) => {
+        const open = indexedDB.open("tc-device");
+        open.onerror = () => reject(new Error(open.error?.message ?? "indexedDB.open failed"));
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains("entries")) return resolve(false);
+          const keys = db.transaction("entries").objectStore("entries").getAllKeys();
+          keys.onsuccess = () => resolve(keys.result.includes("trips:list"));
+          keys.onerror = () => reject(new Error(keys.error?.message ?? "getAllKeys failed"));
+        };
+      }),
+  );
+}
+
 test("a trip under way reads offline: board, notebook list, a page, and back", async ({ page, context }) => {
   test.slow();
   const tripName = e2eTripName("OfflineRead");
@@ -234,4 +252,56 @@ test.describe("on a phone", () => {
     await context.setOffline(false);
     await expect.poll(overscroll).toBe("auto");
   });
+
+  // KI-2026-12-22-h: a tap on Home from a trip, and on a trip from there, ended on the browser's offline page. The
+  // router sits above both now. A mark on `window` survives only while this is the same document.
+  const entries: [string, (page: Page, tripId: string, tripName: string) => Promise<void>][] = [
+    [
+      "from Home",
+      async (page, _tripId, tripName) => {
+        await page.goto("/home");
+        await page.getByRole("link", { name: tripName }).click();
+      },
+    ],
+    ["straight onto the trip, Home never loaded", async (page, tripId) => void (await page.goto(`/trips/${tripId}`))],
+  ];
+  for (const [entry, enter] of entries) {
+    test(`offline, Home and the trip read and swap without loading a document, entered ${entry}`, async ({ page, context }) => {
+      test.slow();
+      const tripName = e2eTripName("OfflineHome");
+      const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+      await enter(page, tripId, tripName);
+      await boardHydrated(page);
+      await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+      await expect.poll(async () => (await keptKeys(page, tripId)).some((key) => key.includes(":pageView:"))).toBe(true);
+      // The list Home is drawn from is kept by the same warm.
+      await expect.poll(() => keptList(page)).toBe(true);
+      await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+      const sameDocument = () => page.evaluate(() => "sameDocument" in window);
+      const home = page.getByRole("heading", { name: "Your trips", level: 1 });
+      const board = page.getByRole("heading", { name: tripName, level: 1 });
+      const card = page.getByRole("link", { name: tripName });
+
+      await context.setOffline(true);
+      await page.getByRole("navigation", { name: "Trip", exact: true }).getByRole("link", { name: "Your trips" }).click();
+      await expect(home).toBeVisible();
+      await expect(card).toBeVisible();
+      await expect(page).toHaveURL(/\/home$/);
+
+      await card.click();
+      await expect(board).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/trips/${tripId}$`));
+      await page.goBack();
+      await expect(home).toBeVisible();
+      await expect(card).toBeVisible();
+      await page.goForward();
+      await expect(board).toBeVisible();
+      // And a trip tapped on a Home reached by Back.
+      await page.goBack();
+      await card.click();
+      await expect(board).toBeVisible();
+      expect(await sameDocument()).toBe(true);
+    });
+  }
 });
+

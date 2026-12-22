@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { fetchTripAccess, fetchTripDetail, fetchTripGlobals } from "@/lib/apiClient";
+import { fetchTripAccess, fetchTripDetail, fetchTripGlobals, fetchTrips } from "@/lib/apiClient";
 import type { ApiResult } from "@/lib/net";
 import { deviceCopy, deviceStore } from "@/lib/offline/device";
 import { keepsTrip, offlinePolicy, policyFor } from "@/lib/offline/policy";
@@ -7,7 +7,7 @@ import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { fetchPages, fetchPageView } from "@/lib/pagesClient";
 import { cachedRead, DEDUPE, isAttachedDeviceStore, isTripRefused } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import { useOnline } from "@/lib/useOnline";
 
 /**
@@ -62,6 +62,9 @@ export const warmSteps: Record<string, (tripId: string, keep: Keep) => Promise<v
   detail: async (tripId, keep) => void (await keep(tripKeys.detail(tripId), () => fetchTripDetail(tripId))),
   globals: async (tripId, keep) => void (await keep(tripKeys.globals(tripId), () => fetchTripGlobals(tripId), DEDUPE.DOCUMENT)),
   access: async (tripId, keep) => void (await keep(tripKeys.access(tripId), () => fetchTripAccess(tripId))),
+  // Not the trip's own, but opening a trip is when it has to be there: Home is one tap away, and a person
+  // who opened the app on a trip has never loaded it.
+  trips: async (_tripId, keep) => void (await keep(accountKeys.trips, () => fetchTrips())),
   pageView: async (tripId, keep) => {
     const list = await keep(tripKeys.pages(tripId), () => fetchPages(tripId), DEDUPE.DOCUMENT);
     if (!list.ok) return;

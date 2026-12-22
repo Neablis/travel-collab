@@ -55,6 +55,11 @@ export type PolicyRow = {
    * what a read returned and of what a write refilled.
    */
   gone?: (value: unknown) => boolean;
+  /**
+   * What this family is without a trip that is gone (refused, deleted or left), or `undefined` when it never
+   * named it. For a family that is no trip's own and lists them: Home's trips.
+   */
+  withoutTrip?: (value: unknown, tripId: string) => unknown;
   /** Re-reads a stored value with the contracts' schema. A value that no longer parses is dropped, never returned. */
   parse: (value: unknown) => unknown;
 };

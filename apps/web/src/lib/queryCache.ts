@@ -468,7 +468,20 @@ function forgetTrip(store: DeviceStore, tripId: string): void {
     await store.dropTrip(tripId);
     // Again: a write queued ahead of this one says when it saved.
     offlineStatus.forget(tripId);
+    await unlist(store, tripId);
   });
+}
+
+/** Takes a trip that is gone out of whatever lists it (`withoutTrip`), so the copy does not go on naming it. */
+async function unlist(store: DeviceStore, tripId: string): Promise<void> {
+  for (const key of await store.keys("")) {
+    const without = policyFor(key)?.withoutTrip;
+    if (without === undefined) continue;
+    const kept = await store.read(key);
+    const next = kept === null ? undefined : without(kept.value, tripId);
+    // Checked after the read, which a sign-out can overtake: nothing goes back into a wiped copy.
+    if (next !== undefined && device === store) await store.write(key, next);
+  }
 }
 
 /** Every device call is best effort: a full disk or a blocked database costs the copy, never the read. */
@@ -613,7 +626,10 @@ async function applyToDevice(store: DeviceStore, prefix: string, applied: Applie
     await store.dropUnder(gone);
     const tripId = tripIdOf(gone);
     if (gone === ALL_KEYS) offlineStatus.reset();
-    else if (tripId !== null && gone === tripKeys.all(tripId)) offlineStatus.forget(tripId);
+    else if (tripId !== null && gone === tripKeys.all(tripId)) {
+      offlineStatus.forget(tripId);
+      await unlist(store, tripId);
+    }
   }
   for (const key of await store.keys(prefix)) {
     const row = policyFor(key);
@@ -627,6 +643,7 @@ async function applyToDevice(store: DeviceStore, prefix: string, applied: Applie
     if (tripId !== null && row.gone?.(next)) {
       await store.dropTrip(tripId);
       offlineStatus.forget(tripId);
+      await unlist(store, tripId);
     } else await store.write(key, row.parse(next));
   }
 }

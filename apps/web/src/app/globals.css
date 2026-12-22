@@ -405,8 +405,9 @@
 /* **No pull-to-refresh while the offline bar is up** (M69). The gesture reloads
    the page, the service worker answers no fetch, and the trip is replaced by the
    browser's own offline page. `contain` on the root turns the gesture off and
-   keeps the scroll's own stretch. Only while offline: with a signal, a reload is
-   how a person refreshes. */
+   keeps the scroll's own stretch. Only while the bar is up, which is offline or
+   while a read is answered from the device copy: otherwise a reload is how a
+   person refreshes. */
 html:has([data-offline-showing]) {
   overscroll-behavior-y: contain;
 }
