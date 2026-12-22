@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { BrandMark } from "@/components/BrandMark";
 import type { SendFailure } from "@/components/trip/context/optimistic";
 import { HOME_PATH } from "@/lib/homePath";
-import { getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
+import { getPendingSends, getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
 import { useConflictCount } from "@/lib/offline/conflicts";
 import { outbox } from "@/lib/offline/outbox";
 
@@ -33,6 +33,8 @@ export type SaveState = {
   unsent: number;
   failure: SendFailure | null;
   retry: () => void;
+  /** Set here, never published: why the writes left were refused, when `retry` only dismisses them. */
+  refusal?: string;
 };
 
 const REST: SaveState = { unsent: 0, failure: null, retry: () => {} };
@@ -49,25 +51,30 @@ const noneQueued = () => false;
 // could not confirm was taken back off the screen, and what the person tried is
 // still unsent. Those writes belong to no screen, so they are read here from
 // `net.ts` rather than published, and added to whatever the screen reports;
-// Retry sends both again.
+// Retry sends both again. The ones still waiting for their answer are read the
+// same way, and count as saving.
 const NO_FAILURES: readonly never[] = [];
 
 export function SaveLightProvider({ children }: { children: React.ReactNode }) {
   const [published, setState] = useState<SaveState | null>(null);
   const publish = useCallback((next: SaveState | null) => setState(next), []);
   const sendFailures = useSyncExternalStore(subscribeSendFailures, getSendFailures, () => NO_FAILURES);
+  const pending = useSyncExternalStore(subscribeSendFailures, getPendingSends, () => 0);
   const state = useMemo<SaveState | null>(() => {
-    if (sendFailures.length === 0) return published;
+    if (sendFailures.length === 0 && pending === 0) return published;
     const screen = published ?? REST;
     return {
-      unsent: screen.unsent + sendFailures.length,
-      failure: screen.failure ?? sendFailures[0]!,
+      unsent: screen.unsent + sendFailures.length + pending,
+      // Only refusals left: nothing to send again, so the light says why instead.
+      refusal:
+        !screen.failure && sendFailures.every((f) => f.refused) ? sendFailures[0]?.message : undefined,
+      failure: screen.failure ?? sendFailures[0] ?? null,
       retry: () => {
         screen.retry();
         retryFailedSends();
       },
     };
-  }, [published, sendFailures]);
+  }, [published, sendFailures, pending]);
   const value = useMemo(() => ({ state: state ?? REST, publish }), [state, publish]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
@@ -114,7 +121,7 @@ function useSaveLight(): SaveState {
 // icon-sized target with an accessible name, not new chrome, and it is a
 // button *only* while there is a failure to clear.
 export function SaveLightMark() {
-  const { unsent, failure, retry } = useSaveLight();
+  const { unsent, failure, retry, refusal } = useSaveLight();
   // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
   const onDevice = useSyncExternalStore(outbox.subscribe, () => outbox.getSnapshot().pending.length > 0, noneQueued);
   // A refused one has left the outbox for a record only its own page shows, so the light says so anywhere.
@@ -149,7 +156,15 @@ export function SaveLightMark() {
   // either way, and m6-optimistic/m8-make-it-real both assert the state by
   // that attribute, a contract that predates this move and still holds.
   const resting = toChoose > 0 ? `${toChoose} ${toChoose === 1 ? "change needs" : "changes need"} your choice` : onDevice ? "Saved on this device" : "All changes saved";
-  const name = failed ? `Couldn't save — ${changes} not sent` : saving ? "Saving…" : resting;
+  const name = !failed
+    ? saving
+      ? "Saving…"
+      : resting
+    : refusal === undefined
+      ? `Couldn't save — ${changes} not sent`
+      : `Couldn't save — ${changes} refused: ${refusal}`;
+  const action =
+    refusal === undefined ? `Retry saving ${changes}` : `Dismiss ${unsent} refused ${unsent === 1 ? "change" : "changes"}`;
   const status = (
     <span role="status" aria-label={name} title={name} className="sr-only">
       {name}
@@ -171,8 +186,8 @@ export function SaveLightMark() {
           // control's name should say what pressing it does. Same name the
           // retired SyncIndicator's Retry button carried, which m6-optimistic
           // asserts.
-          title={`Retry saving ${changes}`}
-          aria-label={`Retry saving ${changes}`}
+          title={action}
+          aria-label={action}
           className="h-auto rounded-xl p-0 hover:bg-transparent"
         >
           {mark}

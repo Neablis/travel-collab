@@ -62,7 +62,10 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       // Next's screen, and only its query changes: `pushState` alone, which Next reads `?view=` from.
       const queryOnly = shown.current.drawn === null && url.pathname === window.location.pathname;
       window.history.pushState(null, "", next);
-      if (!queryOnly) setDrawn(next);
+      if (queryOnly) return;
+      setDrawn(next);
+      // Next would have opened it at the top; a `pushState` leaves the last screen's scroll.
+      window.scrollTo(0, 0);
     };
     const onPopState = (event: PopStateEvent) => {
       if (navigator.onLine) return;
@@ -72,6 +75,8 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       if (shown.current.drawn === null && url.pathname === shown.current.pathname) return;
       // Next would traverse to the entry and fetch what it lacks, and fall back to a page load.
       event.stopImmediatePropagation();
+      // Stopped, so its `usePathname` and query still name the screen left: a null state has it adopt this one.
+      window.history.replaceState(null, "", window.location.href);
       setDrawn(url.pathname + url.search);
     };
     document.addEventListener("click", onClick, true);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Clock, MoreHorizontal } from "lucide-react";
-import { travellerIds, type TripAccess, type TripCover } from "@tc/contracts";
+import { travellerIds, type TripAccess } from "@tc/contracts";
 import { AvatarStack } from "@/components/ui/avatar-stack";
 import { personChipText } from "@/components/ui/person-chip";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +32,7 @@ import { SettingsSheet } from "./SettingsSheet";
 import { TripMetaPill, tripCounts, tripDateRange } from "./TripMetaPill";
 import { BudgetChip } from "./BudgetChip";
 import { AddCoverLine } from "@/components/cover/CoverMenu";
-import { COVER_BAND, TripCoverBanner } from "./cover/TripCoverBanner";
+import { COVER_BAND, coverIdentity, TripCoverBanner } from "./cover/TripCoverBanner";
 import { useTripCover } from "./cover/useTripCover";
 import { useTripSeed } from "./context/tripSeed";
 import { HOME_PATH } from "@/lib/homePath";
@@ -379,7 +379,7 @@ export function TripHeader({
             requestAnimationFrame(() => addCover.current?.focus());
           }}
           onRemoveRefused={(refused) => setRemovalRefused(coverIdentity(refused))}
-          removalRefused={removalRefused !== null && removalRefused === coverIdentity(cover)}
+          removalRefused={removalRefused !== null && cover != null && removalRefused === coverIdentity(cover)}
           sentinelRef={setCoverSentinel}
         />
       )}
@@ -850,16 +850,6 @@ export function TripHeader({
 // Three faces, then a count: enough to say "these people", few enough to sit
 // beside a title.
 const STACK_AVATARS = 3;
-
-/**
- * What makes a cover the one a refusal was about: its photo and its framing, so an
- * equal cover read again still matches and a reframed or replaced one does not.
- */
-function coverIdentity(cover: TripCover | null | undefined): string | null {
-  if (cover == null) return null;
-  const photo = cover.source === "unsplash" ? cover.unsplashId : cover.url;
-  return `${cover.source}:${photo}:${cover.position}`;
-}
 
 /**
  * The trip's travellers beside its title (travellers spec D10), and the door

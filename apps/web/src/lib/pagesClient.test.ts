@@ -23,7 +23,7 @@ import {
 } from "@/lib/pagesClient";
 import { pageFixture } from "@tc/factories";
 import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
-import { attachDeviceStore, cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
+import { attachDeviceStore, deviceWorkDone, cachedRead, clearQueryCache, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { makePagesHandlers } from "@/mocks/handlers";
 
@@ -86,7 +86,7 @@ describe("pagesClient", () => {
     const titles = async () =>
       ((await store.read(tripKeys.pages(TRIP_ID)))?.value as { pages: { title: string }[] }).pages.map((p) => p.title);
     const has = async (id: string) => (await store.read(tripKeys.pageView(TRIP_ID, id))) !== null;
-    const landed = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const landed = () => deviceWorkDone();
     return { page, other, store, titles, has, landed };
   }
 

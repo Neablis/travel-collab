@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { tripDetailFixture, uuidFrom } from "@tc/factories";
+import { pageFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
 import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
@@ -128,5 +128,20 @@ describe("keepsTrip: the window of D3", () => {
   it("leaves a deleted trip, though its dates are under way", () => {
     const trip = { ...dated("2027-06-10", "2027-06-12"), status: "deleted" as const };
     expect(keepsTrip(trip, null, clockOn("2027-06-11"))).toBe(false);
+  });
+});
+
+describe("the notebook list's refill", () => {
+  // PR 898 review: the kept list showed the old first line under the new time.
+  it("drops the first line of a notebook that changed, and keeps an unchanged one's", () => {
+    const page = pageFixture({ id: PAGE, tripId: TRIP, updatedAt: "2027-06-02T00:00:00.000Z" });
+    const entry = { ...page, updatedAt: "2027-06-01T00:00:00.000Z", preview: { text: "old", widgets: 0 } };
+    const other = { ...page, id: uuidFrom(9), preview: { text: "kept", widgets: 0 } };
+    const next = policyFor(tripKeys.pages(TRIP))!.refill!(
+      { pages: [entry, other], viewerId: null },
+      { answer: { page }, removed: [] },
+      tripKeys.pages(TRIP),
+    ) as { pages: { preview?: unknown }[] };
+    expect(next.pages.map((p) => p.preview)).toEqual([undefined, other.preview]);
   });
 });

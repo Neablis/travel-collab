@@ -33,6 +33,10 @@ export type PolicyRow = {
    * can vanish (a page another member deleted) while the trip is healthy.
    */
   refusal?: "trip" | "key";
+  /** Every key one of this family's values is kept under, for a `"key"` 404: they all go together. */
+  goneWith?: (key: string) => readonly string[];
+  /** Whether `next` is older than the value already kept, when two writes' answers arrive out of order. */
+  older?: (kept: unknown, next: unknown) => boolean;
   /**
    * Write families whose writes name no key in `target`, and which this row's
    * `writes` answers for: the board's units, the trip's settings, a new page.

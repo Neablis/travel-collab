@@ -6,7 +6,7 @@ import type { ApiResult } from "@/lib/net";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
-import { attachDeviceStore, beginWrite, clearQueryCache, endWrite, peekCached } from "@/lib/queryCache";
+import { attachDeviceStore, beginWrite, cachedRead, clearQueryCache, endWrite, peekCached } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { warmSteps, warmTrip } from "@/lib/offline/warm";
@@ -168,6 +168,17 @@ describe("warmTrip", () => {
     expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBe(Date.now());
   });
 
+  // PR 899 review: access revoked mid-warm. The pages 403'd and the later steps kept the trip anyway.
+  it("keeps nothing of a trip it is refused part-way, and stops reading", async () => {
+    today("2027-06-11");
+    fetchPageViewMock.mockResolvedValue({ ok: false, error: { status: 403, message: "not yours" } });
+    expect(await warmTrip(TRIP, { store })).toBe("dropped");
+    expect(await store.read(tripKeys.detail(TRIP))).toBeNull();
+    expect(await store.read(tripKeys.pages(TRIP))).toBeNull();
+    expect(fetchTripAccessMock).not.toHaveBeenCalled();
+    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
+  });
+
   it("does nothing with no signal, so old data is never stamped as new", async () => {
     today("2027-06-11");
     vi.stubGlobal("navigator", { onLine: false, storage: { persist } });
@@ -272,9 +283,27 @@ describe("a warm with a copy attached", () => {
     beginWrite(tripKeys.all(TRIP));
     endWrite(tripKeys.all(TRIP));
     release();
-    await warming;
+    // The page was read and not kept, so the trip is not stamped as saved.
+    expect(await warming).toBe("stopped");
     await settle();
     expect(puts).not.toContain(overtaken);
+  });
+});
+
+describe("a warm joining a screen's read", () => {
+  it("still keeps the answer, and says it saved", async () => {
+    today("2027-06-11");
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const screenRead = cachedRead(tripKeys.access(TRIP), async () => {
+      await gate;
+      return fetchTripAccessMock();
+    });
+    const warming = warmTrip(TRIP, { store });
+    release();
+    await screenRead;
+    expect(await warming).toBe("warmed");
+    expect(await store.read(tripKeys.access(TRIP))).not.toBeNull();
   });
 });
 

@@ -1929,9 +1929,12 @@ describe("a day's cover", () => {
       await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
 
       await waitFor(() => expect(screen.queryByTestId("day-cover")).toBeNull());
+      // Not on <body> while the answer is out: the band's controls went with it.
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add cover" }).matches(":focus")).toBe(true));
       release();
       expect(await screen.findByTestId("day-cover")).toBeTruthy();
       expect(await screen.findByText("Couldn’t remove the cover. Try again.")).toBeTruthy();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Edit cover" }).matches(":focus")).toBe(true));
 
       // The save light's Retry landing: nothing is left to say.
       vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));

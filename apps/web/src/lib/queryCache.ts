@@ -1,5 +1,5 @@
 import type { ApiResult } from "@/lib/net";
-import { inTripWindow, policyFor, tripIdOf, type TripDetail, type TripGlobals } from "@/lib/offline/rules";
+import { inTripWindow, policyFor, tripIdOf, type TripDetail, type TripGlobals, type AppliedWrite } from "@/lib/offline/rules";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
@@ -72,7 +72,12 @@ type Entry = {
 };
 
 /** A read on the wire, tagged so a later one can tell whether it is still its own. */
-type Pending = { token: number; promise: Promise<ApiResult<unknown>> };
+type Pending = {
+  token: number;
+  promise: Promise<ApiResult<unknown>>;
+  /** Set as the answer arrives: it was still current, so a `keepWith` reader may keep it. */
+  current: boolean;
+};
 
 const entries = new Map<CacheKey, Entry>();
 const inFlight = new Map<CacheKey, Pending>();
@@ -411,12 +416,25 @@ let device: DeviceStore | null = null;
 export function attachDeviceStore(store: DeviceStore | null): void {
   device = store;
   awaitingDetail.clear();
+  refusedTrips.clear();
 }
 
 /** Whether `store` is still the attached copy: false after a sign-out or an account change detached it. */
-export function isDeviceStore(store: DeviceStore): boolean {
+export function isAttachedDeviceStore(store: DeviceStore): boolean {
   return device === store;
 }
+
+/** Whether the server has refused `tripId` since it last answered for it: nothing of it is to be kept. */
+export function isTripRefused(tripId: string): boolean {
+  return refusedTrips.has(tripId);
+}
+
+/**
+ * Trips the server has refused (403, 404), each with the clock ticket of the refusal. Until a read sent
+ * AFTER it succeeds, nothing of the trip is written to the copy or answered from it: an answer already
+ * on the wire, or one still held in memory, would put it straight back.
+ */
+const refusedTrips = new Map<string, number>();
 
 /**
  * Answers for a trip's non-detail families that landed before its detail did.
@@ -435,6 +453,11 @@ let deviceWork: Promise<void> = Promise.resolve();
 
 function queueDevice(work: () => Promise<void>): void {
   deviceWork = deviceWork.then(() => quietly(work));
+}
+
+/** Resolves once every change asked of the device copy so far has been made. For tests. */
+export function deviceWorkDone(): Promise<void> {
+  return deviceWork;
 }
 
 /** Drops a whole trip from the copy, and what the offline bar was told about it. */
@@ -470,6 +493,7 @@ function keepOnDevice(key: CacheKey, value: unknown): void {
   const row = policyFor(key);
   if (store === null || !row?.persist) return;
   if (tripId !== null) {
+    if (refusedTrips.has(tripId)) return;
     if (row.gone?.(value)) return forgetTrip(store, tripId);
     const isDetail = key === tripKeys.detail(tripId);
     const detail = isDetail ? (value as TripDetail) : okValue<TripDetail>(tripKeys.detail(tripId));
@@ -507,7 +531,12 @@ function inWindow(detail: TripDetail, globals: TripGlobals | null): boolean {
 
 /** Puts one value into the copy, unless it was detached while this waited its turn: nothing goes back into a wiped one. */
 async function write(store: DeviceStore, tripId: string | null, key: CacheKey, value: unknown): Promise<void> {
-  if (device !== store) return;
+  if (device !== store || (tripId !== null && refusedTrips.has(tripId))) return;
+  const older = policyFor(key)?.older;
+  if (older !== undefined) {
+    const kept = await store.read(key);
+    if (kept !== null && older(kept.value, value)) return;
+  }
   await store.write(key, value);
   if (tripId !== null) offlineStatus.noteSaved(tripId, Date.now());
 }
@@ -520,30 +549,40 @@ function okValue<T>(key: CacheKey): T | undefined {
 /** What a read that got no network answer returns instead: the device's copy, or the failure itself. */
 async function answerFromDevice<T>(key: CacheKey, failure: ApiResult<T>): Promise<ApiResult<T>> {
   const store = device;
-  if (store === null) return failure;
+  const tripId = tripIdOf(key);
+  const refusedNow = () => device !== store || (tripId !== null && refusedTrips.has(tripId));
+  if (store === null || refusedNow()) return failure;
   let kept: Awaited<ReturnType<DeviceStore["read"]>> = null;
   await quietly(async () => {
     kept = await store.read(key);
   });
-  if (kept === null) return failure;
+  // Asked again: a sign-out or a refusal can overtake the read.
+  if (kept === null || refusedNow()) return failure;
   const { value, savedAt } = kept as { value: unknown; savedAt: number };
-  const tripId = tripIdOf(key);
-  if (tripId !== null) offlineStatus.noteServed(tripId, savedAt);
+  if (tripId !== null) offlineStatus.noteServed(tripId, savedAt, key);
   return { ok: true, value: value as T };
 }
 
 /**
  * A refusal that says this person no longer reaches the trip (403) or that it
  * is gone (404): its copy on the device goes at once (ADR-098 decision 6). The
- * policy row says what the key's refusal speaks for: a trip-level family's is
- * the trip's, a page's is that page's alone, and the rest of the trip is kept.
+ * policy row says what the key's 404 speaks for: a trip-level family's is the
+ * trip's, a page's is that page's alone, under every key it is kept by and in
+ * the list that names it. A 403 is the person losing the trip, whatever the key.
  */
-function forgetOnDevice(key: CacheKey): void {
+function forgetOnDevice(key: CacheKey, status: number): void {
   const store = device;
   const tripId = tripIdOf(key);
   if (store === null || tripId === null) return;
-  if (policyFor(key)?.refusal === "key") queueDevice(() => store.dropUnder(key));
-  else forgetTrip(store, tripId);
+  const row = policyFor(key);
+  if (row?.refusal === "key" && status === 404) {
+    const gone = row.goneWith?.(key) ?? [key];
+    for (const each of gone) awaitingDetail.get(tripId)?.delete(each);
+    queueDevice(() => applyToDevice(store, tripKeys.all(tripId), { answer: undefined, removed: gone }));
+  } else {
+    refusedTrips.set(tripId, ++clock);
+    forgetTrip(store, tripId);
+  }
 }
 
 /**
@@ -564,29 +603,32 @@ export function refillFromWrite(prefix: string, response: Response, removed: rea
   } catch {
     answer = Promise.resolve(undefined);
   }
-  queueDevice(async () => {
-    const applied = { answer: await answer, removed };
-    for (const gone of removed) {
-      await store.dropUnder(gone);
-      const tripId = tripIdOf(gone);
-      if (gone === ALL_KEYS) offlineStatus.reset();
-      else if (tripId !== null && gone === tripKeys.all(tripId)) offlineStatus.forget(tripId);
-    }
-    for (const key of await store.keys(prefix)) {
-      const row = policyFor(key);
-      if (row?.refill === undefined) continue;
-      const kept = await store.read(key);
-      if (kept === null) continue;
-      const next = row.refill(kept.value, applied, key);
-      // Checked after the read, which a sign-out can overtake: nothing goes back into a wiped copy.
-      if (next === undefined || device !== store) continue;
-      const tripId = tripIdOf(key);
-      if (tripId !== null && row.gone?.(next)) {
-        await store.dropTrip(tripId);
-        offlineStatus.forget(tripId);
-      } else await store.write(key, row.parse(next));
-    }
-  });
+  queueDevice(async () => applyToDevice(store, prefix, { answer: await answer, removed }));
+}
+
+/** Drops what `removed` names, then refills what is kept under `prefix` from the answer. */
+async function applyToDevice(store: DeviceStore, prefix: string, applied: AppliedWrite): Promise<void> {
+  const { removed } = applied;
+  for (const gone of removed) {
+    await store.dropUnder(gone);
+    const tripId = tripIdOf(gone);
+    if (gone === ALL_KEYS) offlineStatus.reset();
+    else if (tripId !== null && gone === tripKeys.all(tripId)) offlineStatus.forget(tripId);
+  }
+  for (const key of await store.keys(prefix)) {
+    const row = policyFor(key);
+    if (row?.refill === undefined) continue;
+    const kept = await store.read(key);
+    if (kept === null) continue;
+    const next = row.refill(kept.value, applied, key);
+    // Checked after the read, which a sign-out can overtake: nothing goes back into a wiped copy.
+    if (next === undefined || device !== store || row.older?.(kept.value, next)) continue;
+    const tripId = tripIdOf(key);
+    if (tripId !== null && row.gone?.(next)) {
+      await store.dropTrip(tripId);
+      offlineStatus.forget(tripId);
+    } else await store.write(key, row.parse(next));
+  }
 }
 
 export type CachedReadOptions<T = unknown> = {
@@ -657,25 +699,28 @@ export function cachedRead<T>(
   // A reader joining a read on the wire shares its NETWORK answer, not its policy: whether a
   // failure is then answered from the device depends on what the joiner asked for.
   const pending = inFlight.get(key);
-  if (pending !== undefined) return pending.promise.then((result) => settle(key, result, authoritative)) as Promise<ApiResult<T>>;
+  if (pending !== undefined) return answer(pending, keepWith, key, authoritative);
 
   const token = ++clock;
+  const entry = { token, current: false } as Pending;
   const request = (async (): Promise<ApiResult<T>> => {
     try {
       const result = await read();
+      const tripId = tripIdOf(key);
+      // Sent after the refusal and answered: the person reaches the trip again.
+      if (result.ok && tripId !== null && token > (refusedTrips.get(tripId) ?? token)) refusedTrips.delete(tripId);
       if (result.ok && !writeOutstandingFor(key) && mayStore(key, token)) {
         staleWhileLayered.delete(key);
         if (inMemory) entries.set(key, { result, storedAt: Date.now() });
         if (inMemory) latest.set(key, result);
         if (keepWith === undefined) keepOnDevice(key, result.value);
         if (inMemory) emitChange();
-        if (keepWith !== undefined) await keepWith(result.value);
+        entry.current = true;
       }
       if (result.ok) {
-        const tripId = tripIdOf(key);
-        if (tripId !== null) offlineStatus.clearServed(tripId);
+        if (tripId !== null) offlineStatus.clearServed(tripId, key);
       } else if (result.error.status === 403 || result.error.status === 404) {
-        forgetOnDevice(key);
+        forgetOnDevice(key, result.error.status);
       }
       return result;
     } catch (err) {
@@ -685,13 +730,32 @@ export function cachedRead<T>(
     }
   })();
 
-  inFlight.set(key, { token, promise: request as Promise<ApiResult<unknown>> });
-  return request.then((result) => settle(key, result, authoritative));
+  entry.promise = request as Promise<ApiResult<unknown>>;
+  inFlight.set(key, entry);
+  return answer(entry, keepWith, key, authoritative);
+}
+
+/**
+ * One reader's answer from a shared read. Keeping it is that reader's own step, after the network's
+ * answer, so a reader joining a warm's read does not wait on the warm's write to the device.
+ */
+async function answer<T>(
+  pending: Pending,
+  keepWith: ((value: T) => Promise<void>) | undefined,
+  key: CacheKey,
+  authoritative: boolean,
+): Promise<ApiResult<T>> {
+  const result = (await pending.promise) as ApiResult<T>;
+  // Only an answer that was taken as current: one a write overtook is not kept under a fresh time.
+  if (result.ok && pending.current && keepWith !== undefined) await keepWith(result.value).catch(() => undefined);
+  return settle(key, result, authoritative);
 }
 
 /** What a reader gets for the network's answer: with no network, the device's copy unless the read must be the server's own word. */
 async function settle<T>(key: CacheKey, result: ApiResult<T>, authoritative: boolean): Promise<ApiResult<T>> {
-  return !result.ok && result.error.status === 0 && !authoritative ? answerFromDevice(key, result) : result;
+  // `unreadable` is an answer that came and did not parse: old data must not stand in for it.
+  const unanswered = !result.ok && result.error.status === 0 && result.error.code !== "unreadable";
+  return unanswered && !authoritative ? answerFromDevice(key, result) : result;
 }
 
 /**

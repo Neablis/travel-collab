@@ -2,11 +2,11 @@ import { useEffect, useSyncExternalStore } from "react";
 import { fetchTripAccess, fetchTripDetail, fetchTripGlobals } from "@/lib/apiClient";
 import type { ApiResult } from "@/lib/net";
 import { deviceCopy, deviceStore } from "@/lib/offline/device";
-import { keepsTrip, offlinePolicy } from "@/lib/offline/policy";
+import { keepsTrip, offlinePolicy, policyFor } from "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { fetchPages, fetchPageView } from "@/lib/pagesClient";
-import { cachedRead, DEDUPE, isDeviceStore } from "@/lib/queryCache";
+import { cachedRead, DEDUPE, isAttachedDeviceStore, isTripRefused } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { useOnline } from "@/lib/useOnline";
 
@@ -50,6 +50,8 @@ type Keep = <T>(key: string, fetcher: () => Promise<ApiResult<T>>, dedupeMs?: nu
 class DeviceRefused extends Error {}
 /** The copy was detached (sign-out, another account) while the warm was running. */
 class Detached extends Error {}
+/** The server refused the trip while it was being warmed: access lost, or the trip deleted. */
+class Refused extends Error {}
 
 /**
  * One step per policy row marked `warm`, and no other (`warm.test.ts` holds the
@@ -96,7 +98,7 @@ export async function warmTrip(tripId: string, options: WarmOptions = {}): Promi
 async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date.now }: WarmOptions): Promise<WarmOutcome> {
   // A sign-out wipes the copy this was filling; anything written after would sit on the disk with no owner.
   // A store handed in by a caller is theirs, not the app's attached one.
-  const stillAttached = () => store !== undefined || isDeviceStore(device);
+  const stillAttached = () => store !== undefined || isAttachedDeviceStore(device);
 
   // `authoritative`: warming is about what the SERVER says, never what the copy says.
   // `keepWith`: `keep` writes the answer, once, and is the write that can fail the warm. The
@@ -115,6 +117,11 @@ async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date
       inMemory,
       keepWith: async (value) => {
         if (written.has(key) || state.abort !== null) return;
+        // A screen's read can be refused while this one is out, or an older answer still be in memory.
+        if (isTripRefused(tripId)) {
+          state.abort = new Refused();
+          return;
+        }
         if (!stillAttached()) {
           state.abort = new Detached();
           return;
@@ -127,8 +134,13 @@ async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date
         }
       },
     });
+    // A 403 on any key, or a 404 on a key that speaks for the whole trip, is the trip gone.
+    if (!result.ok && (result.error.status === 403 || (result.error.status === 404 && policyFor(key)?.refusal !== "key"))) {
+      state.abort = new Refused();
+    }
     if (state.abort !== null) throw state.abort;
-    if (!result.ok && result.error.status !== 403 && result.error.status !== 404) state.incomplete = true;
+    // Read but not kept (a write overtook it) leaves the copy as partial as a read that failed.
+    if (result.ok ? !written.has(key) : result.error.status !== 404) state.incomplete = true;
     return result;
   };
 
@@ -150,10 +162,16 @@ async function warmOnce(tripId: string, device: DeviceStore, { store, now = Date
     requestPersistence();
     for (const row of offlinePolicy.filter((r) => r.warm)) await warmSteps[row.family]?.(tripId, keep);
     if (!stillAttached()) return "skipped";
+    if (isTripRefused(tripId)) throw new Refused();
     if (state.incomplete) return "stopped";
     offlineStatus.noteSaved(tripId, now());
     return "warmed";
   } catch (error) {
+    if (error instanceof Refused) {
+      await device.dropTrip(tripId).catch(() => undefined);
+      offlineStatus.forget(tripId);
+      return "dropped";
+    }
     return error instanceof Detached ? "skipped" : "stopped";
   }
 }

@@ -17,6 +17,8 @@ export type OfflineSnapshot = {
 const EMPTY: OfflineSnapshot = { savedAt: {}, served: {} };
 
 let snapshot: OfflineSnapshot = EMPTY;
+/** Per trip, the keys being shown from the device and when each was saved: `served` is the oldest. */
+const servedKeys = new Map<string, Map<string, number>>();
 const listeners = new Set<() => void>();
 
 function set(next: OfflineSnapshot): void {
@@ -36,23 +38,32 @@ export const offlineStatus = {
     if (snapshot.savedAt[tripId] === at) return;
     set({ ...snapshot, savedAt: { ...snapshot.savedAt, [tripId]: at } });
   },
-  noteServed(tripId: string, savedAt: number): void {
+  noteServed(tripId: string, savedAt: number, key = ""): void {
+    const keys = servedKeys.get(tripId) ?? new Map<string, number>();
+    servedKeys.set(tripId, keys.set(key, savedAt));
     const known = snapshot.served[tripId];
     if (known !== undefined && known <= savedAt) return;
     set({ ...snapshot, served: { ...snapshot.served, [tripId]: savedAt } });
   },
-  clearServed(tripId: string): void {
+  /** The network answered for `key` (every key, with none named); other keys may still be from the device. */
+  clearServed(tripId: string, key?: string): void {
+    const keys = servedKeys.get(tripId);
+    if (key === undefined) keys?.clear();
+    else keys?.delete(key);
     if (snapshot.served[tripId] === undefined) return;
-    const rest = { ...snapshot.served };
-    delete rest[tripId];
-    set({ ...snapshot, served: rest });
+    const served = { ...snapshot.served };
+    if (keys === undefined || keys.size === 0) delete served[tripId];
+    else served[tripId] = Math.min(...keys.values());
+    if (served[tripId] !== snapshot.served[tripId]) set({ ...snapshot, served });
   },
   /** The signal is back: what was shown from the device may be read again from the network. */
   clearAllServed(): void {
+    servedKeys.clear();
     if (Object.keys(snapshot.served).length > 0) set({ ...snapshot, served: {} });
   },
   /** The trip's copy is gone (a refusal, a sweep, a detach): what it said about itself goes too. */
   forget(tripId: string): void {
+    servedKeys.delete(tripId);
     if (snapshot.savedAt[tripId] === undefined && snapshot.served[tripId] === undefined) return;
     const savedAt = { ...snapshot.savedAt };
     const served = { ...snapshot.served };
@@ -62,6 +73,7 @@ export const offlineStatus = {
   },
   /** Forget everything: sign-out, and a test's start. */
   reset(): void {
+    servedKeys.clear();
     if (snapshot !== EMPTY) set(EMPTY);
   },
 };

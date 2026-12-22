@@ -21,7 +21,8 @@ export type StoredEntry = { key: string; value: unknown; savedAt: number; schema
 /** The bytes, with no opinion about them. IndexedDB ships; memory is for tests and for a browser that has none. */
 export interface StoreAdapter {
   get(key: string): Promise<StoredEntry | undefined>;
-  put(entry: StoredEntry): Promise<void>;
+  /** With `account`, writes only if the copy is still that account's, checked in the same step as the write. */
+  put(entry: StoredEntry, account?: string): Promise<void>;
   remove(keys: string[]): Promise<void>;
   keys(): Promise<string[]>;
   /** Who the copy belongs to, or `null` when nothing has claimed it. */
@@ -37,7 +38,9 @@ export function memoryAdapter(): StoreAdapter {
   let owner: string | null = null;
   return {
     get: async (key) => entries.get(key),
-    put: async (entry) => void entries.set(entry.key, entry),
+    put: async (entry, account) => {
+      if (account === undefined || account === owner) entries.set(entry.key, entry);
+    },
     remove: async (keys) => void keys.forEach((key) => entries.delete(key)),
     keys: async () => [...entries.keys()],
     account: async () => owner,
@@ -102,7 +105,15 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
   };
   return {
     get: (key) => run<StoredEntry | undefined>(ENTRIES, "readonly", (s) => s.get(key)),
-    put: (entry) => run(ENTRIES, "readwrite", (s) => s.put(entry)).then(() => undefined),
+    put: async (entry, account) => {
+      // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
+      const tx = (await opened).transaction([ENTRIES, META], "readwrite");
+      const owner = tx.objectStore(META).get(ACCOUNT);
+      owner.onsuccess = () => {
+        if (account === undefined || owner.result === account) tx.objectStore(ENTRIES).put(entry);
+      };
+      await finished(tx);
+    },
     remove: async (keys) => {
       const tx = (await opened).transaction(ENTRIES, "readwrite");
       for (const key of keys) tx.objectStore(ENTRIES).delete(key);
@@ -120,7 +131,10 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
   };
 }
 
-/** IndexedDB when the browser has it and lets this page use it; memory otherwise, so the cache still works for the visit. */
+/**
+ * IndexedDB when the browser has it and lets this page use it; memory where touching it throws. A database
+ * that fails to OPEN has no fallback: every call fails and is swallowed, and the app reads from the network.
+ */
 export function defaultAdapter(): StoreAdapter {
   try {
     if (typeof indexedDB !== "undefined") return openIndexedDbAdapter();
@@ -185,7 +199,7 @@ export async function openDeviceStore(
     },
     async write(key, value) {
       if (!policyFor(key)?.persist) return;
-      await adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION });
+      await adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION }, accountKey);
     },
     async tripIds() {
       return [...new Set((await adapter.keys()).map(tripIdOf).filter((id) => id !== null))];

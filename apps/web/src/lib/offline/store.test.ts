@@ -53,6 +53,16 @@ describe.each(adapters)("the device store on %s", (_name, make) => {
     expect(await third.read(tripKeys.detail(TRIP))).toBeNull();
   });
 
+  // PR 898 review: a tab still open as the first account wrote into the copy the second had claimed.
+  it("takes nothing from a store opened for an account that no longer owns the copy", async () => {
+    const first = await openDeviceStore("acct-a", adapter);
+    const second = await openDeviceStore("acct-b", adapter);
+    await first.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    expect(await adapter.keys()).toEqual([]);
+    await second.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
+  });
+
   it("drops an entry saved under another schema version, and answers nothing for it", async () => {
     const store = await openDeviceStore("acct-a", adapter);
     await adapter.put({ key: tripKeys.detail(TRIP), value: tripDetailFixture({ tripId: TRIP }), savedAt: 1, schemaVersion: SCHEMA_VERSION + 1 });
