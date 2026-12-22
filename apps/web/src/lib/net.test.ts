@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import {
   apiUrl,
   clearSendFailures,
+  getPendingSends,
   getSendFailures,
   networkError,
   OPT_OUT_REASON,
@@ -9,6 +10,7 @@ import {
   retryFailedSends,
   send,
 } from "@/lib/net";
+import { setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
 import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 
@@ -233,6 +235,30 @@ describe("an optimistic write", () => {
     expect(fetchMock.mock.calls[2]![1]?.body).toBe('{"travelling":true}');
   });
 
+  // PR 897 review: cover writes name no part, and two sent together could be applied in either order.
+  it("sends a second write to a key with no part only once the first has its answer", async () => {
+    primeCached(key, COVER);
+    const first = held();
+    fetchMock.mockReturnValueOnce(first.promise);
+    const sent = [send(PATCH(30), AFFECTS_COVER), send(PATCH(70), AFFECTS_COVER)];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    first.answer(ok());
+    await Promise.all(sent);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts itself as pending until its answer", async () => {
+    primeCached(key, COVER);
+    const pending = held();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const sending = send(PATCH(80), AFFECTS_COVER);
+    expect(getPendingSends()).toBe(1);
+    pending.answer(ok());
+    await sending;
+    expect(getPendingSends()).toBe(0);
+  });
+
   it("keeps an entry its write scope would clear until the write settles, and clears it then", async () => {
     const access = tripKeys.access(TRIP);
     primeCached(access, { members: ["a"] });
@@ -256,8 +282,9 @@ describe("an optimistic write", () => {
     const first = held();
     const second = held();
     fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const a = send(PATCH(30), AFFECTS_COVER);
-    const b = send(PATCH(70), AFFECTS_COVER);
+    // Different parts of one key, so both are on the wire at once.
+    const a = send(PATCH(30), { family: "cover", affects: [{ key, part: "a" }] });
+    const b = send(PATCH(70), { family: "cover", affects: [{ key, part: "b" }] });
     expect(peekCached(key)).toEqual({ ...COVER, position: 70 });
 
     second.answer(ok());
@@ -324,8 +351,9 @@ describe("a failed optimistic write", () => {
     const early = held();
     const late = held();
     fetchMock.mockReturnValueOnce(early.promise).mockReturnValueOnce(late.promise);
-    const a = send(PATCH(70), AFFECTS_COVER);
-    const b = send(PATCH(30), AFFECTS_COVER);
+    // Parts that overlap but differ, so neither waits for the other.
+    const a = send(PATCH(70), { family: "cover", affects: [{ key, part: "p" }] });
+    const b = send(PATCH(30), { family: "cover", affects: [{ key, part: "p:sub" }] });
     late.answer(refused(500));
     await b;
     early.answer(ok());
@@ -359,8 +387,9 @@ describe("a failed optimistic write", () => {
     const first = held();
     const second = held();
     fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const a = send(PATCH(30), AFFECTS_COVER).catch(() => {});
-    const b = send(PATCH(70), AFFECTS_COVER);
+    // Parts that overlap but differ, so the later one does not wait for the earlier.
+    const a = send(PATCH(30), { family: "cover", affects: [{ key, part: "p:sub" }] }).catch(() => {});
+    const b = send(PATCH(70), { family: "cover", affects: [{ key, part: "p" }] });
     second.answer(ok());
     await b;
     const outcome = failure();
@@ -445,6 +474,51 @@ describe("a failed optimistic write", () => {
     newer.answer(ok());
     await made;
     expect(bodies()).toEqual(sent(30, 70, 90));
+  });
+
+  // PR 897 review: the link is not optimistic, and its success left the failed pick to be retried over it.
+  it("is dropped once a later cover link lands, which shows nothing early", async () => {
+    const candidate = {
+      id: "p1",
+      urls: { raw: "https://images.unsplash.com/a", regular: "https://images.unsplash.com/a", small: "https://images.unsplash.com/a" },
+      alt: "a",
+      photographerName: "n",
+      photographerUrl: "https://unsplash.com/@n",
+      photoPageUrl: "https://unsplash.com/photos/a",
+      downloadLocation: "https://api.unsplash.com/photos/a/download",
+    };
+    fetchMock.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(400));
+    await setTripCover(TRIP, candidate);
+    expect(getSendFailures()).toHaveLength(1);
+    // A link the server refused supersedes nothing.
+    await setTripCoverFromUrl(TRIP, { url: "https://example.com/a.jpg" });
+    expect(getSendFailures()).toHaveLength(1);
+    await setTripCoverFromUrl(TRIP, { url: "https://example.com/b.jpg" });
+    expect(getSendFailures()).toEqual([]);
+  });
+
+  // PR 897 review: a retry answered 403 left the list with nobody awaiting it, and the light said "saved".
+  it("stays listed, with the server's reason, when Retry is refused; a second press lets it go", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(403, { error: "no access" }));
+    await send(PATCH(80), AFFECTS_COVER);
+    retryFailedSends();
+    await vi.waitFor(() => expect(getSendFailures()).toMatchObject([{ refused: true, message: "no access" }]));
+    retryFailedSends();
+    expect(getSendFailures()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // The first DELETE committed and its answer was lost: the retry's 404 is the same outcome.
+  it("takes a retried DELETE's 404 as done", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(refused(404));
+    const remove = { family: "cover", affects: [{ key, apply: () => null }] } as const;
+    await send({ path: "/api/trips/x/cover", method: "DELETE" }, remove).catch(() => {});
+    retryFailedSends();
+    await vi.waitFor(() => expect(getPendingSends()).toBe(0));
+    expect(peekCached(key)).toBeNull();
+    expect(getSendFailures()).toEqual([]);
   });
 
   it("is listed again when the retry fails too", async () => {

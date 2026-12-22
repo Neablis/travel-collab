@@ -1101,7 +1101,8 @@ async function putCover(path: string, candidate: CoverCandidate, key: string): P
 }
 
 /** PUT an image link to a cover route, answering the cover as stored, or the refusal with its reason. */
-async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
+async function putCoverUrl(path: string, input: CoverLinkInput, key: string): Promise<CoverResult<TripCover>> {
+  const supersedes = [{ key }];
   try {
     const res = await send(
       {
@@ -1110,7 +1111,7 @@ async function putCoverUrl(path: string, input: CoverLinkInput): Promise<CoverRe
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
-      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK, supersedes },
     );
     if (!res.ok) return await coverRefusal(res);
     return await readJson(res, (data) => TripCover.parse(TripCoverResponse.parse(data).cover));
@@ -1149,7 +1150,7 @@ export function setTripCover(tripId: string, candidate: CoverCandidate): Promise
 
 /** Makes the image at a link the trip's cover (an editor); the server checks it is one. Spends the link quota. */
 export function setTripCoverFromUrl(tripId: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
-  return putCoverUrl(tripCoverPath(tripId), input);
+  return putCoverUrl(tripCoverPath(tripId), input, coverKeys.trip(tripId));
 }
 
 /** Moves the trip's cover to `position` (0–100), and answers the stored cover. */
@@ -1196,7 +1197,7 @@ export function setSavedDayCover(savedDayId: string, candidate: CoverCandidate):
 
 /** Makes the image at a link the day's cover (its author only); the server checks it is one. Spends the link quota. */
 export function setSavedDayCoverFromUrl(savedDayId: string, input: CoverLinkInput): Promise<CoverResult<TripCover>> {
-  return putCoverUrl(savedDayCoverPath(savedDayId), input);
+  return putCoverUrl(savedDayCoverPath(savedDayId), input, coverKeys.savedDay(savedDayId));
 }
 
 /** Moves the day's cover to `position` (0–100; its author only), and answers the stored cover. */

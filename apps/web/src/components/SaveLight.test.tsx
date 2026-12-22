@@ -287,4 +287,38 @@ describe("a write send() could not confirm", () => {
     expect(screenRetry).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  // PR 897 review: a slow optimistic write (a cover, a member) read "All changes saved" while unconfirmed.
+  it("is saving while an optimistic write has no answer", async () => {
+    let answer!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    renderLight(null);
+    let sending!: Promise<unknown>;
+    act(() => {
+      sending = send({ path: "/api/x", method: "PATCH" }, { family: "cover", affects: [{ key: "k" }] });
+    });
+    expect(screen.getByRole("status").textContent).toBe("Saving…");
+    await act(async () => {
+      answer(new Response("{}", { status: 200 }));
+      await sending;
+    });
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+    vi.unstubAllGlobals();
+  });
+
+  it("says why a retried write was refused, and lets it be dismissed", async () => {
+    const answers = [new Response("{}", { status: 500 }), new Response(JSON.stringify({ error: "no access" }), { status: 403 })];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+    renderLight(null);
+    await act(async () => {
+      await send({ path: "/api/x", method: "PATCH" }, { family: "cover", affects: [{ key: "k" }] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 1 change" }));
+    const dismiss = await screen.findByRole("button", { name: "Dismiss 1 refused change" });
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change refused: no access");
+    await userEvent.click(dismiss);
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+    vi.unstubAllGlobals();
+    clearSendFailures();
+  });
 });

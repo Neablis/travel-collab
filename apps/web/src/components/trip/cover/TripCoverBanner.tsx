@@ -31,6 +31,15 @@ import { PILL, RepositionCover } from "@/components/cover/RepositionCover";
 export const COVER_BAND = { BAND: "h-96", EXPOSED: "h-60", OVERLAP: "md:-mt-36 md:min-h-36" } as const;
 
 /**
+ * What makes a cover the one a refusal was about: its photo and its framing, so an
+ * equal cover read again still matches and a reframed or replaced one does not.
+ */
+export function coverIdentity(cover: TripCover): string {
+  const photo = cover.source === "unsplash" ? cover.unsplashId : cover.url;
+  return `${cover.source}:${photo}:${cover.position}`;
+}
+
+/**
  * **The trip's cover, on the trip** — a tall photo at the top of the desktop
  * trip page that fades into the page, with the trip header laid over its faded
  * foot: the playbook day's treatment (`SharedDayScreen`, `veil="paper"`, with
@@ -101,9 +110,9 @@ export function TripCoverBanner({
   const [draft, setDraft] = useState<number | null>(null);
   // A save the server refused, said on the band (the save light does not count it: `send()` is told
   // the band reports it). `gone` is a photo a co-editor removed since it was read: no retry can store
-  // a position on it, so the mode closes and offers no Reposition. Held against the cover it was found
-  // for, so any newer read clears it.
-  const [refused, setRefused] = useState<{ cover: TripCover; gone: boolean } | null>(null);
+  // a position on it, so the mode closes and offers no Reposition. Held against what makes the cover it
+  // was found for that cover (`coverIdentity`): an equal one read again keeps it, a newer one clears it.
+  const [refused, setRefused] = useState<{ cover: string; gone: boolean } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // Back on the cover when its removal was refused: focus was lost with the band.
   useEffect(() => {
@@ -122,7 +131,7 @@ export function TripCoverBanner({
     done();
     const result = await sending;
     if (!result.ok) {
-      setRefused({ cover, gone: result.error.message === "no-cover" });
+      setRefused({ cover: coverIdentity(cover), gone: result.error.message === "no-cover" });
       return false;
     }
     primeCached(coverKeys.trip(tripId), result.value);
@@ -145,10 +154,11 @@ export function TripCoverBanner({
     else if (action === "reposition") setDraft(cover.position);
     else void remove();
   };
-  const gone = refused?.cover === cover && refused.gone;
+  const found = refused?.cover === coverIdentity(cover) ? refused : null;
+  const gone = found?.gone === true;
   const notice = gone
     ? "This cover was removed, so its position wasn’t saved."
-    : refused?.cover === cover
+    : found !== null
       ? "Couldn’t save the position."
       : removalRefused
         ? "Couldn’t remove the cover."

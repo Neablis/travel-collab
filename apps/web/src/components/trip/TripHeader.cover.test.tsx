@@ -265,6 +265,28 @@ describe("TripHeader — the cover band", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t remove the cover.");
   });
 
+  // PR 897 review: the same, for a refused position.
+  it("still says a refused position failed when the cover is read again meanwhile", async () => {
+    const cover = tripCoverFactory.build({ alt: "Lake roofs", position: 30 });
+    server.use(...makeCoverHandlers({ cover }));
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.patch(`/api/trips/${TRIP}/cover`, async () => {
+        await open;
+        return HttpResponse.json({ error: "no" }, { status: 500 });
+      }),
+    );
+    await renderHeader();
+    await choose("Reposition");
+    await userEvent.keyboard("{ArrowUp}{Enter}");
+    act(() => primeCached(coverKeys.trip(TRIP), structuredClone(cover)));
+
+    release();
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t save the position.");
+    clearSendFailures();
+  });
+
   // Decision 10 amended: hovering the top of the header shows *+ Add cover*,
   // not hovering the button's own few pixels. jsdom applies no `:hover`, so
   // this pins the wiring: the nav row is the group, and the button's mouse

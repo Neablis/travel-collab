@@ -263,8 +263,6 @@ export function PeopleSection({
   // The answer then folds in (see `runGuestWrite`) until the re-read that
   // write triggered lands and replaces the list wholesale.
   const guests = access?.guests ?? null;
-  const shown = useRef(access);
-  shown.current = access;
   const [guestError, sayGuestError] = useRefusal(`${tripId}:guests`);
   const [addingGuest, setAddingGuest] = useState(false);
   const [guestName, setGuestName] = useState("");
@@ -294,12 +292,14 @@ export function PeopleSection({
     setLoadError(null);
   }, []);
 
-  /** Changes the guest list on screen: a write's answer, or a guest still being created. */
+  /**
+   * Changes the guest list held: a write's answer, or a guest still being created. Folded over what was
+   * read, never over what is on screen, which carries the writes still unanswered.
+   */
   const foldGuests = useCallback((change: (list: Guest[]) => Guest[]) => {
-    const now = shown.current;
+    const now = held.current;
     if (now === null) return;
     const next = { ...now, guests: change(now.guests) };
-    shown.current = next;
     held.current = next;
     setAccess(next);
   }, []);
