@@ -390,6 +390,12 @@ export const ALL_KEYS = "";
 export type CachedReadOptions = {
   /** Reuse a stored result younger than this. Defaults to `DEDUPE.NAVIGATION`. */
   dedupeMs?: number;
+  /**
+   * Answer without the writes still on their way, for a screen that holds the answer and shows it
+   * through `useCachedValue`, which applies them itself. Held with them applied, a refused write
+   * could not be taken back off the screen.
+   */
+  stored?: true;
 };
 
 /**
@@ -413,11 +419,11 @@ export type CachedReadOptions = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION }: CachedReadOptions = {},
+  { dedupeMs = DEDUPE.NAVIGATION, stored }: CachedReadOptions = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {
-    return Promise.resolve(view(key) as ApiResult<T>);
+    return Promise.resolve((stored ? hit.result : view(key)) as ApiResult<T>);
   }
 
   // Only a read that is still current may be joined. `invalidate` and
