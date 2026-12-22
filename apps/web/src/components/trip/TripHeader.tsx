@@ -115,6 +115,7 @@ export function TripHeader({
     preview,
     readOnly,
     canEditBoard,
+    offlineReason,
     boardMode,
     accessUnknown,
     draft,
@@ -293,7 +294,8 @@ export function TripHeader({
           the invite flow already uses. */}
       {/* A suggester is `readOnly` too (W8) but not a viewer: their
           badge is their role word (W24). */}
-      {readOnly && <Badge variant="info">{boardMode === "suggest" ? "Suggester" : "Viewer"}</Badge>}
+      {/* With no signal an editor is read-only too, and it is the signal they lack, not the role. */}
+      {readOnly && <Badge variant="info">{offlineReason ?? (boardMode === "suggest" ? "Suggester" : "Viewer")}</Badge>}
       {/* A suggester's unsent draft, said where it is seen from anywhere
           on the board (W70; Mitchell's production test, 2026-10-04). The
           save light cannot say it: it counts a draft as nothing (W38),

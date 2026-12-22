@@ -53,6 +53,7 @@ async function lateAnswerErrors(release: () => void): Promise<unknown[]> {
 const deviceStoreMock = vi.fn();
 vi.mock("@/lib/offline/device", () => ({
   deviceStore: () => deviceStoreMock(),
+  attachedAccount: () => null,
   deviceCopy: { subscribe: () => () => undefined, getVersion: () => 0 },
 }));
 
@@ -166,6 +167,67 @@ describe("TripProvider dispatch — no-op command results (#7HuQy)", () => {
     fireEvent.click(screen.getByRole("button", { name: "dispatch" }));
 
     await waitFor(() => expect(screen.getByTestId("error").textContent).toBe("Something went wrong."));
+  });
+});
+
+// ADR-098 decision 2 and D4: with no signal the board is read-only, and the one
+// answer a board control gives is the table's: Reconnect to edit.
+describe("TripProvider — offline", () => {
+  const setOnLine = (value: boolean) => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+    act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
+  };
+  function ReadOnlyProbe() {
+    const { readOnly, canEditBoard, offlineReason, error, dispatch, dispatchBatch } = useTrip();
+    const [batch, setBatch] = useState("unsent");
+    return (
+      <div>
+        <span data-testid="readOnly">{String(readOnly)}</span>
+        <span data-testid="canEdit">{String(canEditBoard)}</span>
+        <span data-testid="offlineReason">{String(offlineReason)}</span>
+        <span data-testid="error">{error ?? "none"}</span>
+        <button onClick={() => void dispatch({ type: "AddDay", tripId: "x", dayId: "d9" } as never)}>dispatch</button>
+        {/* Undo takes its own gate: history is not a queued edit. */}
+        <button onClick={() => void dispatch({ type: "UndoLastChange", tripId: "x" } as never)}>undo</button>
+        <span data-testid="batch">{batch}</span>
+        <button onClick={() => void dispatchBatch([{ type: "AddDay", tripId: "x", dayId: "d9" } as never]).then((r) => setBatch(r.ok ? "sent" : r.message))}>batch</button>
+      </div>
+    );
+  }
+  afterEach(() => setOnLine(true));
+
+  it("folds into readOnly and refuses a board edit with Reconnect to edit, sending nothing", async () => {
+    render(
+      <TripProvider tripId="x">
+        <ReadOnlyProbe />
+      </TripProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("readOnly").textContent).toBe("false"));
+    setOnLine(false);
+    expect(screen.getByTestId("readOnly").textContent).toBe("true");
+    expect(screen.getByTestId("canEdit").textContent).toBe("false");
+    expect(screen.getByTestId("offlineReason").textContent).toBe("Reconnect to edit");
+
+    fireEvent.click(screen.getByRole("button", { name: "undo" }));
+    expect(screen.getByTestId("error").textContent).toBe("Reconnect to edit");
+    fireEvent.click(screen.getByRole("button", { name: "dispatch" }));
+    expect(screen.getByTestId("error").textContent).toBe("Reconnect to edit");
+    fireEvent.click(screen.getByRole("button", { name: "batch" }));
+    await waitFor(() => expect(screen.getByTestId("batch").textContent).toBe("Reconnect to edit"));
+    expect(sendTripCommandMock).not.toHaveBeenCalled();
+    expect(sendTripUnitsMock).not.toHaveBeenCalled();
+  });
+
+  it("is editable again when the signal returns", async () => {
+    render(
+      <TripProvider tripId="x">
+        <ReadOnlyProbe />
+      </TripProvider>,
+    );
+    setOnLine(false);
+    setOnLine(true);
+    await waitFor(() => expect(screen.getByTestId("readOnly").textContent).toBe("false"));
+    expect(screen.getByTestId("canEdit").textContent).toBe("true");
   });
 });
 

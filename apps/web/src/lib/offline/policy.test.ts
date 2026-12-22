@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { pageFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
-import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, tripIdOf } from "@/lib/offline/policy";
+import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -36,6 +36,37 @@ describe("policyFor", () => {
     const row = policyFor(tripKeys.detail(TRIP))!;
     expect(() => row.parse({ nonsense: true })).toThrow();
     expect(row.parse(tripDetailFixture({ tripId: TRIP }))).toMatchObject({ tripId: TRIP });
+  });
+});
+
+describe("writeModeFor: what a write does with no signal", () => {
+  it("queues a write that changes a notebook page, under that page's key", () => {
+    expect(writeModeFor("page", [tripKeys.page(TRIP, PAGE), tripKeys.pageView(TRIP, PAGE)])).toEqual({
+      mode: "queue",
+      key: tripKeys.page(TRIP, PAGE),
+    });
+  });
+
+  // The board's units name no key; which row speaks for them is the table's say, not a line of code.
+  it("answers for the units from the board's row", () => {
+    const row = policyFor(tripKeys.detail(TRIP))!;
+    row.writes = "queue";
+    try {
+      expect(writeModeFor("units", [])).toEqual({ mode: "queue", key: null });
+    } finally {
+      row.writes = "refuse";
+    }
+  });
+
+  it("refuses a write that names only board keys, and the board's units, which name none", () => {
+    expect(writeModeFor("trip", [tripKeys.detail(TRIP)])).toEqual({ mode: "refuse", key: tripKeys.detail(TRIP) });
+    expect(writeModeFor("units", [])).toEqual({ mode: "refuse", key: null });
+  });
+
+  it("says nothing of a write the table has no row for: it fails as it always did", () => {
+    expect(writeModeFor("account", [])).toBeNull();
+    expect(writeModeFor("chat", [tripKeys.history(TRIP)])).toBeNull();
+    expect(writeModeFor(undefined, [])).toBeNull();
   });
 });
 

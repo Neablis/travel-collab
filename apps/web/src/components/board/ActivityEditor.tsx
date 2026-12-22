@@ -160,6 +160,7 @@ export function ActivityEditor({
   onSave,
   onCancel,
   onRemove,
+  submitDisabled = false,
 }: {
   initial: ActivityView | null;
   mode: "create" | "edit";
@@ -219,6 +220,8 @@ export function ActivityEditor({
   onCancel: () => void;
   /** Edit mode's *Remove*; absent, the footer offers none (create mode). */
   onRemove?: () => void;
+  /** Nothing can be sent just now: Save, and edit mode's autosave, wait; the fields keep what is typed. */
+  submitDisabled?: boolean;
 }) {
   const clock = useTimeFormat();
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -563,14 +566,14 @@ export function ActivityEditor({
   const latest = useRef({ built, onSave });
   latest.current = { built, onSave };
   useEffect(() => {
-    if (mode !== "edit" || builtKey === null || builtKey === savedKey.current) return;
+    if (mode !== "edit" || submitDisabled || builtKey === null || builtKey === savedKey.current) return;
     const timer = setTimeout(() => {
       savedKey.current = builtKey;
       const { built: value, onSave: save } = latest.current;
       if (typeof value !== "string") void save(value, { stay: true });
     }, 600);
     return () => clearTimeout(timer);
-  }, [mode, builtKey]);
+  }, [mode, builtKey, submitDisabled]);
 
   return (
     <form onSubmit={submit} className="grid grid-cols-1 gap-3">
@@ -912,7 +915,7 @@ export function ActivityEditor({
           <Button type="button" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={submitDisabled}>
             {mode === "edit" ? "Save" : "Add stop"}
           </Button>
         </div>

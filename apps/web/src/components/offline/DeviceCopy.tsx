@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { attachAccount, detachAccount } from "@/lib/offline/device";
-import { wipeDeviceStore } from "@/lib/offline/store";
+import { shedDeviceCopy } from "@/lib/offline/store";
 
 /**
  * Opens the copy of trips this browser keeps for whoever is signed in
@@ -23,11 +23,11 @@ export function DeviceCopy() {
     else if (user === null) {
       detachAccount();
       // A session that ended without this page's Sign out (it expired, the account was closed on
-      // another device, an admin reset its second step) leaves the copy readable on the disk, so it
-      // is emptied. Only while online: offline, a session that could not be confirmed is not one that ended.
-      // Once, at the answer: this tab's answer goes stale, and by a later return of signal another tab may
-      // have signed someone in.
-      if (navigator.onLine) void wipeDeviceStore().catch(() => undefined);
+      // another device, an admin reset its second step) leaves the copy readable on the disk, so what
+      // was read is emptied; words still waiting to be sent stay for their author. Only while online:
+      // offline, a session that could not be confirmed is not one that ended. Once, at the answer: this
+      // tab's answer goes stale, and by a later return of signal another tab may have signed someone in.
+      if (navigator.onLine) void shedDeviceCopy().catch(() => undefined);
     }
   }, [accountKey, user]);
   return null;

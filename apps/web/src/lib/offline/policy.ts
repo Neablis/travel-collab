@@ -1,4 +1,4 @@
-import { Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
+import { PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
 import { tripNow, type TripNowClock } from "@tc/pages";
 import { z } from "zod";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
@@ -40,10 +40,14 @@ const keep = (
     refusal = "trip",
     refill,
     gone,
+    unkeyed,
+    changedCode,
     goneWith,
     older,
-  }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "goneWith" | "older"> = {},
+  }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "unkeyed" | "changedCode" | "goneWith" | "older"> = {},
 ): PolicyRow => ({
+  unkeyed,
+  changedCode,
   family,
   matches: under(tail),
   persist: true,
@@ -130,6 +134,7 @@ const leaveOut = (family: string, tail: string): PolicyRow => ({
 offlinePolicy.push(
   keep("pageView", "pageView:", PageViewShape, "queue", {
     refusal: "key",
+    changedCode: PAGE_CHANGED_CODE,
     goneWith: pageKeys,
     older: (kept, next) => olderPage((kept as PageView).page, (next as PageView).page),
     refill: (kept, write, key) => {
@@ -140,6 +145,7 @@ offlinePolicy.push(
   keep("page", "page:", Page, "queue", {
     warm: false,
     refusal: "key",
+    changedCode: PAGE_CHANGED_CODE,
     goneWith: pageKeys,
     older: (kept, next) => olderPage(kept as Page, next as Page),
     refill: (_kept, write, key) => {
@@ -147,8 +153,10 @@ offlinePolicy.push(
       return page !== null && key === tripKeys.page(page.tripId, page.id) ? page : undefined;
     },
   }),
-  keep("pages", "pages", NotebookListShape, "refuse", { refill: refillList }),
+  keep("pages", "pages", NotebookListShape, "refuse", { unkeyed: ["page"], refill: refillList }),
   keep("detail", "detail", TripDetail, "refuse", {
+    // Everything else that changes a trip: its members, invites, guests, cover, snapshots and links.
+    unkeyed: ["units", "trip", "cover", "snapshot", "share"],
     refill: (_kept, { answer }, key) => {
       const detail = carried(answer, "detail") as TripDetail | undefined;
       return detail !== undefined && key === tripKeys.detail(detail.tripId) ? detail : undefined;

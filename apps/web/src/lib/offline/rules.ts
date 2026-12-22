@@ -12,7 +12,7 @@ import type { TripNowClock } from "@tc/pages";
  */
 export type { TripDetail, TripGlobals };
 
-/** `queue`: the write waits on the device and is sent later. `refuse`: the screen says *Reconnect to edit*. Part 10 acts on it. */
+/** `queue`: the write waits on the device and is sent later (`outbox.ts`). `refuse`: the write is not sent, and the screen says *Reconnect to edit*. `send()` acts on it. */
 export type WriteMode = "queue" | "refuse";
 
 /** A write the server took: its JSON answer, and the cache keys of what it deleted. */
@@ -37,6 +37,13 @@ export type PolicyRow = {
   goneWith?: (key: string) => readonly string[];
   /** Whether `next` is older than the value already kept, when two writes' answers arrive out of order. */
   older?: (kept: unknown, next: unknown) => boolean;
+  /**
+   * Write families whose writes name no key in `target`, and which this row's
+   * `writes` answers for: the board's units, the trip's settings, a new page.
+   */
+  unkeyed?: readonly string[];
+  /** The `code` of a 409 that means the document this family holds changed under a queued write. */
+  changedCode?: string;
   /**
    * What a write that went through says this family now is, for the copy kept under `key`: the new
    * value, or `undefined` when its answer says nothing about it and the copy stays as last seen.
@@ -66,6 +73,24 @@ export function registerPolicyRow(row: PolicyRow): () => void {
 /** The row that speaks for `key`, or `null` for a family the table does not name. */
 export function policyFor(key: string): PolicyRow | null {
   return offlinePolicy.find((row) => row.matches(key)) ?? null;
+}
+
+/**
+ * What a write does with no signal (ADR-098 decision 2), asked of the table and
+ * of nothing else. A write names the device keys it changes (`target`); the first with
+ * a row says it (`key` is then what the outbox merges on). A write that names
+ * none is judged by its family, by the row that answers for it (`unkeyed`: the
+ * board's units, refused since the board is read-only offline, D4; a member,
+ * guest or page delete, which the outbox cannot carry). `null` is a
+ * write the table says nothing about, which fails as it always did.
+ */
+export function writeModeFor(family: string | undefined, keys: readonly string[]): { mode: WriteMode; key: string | null } | null {
+  for (const key of keys) {
+    const row = policyFor(key);
+    if (row?.persist) return { mode: row.writes, key };
+  }
+  const row = offlinePolicy.find((candidate) => family !== undefined && candidate.unkeyed?.includes(family));
+  return row ? { mode: row.writes, key: null } : null;
 }
 
 /** The trip a key belongs to, or `null` for a key outside any trip's family. */

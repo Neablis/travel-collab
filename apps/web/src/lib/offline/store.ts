@@ -20,6 +20,8 @@ export type StoredEntry = { key: string; value: unknown; savedAt: number; schema
 
 /** The bytes, with no opinion about them. IndexedDB ships; memory is for tests and for a browser that has none. */
 export interface StoreAdapter {
+  /** What is put here does not outlive the page, so the outbox takes nothing: its writes are said to be saved. */
+  volatile?: true | boolean;
   get(key: string): Promise<StoredEntry | undefined>;
   /** With `account`, writes only if the copy is still that account's, checked in the same step as the write. */
   put(entry: StoredEntry, account?: string): Promise<boolean>;
@@ -146,10 +148,16 @@ export function defaultAdapter(): StoreAdapter {
   } catch {
     // Some browsers throw on touching `indexedDB` at all (storage blocked).
   }
-  return memoryAdapter();
+  return { ...memoryAdapter(), volatile: true };
 }
 
 export interface DeviceStore {
+  /**
+   * The bytes under the policy's reads and writes, for what is not a cache entry but still belongs to this
+   * account's copy: the outbox and the conflict records. Being in the same store, they are wiped with it
+   * (sign-out, a wrong account) and never outlive the person they were typed by. Absent on a test's stand-in, which holds none.
+   */
+  readonly adapter?: StoreAdapter;
   /** What was kept under `key` and when, or `null`: nothing, another schema version, or a value that no longer parses (and it is dropped). */
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
   /** Keeps `value` if the policy table keeps `key`'s family and the copy is still this account's; resolves whether it did. */
@@ -158,7 +166,7 @@ export interface DeviceStore {
   tripIds(): Promise<string[]>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
   dropTrip(tripId: string): Promise<void>;
-  /** Everything kept under a key prefix: one entry the server no longer has, say. */
+  /** Everything kept under a key prefix: one entry the server no longer has, say. Never what waits to be sent (`UNSENT`). */
   dropUnder(prefix: string): Promise<void>;
   /** The keys kept under a prefix. */
   keys(prefix: string): Promise<string[]>;
@@ -184,6 +192,7 @@ export async function openDeviceStore(
     await adapter.setAccount(accountKey);
   }
   return {
+    adapter,
     async read(key) {
       const row = policyFor(key);
       const entry = row?.persist ? await adapter.get(key) : undefined;
@@ -206,7 +215,7 @@ export async function openDeviceStore(
       await adapter.remove((await adapter.keys()).filter((key) => tripIdOf(key) === tripId));
     },
     async dropUnder(prefix) {
-      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix)));
+      await adapter.remove((await adapter.keys()).filter((key) => key.startsWith(prefix) && !UNSENT.test(key)));
     },
     async keys(prefix) {
       return (await adapter.keys()).filter((key) => key.startsWith(prefix));
@@ -239,6 +248,19 @@ export async function sweepExpired(store: DeviceStore, clock: { at: number; devi
 async function forget(adapter: StoreAdapter, key: string): Promise<null> {
   await adapter.remove([key]);
   return null;
+}
+
+/** The rows that hold what a person typed and the server has not taken: the outbox and the conflict records. */
+const UNSENT = /^(outbox|conflict):/;
+
+/**
+ * Empties the copy of what was read, keeping what was typed and not yet sent, and
+ * the owner's mark: a session that ended without anyone signing out (ADR-098
+ * decision 6). Only that account is ever sent them; another account opening the
+ * copy wipes it, and so does sign-out (`wipeDeviceStore`).
+ */
+export async function shedDeviceCopy(adapter: StoreAdapter = defaultAdapter()): Promise<void> {
+  await adapter.remove((await adapter.keys()).filter((key) => !UNSENT.test(key)));
 }
 
 /** Empties the copy and its owner's mark: sign-out. Works on whichever store this browser holds, open here or not. */

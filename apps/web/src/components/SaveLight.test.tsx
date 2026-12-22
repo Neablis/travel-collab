@@ -3,6 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearSendFailures, send } from "@/lib/net";
+import { conflicts } from "@/lib/offline/conflicts";
+import { outbox } from "@/lib/offline/outbox";
+import { memoryAdapter } from "@/lib/offline/store";
+import * as device from "@/lib/offline/device";
 import { clearQueryCache, peekCached, primeCached } from "@/lib/queryCache";
 import { SaveLightMark, SaveLightProvider, usePublishSaveState, type SaveState } from "./SaveLight";
 
@@ -31,6 +35,28 @@ function renderLight(sync: SaveState | null, opts: { publisherMounted?: boolean 
 }
 
 describe("SaveLightMark", () => {
+  // M69 part 10: a write waiting in the outbox is not saved, and the light must not say it is.
+  it("says Saved on this device while a write waits in the outbox", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct");
+    vi.spyOn(device, "deviceStore").mockResolvedValue({ adapter } as never);
+    renderLight(null);
+    await act(async () => void (await outbox.enqueue("trip:t:page:p", { path: "/p", method: "PATCH", headers: {}, body: "{}" }, {})));
+    expect(screen.getByRole("status").textContent).toBe("Saved on this device");
+    await act(async () => {
+      await outbox.replay(async () => ({ kind: "sent", body: null }), async () => true);
+    });
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  });
+
+  // A refused write leaves the outbox for a record only its own page shows.
+  it("counts writes waiting for a choice, rather than saying all is saved", async () => {
+    renderLight(null);
+    await act(async () => void (await conflicts.record({ key: "trip:t:page:p", kind: "refused", mine: {}, base: null, message: "no", at: "2026-12-21T00:00:00.000Z", adopted: false })));
+    expect(screen.getByRole("status").textContent).toBe("1 change needs your choice");
+    conflicts.forget();
+  });
+
   it("rests as a link home, with nothing to announce but 'All changes saved'", () => {
     renderLight(null);
 

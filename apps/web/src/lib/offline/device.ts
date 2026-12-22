@@ -72,6 +72,11 @@ export function detachAccount(): void {
   changed();
 }
 
+/** The account whose copy this page attached, or `null`. */
+export function attachedAccount(): string | null {
+  return attachedFor;
+}
+
 /** The attached copy, waiting for an open still running; `null` with none. */
 export function deviceStore(): Promise<DeviceStore | null> {
   return opening;

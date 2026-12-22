@@ -247,11 +247,14 @@ export async function updatePage(
   /**
    * `keepalive` for a write sent from `pagehide`, so it outlives the page that
    * sent it: the end of an edit session on a reload or a closed tab
-   * (`useEditSession`).
+   * (`useEditSession`). `lineage` and `was` say whose words a document is and
+   * what it was typed on, for a write that has to wait in the outbox.
    */
-  options: { keepalive?: boolean } = {},
+  options: { keepalive?: boolean; lineage?: string; was?: unknown } = {},
 ): Promise<ApiResult<Page>> {
   const scope = tripKeys.all(tripId);
+  // What a write with no signal waits under (`outbox.ts`).
+  const target = [tripKeys.page(tripId, pageId), tripKeys.pageView(tripId, pageId)];
   try {
     const res = await send(
       {
@@ -263,8 +266,8 @@ export async function updatePage(
       // `PageScreen` holds the page it shows and offers the person's text again on a refusal, so
       // there is no cached read to show a save on. A flush from `pagehide` is never optimistic.
       options.keepalive === true
-        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch) }
-        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope },
+        ? { family: "page", optimistic: false, reason: OPT_OUT_REASON.UNLOAD_FLUSH, scope, keepalive: fitsKeepalive(patch), target, lineage: options.lineage }
+        : { family: "page", optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope, target, lineage: options.lineage, was: options.was },
     );
     if (!res.ok) return await refusal(res);
     const data = (await res.json()) as { page: unknown };
