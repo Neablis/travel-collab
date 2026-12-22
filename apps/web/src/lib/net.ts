@@ -234,7 +234,8 @@ export function getSendFailures(): readonly SentFailure[] {
  */
 export function retryFailedSends(): void {
   const batch = failed.filter((entry) => !entry.refused).sort((a, b) => a.order - b.order);
-  setFailed([]);
+  // A refused one is let go only by a press that sends nothing: that press is its Dismiss, offered with the reason.
+  setFailed(batch.length === 0 ? [] : failed.filter((entry) => entry.refused));
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
   }
@@ -428,7 +429,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     turn?.done();
     if (scope !== undefined) endWrite(scope);
   }
-  if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
+  if (landed && scope !== undefined) refillFromWrite(scope, res, options.removes);
   if (landed && scope !== undefined && options.inOrder === true) {
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }

@@ -1957,6 +1957,26 @@ describe("a day's cover", () => {
     });
     afterEach(() => vi.unstubAllGlobals());
 
+    // PR 897 review: the refusal took focus back from wherever the reader had gone.
+    it("leaves focus alone on a refused removal once the reader has moved elsewhere", async () => {
+      withCover(true);
+      clearCoverMock.mockImplementation((...args: Parameters<typeof real.clearSavedDayCover>) => real.clearSavedDayCover(...args));
+      renderDay();
+      const band = await screen.findByTestId("day-cover");
+      await userEvent.click(within(band).getByRole("button", { name: "Edit cover" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add cover" }).matches(":focus")).toBe(true));
+      // Outside the screen: what is on it moves between the two layouts.
+      const elsewhere = document.body.appendChild(document.createElement("input"));
+      act(() => elsewhere.focus());
+      release();
+      expect(await screen.findByText("Couldn’t remove the cover. Try again.")).toBeTruthy();
+      // Past the frame the screen would have moved it in.
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(elsewhere.matches(":focus")).toBe(true);
+      elsewhere.remove();
+    });
+
     it("takes a removed cover off the page before the answer, and puts it back on a refusal", async () => {
       withCover(true);
       clearCoverMock.mockImplementation((...args: Parameters<typeof real.clearSavedDayCover>) => real.clearSavedDayCover(...args));

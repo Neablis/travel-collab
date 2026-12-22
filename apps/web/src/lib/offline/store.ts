@@ -22,7 +22,7 @@ export type StoredEntry = { key: string; value: unknown; savedAt: number; schema
 export interface StoreAdapter {
   get(key: string): Promise<StoredEntry | undefined>;
   /** With `account`, writes only if the copy is still that account's, checked in the same step as the write. */
-  put(entry: StoredEntry, account?: string): Promise<void>;
+  put(entry: StoredEntry, account?: string): Promise<boolean>;
   remove(keys: string[]): Promise<void>;
   keys(): Promise<string[]>;
   /** Who the copy belongs to, or `null` when nothing has claimed it. */
@@ -39,7 +39,9 @@ export function memoryAdapter(): StoreAdapter {
   return {
     get: async (key) => entries.get(key),
     put: async (entry, account) => {
-      if (account === undefined || account === owner) entries.set(entry.key, entry);
+      if (account !== undefined && account !== owner) return false;
+      entries.set(entry.key, entry);
+      return true;
     },
     remove: async (keys) => void keys.forEach((key) => entries.delete(key)),
     keys: async () => [...entries.keys()],
@@ -109,10 +111,13 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
       // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
       const tx = (await opened).transaction([ENTRIES, META], "readwrite");
       const owner = tx.objectStore(META).get(ACCOUNT);
+      let kept = false;
       owner.onsuccess = () => {
-        if (account === undefined || owner.result === account) tx.objectStore(ENTRIES).put(entry);
+        kept = account === undefined || owner.result === account;
+        if (kept) tx.objectStore(ENTRIES).put(entry);
       };
       await finished(tx);
+      return kept;
     },
     remove: async (keys) => {
       const tx = (await opened).transaction(ENTRIES, "readwrite");
@@ -147,8 +152,8 @@ export function defaultAdapter(): StoreAdapter {
 export interface DeviceStore {
   /** What was kept under `key` and when, or `null`: nothing, another schema version, or a value that no longer parses (and it is dropped). */
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
-  /** Keeps `value` if the policy table keeps `key`'s family; otherwise does nothing. */
-  write(key: string, value: unknown): Promise<void>;
+  /** Keeps `value` if the policy table keeps `key`'s family and the copy is still this account's; resolves whether it did. */
+  write(key: string, value: unknown): Promise<boolean>;
   /** The trips that have anything kept, for the sweep of those past their window. */
   tripIds(): Promise<string[]>;
   /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
@@ -191,8 +196,8 @@ export async function openDeviceStore(
       }
     },
     async write(key, value) {
-      if (!policyFor(key)?.persist) return;
-      await adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION }, accountKey);
+      if (!policyFor(key)?.persist) return false;
+      return adapter.put({ key, value, savedAt: now(), schemaVersion: SCHEMA_VERSION }, accountKey);
     },
     async tripIds() {
       return [...new Set((await adapter.keys()).map(tripIdOf).filter((id) => id !== null))];
