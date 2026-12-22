@@ -23,6 +23,7 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
+import { subscribeRetriedWrites } from "@/lib/net";
 import { cachedRead, invalidate, writesOpen, writesSettled } from "@/lib/queryCache";
 import { useWarmTrip } from "@/lib/offline/warm";
 import { tripKeys } from "@/lib/queryKeys";
@@ -610,6 +611,8 @@ export function TripProvider({
     return result.ok ? result.value : null;
   }, [tripId, onRemoteChange, adoptAccess]);
   const refreshAccess = useCallback(() => void reloadAccess(), [reloadAccess]);
+  // A write the save light's Retry landed has no screen waiting on it to ask for this.
+  useEffect(() => subscribeRetriedWrites(tripKeys.all(tripId), refreshAccess), [tripId, refreshAccess]);
 
   // The poll's `accessRev`, against the baseline `adoptAccess` seeded from the
   // access read itself (W22).

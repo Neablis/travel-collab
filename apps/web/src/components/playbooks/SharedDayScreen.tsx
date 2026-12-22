@@ -636,7 +636,7 @@ export function SharedDayScreen({
 
       <div className={cn("flex flex-col gap-4", cover !== null && COLUMN)}>
         <SyncFailure read={feed} what="this day" />
-        {coverError && <Banner variant="warning">Couldn’t remove the cover. Try again.</Banner>}
+        {coverError && cover !== null && <Banner variant="warning">Couldn’t remove the cover. Try again.</Banner>}
         <LibraryMoved read={feed}>
           This day has changed since you opened it — its author published, withdrew or someone took it.
         </LibraryMoved>

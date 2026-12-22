@@ -123,13 +123,6 @@ export type SendOptions = {
   /** Send with `keepalive`, so the request outlives the page (an unload flush). Never optimistic, never an outbox. */
   keepalive?: boolean;
   /**
-   * The caller reports this write's failure to the person itself (the cover band
-   * and picker show their own message), so the save light must not count it a
-   * second time, nor offer a Retry that would change what the caller shows behind
-   * its back. The change still comes back off the cached reads.
-   */
-  selfReported?: true;
-  /**
    * Queue on this write's keys: it goes on the wire after the writes already queued there, and later
    * writes to those keys queue behind it. The change still shows at once. Retry's (`retryFailedSends`).
    */
@@ -224,6 +217,21 @@ export function retryFailedSends(): void {
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
   }
+}
+
+const retryListeners = new Set<{ scope: string; listener: () => void }>();
+
+/**
+ * Calls `listener` when a Retry's write under `scope` lands; returns the unsubscribe. Nobody awaits
+ * that write, so what it moved besides its own cached reads (a trip's per-person totals) is read
+ * again by whoever holds it, not by the screen that first sent it.
+ */
+export function subscribeRetriedWrites(scope: string, listener: () => void): () => void {
+  const entry = { scope, listener };
+  retryListeners.add(entry);
+  return () => {
+    retryListeners.delete(entry);
+  };
 }
 
 /** Forget the failed writes without sending them. For tests. */
@@ -375,7 +383,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     } else write?.rollback();
   } catch (err) {
     write?.rollback();
-    if (write && !options.selfReported) {
+    if (write) {
       recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error", order, null);
     }
     throw err;
@@ -384,7 +392,10 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     if (scope !== undefined) endWrite(scope);
   }
   if (res.ok && scope !== undefined) refillFromWrite(scope, res, options.removes);
-  if (write && !res.ok && !options.selfReported) {
+  if (res.ok && scope !== undefined && options.inOrder === true) {
+    for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
+  }
+  if (write && !res.ok) {
     recordFailure({ path, ...init }, options, res.statusText || `Refused (${res.status})`, order, res.status);
   }
   return res;
