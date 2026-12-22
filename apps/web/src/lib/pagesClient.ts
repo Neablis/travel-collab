@@ -194,7 +194,7 @@ export async function createPageShare(tripId: string, pageId: string): Promise<A
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}/shares`, method: "POST" },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
+      { family: "share", optimistic: false, reason: OPT_OUT_REASON.NEEDS_SERVER_ID },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: PageShare.parse(((await res.json()) as { share: unknown }).share) };
@@ -211,7 +211,7 @@ export async function revokePageShare(tripId: string, pageId: string, shareId: s
   try {
     const res = await send(
       { path: `/api/trips/${tripId}/pages/${pageId}/shares/${shareId}`, method: "DELETE" },
-      { family: "page", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
+      { family: "share", optimistic: false, reason: OPT_OUT_REASON.NOT_YET_CONVERTED },
     );
     if (!res.ok) return await refusal(res);
     return { ok: true, value: PageShare.parse(((await res.json()) as { share: unknown }).share) };
