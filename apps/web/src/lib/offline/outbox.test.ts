@@ -177,3 +177,28 @@ describe("one tab replays", () => {
     expect(sentBy).toEqual(["one"]);
   });
 });
+
+// PR 902 review: what the device cannot keep is not said to be saved on it.
+describe("the outbox and the copy it writes to", () => {
+  const request = { path: "/api/x", method: "PATCH", headers: {}, body: "{}" };
+
+  it("keeps nothing on a copy that would not survive a reload", async () => {
+    const box = createOutbox(async () => ({ ...memoryAdapter(), volatile: true }));
+    expect(await box.enqueue("page:a", request, {})).toBe(false);
+  });
+
+  // Another tab claims the copy between the owner check and the write.
+  it("says the write was not kept when the copy changed hands under it", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct-a");
+    const taken = {
+      ...adapter,
+      put: async (entry: Parameters<typeof adapter.put>[0], account?: string) => {
+        await adapter.setAccount("acct-b");
+        return adapter.put(entry, account);
+      },
+    };
+    expect(await createOutbox(async () => taken).enqueue("page:a", request, { account: "acct-a" })).toBe(false);
+    expect(await adapter.keys()).toEqual([]);
+  });
+});

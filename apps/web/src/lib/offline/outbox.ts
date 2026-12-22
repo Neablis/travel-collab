@@ -128,7 +128,7 @@ export function createOutbox(source: Source) {
     const now = (await adapter.get(PREFIX + id))?.value as OutboxEntry | undefined;
     if (now === undefined) return undefined;
     const next = change({ ...now, id });
-    await adapter.put(store(next));
+    await adapter.put(store(next), next.account);
     return next;
   }
 
@@ -216,7 +216,7 @@ export function createOutbox(source: Source) {
       try {
         return await exclusive(async () => {
           const adapter = await source();
-          if (adapter === null) return false;
+          if (adapter === null || adapter.volatile) return false;
           // Another tab may have signed in as someone else and taken the copy: these words are not theirs.
           if (extra.account !== undefined && (await adapter.account()) !== extra.account) return false;
           const queued = await load(adapter);
@@ -234,7 +234,8 @@ export function createOutbox(source: Source) {
                 rev: older.rev + 1,
               }
             : { id: `${key}#${seq}`, key, seq, rev: 1, request, ...extra, queuedAt: now };
-          await adapter.put(store(entry));
+          // The owner is read again in the write's own transaction: a tab that took the copy since the check above.
+          if (!(await adapter.put(store(entry), extra.account))) return false;
           set([...queued.filter((e) => e.id !== entry.id), entry].sort((a, b) => a.seq - b.seq).map((e) => e.key));
           announce();
           return true;
@@ -319,7 +320,7 @@ export function createOutbox(source: Source) {
             if (now === undefined) return;
             // A newer write merged into this entry while it was in flight is not the one that was sent.
             if (now.rev === entry.rev) await adapter.remove([PREFIX + entry.id]);
-            else if (outcome.kind === "sent") await adapter.put(store({ ...now, id: entry.id, request: rebase(now.request, outcome.body, entry.request) }));
+            else if (outcome.kind === "sent") await adapter.put(store({ ...now, id: entry.id, request: rebase(now.request, outcome.body, entry.request) }), now.account);
           });
           if (outcome.kind === "sent") {
             const sent = { body: entry.request.body, lineage: entry.lineage };

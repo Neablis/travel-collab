@@ -2689,6 +2689,26 @@ describe("TripBoardScreen — a suggester's board", () => {
   });
 });
 
+// PR 902 review: an owner with no signal reads the board only, and was told they could only ever view it.
+describe("TripBoardScreen — with no signal", () => {
+  afterEach(() => void Object.defineProperty(navigator, "onLine", { configurable: true, value: true }));
+
+  it("refuses the assistant ask with Reconnect to edit, not as view-only", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    const fixture = tripDetailFixture();
+    server.use(...makeTripHandlers(fixture));
+    renderScreen(fixture.tripId);
+    expect(await screen.findByRole("heading", { name: "Rome 2027" })).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("ask-pill"));
+    fireEvent.change(screen.getByPlaceholderText(/ask about this (?:day|trip)/i), { target: { value: "Plan my afternoon" } });
+    fireEvent.click(askButton());
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Reconnect to edit"));
+    expect(askAssistantMock).not.toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Propose -> review -> approve (M9)
 // ---------------------------------------------------------------------------

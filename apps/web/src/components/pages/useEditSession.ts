@@ -173,7 +173,8 @@ export function useEditSession(
       if (seq === started.current) failedRef.current = taken === false;
       if (seq === started.current && mounted.current) {
         setFailed(taken === false);
-        setOnDevice(taken === "queued");
+        // What was typed while it was being kept is not on the device.
+        setOnDevice(taken === "queued" && pending.current === null);
         if (taken === false && pending.current === null) {
           pending.current = session;
           idle.current = setTimeout(() => settle(false), EDIT_SESSION_IDLE_MS);

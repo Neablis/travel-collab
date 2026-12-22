@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
-import { attachedAccount, deviceStore } from "@/lib/offline/device";
+import { attachedAccount, deviceCopy, deviceStore } from "@/lib/offline/device";
 import { SCHEMA_VERSION, type StoreAdapter } from "@/lib/offline/store";
 
 /**
@@ -48,7 +48,7 @@ export type ConflictSnapshot = readonly ConflictRecord[];
 const NONE: ConflictSnapshot = [];
 
 /** The conflict records kept in `source`'s copy, and the in-memory view the screens read. */
-export function createConflicts(source: Source) {
+export function createConflicts(source: Source, attached: () => string | null = attachedAccount) {
   let snapshot: ConflictSnapshot = NONE;
   const listeners = new Set<() => void>();
   const set = (next: ConflictSnapshot) => {
@@ -73,7 +73,8 @@ export function createConflicts(source: Source) {
       if (adapter === null) return false;
       // Another tab may have signed in as someone else and taken the copy: these words are not theirs.
       if ((await adapter.account()) !== (record.account ?? null)) return false;
-      await adapter.put({ key: PREFIX + record.id, value: record, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION });
+      const entry = { key: PREFIX + record.id, value: record, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION };
+      if (!(await adapter.put(entry, record.account))) return false;
       unwritten.delete(record.id!);
       reading.forEach((read) => read.written.add(record.id!));
       announce();
@@ -106,7 +107,10 @@ export function createConflicts(source: Source) {
       try {
         const adapter = await source();
         if (adapter === null) return;
+        // Another tab can take the copy while this one is still attached, or this one let go of it mid-read.
+        const version = deviceCopy.getVersion();
         const owner = await adapter.account();
+        if (owner !== attached()) return;
         const keys = (await adapter.keys()).filter((key) => key.startsWith(PREFIX));
         const rows = await Promise.all(keys.map((key) => adapter.get(key)));
         const kept = rows
@@ -117,6 +121,7 @@ export function createConflicts(source: Source) {
         const fresh = snapshot.filter(
           (own) => (unwritten.has(own.id!) || during.written.has(own.id!)) && !kept.some((record) => record.id === own.id),
         );
+        if (version !== deviceCopy.getVersion()) return;
         set([...kept, ...fresh].sort((a, b) => a.at.localeCompare(b.at)));
       } catch {
         // Nothing read; what is in memory stands.

@@ -225,7 +225,7 @@ describe("a warm with a copy attached", () => {
       ...base,
       put: async (entry) => {
         puts.push(entry.key);
-        await base.put(entry);
+        return base.put(entry);
       },
     };
     store = await openDeviceStore("acct-a", adapter, () => Date.now());

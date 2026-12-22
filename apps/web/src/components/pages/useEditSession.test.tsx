@@ -455,6 +455,18 @@ describe("useEditSession", () => {
     expect(commit).toHaveBeenCalledTimes(1);
   });
 
+  // PR 902 review: the device takes a moment, and what was typed meanwhile is not on it.
+  it("does not say queued when more was typed while the write was being kept", async () => {
+    let kept: (taken: "queued") => void = () => {};
+    const commit = vi.fn<CommitSession>().mockReturnValue(new Promise((resolve) => (kept = resolve)));
+    const { result } = mount(true, commit);
+    act(() => result.current.change(doc("a")));
+    await act(async () => void vi.advanceTimersByTime(EDIT_SESSION_IDLE_MS));
+    act(() => result.current.change(doc("ab")));
+    await act(async () => kept("queued"));
+    expect(result.current.queued).toBe(false);
+  });
+
   it("stops saying queued once something is typed, and after a commit that was taken", async () => {
     const commit = vi.fn<CommitSession>().mockResolvedValueOnce("queued").mockResolvedValue(true);
     const { result } = mount(true, commit);

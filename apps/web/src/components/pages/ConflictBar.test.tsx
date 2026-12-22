@@ -105,6 +105,22 @@ describe("ConflictBar", () => {
     expect(onKeepTheirs).not.toHaveBeenCalled();
   });
 
+  // PR 902 review: choosing unmounts the button, so a choice that could not be acted on has to hand focus back.
+  it("gives Keep mine its focus back when the words could not be put back", async () => {
+    const { onKeepMine } = mount();
+    onKeepMine.mockResolvedValue(false);
+    await user().click(screen.getByRole("button", { name: "Keep mine" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(CONFLICT_UNDO_MS)));
+    expect(screen.getByRole("status").textContent).toContain("can't be put back");
+    await user().keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
+  it("ends a server's code with a full stop before the sentence after it", () => {
+    mount({ kind: "refused", message: "not-found" });
+    expect(screen.getByRole("status").textContent).toContain("couldn't be saved: not-found. They're kept");
+  });
+
   it("says what the server said when the write was refused for another reason", () => {
     mount({ kind: "refused", message: "forbidden." });
     expect(screen.getByText(/couldn't be saved: forbidden\./)).toBeTruthy();

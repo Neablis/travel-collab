@@ -41,7 +41,7 @@ export function ConflictBar({
   /** What the server holds now, as plain text. */
   theirsText: string;
   /** `false`: the words could not be put back, and the record is still kept. */
-  onKeepMine?: () => boolean | void;
+  onKeepMine?: () => boolean | void | Promise<boolean>;
   onKeepTheirs: () => void;
 }) {
   const [seeing, setSeeing] = useState(false);
@@ -65,9 +65,15 @@ export function ConflictBar({
     if (choice === null) return;
     const timer = setTimeout(() => {
       if (choice === "theirs") return keep.current.onKeepTheirs();
-      if (keep.current.onKeepMine?.() !== false) return;
-      setStuck(true);
-      setChoice(null);
+      const settle = (taken: boolean | void) => {
+        if (taken !== false) return;
+        setStuck(true);
+        undone.current = "mine";
+        setChoice(null);
+      };
+      const taken = keep.current.onKeepMine?.();
+      if (taken instanceof Promise) void taken.then(settle);
+      else settle(taken);
     }, CONFLICT_UNDO_MS);
     return () => clearTimeout(timer);
   }, [choice]);
@@ -79,7 +85,7 @@ export function ConflictBar({
     ? "Your edits couldn't be saved here. They're kept on this device until you discard them."
     : conflict.kind === "changed"
       ? "This page changed while your edits were waiting. Both versions are kept."
-      : `Your edits couldn't be saved: ${conflict.message} They're kept on this device.`;
+      : `Your edits couldn't be saved: ${conflict.message}${/[.!?]$/.test(conflict.message) ? "" : "."} They're kept on this device.`;
 
   return (
     <Banner

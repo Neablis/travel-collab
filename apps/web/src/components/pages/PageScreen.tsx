@@ -1098,7 +1098,8 @@ export function PageScreen({
   //
   // Written at once rather than held for the edit session: a title is already
   // committed once, on blur or Enter, rather than on every keystroke.
-  const handleRename = (title: string) => {
+  // Resolves whether the name is taken: by the server, or by the outbox.
+  const handleRename = (title: string): Promise<boolean> => {
     const previousTitle = page?.title ?? null;
     // A rename says nothing about the title once a later one has been sent.
     // Two edits in quick succession finish in whatever order the network gives
@@ -1110,10 +1111,10 @@ export function PageScreen({
     const seq = ++renameSeq.current;
     setRenameRefusal(null);
     setPage((prev) => (prev === null ? prev : { ...prev, title }));
-    void updatePage(tripId, pageId, { title }).then((result) => {
-      if (seq !== renameSeq.current) return;
+    return updatePage(tripId, pageId, { title }).then((result) => {
+      if (seq !== renameSeq.current) return true;
       // No signal, and the outbox has it: the new name stands, and is sent when the signal returns.
-      if (!result.ok && result.error.code === QUEUED_CODE) return;
+      if (!result.ok && result.error.code === QUEUED_CODE) return true;
       if (!result.ok) {
         // Put the old name back rather than leaving the screen showing a name
         // the server never took — what a save refused as stale does too: the
@@ -1132,11 +1133,12 @@ export function PageScreen({
         // published to the light for as long as it is held.
         setPage((prev) => (prev === null || previousTitle === null ? prev : { ...prev, title: previousTitle }));
         setRenameRefusal({ title, message: result.error.message, at: new Date().toISOString() });
-        return;
+        return false;
       }
       // Its answer can hold somebody else's words, which the next save must not be named against.
       kept.note(result.value);
       setPage((prev) => (prev === null ? prev : { ...prev, title: result.value.title, updatedAt: result.value.updatedAt }));
+      return true;
     });
   };
 
@@ -1148,7 +1150,7 @@ export function PageScreen({
   renameRefusalRef.current = renameRefusal;
   const retryRename = useCallback(() => {
     const refused = renameRefusalRef.current;
-    if (refused !== null) handleRenameRef.current(refused.title);
+    if (refused !== null) void handleRenameRef.current(refused.title);
   }, []);
 
   // Guarded as well as hidden, so nothing that reaches this can open the
@@ -1348,6 +1350,8 @@ export function PageScreen({
             here can write to a document the app cannot safely read, and a
             rename is a write. It is still the page's `h1`. */}
         <Heading level={1}>{page.title}</Heading>
+        {/* Nothing here can be written, so the words are only shown, to copy or discard. */}
+        <div className="mt-3">{conflictBar(false)}</div>
         <div className="mb-3 mt-3">
           {stored.status === "unsupported" ? (
             <LockedNotice>

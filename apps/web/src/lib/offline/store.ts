@@ -20,9 +20,11 @@ export type StoredEntry = { key: string; value: unknown; savedAt: number; schema
 
 /** The bytes, with no opinion about them. IndexedDB ships; memory is for tests and for a browser that has none. */
 export interface StoreAdapter {
+  /** What is put here does not outlive the page, so the outbox takes nothing: its writes are said to be saved. */
+  volatile?: true | boolean;
   get(key: string): Promise<StoredEntry | undefined>;
   /** With `account`, writes only if the copy is still that account's, checked in the same step as the write. */
-  put(entry: StoredEntry, account?: string): Promise<void>;
+  put(entry: StoredEntry, account?: string): Promise<boolean>;
   remove(keys: string[]): Promise<void>;
   keys(): Promise<string[]>;
   /** Who the copy belongs to, or `null` when nothing has claimed it. */
@@ -39,7 +41,9 @@ export function memoryAdapter(): StoreAdapter {
   return {
     get: async (key) => entries.get(key),
     put: async (entry, account) => {
-      if (account === undefined || account === owner) entries.set(entry.key, entry);
+      if (account !== undefined && account !== owner) return false;
+      entries.set(entry.key, entry);
+      return true;
     },
     remove: async (keys) => void keys.forEach((key) => entries.delete(key)),
     keys: async () => [...entries.keys()],
@@ -109,10 +113,13 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
       // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
       const tx = (await opened).transaction([ENTRIES, META], "readwrite");
       const owner = tx.objectStore(META).get(ACCOUNT);
+      let kept = false;
       owner.onsuccess = () => {
-        if (account === undefined || owner.result === account) tx.objectStore(ENTRIES).put(entry);
+        kept = account === undefined || owner.result === account;
+        if (kept) tx.objectStore(ENTRIES).put(entry);
       };
       await finished(tx);
+      return kept;
     },
     remove: async (keys) => {
       const tx = (await opened).transaction(ENTRIES, "readwrite");
@@ -141,7 +148,7 @@ export function defaultAdapter(): StoreAdapter {
   } catch {
     // Some browsers throw on touching `indexedDB` at all (storage blocked).
   }
-  return memoryAdapter();
+  return { ...memoryAdapter(), volatile: true };
 }
 
 export interface DeviceStore {

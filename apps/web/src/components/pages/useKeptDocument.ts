@@ -56,7 +56,7 @@ export type KeptDocumentOptions<V extends KeptVersion> = {
   put: (doc: PageDoc) => void;
   /** Only the title (and so the revision) moved. */
   moved: (version: V) => void;
-  keepTitle: (title: string) => void;
+  keepTitle: (title: string) => Promise<boolean>;
   draft: {
     read: () => KeptDraft<PageDoc> | null;
     remember: (draft: KeptDraft<PageDoc>) => void;
@@ -284,11 +284,13 @@ export function useKeptDocument<V extends KeptVersion>(options: KeptDocumentOpti
   // server's version beside the words it kept, once, and then the bar offers the choice.
   useEffect(() => void conflicts.hydrate(), []);
   useEffect(() => {
-    if (conflict === null || conflict.adopted || !ready) return;
+    if (conflict === null || !ready) return;
     let live = true;
     void latestOptions.current.read().then((read) => {
       if (!live || !read.ok) return;
       const { same, draft } = latestOptions.current;
+      // `adopted` is the record's, not this screen's: another tab may have seen theirs while this one has not.
+      if (conflict.adopted && same(read.value.content, base.current.content)) return;
       const mine = (conflict.mine ?? {}) as { content?: unknown };
       // Words here that the record may not hold: typed and not yet sent (the session lets them go,
       // so they are not saved over theirs unasked), and a draft newer than what was queued.
@@ -331,15 +333,18 @@ export function useKeptDocument<V extends KeptVersion>(options: KeptDocumentOpti
   const conflictMine = (conflict?.mine ?? {}) as { content?: unknown; title?: unknown };
   const title = typeof conflictMine.title === "string" ? conflictMine.title : null;
   const holds = (doc: PageDoc) => conflictMine.content !== undefined && options.same(doc, conflictMine.content);
-  const keepMine = (): boolean => {
+  const keepMine = (): boolean | Promise<boolean> => {
     const mine = conflictMine.content === undefined ? null : options.asDoc(conflictMine.content);
     // Words this build cannot store stay kept rather than going with the record.
     if (conflictMine.content !== undefined && mine === null) return false;
-    void conflicts.resolve(conflict!.id!);
-    if (offer !== null && holds(offer.doc)) setOffer(null);
-    if (mine !== null) apply(mine);
-    if (title !== null) options.keepTitle(title);
-    return true;
+    const take = () => {
+      void conflicts.resolve(conflict!.id!);
+      if (offer !== null && holds(offer.doc)) setOffer(null);
+      if (mine !== null) apply(mine);
+      return true;
+    };
+    // A title goes first: the record is its only copy on the device until the server or the outbox has it.
+    return title === null ? take() : options.keepTitle(title).then((taken) => taken && take());
   };
   const keepTheirs = () => {
     void conflicts.resolve(conflict!.id!);

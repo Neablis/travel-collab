@@ -4,7 +4,6 @@ import {
   apiUrl,
   clearSendFailures,
   getPendingSends,
-  networkError as toResult,
   OFFLINE_REFUSED_CODE,
   QUEUED_CODE,
   replayOutbox,
@@ -16,6 +15,7 @@ import {
   retryFailedSends,
   send,
 } from "@/lib/net";
+import { pageFixture } from "@tc/factories";
 import { fetchTripDetail, setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
 import { attachDeviceStore, cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
@@ -641,7 +641,7 @@ describe("send with no signal", () => {
   it("keeps a queue write in the outbox, sends nothing, and tells the caller it was kept", async () => {
     const err = await caught(patch({ content: "typed", expectedUpdatedAt: "rev-1" }));
     expect(err).toBeInstanceOf(WriteNotSent);
-    expect(toResult(err).error).toMatchObject({ status: 0, code: QUEUED_CODE });
+    expect(networkError(err).error).toMatchObject({ status: 0, code: QUEUED_CODE });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(outbox.getSnapshot().pending).toEqual([pageKey]);
     expect(getSendFailures()).toEqual([]);
@@ -659,7 +659,7 @@ describe("send with no signal", () => {
 
   it("refuses a board write with a typed refusal, sends nothing, and leaves no failure to retry", async () => {
     const err = await caught(send({ path: "/api/trips/x/units", method: "POST", body: "{}" }, { family: "units", optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE }));
-    expect(toResult(err).error).toMatchObject({ status: 0, code: OFFLINE_REFUSED_CODE, message: "Reconnect to edit" });
+    expect(networkError(err).error).toMatchObject({ status: 0, code: OFFLINE_REFUSED_CODE, message: "Reconnect to edit" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getSendFailures()).toEqual([]);
   });
@@ -847,7 +847,7 @@ describe("send with no signal", () => {
     answer(() => new Response(JSON.stringify({ page })));
     setOnline(true);
     const err = await caught(typed({ content: "two", expectedUpdatedAt: "rev-1" }));
-    expect(toResult(err).error.code).toBe(QUEUED_CODE);
+    expect(networkError(err).error.code).toBe(QUEUED_CODE);
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
     expect(writes()).toHaveLength(1);
     expect(JSON.parse(String((writes()[0]![1] as RequestInit).body))).toMatchObject({ content: "two" });
@@ -874,7 +874,7 @@ describe("send with no signal", () => {
   it("writes the server's answer to the device copy once a queued write lands", async () => {
     const device = await openDeviceStore("acct", adapter);
     attachDeviceStore(device);
-    const before = { id: PAGE, tripId: TRIP, title: "T", context: { tripId: TRIP }, content: { v: 1, type: "doc", content: [] }, actorId: "a", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" };
+    const before = pageFixture({ id: PAGE, tripId: TRIP, title: "T", context: { tripId: TRIP } });
     await device.write(pageKey, before);
     const kept = await device.read(pageKey);
     expect(kept).not.toBeNull();
@@ -1012,7 +1012,7 @@ describe("send with no signal", () => {
     setOnline(true);
     attachAccount("acct", (key) => openDeviceStore(key, adapter));
     const err = await caught(typed({ content: "two" }));
-    expect(toResult(err)?.error.code).toBe(QUEUED_CODE);
+    expect(networkError(err)?.error.code).toBe(QUEUED_CODE);
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
   });
 

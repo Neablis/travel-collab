@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createConflicts, type ConflictRecord } from "@/lib/offline/conflicts";
+import { detachAccount } from "@/lib/offline/device";
 import { memoryAdapter, SCHEMA_VERSION } from "@/lib/offline/store";
 
 const record = (key: string, mine: unknown = { content: "mine" }): ConflictRecord => ({
@@ -89,5 +90,25 @@ describe("the conflict record", () => {
     await store.resolve(store.getSnapshot()[0]!.id!);
     expect(store.getSnapshot()).toEqual([]);
     expect(await adapter.keys()).toEqual([]);
+  });
+
+  // PR 902 review: this tab is still attached as A when another tab takes the copy for B.
+  it("reads nothing from a copy that belongs to an account this tab is not attached to", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct-b");
+    await createConflicts(async () => adapter, () => "acct-b").record({ ...record("page:a"), account: "acct-b" });
+    const tabA = createConflicts(async () => adapter, () => "acct-a");
+    await tabA.hydrate();
+    expect(tabA.getSnapshot()).toEqual([]);
+  });
+
+  it("drops what it was reading when the copy is let go meanwhile", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct-a");
+    await createConflicts(async () => adapter, () => "acct-a").record({ ...record("page:a"), account: "acct-a" });
+    const slow = { ...adapter, keys: async () => (detachAccount(), adapter.keys()) };
+    const store = createConflicts(async () => slow, () => "acct-a");
+    await store.hydrate();
+    expect(store.getSnapshot()).toEqual([]);
   });
 });
