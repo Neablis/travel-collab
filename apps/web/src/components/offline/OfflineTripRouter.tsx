@@ -3,7 +3,11 @@
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { drawTripRoute } from "@/components/offline/tripRoutes";
+import { takePopstate } from "@/lib/popstateFirst";
 import { useOnline } from "@/lib/useOnline";
+
+/** The mark on a history entry whose screen was drawn here. Next keeps it until it navigates for itself. */
+const drawnState = () => ({ tcDrawn: true });
 
 /**
  * **Moving between a trip's screens with no signal** (ADR-098 decision 5, M69
@@ -61,33 +65,43 @@ export function OfflineTripRouter({ tripId, children }: { tripId: string; childr
       if (here) return;
       // Next's screen, and only its query changes: `pushState` alone, which Next reads `?view=` from.
       const queryOnly = shown.current.drawn === null && url.pathname === window.location.pathname;
-      window.history.pushState(null, "", next);
+      // Marked: Next puts the tree of the screen it has on the new entry, which is not this address's.
+      window.history.pushState(queryOnly ? null : drawnState(), "", next);
       if (queryOnly) return;
       setDrawn(next);
       // Next would have opened it at the top; a `pushState` leaves the last screen's scroll.
       window.scrollTo(0, 0);
     };
     const onPopState = (event: PopStateEvent) => {
-      if (navigator.onLine) return;
       const url = new URL(window.location.href);
+      if (navigator.onLine) {
+        // An entry drawn here carries another screen's tree, which Next would show under this address.
+        if ((event.state as { tcDrawn?: boolean } | null)?.tcDrawn !== true) return;
+        event.stopImmediatePropagation();
+        router.replace(url.pathname + url.search + url.hash, { scroll: false });
+        return;
+      }
       if (!draw(url)) return;
       // Between queries of Next's own screen it has the tree already, and drawing one would remount it.
       if (shown.current.drawn === null && url.pathname === shown.current.pathname) return;
       // Next would traverse to the entry and fetch what it lacks, and fall back to a page load.
       event.stopImmediatePropagation();
-      // Stopped, so its `usePathname` and query still name the screen left: a null state has it adopt this one.
-      window.history.replaceState(null, "", window.location.href);
+      // Stopped, so its `usePathname` and query still name the screen left: a replace has it adopt this one.
+      // Not with the entry's own tree, which Next would render, fetching what it no longer holds. So the
+      // tree is taken off the entry first (`__NA` writes past Next), and Next keeps the one it shows.
+      window.history.replaceState({ __NA: true }, "", window.location.href);
+      window.history.replaceState(drawnState(), "", window.location.href);
       setDrawn(url.pathname + url.search);
     };
     document.addEventListener("click", onClick, true);
-    // Capture: when the trip is entered by client navigation Next's own listener is already on `window`,
-    // and a bubble-phase one added now would run after it, too late to stop it.
-    window.addEventListener("popstate", onPopState, true);
+    // Not `window.addEventListener`: when the trip is entered by client navigation Next's listener is
+    // already there and would run first.
+    const stopTaking = takePopstate(onPopState);
     return () => {
       document.removeEventListener("click", onClick, true);
-      window.removeEventListener("popstate", onPopState, true);
+      stopTaking();
     };
-  }, [tripId]);
+  }, [tripId, router]);
 
   useEffect(() => {
     if (!online || drawn === null || settling) return;
