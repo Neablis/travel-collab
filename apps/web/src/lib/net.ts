@@ -451,7 +451,10 @@ async function refusalReason(res: Response): Promise<string | undefined> {
 
 /** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
 export function networkError(err: unknown): { ok: false; error: ApiError } {
-  return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+  const message = err instanceof Error ? err.message : "Network error";
+  // `unreadable`: the server did answer. By name, not `instanceof`: no zod here (`offline/rules.ts`).
+  const unreadable = err instanceof Error && err.name === "ZodError" ? { code: "unreadable" } : {};
+  return { ok: false, error: { status: 0, message, ...unreadable } };
 }
 
 /**

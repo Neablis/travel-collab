@@ -204,7 +204,7 @@ export async function fetchTripDetail(tripId: string): Promise<ApiResult<TripDet
     const data = (await res.json()) as { trip: unknown };
     return { ok: true, value: TripDetail.parse(data.trip) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -590,7 +590,7 @@ export async function fetchTripAccess(tripId: string): Promise<ApiResult<TripAcc
     const res = await send({ path: `/api/trips/${tripId}/access` });
     return await readJson(res, (data) => TripAccess.parse((data as { access: unknown }).access));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1413,7 +1413,7 @@ export async function fetchTripGlobals(tripId: string): Promise<ApiResult<TripGl
     const res = await send({ path: `/api/trips/${tripId}/globals` });
     return await readJson(res, (data) => TripGlobals.parse((data as { globals: unknown }).globals));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
