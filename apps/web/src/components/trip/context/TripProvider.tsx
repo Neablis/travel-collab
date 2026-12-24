@@ -23,9 +23,9 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { replayOutbox, subscribeRetriedWrites } from "@/lib/net";
-import { deviceCopy } from "@/lib/offline/device";
-import { outbox } from "@/lib/offline/outbox";
+import { subscribeRetriedWrites, unitsAhead } from "@/lib/net";
+import { attachedAccount, browserCopy, deviceCopy } from "@/lib/offline/device";
+import { outbox, unitKey } from "@/lib/offline/outbox";
 import { cachedRead, invalidate, writesOpen, writesSettled } from "@/lib/queryCache";
 import { useWarmTrip } from "@/lib/offline/warm";
 import { tripKeys } from "@/lib/queryKeys";
@@ -51,7 +51,7 @@ import { writeModeFor } from "@/lib/offline/policy";
 import { useOnline } from "@/lib/useOnline";
 import { headSeqOf, useTripBroadcast } from "./broadcast";
 import { draftStops, enqueueDraft } from "./draftQueue";
-import { answered, drainAfter, dropKeptUnits, keepUnit, releaseUnits, sendUnit } from "./queueDrain";
+import { answered, behindStranded, drainAfter, dropKeptUnits, keepUnit, keepUnits, releaseUnits, sendUnit } from "./queueDrain";
 import { unloadFlushAfterHead } from "./unloadFlush";
 import { useTripSuggestions } from "./useTripSuggestions";
 import { TripSeedContext } from "./tripSeed";
@@ -397,6 +397,15 @@ export function TripProvider({
   // KI-5. The sender's current send, so an unmount can wait for it to settle
   // before draining what is behind it (`drainAfter`).
   const inFlightSend = useRef<Promise<void> | null>(null);
+  // Set when the server refuses the head for good, until Retry: nothing behind it is kept (ADR-100), so
+  // nothing behind it is sent without the user asking, here or at the next open.
+  const headRefused = useRef(false);
+  // The account this board's edits are made under: the first whose copy this provider saw.
+  const madeBy = useRef<string | null>(null);
+  madeBy.current ??= attachedAccount();
+  // The outbox moving is what lets a sender that was waiting on an earlier unit try again.
+  const kept = useSyncExternalStore(outbox.subscribe, outbox.getSnapshot, outbox.getSnapshot);
+  const [wake, setWake] = useState(0);
   useEffect(() => {
     // The `failure` clause is load-bearing (KI-36): now that a failed send
     // RETAINS its queue, emptiness alone no longer stops the sender, and
@@ -409,13 +418,34 @@ export function TripProvider({
     const head = optimistic.pending[0]!;
     if (handedOff.current.has(head.id)) return;
     inFlight.current = true;
-    sentIds.current.add(head.id);
     inFlightSend.current = (async () => {
       let result: { ok: true; value: CommandOutcome } | { ok: false; error: { status: number; message: string; code?: string } };
       try {
-        // Units an earlier page left on the device were made first, so they go first.
-        if (outbox.hasStranded(tripId)) await replayOutbox();
-        result = await sendUnit(tripId, head);
+        // Units an earlier page left on the device were made first, so they go first. Until the server
+        // has answered them this one waits: sent now, they would land on top of it.
+        let ahead = false;
+        // Asked only where there can be an answer: with no copy at all, the send goes in this same tick.
+        if (attachedAccount() !== null || browserCopy() !== null) {
+          ahead = await unitsAhead(tripId, head.id);
+          // The drain or the unload flush took it while this was being decided.
+          // With the board gone it is the drain's, unless an earlier send of it got no answer: then the
+          // cleanup counted it as on the wire, the drain will not send it, and it goes from here.
+          const resend = sentIds.current.has(head.id);
+          if (handedOff.current.has(head.id) || (!mounted.current && !resend)) return;
+          // Kept, it waits on the device until the outbox moves.
+          if (ahead && outbox.holds(unitKey(tripId, head.id))) {
+            inFlight.current = false;
+            // Gone while this was being decided: no change of the outbox is coming to run it again.
+            if (!behindStranded(tripId, head)) setWake((n) => n + 1);
+            return;
+          }
+        }
+        // Not kept, it has nowhere to wait: a send that failed, with the light's Retry like any other.
+        if (ahead && mounted.current) result = { ok: false, error: { status: 0, message: "Your earlier changes have not been saved yet" } };
+        else {
+          sentIds.current.add(head.id);
+          result = await sendUnit(tripId, head);
+        }
       } catch (err) {
         // A throw here is a failed send like any other, and is treated as one
         // so the user gets KI-36's retained queue and manual retry. It should
@@ -433,6 +463,12 @@ export function TripProvider({
       }
       // Unanswered stays kept; with the board gone, the drain that took this unit over releases it.
       if (answered(result)) dropKeptUnits(tripId, [head]);
+      // Refused for good with the board up: what is behind it waits for Retry, in memory only. With the
+      // board gone the drain sends those, each decided on its own.
+      if (mounted.current && !result.ok && result.error.code !== "no-op" && answered(result)) {
+        headRefused.current = true;
+        dropKeptUnits(tripId, (optimisticRef.current?.pending ?? []).filter((u) => u.id !== head.id));
+      }
       // Built out here, not inside the updater below: `new Date()` is a
       // wall-clock read and updaters must stay pure (React may invoke them
       // more than once), which is the same reason setError is decided out
@@ -480,7 +516,7 @@ export function TripProvider({
         setError(result.error.message);
       }
     })();
-  }, [optimistic, tripId, mode]);
+  }, [optimistic, tripId, mode, kept, wake]);
 
   // Both refusals below say the same thing, but not in the same words: on the
   // demo board (`/demo`, ADR-031) the reader is a stranger who was invited to
@@ -556,7 +592,7 @@ export function TripProvider({
     setError(null);
     setOptimistic(result.state);
     // On the device before it is sent (ADR-100). Never a draft: only its author sends one.
-    if (mode !== "suggest") keepUnit(tripId, result.state.pending.at(-1)!);
+    if (mode !== "suggest" && !headRefused.current) keepUnit(tripId, result.state.pending.at(-1)!, madeBy.current);
     return { ok: true };
   }, [mode, refusal, offline, tripId]);
 
@@ -797,6 +833,8 @@ export function TripProvider({
       // The unit in flight goes too, by key: its answer may never arrive.
       const queued = state.pending.filter((u) => !handedOff.current.has(u.id));
       const head = queued[0];
+      // Behind one with no sender, nothing goes: what is kept is the replay's, in order.
+      if (head !== undefined && behindStranded(tripId, head)) return;
       const flush = unloadFlushAfterHead(queued, { headSent: head !== undefined && sentIds.current.has(head.id) });
       if (!flush) return;
       // The flush takes over only the units the sender had not sent. One it had
@@ -832,6 +870,7 @@ export function TripProvider({
 
   useEffect(() => {
     const handed = handedOff.current; // one Set for the provider's life
+    const onTheWire = sentIds.current;
     window.addEventListener("pagehide", flushOnPageHide);
     return () => {
       window.removeEventListener("pagehide", flushOnPageHide);
@@ -845,7 +884,9 @@ export function TripProvider({
       // (window 6); the sender only ever sends `pending[0]`. A lone head with
       // nothing queued behind it is handed over as well (PR 568 review): the
       // drain then sends nothing itself, and only guards it until it answers.
-      const onWire = inFlight.current ? (optimisticRef.current?.pending[0] ?? null) : null;
+      const first = optimisticRef.current?.pending[0];
+      // Not on the wire while the sender is still asking what goes ahead of it: then it is the drain's.
+      const onWire = inFlight.current && first !== undefined && onTheWire.has(first.id) ? first : null;
       // What neither the drain nor the sender will send is the outbox's now.
       const rest = (optimisticRef.current?.pending ?? []).filter(
         (u) => u !== onWire && !units.includes(u) && !handed.has(u.id),
@@ -857,18 +898,19 @@ export function TripProvider({
     };
   }, [flushOnPageHide, unsentUnits, tripId]);
 
-  // KI-36: the manual retry. Clearing the failure is all it takes — the
-  // sequential sender's effect re-runs on the new state and picks the retained
-  // head back up. No re-enqueue, no re-prediction: the queue never left.
   // Units made before the device copy attached, or dropped at a refusal the person is retrying.
   const keepPending = useCallback(() => {
-    if (suggesting.current) return;
-    for (const unit of optimisticRef.current?.pending ?? []) keepUnit(tripId, unit);
+    if (suggesting.current || headRefused.current) return;
+    keepUnits(tripId, optimisticRef.current?.pending ?? [], madeBy.current);
   }, [tripId]);
   const copy = useSyncExternalStore(deviceCopy.subscribe, deviceCopy.getVersion, () => 0);
   useEffect(() => keepPending(), [copy, keepPending]);
 
+  // KI-36: the manual retry. Clearing the failure is all it takes — the
+  // sequential sender's effect re-runs on the new state and picks the retained
+  // head back up. No re-enqueue, no re-prediction: the queue never left.
   const retry = useCallback(() => {
+    headRefused.current = false;
     keepPending();
     setError(null);
     setOptimistic((prev) => (prev ? clearFailure(prev) : prev));

@@ -255,4 +255,14 @@ describe("a board unit", () => {
     await keeping;
     expect(await adapter.keys()).toEqual([]);
   });
+
+  it("takes what its page queued behind it when it is refused, and only that", async () => {
+    const { box, adapter } = outboxOver();
+    await box.enqueue(unit("a"), request("a"), { ...group, owner: "gone" });
+    await box.enqueue(unit("b"), request("b"), { ...group, owner: "gone" });
+    await box.enqueue(unit("c"), request("c"), { ...group, owner: "later" });
+    const tried = await replayed(box, (entry) => (entry.request.body === "a" ? { kind: "refused", status: 403, message: "No." } : sent()));
+    expect(tried).toEqual(["a", "c"]);
+    expect(await adapter.keys()).toEqual([]);
+  });
 });

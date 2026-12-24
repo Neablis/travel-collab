@@ -52,6 +52,7 @@ async function lateAnswerErrors(release: () => void): Promise<unknown[]> {
 // The device copy `warmTrip` fills, in place of the one the app shell opens.
 const deviceStoreMock = vi.fn();
 vi.mock("@/lib/offline/device", () => ({
+  browserCopy: () => null,
   deviceStore: () => deviceStoreMock(),
   attachedAccount: () => null,
   deviceCopy: { subscribe: () => () => undefined, getVersion: () => 0 },
