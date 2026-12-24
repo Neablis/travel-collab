@@ -3,6 +3,7 @@ import type { ActivityKind } from "@tc/contracts";
 import type { SpendBreakdownPayload } from "@tc/pages";
 import { DataText } from "@/components/ui/data-text";
 import { ChartErrorBoundary, ChartPlaceholder, tokenColor, type ChartConfig, type ChartToken } from "@/components/ui/chart";
+import { useSavedReader } from "../savedReader";
 import { SPEND_SERIES_COLOR } from "./spendColors";
 
 // "Spend by kind" and "Spend by tag" (`cost.breakdown`) — a donut of what the
@@ -20,7 +21,7 @@ import { SPEND_SERIES_COLOR } from "./spendColors";
 //
 // Spans throughout, for `CostsTableBlock`'s reason: this sits inside a
 // paragraph. The picture is lazy, for `SpendByDayBlock`'s.
-const SpendBreakdownChart = lazy(() => import("./SpendBreakdownChart").then((m) => ({ default: m.SpendBreakdownChart })));
+const LazyChart = lazy(() => import("./SpendBreakdownChart").then((m) => ({ default: m.SpendBreakdownChart })));
 
 // The board's kind colours (`board/activityKind.ts`'s badge variants), as
 // solids, so Pending is amber and Travel blue on the card and in the chart.
@@ -52,6 +53,7 @@ export function breakdownChartConfig(payload: SpendBreakdownPayload): ChartConfi
 /** "Spend by kind" / "Spend by tag": the donut, its key with every amount and share, and what it left out. */
 export function SpendBreakdownBlock({ payload }: { payload: SpendBreakdownPayload }) {
   const config = breakdownChartConfig(payload);
+  const Chart = useSavedReader()?.SpendBreakdownChart ?? LazyChart;
   return (
     <span className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-3">
       {/* What it is and what it is narrowed to. Hidden from a screen reader,
@@ -64,7 +66,7 @@ export function SpendBreakdownBlock({ payload }: { payload: SpendBreakdownPayloa
         <span className="block w-44 shrink-0">
           <ChartErrorBoundary fallback={<ChartPlaceholder height={BREAKDOWN_CHART_SIZE} label={payload.summary} busy={false} />}>
             <Suspense fallback={<ChartPlaceholder height={BREAKDOWN_CHART_SIZE} label={payload.summary} />}>
-              <SpendBreakdownChart payload={payload} config={config} height={BREAKDOWN_CHART_SIZE} />
+              <Chart payload={payload} config={config} height={BREAKDOWN_CHART_SIZE} />
             </Suspense>
           </ChartErrorBoundary>
         </span>

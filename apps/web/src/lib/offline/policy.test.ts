@@ -17,9 +17,10 @@ describe("policyFor", () => {
       tripKeys.pageView(TRIP, PAGE),
     ];
     for (const key of kept) expect(policyFor(key)?.persist, key).toBe(true);
-    // A history grows without bound and the weather is the outside world's: neither is a copy worth keeping.
+    // A history grows without bound, so it is not kept.
     expect(policyFor(tripKeys.history(TRIP))?.persist).toBe(false);
-    expect(policyFor(tripKeys.weather(TRIP))?.persist).toBe(false);
+    // The last weather read is kept for the saved trip (M70 D7), and never fetched for it.
+    expect(policyFor(tripKeys.weather(TRIP, { today: true }))).toMatchObject({ persist: true, warm: false, refusal: "key" });
     expect(policyFor("somewhere:else")).toBeNull();
   });
 

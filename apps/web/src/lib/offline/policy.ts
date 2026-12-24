@@ -1,4 +1,4 @@
-import { ListedTripSummary, PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals } from "@tc/contracts";
+import { ListedTripSummary, PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals, TripWeather } from "@tc/contracts";
 import { tripNow, type TripNowClock } from "@tc/pages";
 import { z } from "zod";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
@@ -189,7 +189,8 @@ offlinePolicy.push(
   keep("access", "access", TripAccess, "refuse", { refill: refillAccess }),
   tripList,
   leaveOut("history", "history"),
-  leaveOut("weather", "weather"),
+  // The last weather read, for the saved trip (M70 D7). Not fetched for it, and a 404 on it is no refusal of the trip.
+  keep("weather", "weather", TripWeather, "refuse", { warm: false, refusal: "key" }),
 );
 
 /** Days after its last day that a trip's copy is still kept (D3). Dropping it is `warm.ts`'s (part 8). */

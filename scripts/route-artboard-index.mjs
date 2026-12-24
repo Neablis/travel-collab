@@ -84,6 +84,7 @@ export const NOT_DRAWN = new Map([
   ["/signin/verify", "M62 part 2: the second-factor step after sign-in, the sign-in card's chrome around a passkey or a code — no artboard"],
   ["/signin/reviewer", "Connector submission: unlinked reviewer password sign-in, the sign-in card's chrome around a password form, no artboard"],
   ["/offline-shell", "M70 part 2: what the service worker answers with when an app address cannot be loaded, drawn from the device copy — no artboard"],
+  ["/offline-trip", "M70 part 3: the trip kept on the device, for reading with no signal — no artboard"],
   ["/offline-status", "M70 part 2: progress of saving the app's files, replaced by M70 part 5 — no artboard"],
 ]);
 

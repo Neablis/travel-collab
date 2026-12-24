@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { directionsUrl } from "@/lib/directions";
 import { MacroEditorContext } from "@/components/pages/editor/MacroEditorContext";
+import { useSavedReader } from "@/components/pages/savedReader";
 
 // What the day-of widgets (M52 decision 15) share: the page's clock, a stop's name that focuses it on the board, and the Directions link.
 
@@ -37,6 +38,8 @@ export function StopName({ activityId, title, interactive }: { activityId: strin
 
 /** Directions to `place` in Google Maps, in a new tab: Maps gets neither this window nor the trip's URL. */
 export function DirectionsLink({ place, mode, label }: { place: Location; mode: ActivityMode | null; label: string }) {
+  // The saved trip has no maps (M70 D7).
+  if (useSavedReader() !== null) return null;
   return (
     <a
       href={directionsUrl(place, mode)}
