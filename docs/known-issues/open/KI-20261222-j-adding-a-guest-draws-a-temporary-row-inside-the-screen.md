@@ -1,4 +1,4 @@
-### KI-2026-12-22 — Adding a guest draws a temporary row with code written inside the People screen
+### KI-2026-12-22-j — Adding a guest draws a temporary row with code written inside the People screen
 - **Severity:** cleanup (the row behaves; the optimistic code lives in the wrong place)
 - **Area:** `apps/web/src/components/trip/people/PeopleSection.tsx` (`submitGuest`, and the
   `guest_temp-` handling in `adopt`)
