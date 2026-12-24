@@ -1,4 +1,4 @@
-### KI-2026-12-24 — undo, redo and a trip's delete and restore send no Idempotency-Key
+### KI-2026-12-24-d — undo, redo and a trip's delete and restore send no Idempotency-Key
 - **Severity:** cleanup (the routes that would honour it are not asked to replay these).
 - **Area:** `apps/web/src/components/trip/context/TripProvider.tsx` (`sendTripCommand(command)` for history commands), `apps/web/src/components/home/HomeScreen.tsx` (`DeleteTrip`, `RestoreTrip`), `apps/web/src/lib/net.ts` (no key is minted for the `units` family).
 - **Symptom / What happens:** ADR-099 decision 5 says every write carries a key. A `units` write carries only the queue's own unit id, and these four are sent outside the queue, so they carry none.
