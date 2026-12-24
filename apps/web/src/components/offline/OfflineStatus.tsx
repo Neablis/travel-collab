@@ -21,11 +21,14 @@ export function OfflineStatus() {
   useEffect(() => {
     let timer: number | undefined;
     let gone = false;
+    const later = () => (timer = window.setTimeout(() => void ask(), ASK_EVERY_MS));
     const ask = async () => {
+      // Nobody is looking: each ask fetches the file list and opens the caches.
+      if (document.visibilityState === "hidden") return void later();
       const next = "caches" in window ? await codeSetProgress().catch(() => null) : null;
       if (gone) return;
       setProgress(next ?? { saved: 0, total: 0, complete: false });
-      timer = window.setTimeout(() => void ask(), ASK_EVERY_MS);
+      if (!next?.complete) later();
     };
     void ask();
     return () => {

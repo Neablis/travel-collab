@@ -18,7 +18,7 @@ import {
   setLockSetting,
   unlockWithPasskey,
 } from "@/lib/pwaLock";
-import { signOutHere } from "@/lib/signOutHere";
+import { useSignOut } from "@/components/offline/useSignOut";
 import { cn } from "@/lib/cn";
 import { send } from "@/lib/net";
 
@@ -86,6 +86,7 @@ export function PwaLockGate({
   const lockScreen = useRef<HTMLDivElement>(null);
   const unlockButton = useRef<HTMLButtonElement>(null);
   const focusBeforeLock = useRef<Element | null>(null);
+  const { signOut, dialog: signOutDialog } = useSignOut(userId);
 
   useEffect(() => onLockSettingChange(() => setSettingChanges((n) => n + 1)), []);
 
@@ -316,7 +317,7 @@ export function PwaLockGate({
                   <Text variant="muted" className="text-xs">
                     This keeps the app private on this device. It does not sign you out.
                   </Text>
-                  <Button variant="ghost" size="sm" disabled={phase === "opening"} onClick={() => signOutHere(userId)}>
+                  <Button variant="ghost" size="sm" disabled={phase === "opening"} onClick={signOut}>
                     Sign out
                   </Button>
                 </div>
@@ -325,6 +326,8 @@ export function PwaLockGate({
             document.body,
           )
         : null}
+      {/* After the lock in the body, so it stacks over it and is not made inert with the app. */}
+      {locked ? signOutDialog : null}
     </>
   );
 }

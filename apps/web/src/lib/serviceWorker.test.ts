@@ -141,7 +141,7 @@ describe("what the service worker answers", () => {
 describe("a public file whose name does not change with its content", () => {
   const WORKER = "/maplibre/maplibre-gl-worker.mjs";
   const old = { "caesura-code-b1": { ...SAVED["caesura-code-b1"], [WORKER]: "old build's worker" } };
-  const served = (body: string, status = 200) => () => Promise.resolve({ status, body });
+  const served = (body: string, status = 200) => () => Promise.resolve({ status, body, headers: new Headers() });
 
   it("comes from the network while it answers, not from the saved set", async () => {
     expect(await answered(loadWorker(old, served("new build's worker")), WORKER)).toMatchObject({ body: "new build's worker" });
@@ -161,8 +161,13 @@ describe("a public file whose name does not change with its content", () => {
 });
 
 describe("when the worker's storage or the server is broken", () => {
+  it("a page load answered by maintenance mode: its notice, not the shell", async () => {
+    const notice = { status: 503, headers: new Headers({ "x-caesura-maintenance": "1" }) };
+    expect(await answered(loadWorker(SAVED, () => Promise.resolve(notice)), "/home", "navigate")).toBe(notice);
+  });
+
   it.each([502, 503, 504])("a page load answered %s: the shell", async (status) => {
-    expect(await answered(loadWorker(SAVED, () => Promise.resolve({ status })), "/home", "navigate")).toBe("shell b1");
+    expect(await answered(loadWorker(SAVED, () => Promise.resolve({ status, headers: new Headers() })), "/home", "navigate")).toBe("shell b1");
   });
 
   it.each([

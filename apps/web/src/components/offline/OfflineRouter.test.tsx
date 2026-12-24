@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearSendFailures, send } from "@/lib/net";
+import { cachedRead } from "@/lib/queryCache";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -462,6 +464,48 @@ describe("OfflineRouter in the offline shell", () => {
     } finally {
       field.remove();
       vi.useRealTimers();
+    }
+  });
+
+  // PR 912 re-review: a weak signal can answer the session read, which needs no database, and nothing else.
+  it("still gives up on a read after the session answers, while the shell is on screen", async () => {
+    vi.useFakeTimers();
+    try {
+      session("acct-a");
+      shell();
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(loadAgain).toHaveBeenCalledTimes(1);
+      let got: unknown = "nothing yet";
+      void cachedRead("never-answered", () => new Promise<never>(() => undefined)).then((r) => (got = r));
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(got).toMatchObject({ ok: false, error: { status: 0 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("forgets the wait before loading again once a real page has drawn", () => {
+    window.sessionStorage.setItem("tc-shell-loaded", JSON.stringify({ address: window.location.href, at: Date.now(), times: 4 }));
+    mount();
+    expect(window.sessionStorage.getItem("tc-shell-loaded")).toBeNull();
+  });
+
+  // A failed write and its Retry are held in memory only: a reload would drop both without a word.
+  it("does not reload while the save light holds a failed write, and does once it is gone", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    await send(
+      { path: "/api/account/preferences", method: "PATCH", body: "{}" },
+      { family: "preferences", affects: [{ key: "preferences" }] },
+    ).catch(() => undefined);
+    session("acct-a");
+    shell();
+    try {
+      await screen.findByText("board screen");
+      expect(loadAgain).not.toHaveBeenCalled();
+      act(() => clearSendFailures());
+      await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
+    } finally {
+      clearSendFailures();
     }
   });
 

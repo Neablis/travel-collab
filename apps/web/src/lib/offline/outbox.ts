@@ -120,6 +120,14 @@ export const unitKey = (tripId: string, unitId: string): string => `${UNIT}${tri
 /** Whether `key` is a board unit's. */
 export const isUnitKey = (key: string): boolean => key.startsWith(UNIT);
 
+/**
+ * Whether the device still holds something typed and not sent. Read off the device's own keys, not
+ * the outbox's list, which is empty until it has been read.
+ */
+export async function hasUnsentChanges(adapter: Pick<StoreAdapter, "keys">): Promise<boolean> {
+  return (await adapter.keys()).some((key) => key.startsWith(PREFIX));
+}
+
 /** The outbox kept in `source`'s copy: queueing, replaying, and the list of keys waiting. */
 export function createOutbox(source: Source, page: string = Math.random().toString(36).slice(2)) {
   let snapshot: OutboxSnapshot = NONE;

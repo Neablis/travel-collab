@@ -22,7 +22,7 @@ async function forwarder(target: string) {
   const to = new URL(target);
   const sockets = new Set<Socket>();
   let plainWorker = false;
-  let silent = false;
+  let silent: ((path: string) => boolean) | null = null;
   const server: Server = createServer((incoming, answer) => {
     if (plainWorker && incoming.url === "/sw.js") {
       answer.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
@@ -30,7 +30,7 @@ async function forwarder(target: string) {
       return;
     }
     // A weak signal: the request leaves and nothing ever comes back.
-    if (silent) return;
+    if (silent?.(incoming.url ?? "")) return;
     const outgoing = forward(
       { host: to.hostname, port: to.port, path: incoming.url, method: incoming.method, headers: incoming.headers },
       (response) => {
@@ -59,7 +59,7 @@ async function forwarder(target: string) {
     shut,
     reopen: () => listen(port),
     servePlainWorker: () => void (plainWorker = true),
-    goSilent: () => void (silent = true),
+    goSilent: (path: (path: string) => boolean = () => true) => void (silent = path),
   };
 }
 
@@ -225,6 +225,35 @@ test("from scratch on a signal that neither answers nor fails: the kept trip, wi
   }
 });
 
+// The session is read from the cookie alone, so it can answer while nothing that needs the database does.
+test("a signal that answers the session and nothing else: the kept trip and its notebooks, within seconds", async ({ browser, baseURL }) => {
+  test.slow();
+  const app = await forwarder(baseURL!);
+  const context = await phone(browser, app);
+  try {
+    const setup = await context.newPage();
+    const tripName = e2eTripName("ColdSession");
+    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+    await openOnce(context, tripName, tripId);
+    await Promise.all(context.pages().map((page) => page.close()));
+    watching = true;
+    app.goSilent((path) => !path.startsWith("/api/auth/session"));
+
+    const board = await context.newPage();
+    const asked = board.waitForResponse((r) => r.url().includes("/api/auth/session") && r.ok(), { timeout: 30_000 });
+    await board.goto(`/trips/${tripId}`);
+    await asked;
+    await expect(board.getByRole("heading", { name: tripName, level: 1 })).toBeVisible({ timeout: 15_000 });
+    // And a screen reached from it, whose reads start after the session's answer.
+    await board.getByRole("button", { name: "Notebooks" }).click();
+    await board.getByRole("link", { name: /^Browse all notebooks/ }).click();
+    await expect(board.getByRole("region", { name: "Your notebooks" }).getByRole("link", { name: /^Overview/ })).toBeVisible({ timeout: 10_000 });
+  } finally {
+    await context.close();
+    await app.shut();
+  }
+});
+
 test("past the idle time, a start with no signal is locked", async ({ browser, baseURL }) => {
   test.slow();
   const app = await forwarder(baseURL!);
@@ -295,7 +324,7 @@ test("after signing out, or another account signing in, a start with no signal d
     await expect(theirs.getByRole("link", { name: theirName })).toBeVisible();
     await expect(theirs.getByText(tripName)).toHaveCount(0);
     const earlier = await open(context, `/trips/${tripId}`);
-    await expect(earlier.getByText(/^Offline — |No trip is saved/).first()).toBeVisible();
+    await expect(earlier.getByText(/(?:^Offline — )|(?:No trip is saved)/).first()).toBeVisible();
     await expect(earlier.getByText(tripName)).toHaveCount(0);
   } finally {
     await context.close();

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
@@ -15,6 +15,13 @@ vi.mock("@/lib/pwaLock", async (original) => ({
 }));
 const signOutMock = vi.fn();
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
+
+const kept = vi.hoisted(() => ({ keys: [] as string[] }));
+vi.mock("@/lib/offline/store", async (original) => ({
+  ...(await original<typeof import("@/lib/offline/store")>()),
+  defaultAdapter: () => ({ keys: async () => kept.keys }),
+  wipeDeviceStore: async () => undefined,
+}));
 
 import { PwaLockGate } from "./PwaLockGate";
 
@@ -54,6 +61,7 @@ afterEach(() => {
   unlock.mockReset();
   signOutMock.mockReset();
   window.localStorage.clear();
+  kept.keys = [];
   document.documentElement.removeAttribute("data-pwa-locked");
   status = { enabled: true, factors: [passkey], recoveryCodesLeft: 10 };
 });
@@ -355,5 +363,18 @@ describe("before the app hydrates", () => {
     app();
     expect(lockScreen()).toBeNull();
     expect(hidden()).toBe(false);
+  });
+
+  // PR 912 re-review: offline, this is the one button that works, and signing out wipes what was not sent.
+  it("asks before signing out over unsent changes", async () => {
+    installed(true);
+    idleFor(20 * MIN);
+    kept.keys = ["outbox:1"];
+    app();
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    const confirm = await screen.findByRole("dialog", { name: "Sign out and lose unsent changes?" });
+    expect(signOutMock).not.toHaveBeenCalled();
+    await userEvent.click(within(confirm).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(signOutMock).toHaveBeenCalledTimes(1));
   });
 });

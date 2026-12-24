@@ -11,7 +11,8 @@
 //   draws the address from the device copy. Sign-in, invites, public pages,
 //   `/admin`, `/api` and `/monitoring` are left to the browser. The server's
 //   answer is never saved, so a redirect to sign-in never is. A 502, 503 or 504
-//   (a deploy, a gateway, maintenance) is no answer: the shell beats it.
+//   (a deploy, a gateway) is no answer: the shell beats it. Maintenance mode's 503
+//   says what it is in a header, and its notice is shown.
 // - Build files. The page saves them as one set (`lib/offline/codeSet.ts`); this
 //   file only reads a set that is complete. `/_next/static/` names change with
 //   their content, so the saved copy comes first. MapLibre's worker, the icons
@@ -42,6 +43,8 @@ const APP_ADDRESS = /^\/(?:home|plans|account|trips\/[^/]+)(?:\/|$)/;
 const HASHED_FILE = /^\/_next\/static\//;
 const NAMED_FILE = /^\/(?:maplibre|icons|offline-covers)\//;
 const NO_ANSWER = [502, 503, 504];
+// Set by `lib/maintenance.ts`. A shell drawn over it would hide the notice and reload against it.
+const MAINTENANCE = "x-caesura-maintenance";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -97,7 +100,7 @@ function networkFirst(request, saved) {
       resolve(response);
     };
     fetch(request).then(
-      (response) => answer(NO_ANSWER.includes(response.status) ? saved : response),
+      (response) => answer(NO_ANSWER.includes(response.status) && !response.headers.has(MAINTENANCE) ? saved : response),
       () => answer(saved),
     );
   });

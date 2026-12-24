@@ -2,10 +2,10 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
-import { send } from "@/lib/net";
+import { getPendingSends, getSendFailures, send, subscribeSendFailures } from "@/lib/net";
 import { deviceStore } from "@/lib/offline/device";
-import { setShellReads } from "@/lib/queryCache";
-import { outbox } from "@/lib/offline/outbox";
+import { setShellReads, setShellServerAnswers } from "@/lib/queryCache";
+import { hasUnsentChanges, outbox } from "@/lib/offline/outbox";
 import { defaultAdapter, type StoreAdapter } from "@/lib/offline/store";
 import { takePopstate } from "@/lib/popstateFirst";
 import { useOnline } from "@/lib/useOnline";
@@ -59,22 +59,23 @@ async function askServer(): Promise<{ userId: string | null } | undefined> {
   }
 }
 
+/** A write with no answer yet, or one the save light holds for Retry: in memory only, so a reload drops it. */
+const writesHeld = () => getPendingSends() > 0 || getSendFailures().length > 0;
+
 /**
  * **Leaves the offline shell for the real page**, once the server answers and
- * nothing this account typed is still waiting on the device or in a field. A
+ * nothing this account typed is still waiting on the device, on the wire or in a field. A
  * whole load, not a router move: the shell's tree is not this address's.
  * Another account, or nobody, leaves at once: what waits is not theirs to send.
  * Answers `"left"`, or how long to wait before asking again where it knows.
  */
 async function loadProperly(deviceAccount: string | null): Promise<"left" | number | undefined> {
   const session = await askServer();
+  setShellServerAnswers(session !== undefined);
   if (session === undefined) return undefined;
-  // The server is there: reads are its again, whether or not the page can be left yet.
-  setShellReads(false);
   if (deviceAccount !== null && session.userId === deviceAccount) {
     adapter ??= defaultAdapter();
-    // The device's own keys, not the outbox's list, which is empty until it has been read.
-    if ((await adapter.keys()).some((key) => key.startsWith("outbox:"))) return undefined;
+    if ((await hasUnsentChanges(adapter)) || writesHeld()) return undefined;
     if (document.activeElement?.matches(TYPING) || document.querySelector(OPEN_DIALOG) !== null) return undefined;
   }
   const address = window.location.href;
@@ -195,14 +196,23 @@ export function OfflineRouter({
     document.addEventListener("visibilitychange", now);
     // The last unsent write going is the other moment.
     const stop = outbox.subscribe(() => void attempt());
+    const stopSends = subscribeSendFailures(() => {
+      if (!writesHeld()) void attempt();
+    });
     return () => {
       gone = true;
       window.clearTimeout(timer);
       window.removeEventListener("online", now);
       document.removeEventListener("visibilitychange", now);
       stop();
+      stopSends();
     };
   }, [cold, account]);
+
+  // A real page drew, so the server is keeping up: the next shell starts its waits over.
+  useEffect(() => {
+    if (!cold) sessionStorage.removeItem(LOADED_KEY);
+  }, [cold]);
 
   // Next moved for itself (a route outside the table it could still serve): its tree is the screen now.
   useEffect(() => {
