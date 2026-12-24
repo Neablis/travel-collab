@@ -123,7 +123,18 @@ describe("what the service worker answers", () => {
     expect(answer.headers.get("location")).toBe(`${ORIGIN}/home`);
   });
 
-  // Public pages: only a load that failed is answered, never a slow one or a gateway's.
+  // An older install starts at `/`, on a signal that may neither answer nor fail.
+  it("a page load of / with no answer in 5 seconds: Home", async () => {
+    vi.useFakeTimers();
+    let got: unknown = "nothing yet";
+    void answered(loadWorker(SAVED, () => new Promise(() => undefined)), "/", "navigate")!.then((a) => (got = a));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(got).toBe("nothing yet");
+    await vi.advanceTimersByTimeAsync(1);
+    expect((got as Response).headers.get("location")).toBe(`${ORIGIN}/home`);
+  });
+
+  // Public pages: only a load that failed is answered, never a gateway's, and only `/` a slow one.
   it.each(["/", "/playbooks", "/playbooks/day/d1"])("a page load of %s the server answers: that answer, whatever it is", async (path) => {
     const gateway = { status: 502, headers: new Headers() };
     expect(await answered(loadWorker(SAVED, () => Promise.resolve(gateway)), path, "navigate")).toBe(gateway);
@@ -211,13 +222,37 @@ describe("when the worker's storage or the server is broken", () => {
 // `/offline-status` shows it: a phone has no console to look in.
 describe("what the worker notes of a load that got no answer", () => {
   it.each([
-    ["/trips/t1?view=Map", SAVED, "/trips/t1", "no answer (Failed to fetch); showed the saved copy"],
     ["/home", {}, "/home", "no answer (Failed to fetch); nothing was saved to show"],
     [`/invite/${"x".repeat(43)}`, SAVED, "/invite/…", "left to the browser: the app does not open this address with no signal"],
   ])("%s", async (path, sets, address, reason) => {
     const w = loadWorker(sets, offline, false);
     await answered(w, path, "navigate")?.catch(() => undefined);
     await vi.waitFor(() => expect(w.caches.noted["/last-page"]).toMatchObject({ address, reason }));
+  });
+
+  it("the address of a load that showed the saved copy, without its query", async () => {
+    const w = loadWorker(SAVED, offline, false);
+    await answered(w, "/trips/t1?view=Map", "navigate");
+    await vi.waitFor(() => expect(w.caches.noted["/last-saved-page"]).toMatchObject({ address: "/trips/t1", reason: "no answer (Failed to fetch); showed the saved copy" }));
+  });
+
+  // The slot for a page that showed nothing is what the screenshot is for.
+  it("a load that showed the saved copy does not replace one that showed nothing", async () => {
+    const w = loadWorker(SAVED, offline, false);
+    await answered(w, `/invite/tok`, "navigate");
+    await answered(w, "/home", "navigate");
+    await vi.waitFor(() => expect(w.caches.noted["/last-saved-page"]).toMatchObject({ address: "/home" }));
+    expect(w.caches.noted["/last-page"]).toMatchObject({ address: "/invite/tok" });
+  });
+
+  it.each(["/home", "/playbooks"])("nothing of a load of %s the person called off", async (path) => {
+    const called = () => Promise.reject(new DOMException("aborted", "AbortError"));
+    for (const sets of [SAVED, {}]) {
+      const w = loadWorker(sets, called);
+      await answered(w, path, "navigate")?.catch(() => undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(w.caches.noted).toEqual({});
+    }
   });
 
   // The event is over once the shell is shown, and a note on it then would throw.
@@ -230,7 +265,7 @@ describe("what the worker notes of a load that got no answer", () => {
     await answer;
     fail(new TypeError("Failed to fetch"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(w.caches.noted["/last-page"]?.reason).toBe("no answer in 5 seconds; showed the saved copy");
+    expect(w.caches.noted["/last-saved-page"]?.reason).toBe("no answer in 5 seconds; showed the saved copy");
   });
 
   it("nothing of the page that shows the note", async () => {

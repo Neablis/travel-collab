@@ -16,6 +16,7 @@ const REPORT = {
   ],
   owner: "acct-a",
   trips: [{ id: "t1", name: "Iceland", from: "2026-12-23", to: "2026-12-25", pages: 4, savedAt: Date.UTC(2026, 11, 24, 6) }],
+  copy: null,
   page: { address: "/trips/t1", reason: "no answer (Failed to fetch); nothing was saved to show", at: Date.UTC(2026, 11, 24, 7) },
   request: null,
 };
@@ -75,7 +76,39 @@ describe("OfflineStatus", () => {
       expect.stringMatching(/^Iceland: 2026-12-23 to 2026-12-25, 4 notebook pages, saved .*2026/),
       expect.stringMatching(/^\/trips\/t1: no answer \(Failed to fetch\); nothing was saved to show, .*2026/),
       "None noted.",
+      "None noted.",
     ]);
+  });
+
+  it("is named by a level 1 heading", async () => {
+    progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
+    render(<OfflineStatus />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Offline files");
+  });
+
+  // Nothing is being updated where there is no worker at all.
+  it("does not say a missing worker is being updated", async () => {
+    progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
+    report.mockResolvedValue({ ...REPORT, worker: { state: "none", waiting: false } });
+    render(<OfflineStatus />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("status").textContent).toContain("not installed");
+  });
+
+  it("does not say the files are saved when nothing is known of the worker", async () => {
+    progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
+    report.mockRejectedValue(new Error("unreadable"));
+    render(<OfflineStatus />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("status").textContent).toMatch(/^Not ready yet/);
+  });
+
+  it("says the device copy could not be read, rather than that it is empty", async () => {
+    progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
+    report.mockResolvedValue({ ...REPORT, owner: null, trips: undefined });
+    render(<OfflineStatus />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(lines()).toContain("The device copy could not be read.");
   });
 
   it.each([
@@ -91,15 +124,33 @@ describe("OfflineStatus", () => {
     expect(screen.getByRole("status").textContent).toBe("Offline files saved");
   });
 
-  // The page is outside the lock gate, so it must not read out what the lock covers.
-  it("names no trip and no account while the installed app is past its lock", async () => {
+  const installedLastUsed = (ago: number) => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(display-mode: standalone)" }));
     window.localStorage.setItem("caesura_lock_after", "15m");
-    window.localStorage.setItem("caesura_last_active", String(Date.now() - 3_600_000));
+    window.localStorage.setItem("caesura_last_active", String(Date.now() - ago));
+  };
+  // Names, the account, when the person is away and where they were looking.
+  const COVERED = /Iceland|acct-a|2026-12-2|\/trips\/t1/;
+
+  // The page is outside the lock gate, so it must not read out what the lock covers.
+  it("gives the number of trips and nothing of them while the installed app is past its lock", async () => {
+    installedLastUsed(3_600_000);
     progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
     render(<OfflineStatus />);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(lines().join()).toContain("Name hidden");
-    expect(lines().join()).not.toMatch(/Iceland|acct-a/);
+    expect(lines()).toContain("1 saved, hidden while the app is locked.");
+    expect(lines().join()).not.toMatch(COVERED);
+  });
+
+  // The page stops asking once the files are saved; the lock still runs.
+  it("covers them when the idle time passes with the page left open, asking nothing more", async () => {
+    installedLastUsed(0);
+    progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
+    render(<OfflineStatus />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(lines().join()).toMatch(COVERED);
+    await act(() => vi.advanceTimersByTimeAsync(16 * 60_000));
+    expect(lines().join()).not.toMatch(COVERED);
+    expect(progress).toHaveBeenCalledTimes(1);
   });
 });

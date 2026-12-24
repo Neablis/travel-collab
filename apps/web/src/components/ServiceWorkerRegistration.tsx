@@ -27,15 +27,37 @@ const RETRY_MOST_MS = 5 * 60_000;
 export function ServiceWorkerRegistration() {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).then(
-      // Asked for now: left to itself the browser looks only once the page has been quiet, seconds after
-      // the files below are saved, and a phone that goes offline in between still has the old worker.
-      (registration) => registration.update().catch(() => undefined),
-      (error: unknown) => {
-        // Not installable is all a failure costs; the page itself is unaffected.
-        console.warn("service worker registration failed", error);
-      },
-    );
+    let timer: number | undefined;
+    let delay = RETRY_FIRST_MS;
+    let gone = false;
+    // Asked again after a failure and when the signal returns: one `sw.js` request lost on a weak
+    // signal would otherwise leave the older worker in charge for as long as the page stays open.
+    const check = () => {
+      window.clearTimeout(timer);
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        // Asked for now: left to itself the browser looks only once the page has been quiet, seconds after
+        // the files below are saved, and a phone that goes offline in between still has the old worker.
+        .then((registration) => registration.update())
+        .then(
+          () => (delay = RETRY_FIRST_MS),
+          (error: unknown) => {
+            // Not installable is all a failure costs; the page itself is unaffected.
+            console.warn("service worker registration or update failed", error);
+            if (gone) return;
+            window.clearTimeout(timer);
+            timer = window.setTimeout(check, delay);
+            delay = Math.min(delay * 2, RETRY_MOST_MS);
+          },
+        );
+    };
+    check();
+    window.addEventListener("online", check);
+    return () => {
+      gone = true;
+      window.removeEventListener("online", check);
+      window.clearTimeout(timer);
+    };
   }, []);
 
   // Asked again on each change of screen until it has been done once: the hint is set after the

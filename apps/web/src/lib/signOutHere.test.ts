@@ -6,6 +6,7 @@ import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore, cachedRead, clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { signOutHere } from "@/lib/signOutHere";
+import { lastFailure, noteFailure } from "@/lib/offline/lastFailure";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 
@@ -30,6 +31,19 @@ async function keepATrip() {
   return store;
 }
 
+/** One log cache, gone when deleted. */
+function stubCaches() {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("window", { location: { pathname: "/home" } });
+  vi.stubGlobal("caches", {
+    open: async () => ({
+      match: async (key: string) => (kept.has(key) ? new Response(kept.get(key)) : undefined),
+      put: async (key: string, response: Response) => void kept.set(key, await response.text()),
+    }),
+    delete: async () => (kept.clear(), true),
+  });
+}
+
 beforeEach(() => {
   signedOutWith.length = 0;
   clearQueryCache();
@@ -39,6 +53,7 @@ afterEach(() => {
   offlineStatus.reset();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("signOutHere and the device copy", () => {
@@ -47,6 +62,29 @@ describe("signOutHere and the device copy", () => {
     signOutHere("u1");
     await vi.waitFor(() => expect(signedOutWith).toHaveLength(1));
     expect(signedOutWith[0]).toEqual({ keys: [], account: null });
+  });
+
+  // On a shared phone `/offline-status` showed the last address to whoever opened it next.
+  it("forgets the addresses that got no answer", async () => {
+    stubCaches();
+    noteFailure(`/trips/${TRIP}`, new TypeError("Failed to fetch"));
+    await vi.waitFor(async () => expect(await lastFailure("request")).not.toBeNull());
+    signOutHere("u1");
+    await vi.waitFor(() => expect(signedOutWith).toHaveLength(1));
+    expect(await lastFailure("request")).toBeNull();
+  });
+
+  // A session can end with nobody signing out, and the next account claims the browser.
+  it("and so does another account claiming the copy, though the same one opening it keeps them", async () => {
+    stubCaches();
+    adapter = memoryAdapter();
+    await openDeviceStore("acct-a", adapter);
+    noteFailure(`/trips/${TRIP}`, new TypeError("Failed to fetch"));
+    await vi.waitFor(async () => expect(await lastFailure("request")).not.toBeNull());
+    await openDeviceStore("acct-a", adapter);
+    expect(await lastFailure("request")).not.toBeNull();
+    await openDeviceStore("acct-b", adapter);
+    expect(await lastFailure("request")).toBeNull();
   });
 
   it("stops answering from the copy at once, wiped yet or not, and forgets what it was showing", async () => {

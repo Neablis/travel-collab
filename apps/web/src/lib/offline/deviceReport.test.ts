@@ -40,6 +40,30 @@ describe("deviceReport", () => {
     expect(await adapter.keys()).toHaveLength(2);
   });
 
+  // A blocked database never answers, and each ask of the status page opened another connection.
+  it("says so where the copy cannot be read in time, over one connection", async () => {
+    vi.useFakeTimers();
+    try {
+      log();
+      const open = vi.fn(() => ({}));
+      vi.stubGlobal("indexedDB", { open });
+      document.cookie = "tc_signed_in=1; Path=/";
+      const reports = Promise.all([deviceReport(), deviceReport()]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect((await reports)[0]).toMatchObject({ owner: null, trips: undefined });
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 4_000);
+
+  it("reads out no address with nobody signed in", async () => {
+    log();
+    noteFailure("/api/trips/t1", new TypeError("Failed to fetch"));
+    await vi.waitFor(async () => expect(await lastFailure("request")).not.toBeNull());
+    expect(await deviceReport(await copy())).toMatchObject({ page: null, copy: null, request: null });
+  });
+
   // A wipe can fail at sign-out; the hint is gone at once.
   it("reads nothing out of a copy nobody is signed in to", async () => {
     log();

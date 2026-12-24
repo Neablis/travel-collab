@@ -13,13 +13,19 @@ import { hasSignedInHint } from "@/lib/sessionHint";
 
 const ASK_EVERY_MS = 2_000;
 
-type Shown = { progress: CodeSetProgress; report: DeviceReport | null; locked: boolean };
+type Shown = { progress: CodeSetProgress; report: DeviceReport | null };
 
 /** The files open nothing without a worker that reads them: a missing one, or one from before it could say so. */
-const workerReads = (report: DeviceReport | null) => report === null || typeof report.worker.build === "string";
+const workerReads = (report: DeviceReport | null) => typeof report?.worker.build === "string";
+
+/** Why the saved files open nothing yet. */
+function notReady(report: DeviceReport | null): string {
+  if (report === null) return "the part that opens them could not be checked";
+  return report.worker.state === "none" ? "the part that opens them is not installed" : "the part that opens them is still being updated";
+}
 
 function words({ saved, total, complete }: CodeSetProgress, report: DeviceReport | null): string {
-  if (complete) return workerReads(report) ? "Offline files saved" : "Not ready yet: the files are saved, but the part that opens them is still being updated. Keep this page open.";
+  if (complete) return workerReads(report) ? "Offline files saved" : `Not ready yet: the files are saved, but ${notReady(report)}. Keep this page open.`;
   // `ServiceWorkerRegistration` saves nothing until somebody has signed in here.
   if (!hasSignedInHint(document.cookie)) return "Nothing is being saved. Sign in on this device, then come back.";
   return total === 0 ? "Offline files not saved. Connect to see how far they are." : `${saved} of ${total} so far`;
@@ -40,13 +46,25 @@ function filesWords({ sets }: DeviceReport, { build, saved, total }: CodeSetProg
   return [...(kept.length > 0 ? kept : ["No build is saved."]), server];
 }
 
-function tripWords(trip: SavedTrip, locked: boolean): string {
-  const name = locked ? "Name hidden while the app is locked" : (trip.name ?? `Trip ${trip.id}, without its plan`);
+function tripWords(trip: SavedTrip): string {
+  const name = trip.name ?? `Trip ${trip.id}, without its plan`;
   const dates = trip.from === null ? "no dates" : `${trip.from} to ${trip.to}`;
   return `${name}: ${dates}, ${trip.pages} notebook pages, ${trip.savedAt === null ? "plan not saved" : `saved ${when(trip.savedAt)}`}`;
 }
 
-const failureWords = (failure: Failure | null) => (failure === null ? "None noted." : `${failure.address}: ${failure.reason}, ${when(failure.at)}`);
+/** Past the lock: how many trips, and no name, account, date or address, which say who is away and when. */
+function copyWords({ owner, trips }: DeviceReport, locked: boolean): string[] {
+  if (trips === null) return ["Nobody is signed in on this device."];
+  if (trips === undefined) return ["The device copy could not be read."];
+  const account = locked ? "an account hidden while the app is locked" : owner;
+  const listed = locked ? [`${trips.length} saved, hidden while the app is locked.`] : trips.map(tripWords);
+  return [owner === null ? "This copy belongs to nobody yet." : `This copy belongs to ${account}.`, ...(trips.length > 0 ? listed : ["No trip is saved."])];
+}
+
+function failureWords(failure: Failure | null, locked: boolean): string {
+  if (failure === null) return "None noted.";
+  return locked ? "Hidden while the app is locked." : `${failure.address}: ${failure.reason}, ${when(failure.at)}`;
+}
 
 function Section({ title, lines }: { title: string; lines: string[] }) {
   return (
@@ -68,11 +86,23 @@ function Section({ title, lines }: { title: string; lines: string[] }) {
  * person can photograph: the save itself is `ServiceWorkerRegistration`'s. A
  * stand-in until the offline status screen (M70 part 5).
  *
- * It is outside the app lock, so a locked app's trips are listed without their
- * names, and with nobody signed in nothing of the copy is read out.
+ * It is outside the app lock, so past the idle time the trips are only counted
+ * and no address is shown, and with nobody signed in nothing is read out.
  */
 export function OfflineStatus() {
   const [shown, setShown] = useState<Shown | null>(null);
+  const [locked, setLocked] = useState(true);
+  // Apart from the asking, which stops: a page left open passes its idle time like any other screen.
+  useEffect(() => {
+    const look = () => setLocked(isStandalone(window) && isPastIdle(lockSetting(), lastActiveAt(), Date.now()));
+    look();
+    const every = window.setInterval(look, ASK_EVERY_MS);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.clearInterval(every);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, []);
   useEffect(() => {
     let timer: number | undefined;
     let gone = false;
@@ -85,8 +115,7 @@ export function OfflineStatus() {
         deviceReport().catch(() => null),
       ]);
       if (gone) return;
-      const locked = isStandalone(window) && isPastIdle(lockSetting(), lastActiveAt(), Date.now());
-      setShown({ progress: progress ?? { saved: 0, total: 0, complete: false, build: null }, report, locked });
+      setShown({ progress: progress ?? { saved: 0, total: 0, complete: false, build: null }, report });
       if (!progress?.complete || !workerReads(report)) later();
     };
     void ask();
@@ -98,24 +127,16 @@ export function OfflineStatus() {
   const report = shown?.report ?? null;
   return (
     <PageContainer as="main">
+      <Heading level={1}>Offline files</Heading>
       <Text role="status">{shown === null ? "Checking…" : words(shown.progress, report)}</Text>
       {shown === null || report === null ? null : (
         <>
           <Section title="Service worker" lines={[workerWords(report.worker)]} />
           <Section title="App files" lines={filesWords(report, shown.progress)} />
-          <Section
-            title="Saved trips"
-            lines={
-              report.trips === null
-                ? ["Nobody is signed in on this device."]
-                : [
-                    report.owner === null ? "This copy belongs to nobody yet." : `This copy belongs to ${shown.locked ? "an account hidden while the app is locked" : report.owner}.`,
-                    ...(report.trips.length > 0 ? report.trips.map((trip) => tripWords(trip, shown.locked)) : ["No trip is saved."]),
-                  ]
-            }
-          />
-          <Section title="Last page that did not load" lines={[failureWords(report.page)]} />
-          <Section title="Last request that got no answer" lines={[failureWords(report.request)]} />
+          <Section title="Saved trips" lines={copyWords(report, locked)} />
+          <Section title="Last page that did not load" lines={[failureWords(report.page, locked)]} />
+          <Section title="Last page shown from the saved copy" lines={[failureWords(report.copy, locked)]} />
+          <Section title="Last request that got no answer" lines={[failureWords(report.request, locked)]} />
         </>
       )}
     </PageContainer>

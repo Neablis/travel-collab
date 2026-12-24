@@ -2,9 +2,10 @@
  * **The last page load and the last request that got no answer**, kept on the
  * device for `/offline-status`: a phone has no console to look in. In Cache
  * Storage because `public/sw.js`, which cannot import this, notes there too.
+ * The addresses are one person's: sign-out and a new owner of the copy drop them.
  */
 const LOG = "caesura-offline-log";
-const SLOTS = { page: "/last-page", request: "/last-request" } as const;
+const SLOTS = { page: "/last-page", copy: "/last-saved-page", request: "/last-request" } as const;
 
 export type Failure = { address: string; reason: string; at: number };
 
@@ -21,6 +22,15 @@ export function noteFailure(path: string, error: unknown): void {
     .open(LOG)
     .then((log) => log.put(SLOTS.request, new Response(JSON.stringify({ address, reason, at: Date.now() } satisfies Failure))))
     .catch(() => undefined);
+}
+
+/** Drops every note. Never throws. */
+export async function forgetFailures(): Promise<void> {
+  try {
+    await caches.delete(LOG);
+  } catch {
+    // No Cache Storage, or one that refuses: nothing was kept there to read.
+  }
 }
 
 /** What was last noted, or `null`. */

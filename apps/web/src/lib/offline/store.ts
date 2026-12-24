@@ -1,4 +1,5 @@
 import type { TripDetail, TripGlobals } from "@tc/contracts";
+import { forgetFailures } from "@/lib/offline/lastFailure";
 import { inTripWindow, policyFor, tripIdOf } from "@/lib/offline/rules";
 import { offlineStatus } from "@/lib/offline/status";
 import { tripKeys } from "@/lib/queryKeys";
@@ -189,6 +190,7 @@ export async function openDeviceStore(
   if (owner !== accountKey) {
     // Also when nobody has claimed it: entries with no owner are not ours to read.
     await adapter.clear();
+    await forgetFailures();
     await adapter.setAccount(accountKey);
   }
   return {

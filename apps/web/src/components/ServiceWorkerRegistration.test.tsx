@@ -41,6 +41,27 @@ describe("ServiceWorkerRegistration", () => {
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   });
 
+  // One failed `sw.js` request left the older worker in charge, with the status page saying to wait.
+  it("asks again for a newer worker after a failed ask, and when the signal returns", async () => {
+    vi.useFakeTimers();
+    try {
+      inProduction();
+      update.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      render(<ServiceWorkerRegistration />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(update).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(update).toHaveBeenCalledTimes(2);
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("registers nothing under next dev", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubGlobal("navigator", { ...navigator, serviceWorker: { register } });
