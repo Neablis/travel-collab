@@ -8,9 +8,14 @@ import { OfflineRouter } from "@/components/offline/OfflineRouter";
 import { PageContainer } from "@/components/ui/page-container";
 import { Text } from "@/components/ui/text";
 import { defaultAdapter } from "@/lib/offline/store";
+import { hasSignedInHint } from "@/lib/sessionHint";
 
-/** Whose trips this device keeps, or `null`: no copy, or one emptied of all but what waits to be sent. */
+/**
+ * Whose trips this device keeps, or `null`: no copy, one emptied of all but what waits to be sent,
+ * or nobody signed in here. Sign-out clears the hint at once, and its wipe can fail or run out of time.
+ */
 async function savedAccount(): Promise<string | null> {
+  if (!hasSignedInHint(document.cookie)) return null;
   try {
     const adapter = defaultAdapter();
     const account = await adapter.account();

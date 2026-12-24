@@ -153,3 +153,11 @@ describe("root layout iOS startup images", () => {
     expect(startup.startupImage.map(({ url }) => url).sort()).toEqual(drawn.sort());
   });
 });
+
+// PR 912: the preview is behind a password, and Chrome fetches a manifest without credentials unless its link asks.
+describe("the manifest's link", () => {
+  it("asks for the manifest with the browser's credentials, so a gated host can still be installed from", () => {
+    const links = propsOf("link").filter((props) => props.rel === "manifest");
+    expect(links).toEqual([{ rel: "manifest", href: "/manifest.webmanifest", crossOrigin: "use-credentials" }]);
+  });
+});

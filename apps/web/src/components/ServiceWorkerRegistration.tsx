@@ -5,6 +5,9 @@ import { useEffect, useRef } from "react";
 import { hasSignedInHint } from "@/lib/sessionHint";
 import { whenIdle } from "@/lib/whenIdle";
 
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MOST_MS = 5 * 60_000;
+
 /**
  * Registers `/sw.js` (M39 Part 4, D4) once the page has hydrated, and, once the
  * browser is idle, saves the code the app opens with when there is no signal
@@ -31,21 +34,40 @@ export function ServiceWorkerRegistration() {
   }, []);
 
   // Asked again on each change of screen until it has been done once: the hint is set after the
-  // app's first screen has its user, and a sign-in moves here without loading a document.
+  // app's first screen has its user, and a sign-in moves here without loading a document. A save
+  // that fails, or finds no signal, also tries again by itself: one file of hundreds can fail it.
   const pathname = usePathname();
-  const done = useRef(false);
+  const save = useRef({ done: false, running: false, delay: RETRY_FIRST_MS, timer: undefined as number | undefined });
+  const attempt = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator) || !("caches" in window)) return;
-    return whenIdle(() => {
-      if (done.current || !navigator.onLine || !hasSignedInHint(document.cookie)) return;
-      done.current = true;
+    const state = save.current;
+    const later = () => {
+      window.clearTimeout(state.timer);
+      state.timer = window.setTimeout(() => attempt.current(), state.delay);
+      state.delay = Math.min(state.delay * 2, RETRY_MOST_MS);
+    };
+    attempt.current = () => {
+      if (state.done || state.running || !hasSignedInHint(document.cookie)) return;
+      if (!navigator.onLine) return later();
+      state.running = true;
       void import("@/lib/offline/codeSet")
         .then(({ saveCodeSet }) => saveCodeSet())
         .catch(() => "failed")
         .then((result) => {
-          if (result === "failed") done.current = false;
+          state.running = false;
+          if (result === "failed") later();
+          else state.done = true;
         });
-    });
-  }, [pathname]);
+    };
+    const online = () => attempt.current();
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("online", online);
+      window.clearTimeout(state.timer);
+      attempt.current = () => undefined;
+    };
+  }, []);
+  useEffect(() => whenIdle(() => attempt.current()), [pathname]);
   return null;
 }

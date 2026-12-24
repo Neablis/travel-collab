@@ -53,4 +53,23 @@ describe("ServiceWorkerRegistration", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(saveCodeSet).not.toHaveBeenCalled();
   });
+
+  // One blip in 307 files ended the run, and only a change of screen started another.
+  it("tries a failed save again while the page stays open", async () => {
+    vi.useFakeTimers();
+    try {
+      inProduction();
+      document.cookie = "tc_signed_in=1; Path=/";
+      saveCodeSet.mockResolvedValueOnce("failed");
+      render(<ServiceWorkerRegistration />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saveCodeSet).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(saveCodeSet).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(saveCodeSet).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

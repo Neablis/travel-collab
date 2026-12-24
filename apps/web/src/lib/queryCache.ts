@@ -706,7 +706,48 @@ export type CachedReadOptions<T = unknown> = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true, stored: unlayered }: CachedReadOptions<T> = {},
+  options: CachedReadOptions<T> = {},
+): Promise<ApiResult<T>> {
+  const network = networkRead(key, read, options);
+  if (!shellReads || options.authoritative || options.keepWith !== undefined) return network;
+  return shellRead(key, network);
+}
+
+/**
+ * **Reads in the offline shell** (M70): the server may neither answer nor fail, which is a weak
+ * signal's usual shape, and a read that waits for it draws placeholders over a trip the phone holds.
+ * So the device's copy answers at once, and a read with no copy fails after a few seconds, as it
+ * would with no signal. The network read still runs and keeps what it brings. The shell's router
+ * turns this on and, once the server answers, off, and loads the page properly: that load is what
+ * puts the server's version on screen.
+ */
+let shellReads = false;
+const SHELL_READ_WAIT_MS = 3_000;
+
+/** Turns the offline shell's reads on or off. */
+export function setShellReads(on: boolean): void {
+  shellReads = on;
+}
+
+async function shellRead<T>(key: CacheKey, network: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+  const none: ApiResult<T> = { ok: false, error: { status: 0, message: "No answer yet" } };
+  // A write's refill goes first, or a read straight after it answers from before it.
+  await deviceWork;
+  const kept = await answerFromDevice(key, none);
+  if (kept !== none) return kept as ApiResult<T>;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(none), SHELL_READ_WAIT_MS);
+    void network.then((result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+  });
+}
+
+function networkRead<T>(
+  key: CacheKey,
+  read: () => Promise<ApiResult<T>>,
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true, stored: unlayered }: CachedReadOptions<T>,
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {

@@ -10,9 +10,13 @@
 //   answer in 5 seconds, the saved offline shell (`app/offline-shell`), which
 //   draws the address from the device copy. Sign-in, invites, public pages,
 //   `/admin`, `/api` and `/monitoring` are left to the browser. The server's
-//   answer is never saved, so a redirect to sign-in never is.
-// - Build files: the saved copy first. The page saves them as one set
-//   (`lib/offline/codeSet.ts`); this file only reads a set that is complete.
+//   answer is never saved, so a redirect to sign-in never is. A 502, 503 or 504
+//   (a deploy, a gateway, maintenance) is no answer: the shell beats it.
+// - Build files. The page saves them as one set (`lib/offline/codeSet.ts`); this
+//   file only reads a set that is complete. `/_next/static/` names change with
+//   their content, so the saved copy comes first. MapLibre's worker, the icons
+//   and the covers keep their names, so the network comes first, and a
+//   `no-store` request (the save's own) is left to the browser.
 //
 // **A listener is in the path of every request**, even one it declines
 // (KI-2026-10-09-e: the `pagehide` flush was lost on 13 of 20 reloads). Where the
@@ -35,7 +39,9 @@ const COMPLETE = "/offline-complete";
 const SHELL = "/offline-shell";
 const NETWORK_WAIT_MS = 5000;
 const APP_ADDRESS = /^\/(?:home|plans|account|trips\/[^/]+)(?:\/|$)/;
-const BUILD_FILE = /^\/(?:_next\/static|maplibre|icons|offline-covers)\//;
+const HASHED_FILE = /^\/_next\/static\//;
+const NAMED_FILE = /^\/(?:maplibre|icons|offline-covers)\//;
+const NO_ANSWER = [502, 503, 504];
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -71,24 +77,36 @@ async function savedSet() {
   return undefined;
 }
 
+/** The saved copy, or `undefined`: a full or damaged disk must cost the copy, never a load with signal. */
 async function savedFile(address) {
-  const set = await savedSet();
-  // Vary is ignored: the shell answers for every address, and a build file is one file.
-  return set ? set.match(address, { ignoreVary: true }) : undefined;
+  try {
+    const set = await savedSet();
+    // Vary is ignored: the shell answers for every address, and a build file is one file.
+    return set ? await set.match(address, { ignoreVary: true }) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The network's answer, or `saved` when there is none in time, or it is a gateway's. */
+function networkFirst(request, saved) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(saved), NETWORK_WAIT_MS);
+    const answer = (response) => {
+      clearTimeout(timer);
+      resolve(response);
+    };
+    fetch(request).then(
+      (response) => answer(NO_ANSWER.includes(response.status) ? saved : response),
+      () => answer(saved),
+    );
+  });
 }
 
 async function pageLoad(request) {
   const shell = await savedFile(SHELL);
   // Nothing saved: the browser does what it always did, with no time limit of ours.
-  if (!shell) return fetch(request);
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(shell), NETWORK_WAIT_MS);
-    const answer = (response) => {
-      clearTimeout(timer);
-      resolve(response);
-    };
-    fetch(request).then(answer, () => answer(shell));
-  });
+  return shell ? networkFirst(request, shell) : fetch(request);
 }
 
 self.addEventListener("fetch", (event) => {
@@ -100,7 +118,9 @@ self.addEventListener("fetch", (event) => {
     if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request));
     return;
   }
-  if (BUILD_FILE.test(url.pathname)) {
+  if (HASHED_FILE.test(url.pathname)) {
     event.respondWith(savedFile(request.url).then((saved) => saved ?? fetch(request)));
+  } else if (NAMED_FILE.test(url.pathname) && request.cache !== "no-store") {
+    event.respondWith(savedFile(request.url).then((saved) => (saved ? networkFirst(request, saved) : fetch(request))));
   }
 });

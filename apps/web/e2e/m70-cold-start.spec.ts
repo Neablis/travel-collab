@@ -22,12 +22,15 @@ async function forwarder(target: string) {
   const to = new URL(target);
   const sockets = new Set<Socket>();
   let plainWorker = false;
+  let silent = false;
   const server: Server = createServer((incoming, answer) => {
     if (plainWorker && incoming.url === "/sw.js") {
       answer.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
       answer.end('self.addEventListener("install", () => self.skipWaiting());\nself.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));\n');
       return;
     }
+    // A weak signal: the request leaves and nothing ever comes back.
+    if (silent) return;
     const outgoing = forward(
       { host: to.hostname, port: to.port, path: incoming.url, method: incoming.method, headers: incoming.headers },
       (response) => {
@@ -56,6 +59,7 @@ async function forwarder(target: string) {
     shut,
     reopen: () => listen(port),
     servePlainWorker: () => void (plainWorker = true),
+    goSilent: () => void (silent = true),
   };
 }
 
@@ -63,16 +67,29 @@ type App = Awaited<ReturnType<typeof forwarder>>;
 
 /** A context on the forwarder's origin, signed in as the suite's shared user (cookies are not per port). */
 async function phone(browser: Browser, app: App): Promise<BrowserContext> {
-  return browser.newContext({ baseURL: app.origin, storageState: ".auth/alice.json" });
+  const context = await browser.newContext({ baseURL: app.origin, storageState: ".auth/alice.json" });
+  context.on("page", (page) => page.on("pageerror", (error) => void (watching && pageErrors.push(`${page.url()} ${error.message}`))));
+  return context;
 }
 
+/**
+ * Uncaught errors on a phone's pages from the moment it has no server; a screen can still draw around
+ * one, so each test ends on none. Not while it is online and being set up: a trip opened just after a
+ * sign-in can throw React 418 there with or without a worker (KI-2026-12-24-b).
+ */
+let pageErrors: string[] = [];
+let watching = false;
+
+test.beforeEach(() => {
+  pageErrors = [];
+  watching = false;
+});
+
+test.afterEach(() => expect(pageErrors).toEqual([]));
+
 async function goOffline(context: BrowserContext, app: App): Promise<void> {
-  context.on("page", (p) => {
-    p.on("pageerror", (e) => console.log("PAGEERR", e.message, e.stack?.slice(0, 600)));
-    p.on("console", (m) => m.type() === "error" && console.log("CONSOLE", m.text().slice(0, 400)));
-    p.on("requestfailed", (r) => console.log("FAILED", r.url().slice(-90)));
-  });
   await Promise.all(context.pages().map((page) => page.close()));
+  watching = true;
   await context.setOffline(true);
   await app.shut();
   // The witness: the worker itself has no network, or everything below proves nothing.
@@ -185,6 +202,29 @@ test("from scratch with no signal: Home, the trip, each view, the notebook list 
   }
 });
 
+test("from scratch on a signal that neither answers nor fails: the kept trip, within seconds", async ({ browser, baseURL }) => {
+  test.slow();
+  const app = await forwarder(baseURL!);
+  const context = await phone(browser, app);
+  try {
+    const setup = await context.newPage();
+    const tripName = e2eTripName("ColdWeak");
+    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+    await openOnce(context, tripName, tripId);
+    await Promise.all(context.pages().map((page) => page.close()));
+    watching = true;
+    app.goSilent();
+
+    const board = await open(context, `/trips/${tripId}`);
+    // The worker waits 5 seconds for the page, then the shell's reads come from the copy.
+    await expect(board.getByRole("heading", { name: tripName, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(board.getByText(/^Offline — showing your trip as saved at \d\d:\d\d$/)).toBeVisible();
+  } finally {
+    await context.close();
+    await app.shut();
+  }
+});
+
 test("past the idle time, a start with no signal is locked", async ({ browser, baseURL }) => {
   test.slow();
   const app = await forwarder(baseURL!);
@@ -202,6 +242,8 @@ test("past the idle time, a start with no signal is locked", async ({ browser, b
         if (query === "(display-mode: standalone)") Object.defineProperty(list, "matches", { value: true });
         return list;
       };
+      // This script also runs in the new page's first, blank document, which has no storage.
+      if (window.location.protocol === "about:") return;
       localStorage.setItem("caesura_lock_after", "15m");
       localStorage.setItem("caesura_last_active", String(Date.now() - 3_600_000));
     });
@@ -239,6 +281,7 @@ test("after signing out, or another account signing in, a start with no signal d
     }
 
     // Somebody else signs in here: their start draws their own copy, not this one.
+    watching = false;
     await app.reopen();
     await context.setOffline(false);
     const other = await context.newPage();

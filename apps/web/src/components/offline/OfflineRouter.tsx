@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { send } from "@/lib/net";
 import { deviceStore } from "@/lib/offline/device";
+import { setShellReads } from "@/lib/queryCache";
 import { outbox } from "@/lib/offline/outbox";
 import { defaultAdapter, type StoreAdapter } from "@/lib/offline/store";
 import { takePopstate } from "@/lib/popstateFirst";
@@ -24,8 +25,19 @@ const drawnState = () => ({ tcDrawn: true });
 
 const SESSION_WAIT_MS = 8_000;
 const LOADED_KEY = "tc-shell-loaded";
-/** How soon after loading an address properly the shell may not do it again: a server slower than the worker's wait would loop. */
+/**
+ * How soon after loading an address properly the shell may not do it again: a server slower than
+ * the worker's wait would loop. Doubled each time the shell comes back for it, so a long weak
+ * signal does not reload what is being read every minute.
+ */
 const LOAD_AGAIN_AFTER_MS = 60_000;
+const LOAD_AGAIN_MOST_MS = 10 * 60_000;
+// Nothing fires when a weak signal gets better, or when Android's `online` came before requests did.
+const RETRY_FIRST_MS = 2_000;
+const RETRY_MOST_MS = 60_000;
+/** What a reload would take the words or the place from. The lock screen is a dialog too, and may reload. */
+const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const OPEN_DIALOG = '[role="dialog"]:not([data-phase])';
 
 let adapter: StoreAdapter | null = null;
 
@@ -37,6 +49,8 @@ async function askServer(): Promise<{ userId: string | null } | undefined> {
   if (!navigator.onLine) return undefined;
   try {
     const response = await send({ path: "/api/auth/session", cache: "no-store", signal: AbortSignal.timeout(SESSION_WAIT_MS) });
+    // Auth.js never answers this 401: a password in front of the app does, and only a page load asks for it.
+    if (response.status === 401) return { userId: null };
     if (!response.ok) return undefined;
     const session = (await response.json()) as { user?: { id?: string } | null } | null;
     return { userId: session?.user?.id ?? null };
@@ -47,23 +61,32 @@ async function askServer(): Promise<{ userId: string | null } | undefined> {
 
 /**
  * **Leaves the offline shell for the real page**, once the server answers and
- * nothing this account typed is still waiting on the device. A whole load, not a
- * router move: the shell's tree is not this address's. Another account, or
- * nobody, leaves at once: what waits is not theirs to send.
+ * nothing this account typed is still waiting on the device or in a field. A
+ * whole load, not a router move: the shell's tree is not this address's.
+ * Another account, or nobody, leaves at once: what waits is not theirs to send.
+ * Answers `"left"`, or how long to wait before asking again where it knows.
  */
-async function loadProperly(deviceAccount: string | null): Promise<void> {
+async function loadProperly(deviceAccount: string | null): Promise<"left" | number | undefined> {
   const session = await askServer();
-  if (session === undefined) return;
+  if (session === undefined) return undefined;
+  // The server is there: reads are its again, whether or not the page can be left yet.
+  setShellReads(false);
   if (deviceAccount !== null && session.userId === deviceAccount) {
     adapter ??= defaultAdapter();
     // The device's own keys, not the outbox's list, which is empty until it has been read.
-    if ((await adapter.keys()).some((key) => key.startsWith("outbox:"))) return;
+    if ((await adapter.keys()).some((key) => key.startsWith("outbox:"))) return undefined;
+    if (document.activeElement?.matches(TYPING) || document.querySelector(OPEN_DIALOG) !== null) return undefined;
   }
   const address = window.location.href;
-  const last = JSON.parse(sessionStorage.getItem(LOADED_KEY) ?? "null") as { address: string; at: number } | null;
-  if (last?.address === address && Date.now() - last.at < LOAD_AGAIN_AFTER_MS) return;
-  sessionStorage.setItem(LOADED_KEY, JSON.stringify({ address, at: Date.now() }));
+  const last = JSON.parse(sessionStorage.getItem(LOADED_KEY) ?? "null") as { address: string; at: number; times: number } | null;
+  const times = last?.address === address ? last.times : 0;
+  if (times > 0) {
+    const wait = last!.at + Math.min(LOAD_AGAIN_AFTER_MS * 2 ** (times - 1), LOAD_AGAIN_MOST_MS) - Date.now();
+    if (wait > 0) return wait;
+  }
+  sessionStorage.setItem(LOADED_KEY, JSON.stringify({ address, at: Date.now(), times: times + 1 }));
   shellPage.loadAgain();
+  return "left";
 }
 
 /**
@@ -132,6 +155,8 @@ export function OfflineRouter({
   useEffect(() => {
     if (!cold || account === null) return;
     let gone = false;
+    // Before any screen is drawn, so their first reads do not wait on the network.
+    setShellReads(true);
     // The copy first: with no signal a read fails at once, and must find it.
     void Promise.all([loadOfflineScreens(), deviceStore()])
       .then(() => {
@@ -143,18 +168,38 @@ export function OfflineRouter({
       });
     return () => {
       gone = true;
+      setShellReads(false);
     };
   }, [cold, account]);
 
   useEffect(() => {
     if (!cold) return;
-    const attempt = () => void loadProperly(account).catch(() => undefined);
-    attempt();
-    window.addEventListener("online", attempt);
+    let gone = false;
+    let timer: number | undefined;
+    let delay = RETRY_FIRST_MS;
+    const attempt = async () => {
+      window.clearTimeout(timer);
+      const next = await loadProperly(account).catch(() => undefined);
+      if (gone || next === "left") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void attempt(), next ?? delay);
+      if (next === undefined) delay = Math.min(delay * 2, RETRY_MOST_MS);
+    };
+    // The signal back, or the app back in front: start the waits over.
+    const now = () => {
+      delay = RETRY_FIRST_MS;
+      void attempt();
+    };
+    now();
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", now);
     // The last unsent write going is the other moment.
-    const stop = outbox.subscribe(attempt);
+    const stop = outbox.subscribe(() => void attempt());
     return () => {
-      window.removeEventListener("online", attempt);
+      gone = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", now);
       stop();
     };
   }, [cold, account]);

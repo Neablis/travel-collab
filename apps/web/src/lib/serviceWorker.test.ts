@@ -11,7 +11,7 @@ const ORIGIN = "https://app.test";
 
 type Routes = { condition: { urlPattern: string }; source: string }[];
 type Event = {
-  request?: { url: string; method: string; mode: string };
+  request?: { url: string; method: string; mode: string; cache?: string };
   addRoutes?: (rules: Routes) => Promise<void>;
   respondWith?: (answer: Promise<unknown>) => void;
   waitUntil?: (work: Promise<unknown>) => void;
@@ -48,9 +48,9 @@ function loadWorker(sets: Record<string, Record<string, string>> = {}, fetch: (r
 }
 
 /** What the worker answers a request with, or `undefined` when it leaves it to the browser. */
-function answered(w: ReturnType<typeof loadWorker>, path: string, mode = "cors", method = "GET"): Promise<unknown> | undefined {
+function answered(w: ReturnType<typeof loadWorker>, path: string, mode = "cors", method = "GET", cache = "default"): Promise<unknown> | undefined {
   let answer: Promise<unknown> | undefined;
-  w.listeners.get("fetch")?.({ request: { url: new URL(path, ORIGIN).toString(), method, mode }, respondWith: (a) => void (answer = a) });
+  w.listeners.get("fetch")?.({ request: { url: new URL(path, ORIGIN).toString(), method, mode, cache }, respondWith: (a) => void (answer = a) });
   return answer;
 }
 
@@ -133,6 +133,46 @@ describe("what the service worker answers", () => {
   it("leaves a write alone, the unload flush included", () => {
     expect(answered(loadWorker(SAVED, online), "/api/trips/t1/commands/batch", "cors", "POST")).toBeUndefined();
     expect(answered(loadWorker(SAVED, online), "/home", "navigate", "POST")).toBeUndefined();
+  });
+});
+
+// MapLibre's worker, icons and covers keep their names across builds, so the saved copy of one is
+// whatever an earlier build shipped.
+describe("a public file whose name does not change with its content", () => {
+  const WORKER = "/maplibre/maplibre-gl-worker.mjs";
+  const old = { "caesura-code-b1": { ...SAVED["caesura-code-b1"], [WORKER]: "old build's worker" } };
+  const served = (body: string, status = 200) => () => Promise.resolve({ status, body });
+
+  it("comes from the network while it answers, not from the saved set", async () => {
+    expect(await answered(loadWorker(old, served("new build's worker")), WORKER)).toMatchObject({ body: "new build's worker" });
+  });
+
+  it.each([
+    ["no signal", offline],
+    ["a gateway error", served("Bad Gateway", 502)],
+  ])("comes from the saved set with %s", async (_why, fetch) => {
+    expect(await answered(loadWorker(old, fetch), WORKER)).toBe("old build's worker");
+  });
+
+  // The save asks `no-store`: answered from the old set it would copy old bytes into the new one.
+  it("is left to the browser when the save asks past every cache", () => {
+    expect(answered(loadWorker(old, offline), WORKER, "cors", "GET", "no-store")).toBeUndefined();
+  });
+});
+
+describe("when the worker's storage or the server is broken", () => {
+  it.each([502, 503, 504])("a page load answered %s: the shell", async (status) => {
+    expect(await answered(loadWorker(SAVED, () => Promise.resolve({ status })), "/home", "navigate")).toBe("shell b1");
+  });
+
+  it.each([
+    ["/home", "navigate"],
+    [BUILD_FILE, "cors"],
+    ["/maplibre/w.mjs", "cors"],
+  ])("Cache Storage failing leaves %s to the network", async (path, mode) => {
+    const w = loadWorker(SAVED, online);
+    w.caches.keys = () => Promise.reject(new DOMException("corrupt", "UnknownError"));
+    expect(await answered(w, path, mode)).toBe("from the network");
   });
 });
 

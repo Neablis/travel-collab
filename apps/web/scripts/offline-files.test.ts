@@ -28,6 +28,22 @@ describe("offlineFiles", () => {
     ]);
   });
 
+  // Recharts: `lazy()` chunks are in no route's manifest, so one the console also imports looked like the console's own.
+  it("keeps a chunk the console names when a kept file loads it, and what that one loads", () => {
+    const refs: Record<string, string[]> = {
+      "static/chunks/screen.js": ["static/chunks/chart.js"],
+      "static/chunks/chart.js": ["static/chunks/charting.js"],
+    };
+    const list = offlineFiles({
+      staticFiles: ["static/chunks/screen.js", "static/chunks/chart.js", "static/chunks/charting.js", "static/chunks/admin.js"],
+      publicFiles: [],
+      admin: ["static/chunks/chart.js", "static/chunks/charting.js", "static/chunks/admin.js"],
+      others: ["static/chunks/screen.js"],
+      named: (file: string) => refs[file] ?? [],
+    });
+    expect(list).toEqual(["/offline-shell", "/_next/static/chunks/chart.js", "/_next/static/chunks/charting.js", "/_next/static/chunks/screen.js"]);
+  });
+
   it("reads chunk names out of a manifest's text, with or without the /_next prefix", () => {
     expect(chunksNamed('{"a":["/_next/static/chunks/a.js","static/chunks/b.css"],"s":"server/chunks/ssr/c.js"}')).toEqual([
       "static/chunks/a.js",

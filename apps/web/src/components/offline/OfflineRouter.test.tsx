@@ -424,4 +424,51 @@ describe("OfflineRouter in the offline shell", () => {
     shell();
     await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
   });
+
+  // Android can fire `online` when the radio attaches, before a request gets through.
+  it("asks again after a read that failed, with no further event", async () => {
+    vi.useFakeTimers();
+    try {
+      setOnLine(false);
+      shell();
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+          .mockImplementation(async () => new Response(JSON.stringify({ user: { id: "acct-a" } }))),
+      );
+      await act(async () => setOnLine(true));
+      expect(loadAgain).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(loadAgain).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not reload over a field being typed in, and does once it is left", async () => {
+    vi.useFakeTimers();
+    const field = document.body.appendChild(document.createElement("textarea"));
+    try {
+      field.focus();
+      session("acct-a");
+      shell();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(loadAgain).not.toHaveBeenCalled();
+      field.blur();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(loadAgain).toHaveBeenCalledTimes(1);
+    } finally {
+      field.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  // The preview's password, asked again after the browser was killed: only a page load can ask for it.
+  it("loads properly when something in front of the app wants a password", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
+    shell();
+    await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
+  });
 });

@@ -17,6 +17,7 @@ import {
   subscribeQueryCache,
   writesSettled,
   attachDeviceStore,
+  setShellReads,
 } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import type { ApiResult } from "@/lib/apiClient";
@@ -1183,5 +1184,45 @@ describe("a reader joining a read that is being kept", () => {
     slow.release();
     expect(await joined).toEqual({ ok: true, value: 1 });
     expect(keeping).toHaveBeenCalledWith(1);
+  });
+});
+
+// The offline shell on a weak signal: the server neither answers nor fails.
+describe("reads in the offline shell", () => {
+  const never = () => new Promise<ApiResult<never>>(() => undefined);
+  const access = tripAccessFixture({ tripId: TRIP });
+
+  beforeEach(async () => {
+    const store = await openDeviceStore("acct-a", memoryAdapter());
+    await store.write(tripKeys.access(TRIP), access);
+    attachDeviceStore(store);
+    setShellReads(true);
+  });
+  afterEach(() => {
+    setShellReads(false);
+    attachDeviceStore(null);
+  });
+
+  it("answers from the copy without waiting for the network", async () => {
+    let got: unknown = "nothing yet";
+    void cachedRead(tripKeys.access(TRIP), never).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(got).toEqual({ ok: true, value: access });
+  });
+
+  it("fails a read with no copy after 3 seconds, so a screen waiting on it beside others draws", async () => {
+    let got: unknown = "nothing yet";
+    void cachedRead(tripKeys.history(TRIP), never).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(got).toBe("nothing yet");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got).toMatchObject({ ok: false, error: { status: 0 } });
+  });
+
+  it("leaves a read that must be the server's own word waiting for it", async () => {
+    let got: unknown = "nothing yet";
+    void cachedRead(tripKeys.access(TRIP), never, { authoritative: true }).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(got).toBe("nothing yet");
   });
 });

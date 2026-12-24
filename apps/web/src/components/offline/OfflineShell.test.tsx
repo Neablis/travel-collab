@@ -18,6 +18,7 @@ vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 import { OfflineShell } from "./OfflineShell";
 
 async function kept(...keys: string[]): Promise<void> {
+  document.cookie = "tc_signed_in=1; Path=/";
   device.adapter = memoryAdapter();
   await device.adapter.setAccount("acct-a");
   for (const key of keys) await device.adapter.put({ key, value: {}, savedAt: 0, schemaVersion: 1 });
@@ -27,6 +28,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.localStorage.clear();
+  document.cookie = "tc_signed_in=; Path=/; Max-Age=0";
 });
 
 describe("OfflineShell", () => {
@@ -34,6 +36,14 @@ describe("OfflineShell", () => {
     await kept("trips:list");
     render(<OfflineShell />);
     expect(await screen.findByText("drawn for acct-a")).toBeTruthy();
+  });
+
+  // A wipe that failed or timed out at sign-out leaves the copy; the hint is cleared before it, at once.
+  it("draws nothing of a copy nobody is signed in to", async () => {
+    await kept("trips:list");
+    document.cookie = "tc_signed_in=; Path=/; Max-Age=0";
+    render(<OfflineShell />);
+    expect(await screen.findByText(/^No trip is saved on this phone/)).toBeTruthy();
   });
 
   it.each([

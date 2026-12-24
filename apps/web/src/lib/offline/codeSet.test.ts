@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { COMPLETE_URL, saveCodeSet } from "./codeSet";
+import { codeSetProgress, COMPLETE_URL, saveCodeSet } from "./codeSet";
 
 // A half-saved set, or one with a sign-in page saved in the shell's place, would open with no
 // signal as a broken app. So a set is marked complete only when every file is the file.
@@ -14,6 +14,7 @@ function storage() {
     return {
       match: async (address: string) => (entries.has(path(address)) ? new Response(entries.get(path(address))) : undefined),
       put: async (address: string, response: Response) => void entries.set(path(address), await response.text()),
+      delete: async (address: string) => entries.delete(path(address)),
     };
   };
   const store = {
@@ -86,6 +87,38 @@ describe("saveCodeSet", () => {
     expect(sets.get("caesura-code-b1")!.has(COMPLETE_URL)).toBe(true);
     expect(sets.get("caesura-code-b2")!.has(COMPLETE_URL)).toBe(false);
     expect(sets.get("caesura-code-b2")!.has("/offline-shell")).toBe(false);
+  });
+
+  it("drops another build's half-saved set before saving, and keeps the whole one", async () => {
+    const { sets, store } = storage();
+    server("b1", FILES);
+    await saveCodeSet(store);
+    server("b2", FILES, { "/offline-shell": () => new Response("", { status: 500 }) });
+    await saveCodeSet(store);
+    server("b3", FILES, { "/offline-shell": () => new Response("", { status: 500 }) });
+    await saveCodeSet(store);
+    expect([...sets.keys()]).toEqual(["caesura-code-b1", "caesura-code-b3"]);
+  });
+
+  // A rolling deploy: the new list from one container, the old page from the other.
+  it("does not keep a shell that names another build", async () => {
+    const { sets, store } = storage();
+    server("b2", FILES, { "/offline-shell": () => new Response("<html>b1</html>") });
+    expect(await saveCodeSet(store)).toBe("failed");
+    expect(sets.get("caesura-code-b2")!.has(COMPLETE_URL)).toBe(false);
+    expect(sets.get("caesura-code-b2")!.has("/offline-shell")).toBe(false);
+  });
+
+  it("says how far the save has got, and when it is whole", async () => {
+    const { store } = storage();
+    server("b1", FILES, { "/_next/static/chunks/a.js": () => new Response("", { status: 500 }) });
+    await saveCodeSet(store);
+    expect(await codeSetProgress(store)).toEqual({ saved: 1, total: 2, complete: false });
+    server("b1", FILES);
+    await saveCodeSet(store);
+    expect(await codeSetProgress(store)).toEqual({ saved: 2, total: 2, complete: true });
+    server("b1", FILES, { "/offline-files.json": () => new Response("", { status: 500 }) });
+    expect(await codeSetProgress(store)).toMatchObject({ complete: true });
   });
 
   it("does not mark complete a set a deploy landed in the middle of", async () => {

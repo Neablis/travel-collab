@@ -5,7 +5,8 @@
 // Turbopack's output does not say which chunks a screen needs: a route's
 // manifest names its entry chunks, not what they `import()` later. So every
 // built file is listed, less what only the operator console uses and what
-// nothing loads.
+// nothing loads. A `lazy()` chunk is in no manifest at all, so one the console
+// also imports looks like the console's own: whatever a listed file names stays.
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
@@ -22,11 +23,19 @@ export function chunksNamed(text) {
 /**
  * The list the app saves: `staticFiles` are paths under `.next/` (`static/…`),
  * `publicFiles` paths under `public/`, `admin` and `others` the chunks named by
- * the console's routes and by every other route.
+ * the console's routes and by every other route, `named` the chunks a built
+ * file's own text loads.
+ *
+ * @param {{ staticFiles: string[], publicFiles: string[], admin: string[], others: string[], named?: (file: string) => string[] }} input
  */
-export function offlineFiles({ staticFiles, publicFiles, admin, others }) {
+export function offlineFiles({ staticFiles, publicFiles, admin, others, named = () => [] }) {
   const kept = new Set(others);
   const adminOnly = new Set(admin.filter((file) => !kept.has(file)));
+  // Grows as it is walked: a chunk brought back is read for what it loads in turn.
+  const loading = staticFiles.filter((file) => !adminOnly.has(file));
+  for (const file of loading) {
+    for (const chunk of named(file)) if (adminOnly.delete(chunk)) loading.push(chunk);
+  }
   const built = staticFiles
     .filter((file) => !adminOnly.has(file) && !file.endsWith(".map"))
     // MapLibre's copies beside the chunks are never loaded: the map's worker is `public/maplibre/`.
@@ -62,11 +71,17 @@ async function main() {
     into.push(...chunksNamed(manifestText(await readFile(join(routes, file), "utf8"))));
   }
   const publicRoot = join(app, "public");
+  const staticFiles = (await filesUnder(join(next, "static"))).map((file) => `static/${file}`);
+  const loads = new Map();
+  for (const file of staticFiles.filter((f) => f.endsWith(".js") || f.endsWith(".css"))) {
+    loads.set(file, chunksNamed(await readFile(join(next, file), "utf8")));
+  }
   const files = offlineFiles({
-    staticFiles: (await filesUnder(join(next, "static"))).map((file) => `static/${file}`),
+    staticFiles,
     publicFiles: await filesUnder(publicRoot),
     admin,
     others,
+    named: (file) => loads.get(file) ?? [],
   });
   const build = (await readFile(join(next, "BUILD_ID"), "utf8")).trim();
   await writeFile(join(publicRoot, "offline-files.json"), JSON.stringify({ build, files }));

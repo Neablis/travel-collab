@@ -308,7 +308,7 @@ const nextConfig: NextConfig = {
       headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; sandbox" }],
     },
     {
-      // The manifest is static (`src/app/manifest.ts` reads nothing per
+      // The manifest is static (`app/manifest.webmanifest` reads nothing per
       // request), yet Next serves it `max-age=0, must-revalidate`, so every
       // page load revalidated it — and Lighthouse found it at the end of the
       // landing page's critical request chain. A day is safe because nothing

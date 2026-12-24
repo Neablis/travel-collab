@@ -16,6 +16,7 @@ export const CODE_CACHE_PREFIX = "caesura-code-";
 export const COMPLETE_URL = "/offline-complete";
 
 const LIST_URL = "/offline-files.json";
+const SHELL_URL = "/offline-shell";
 const AT_ONCE = 4;
 const HASHED = "/_next/static/";
 
@@ -40,6 +41,12 @@ export async function saveCodeSet(store: CacheStorage = caches): Promise<CodeSet
   try {
     const { build, files } = await listed();
     const name = `${CODE_CACHE_PREFIX}${build}`;
+    // Half-saved sets of other builds only take room, which a full disk has none of.
+    for (const other of await store.keys()) {
+      if (other.startsWith(CODE_CACHE_PREFIX) && other !== name && !(await (await store.open(other)).match(COMPLETE_URL))) {
+        await store.delete(other);
+      }
+    }
     const cache = await store.open(name);
     if (await cache.match(COMPLETE_URL)) return "current";
     const queue = [...files];
@@ -57,7 +64,13 @@ export async function saveCodeSet(store: CacheStorage = caches): Promise<CodeSet
       broken = true;
       throw error;
     })));
-    // A deploy while saving would pair one build's shell with another's chunks.
+    // A deploy while saving would pair one build's shell with another's chunks. The shell names its
+    // build, which catches two containers answering during a rolling deploy.
+    const shell = await cache.match(SHELL_URL, { ignoreVary: true });
+    if (shell && !(await shell.text()).includes(build)) {
+      await cache.delete(SHELL_URL);
+      return "failed";
+    }
     if ((await listed()).build !== build) return "failed";
     await cache.put(COMPLETE_URL, new Response(build));
     for (const other of await store.keys()) {
@@ -68,4 +81,28 @@ export async function saveCodeSet(store: CacheStorage = caches): Promise<CodeSet
     // No signal, a full disk, a file gone: what was saved stays, and the next start tries again.
     return "failed";
   }
+}
+
+export type CodeSetProgress = { saved: number; total: number; complete: boolean };
+
+/** How much of this build's code is saved. With no server to ask, whether some earlier set is whole. */
+export async function codeSetProgress(store: CacheStorage = caches): Promise<CodeSetProgress> {
+  const names = (await store.keys()).filter((name) => name.startsWith(CODE_CACHE_PREFIX));
+  let list: Awaited<ReturnType<typeof listed>>;
+  try {
+    list = await listed();
+  } catch {
+    for (const name of names) {
+      if (await (await store.open(name)).match(COMPLETE_URL)) return { saved: 0, total: 0, complete: true };
+    }
+    return { saved: 0, total: 0, complete: false };
+  }
+  const { build, files } = list;
+  const name = `${CODE_CACHE_PREFIX}${build}`;
+  if (!names.includes(name)) return { saved: 0, total: files.length, complete: false };
+  const cache = await store.open(name);
+  if (await cache.match(COMPLETE_URL)) return { saved: files.length, total: files.length, complete: true };
+  let saved = 0;
+  for (const path of files) if (await cache.match(path, { ignoreVary: true })) saved += 1;
+  return { saved, total: files.length, complete: false };
 }
