@@ -83,7 +83,21 @@ export async function saveCodeSet(store: CacheStorage = caches): Promise<CodeSet
   }
 }
 
-export type CodeSetProgress = { saved: number; total: number; complete: boolean };
+/** `build` is the server's, or `null` when it could not be asked. */
+export type CodeSetProgress = { saved: number; total: number; complete: boolean; build: string | null };
+
+/** Every set on this device, half-saved ones included, with how many files each holds. */
+export async function codeSets(store: CacheStorage = caches): Promise<{ build: string; files: number; complete: boolean }[]> {
+  const names = (await store.keys()).filter((name) => name.startsWith(CODE_CACHE_PREFIX));
+  return Promise.all(
+    names.map(async (name) => {
+      const cache = await store.open(name);
+      const complete = (await cache.match(COMPLETE_URL)) !== undefined;
+      // The mark is an entry too, and no file.
+      return { build: name.slice(CODE_CACHE_PREFIX.length), files: (await cache.keys()).length - (complete ? 1 : 0), complete };
+    }),
+  );
+}
 
 /** How much of this build's code is saved. With no server to ask, whether some earlier set is whole. */
 export async function codeSetProgress(store: CacheStorage = caches): Promise<CodeSetProgress> {
@@ -93,16 +107,16 @@ export async function codeSetProgress(store: CacheStorage = caches): Promise<Cod
     list = await listed();
   } catch {
     for (const name of names) {
-      if (await (await store.open(name)).match(COMPLETE_URL)) return { saved: 0, total: 0, complete: true };
+      if (await (await store.open(name)).match(COMPLETE_URL)) return { saved: 0, total: 0, complete: true, build: null };
     }
-    return { saved: 0, total: 0, complete: false };
+    return { saved: 0, total: 0, complete: false, build: null };
   }
   const { build, files } = list;
   const name = `${CODE_CACHE_PREFIX}${build}`;
-  if (!names.includes(name)) return { saved: 0, total: files.length, complete: false };
+  if (!names.includes(name)) return { saved: 0, total: files.length, complete: false, build };
   const cache = await store.open(name);
-  if (await cache.match(COMPLETE_URL)) return { saved: files.length, total: files.length, complete: true };
+  if (await cache.match(COMPLETE_URL)) return { saved: files.length, total: files.length, complete: true, build };
   let saved = 0;
   for (const path of files) if (await cache.match(path, { ignoreVary: true })) saved += 1;
-  return { saved, total: files.length, complete: false };
+  return { saved, total: files.length, complete: false, build };
 }

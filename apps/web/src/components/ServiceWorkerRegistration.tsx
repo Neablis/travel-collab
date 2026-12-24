@@ -22,15 +22,20 @@ const RETRY_MOST_MS = 5 * 60_000;
  *
  * `updateViaCache: "none"` makes every update check fetch `sw.js` past the HTTP
  * cache, whatever headers it was served with, so a fixed worker reaches every
- * installed copy on its next navigation.
+ * installed copy the next time it opens a page with a signal.
  */
 export function ServiceWorkerRegistration() {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch((error: unknown) => {
-      // Not installable is all a failure costs; the page itself is unaffected.
-      console.warn("service worker registration failed", error);
-    });
+    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).then(
+      // Asked for now: left to itself the browser looks only once the page has been quiet, seconds after
+      // the files below are saved, and a phone that goes offline in between still has the old worker.
+      (registration) => registration.update().catch(() => undefined),
+      (error: unknown) => {
+        // Not installable is all a failure costs; the page itself is unaffected.
+        console.warn("service worker registration failed", error);
+      },
+    );
   }, []);
 
   // Asked again on each change of screen until it has been done once: the hint is set after the

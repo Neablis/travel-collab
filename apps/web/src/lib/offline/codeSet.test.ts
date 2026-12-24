@@ -113,10 +113,10 @@ describe("saveCodeSet", () => {
     const { store } = storage();
     server("b1", FILES, { "/_next/static/chunks/a.js": () => new Response("", { status: 500 }) });
     await saveCodeSet(store);
-    expect(await codeSetProgress(store)).toEqual({ saved: 1, total: 2, complete: false });
+    expect(await codeSetProgress(store)).toEqual({ saved: 1, total: 2, complete: false, build: "b1" });
     server("b1", FILES);
     await saveCodeSet(store);
-    expect(await codeSetProgress(store)).toEqual({ saved: 2, total: 2, complete: true });
+    expect(await codeSetProgress(store)).toEqual({ saved: 2, total: 2, complete: true, build: "b1" });
     server("b1", FILES, { "/offline-files.json": () => new Response("", { status: 500 }) });
     expect(await codeSetProgress(store)).toMatchObject({ complete: true });
   });

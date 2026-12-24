@@ -19,6 +19,7 @@ describe("offlineFiles", () => {
     });
     expect(list).toEqual([
       "/offline-shell",
+      "/offline-status",
       "/_next/static/chunks/lazy.js",
       "/_next/static/chunks/shared.js",
       "/_next/static/media/font.woff2",
@@ -41,7 +42,7 @@ describe("offlineFiles", () => {
       others: ["static/chunks/screen.js"],
       named: (file: string) => refs[file] ?? [],
     });
-    expect(list).toEqual(["/offline-shell", "/_next/static/chunks/chart.js", "/_next/static/chunks/charting.js", "/_next/static/chunks/screen.js"]);
+    expect(list).toEqual(["/offline-shell", "/offline-status", "/_next/static/chunks/chart.js", "/_next/static/chunks/charting.js", "/_next/static/chunks/screen.js"]);
   });
 
   it("reads chunk names out of a manifest's text, with or without the /_next prefix", () => {

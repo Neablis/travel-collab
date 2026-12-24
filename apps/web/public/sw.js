@@ -3,16 +3,21 @@
 // served as a plain public file. It makes the app installable and opens it with
 // no signal.
 //
-// **It answers two kinds of request, and nothing else** (`src/lib/serviceWorker.test.ts`
+// **It answers three kinds of request, and nothing else** (`src/lib/serviceWorker.test.ts`
 // runs THIS file and pins them):
 //
 // - A page load of an app address: the network first. If that fails, or gives no
 //   answer in 5 seconds, the saved offline shell (`app/offline-shell`), which
-//   draws the address from the device copy. Sign-in, invites, public pages,
+//   draws the address from the device copy. Sign-in, invites, shared pages,
 //   `/admin`, `/api` and `/monitoring` are left to the browser. The server's
 //   answer is never saved, so a redirect to sign-in never is. A 502, 503 or 504
 //   (a deploy, a gateway) is no answer: the shell beats it. Maintenance mode's 503
 //   says what it is in a header, and its notice is shown.
+// - A page load the installed app itself leads to, only once it has failed: `/`,
+//   which is where an older install starts and nothing the server says can move
+//   (it goes on to Home), and Playbooks, which the tab bar links to. Left alone,
+//   each ends on the browser's own "You're offline", with no way to a saved trip.
+//   `/offline-status` answers with its own saved page.
 // - Build files. The page saves them as one set (`lib/offline/codeSet.ts`); this
 //   file only reads a set that is complete. `/_next/static/` names change with
 //   their content, so the saved copy comes first. MapLibre's worker, the icons
@@ -31,6 +36,9 @@
 // never cached (`updateViaCache: "none"`), it skips the wait and claims the open
 // pages, so the next navigation of every installed copy drops the listener.
 //
+// A page load or build file that got no answer is noted (`lib/offline/lastFailure.ts`
+// reads it for `/offline-status`): a phone has no console to look in.
+//
 // Activation deletes every `caesura-static-*` cache, which M39's first worker
 // filled and nothing reads.
 
@@ -40,9 +48,16 @@ const COMPLETE = "/offline-complete";
 const SHELL = "/offline-shell";
 const NETWORK_WAIT_MS = 5000;
 const APP_ADDRESS = /^\/(?:home|plans|account|trips\/[^/]+)(?:\/|$)/;
+const HOME = "/home";
+const STATUS = "/offline-status";
+const PLAYBOOKS = /^\/playbooks(?:\/|$)/;
 const HASHED_FILE = /^\/_next\/static\//;
 const NAMED_FILE = /^\/(?:maplibre|icons|offline-covers)\//;
 const NO_ANSWER = [502, 503, 504];
+// Shared with `lib/offline/lastFailure.ts`.
+const LOG = "caesura-offline-log";
+const LAST_PAGE = "/last-page";
+const LAST_REQUEST = "/last-request";
 // Set by `lib/maintenance.ts`. A shell drawn over it would hide the notice and reload against it.
 const MAINTENANCE = "x-caesura-maintenance";
 
@@ -91,25 +106,67 @@ async function savedFile(address) {
   }
 }
 
+/** Keeps the last thing that got no answer. Best effort: it must never cost the answer. */
+async function note(slot, request, reason) {
+  try {
+    // No query, and no share or invite token (43 characters; an id is 36): the note is shown on screen.
+    const address = new URL(request.url).pathname.replace(/[^/]{40,}/g, "…");
+    await (await caches.open(LOG)).put(slot, new Response(JSON.stringify({ address, reason, at: Date.now() })));
+  } catch {}
+}
+
+const why = (error) => `no answer (${error?.message ?? "unknown"})`;
+
 /** The network's answer, or `saved` when there is none in time, or it is a gateway's. */
-function networkFirst(request, saved) {
+function networkFirst(request, saved, failed) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(saved), NETWORK_WAIT_MS);
-    const answer = (response) => {
+    let shown = false;
+    const useSaved = (reason) => {
+      // The wait ran out first: the event is over, and takes no more work.
+      if (shown) return;
+      shown = true;
       clearTimeout(timer);
-      resolve(response);
+      failed(`${reason}; showed the saved copy`);
+      resolve(saved);
     };
+    const timer = setTimeout(() => useSaved("no answer in 5 seconds"), NETWORK_WAIT_MS);
     fetch(request).then(
-      (response) => answer(NO_ANSWER.includes(response.status) && !response.headers.has(MAINTENANCE) ? saved : response),
-      () => answer(saved),
+      (response) => {
+        if (NO_ANSWER.includes(response.status) && !response.headers.has(MAINTENANCE)) return useSaved(`the server answered ${response.status}`);
+        clearTimeout(timer);
+        resolve(response);
+      },
+      (error) => useSaved(why(error)),
     );
   });
 }
 
-async function pageLoad(request) {
-  const shell = await savedFile(SHELL);
+/** The network's answer, whatever and whenever it is; a failure is noted and stays a failure. */
+async function fromNetwork(request, failed) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    failed(`${why(error)}; nothing was saved to show`);
+    throw error;
+  }
+}
+
+async function pageLoad(request, address, failed) {
+  const saved = await savedFile(address);
   // Nothing saved: the browser does what it always did, with no time limit of ours.
-  return shell ? networkFirst(request, shell) : fetch(request);
+  return saved ? networkFirst(request, saved, failed) : fromNetwork(request, failed);
+}
+
+/** A public page: `instead` stands in only for a load that failed, never for a slow or a refused one. */
+async function publicPage(request, instead, failed) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    const shell = await savedFile(SHELL);
+    failed(`${why(error)}; ${shell ? "showed the saved copy" : "nothing was saved to show"}`);
+    if (!shell) throw error;
+    return instead(shell);
+  }
 }
 
 self.addEventListener("fetch", (event) => {
@@ -117,13 +174,33 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  const failed = (slot) => (reason) => event.waitUntil(note(slot, request, reason));
   if (request.mode === "navigate") {
-    if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request));
+    const page = failed(LAST_PAGE);
+    if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, page));
+    // Not noted: the page that shows the note would replace it with itself.
+    else if (url.pathname === STATUS) event.respondWith(pageLoad(request, STATUS, () => undefined));
+    else if (url.pathname === "/") event.respondWith(publicPage(request, () => Response.redirect(new URL(HOME, self.location.href), 302), page));
+    else if (PLAYBOOKS.test(url.pathname)) event.respondWith(publicPage(request, (shell) => shell, page));
+    else if (self.navigator.onLine === false) page("left to the browser: the app does not open this address with no signal");
     return;
   }
   if (HASHED_FILE.test(url.pathname)) {
-    event.respondWith(savedFile(request.url).then((saved) => saved ?? fetch(request)));
+    event.respondWith(savedFile(request.url).then((saved) => saved ?? fromNetwork(request, failed(LAST_REQUEST))));
   } else if (NAMED_FILE.test(url.pathname) && request.cache !== "no-store") {
-    event.respondWith(savedFile(request.url).then((saved) => (saved ? networkFirst(request, saved) : fetch(request))));
+    event.respondWith(
+      savedFile(request.url).then((saved) => (saved ? networkFirst(request, saved, failed(LAST_REQUEST)) : fromNetwork(request, failed(LAST_REQUEST)))),
+    );
   }
+});
+
+// `/offline-status` asks which build this worker would open with. A worker from before this says nothing.
+self.addEventListener("message", (event) => {
+  if (event.data !== "which-build") return;
+  event.waitUntil(
+    (async () => {
+      const marker = await savedFile(COMPLETE);
+      event.ports[0]?.postMessage({ build: marker ? await marker.text() : null });
+    })(),
+  );
 });

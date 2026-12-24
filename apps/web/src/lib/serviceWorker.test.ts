@@ -20,18 +20,21 @@ type Event = {
 /** Named caches in creation order, as `CacheStorage` keeps them. */
 function cacheStorage(sets: Record<string, Record<string, string>>) {
   const deleted: string[] = [];
+  const noted: Record<string, { address: string; reason: string }> = {};
   return {
     deleted,
+    noted,
     keys: async () => Object.keys(sets),
     delete: async (name: string) => deleted.push(name),
     open: async (name: string) => ({
       match: async (address: string) => sets[name]?.[new URL(address, ORIGIN).pathname],
+      put: async (address: string, response: Response) => void (noted[address] = (await response.json()) as { address: string; reason: string }),
     }),
   };
 }
 
 /** Evaluates the worker script and hands back the listeners it registered. */
-function loadWorker(sets: Record<string, Record<string, string>> = {}, fetch: (request: unknown) => Promise<unknown> = vi.fn()) {
+function loadWorker(sets: Record<string, Record<string, string>> = {}, fetch: (request: unknown) => Promise<unknown> = vi.fn(), onLine = true) {
   const listeners = new Map<string, (event: Event) => void>();
   const skipWaiting = vi.fn();
   const claim = vi.fn(async () => undefined);
@@ -40,9 +43,10 @@ function loadWorker(sets: Record<string, Record<string, string>> = {}, fetch: (r
     skipWaiting,
     clients: { claim },
     location: new URL(`${ORIGIN}/sw.js`),
+    navigator: { onLine },
   };
   const caches = cacheStorage(sets);
-  const sandbox = vm.createContext({ self, URL, caches, fetch, setTimeout, clearTimeout });
+  const sandbox = vm.createContext({ self, URL, caches, fetch, Response, setTimeout, clearTimeout });
   vm.runInContext(readFileSync(join(process.cwd(), "public/sw.js"), "utf8"), sandbox);
   return { listeners, skipWaiting, claim, caches };
 }
@@ -50,7 +54,7 @@ function loadWorker(sets: Record<string, Record<string, string>> = {}, fetch: (r
 /** What the worker answers a request with, or `undefined` when it leaves it to the browser. */
 function answered(w: ReturnType<typeof loadWorker>, path: string, mode = "cors", method = "GET", cache = "default"): Promise<unknown> | undefined {
   let answer: Promise<unknown> | undefined;
-  w.listeners.get("fetch")?.({ request: { url: new URL(path, ORIGIN).toString(), method, mode, cache }, respondWith: (a) => void (answer = a) });
+  w.listeners.get("fetch")?.({ request: { url: new URL(path, ORIGIN).toString(), method, mode, cache }, respondWith: (a) => void (answer = a), waitUntil: () => undefined });
   return answer;
 }
 
@@ -113,11 +117,34 @@ describe("what the service worker answers", () => {
     expect(answered(loadWorker(SAVED, online), path)).toBeDefined();
   });
 
+  // An install made before Home moved starts at `/`, and nothing the server says changes that.
+  it("a page load of / with no signal: Home, which the shell can draw", async () => {
+    const answer = (await answered(loadWorker(SAVED, offline), "/", "navigate")) as Response;
+    expect(answer.headers.get("location")).toBe(`${ORIGIN}/home`);
+  });
+
+  // Public pages: only a load that failed is answered, never a slow one or a gateway's.
+  it.each(["/", "/playbooks", "/playbooks/day/d1"])("a page load of %s the server answers: that answer, whatever it is", async (path) => {
+    const gateway = { status: 502, headers: new Headers() };
+    expect(await answered(loadWorker(SAVED, () => Promise.resolve(gateway)), path, "navigate")).toBe(gateway);
+  });
+
+  it("a page load of /playbooks with no signal: the shell", async () => {
+    expect(await answered(loadWorker(SAVED, offline), "/playbooks", "navigate")).toBe("shell b1");
+  });
+
+  it("a page load of /offline-status with no signal: its own saved page", async () => {
+    const sets = { "caesura-code-b1": { ...SAVED["caesura-code-b1"], "/offline-status": "status b1" } };
+    expect(await answered(loadWorker(sets, offline), "/offline-status", "navigate")).toBe("status b1");
+  });
+
+  it.each(["/", "/playbooks", "/offline-status"])("a page load of %s with nothing saved: the browser's own", async (path) => {
+    await expect(answered(loadWorker({}, offline), path, "navigate")).rejects.toThrow("Failed to fetch");
+  });
+
   it.each([
-    ["/", "navigate"],
     ["/signin?callbackUrl=%2Fhome", "navigate"],
     ["/invite/tok", "navigate"],
-    ["/playbooks", "navigate"],
     ["/s/tok", "navigate"],
     ["/admin", "navigate"],
     ["/api/auth/session", "navigate"],
@@ -178,6 +205,38 @@ describe("when the worker's storage or the server is broken", () => {
     const w = loadWorker(SAVED, online);
     w.caches.keys = () => Promise.reject(new DOMException("corrupt", "UnknownError"));
     expect(await answered(w, path, mode)).toBe("from the network");
+  });
+});
+
+// `/offline-status` shows it: a phone has no console to look in.
+describe("what the worker notes of a load that got no answer", () => {
+  it.each([
+    ["/trips/t1?view=Map", SAVED, "/trips/t1", "no answer (Failed to fetch); showed the saved copy"],
+    ["/home", {}, "/home", "no answer (Failed to fetch); nothing was saved to show"],
+    [`/invite/${"x".repeat(43)}`, SAVED, "/invite/…", "left to the browser: the app does not open this address with no signal"],
+  ])("%s", async (path, sets, address, reason) => {
+    const w = loadWorker(sets, offline, false);
+    await answered(w, path, "navigate")?.catch(() => undefined);
+    await vi.waitFor(() => expect(w.caches.noted["/last-page"]).toMatchObject({ address, reason }));
+  });
+
+  // The event is over once the shell is shown, and a note on it then would throw.
+  it("the wait that ran out, and not the failure that comes after it", async () => {
+    vi.useFakeTimers();
+    let fail: (error: Error) => void = () => undefined;
+    const w = loadWorker(SAVED, () => new Promise((_resolve, reject) => void (fail = reject)));
+    const answer = answered(w, "/home", "navigate");
+    await vi.advanceTimersByTimeAsync(5000);
+    await answer;
+    fail(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.caches.noted["/last-page"]?.reason).toBe("no answer in 5 seconds; showed the saved copy");
+  });
+
+  it("nothing of the page that shows the note", async () => {
+    const w = loadWorker(SAVED, offline, false);
+    await answered(w, "/offline-status", "navigate")?.catch(() => undefined);
+    expect(w.caches.noted).toEqual({});
   });
 });
 

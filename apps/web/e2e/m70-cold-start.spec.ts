@@ -58,7 +58,7 @@ async function forwarder(target: string) {
     origin: `http://${to.hostname}:${port}`,
     shut,
     reopen: () => listen(port),
-    servePlainWorker: () => void (plainWorker = true),
+    servePlainWorker: (plain = true) => void (plainWorker = plain),
     goSilent: (path: (path: string) => boolean = () => true) => void (silent = path),
   };
 }
@@ -196,6 +196,85 @@ test("from scratch with no signal: Home, the trip, each view, the notebook list 
     await loaded;
     await expect(notebook.getByRole("heading", { name: /^Overview/, level: 1 })).toBeVisible();
     await expect(notebook.getByText(/^Offline — /)).toHaveCount(0);
+  } finally {
+    await context.close();
+    await app.shut();
+  }
+});
+
+// An installed app opens at the address its install recorded, which the server cannot change: `/` for one
+// made before Home moved. Found on a phone: the browser's own "You're offline", and no way to a trip.
+test("from scratch at the root, where an older install starts: Home, and what the status page says", async ({ browser, baseURL }) => {
+  test.slow();
+  const app = await forwarder(baseURL!);
+  const context = await phone(browser, app);
+  try {
+    const setup = await context.newPage();
+    const tripName = e2eTripName("ColdRoot");
+    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+    await openOnce(context, tripName, tripId);
+
+    await goOffline(context, app);
+    const root = await open(context, "/");
+    await expect(root).toHaveURL(/\/home$/);
+    await expect(root.getByRole("link", { name: tripName })).toBeVisible();
+
+    const status = await open(context, "/offline-status");
+    await expect(status.getByRole("status")).toHaveText("Offline files saved");
+    await expect(status.getByRole("listitem").filter({ hasText: tripName })).toBeVisible();
+  } finally {
+    await context.close();
+    await app.shut();
+  }
+});
+
+test("a tab that leads out of what is saved says it needs a connection, and leads back", async ({ browser, baseURL }) => {
+  test.slow();
+  const app = await forwarder(baseURL!);
+  const context = await phone(browser, app);
+  try {
+    const setup = await context.newPage();
+    const tripName = e2eTripName("ColdTabs");
+    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+    await openOnce(context, tripName, tripId);
+
+    // Only the server goes: the browser still says it is online, as a phone does for a while.
+    const tabs = await open(context, "/home");
+    await tabs.setViewportSize({ width: 411, height: 852 });
+    await expect(tabs.getByRole("link", { name: tripName })).toBeVisible();
+    watching = true;
+    await app.shut();
+    const bar = tabs.getByRole("navigation", { name: "Phone navigation" });
+    await bar.getByRole("link", { name: "Playbooks" }).click();
+    await expect(tabs.getByText("This screen needs a connection.")).toBeVisible();
+    await bar.getByRole("link", { name: "Trips" }).click();
+    await expect(tabs.getByRole("link", { name: tripName })).toBeVisible();
+  } finally {
+    await context.close();
+    await app.shut();
+  }
+});
+
+// The browser looks for a newer worker only once a page has been quiet for a while, and the files were
+// saved well before that: "saved" was said while a worker that answers nothing was still in charge.
+test("once the status page says the files are saved, the app opens, though the phone had an older worker", async ({ browser, baseURL }) => {
+  test.slow();
+  const app = await forwarder(baseURL!);
+  const context = await phone(browser, app);
+  try {
+    app.servePlainWorker();
+    const setup = await context.newPage();
+    const tripName = e2eTripName("ColdOldWorker");
+    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+    await openOnce(context, tripName, tripId);
+    await Promise.all(context.pages().map((page) => page.close()));
+
+    app.servePlainWorker(false);
+    const status = await open(context, "/offline-status");
+    await expect(status.getByRole("status")).toHaveText("Offline files saved", { timeout: 20_000 });
+    await goOffline(context, app);
+    const home = await open(context, "/home");
+    await expect(home.getByRole("link", { name: tripName })).toBeVisible();
   } finally {
     await context.close();
     await app.shut();

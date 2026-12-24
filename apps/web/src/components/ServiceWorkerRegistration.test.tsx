@@ -2,7 +2,8 @@ import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServiceWorkerRegistration } from "./ServiceWorkerRegistration";
 
-const register = vi.fn(() => Promise.resolve());
+const update = vi.fn(() => Promise.resolve());
+const register = vi.fn(() => Promise.resolve({ update }));
 const saveCodeSet = vi.fn(async () => "saved");
 vi.mock("@/lib/offline/codeSet", () => ({ saveCodeSet: () => saveCodeSet() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/home" }));
@@ -12,6 +13,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   register.mockClear();
+  update.mockClear();
   saveCodeSet.mockClear();
   document.cookie = "tc_signed_in=; Max-Age=0; Path=/";
 });
@@ -30,6 +32,13 @@ describe("ServiceWorkerRegistration", () => {
     vi.stubGlobal("navigator", { ...navigator, serviceWorker: { register } });
     render(<ServiceWorkerRegistration />);
     expect(register).toHaveBeenCalledWith("/sw.js", expect.objectContaining({ scope: "/" }));
+  });
+
+  // Left to itself the browser looks only once the page is quiet, after the files are saved.
+  it("asks for a newer worker at once", async () => {
+    inProduction();
+    render(<ServiceWorkerRegistration />);
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   });
 
   it("registers nothing under next dev", () => {

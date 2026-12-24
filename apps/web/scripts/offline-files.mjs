@@ -43,7 +43,7 @@ export function offlineFiles({ staticFiles, publicFiles, admin, others, named = 
     .map((file) => `/_next/${file}`);
   // The launch screens are iOS's own, drawn before there is a page.
   const own = publicFiles.filter((file) => /^(?:maplibre|offline-covers)\/|^icons\/icon-/.test(file)).map((file) => `/${file}`);
-  return ["/offline-shell", ...built.sort(), ...own.sort()];
+  return ["/offline-shell", "/offline-status", ...built.sort(), ...own.sort()];
 }
 
 async function filesUnder(root) {
