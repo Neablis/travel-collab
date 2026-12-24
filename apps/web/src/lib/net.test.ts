@@ -332,7 +332,7 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toHaveLength(1);
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     await send(PATCH(70), AFFECTS_COVER).catch(() => {});
-    expect(getSendFailures().map((failure) => failure.message)).toEqual(["", "offline"].map((m, i) => (i === 0 ? expect.any(String) : m)));
+    expect(getSendFailures().map((failure) => failure.message)).toEqual([expect.any(String), "No connection. Try again once you are back online."]);
   });
 
   // PR 897 review: the 30 failed, the 70 landed, and Retry put the 30 back over it.
@@ -591,8 +591,8 @@ describe("networkError", () => {
     expect(await fetchTripDetail(TRIP)).toMatchObject({ ok: false, error: { status: 0, code: "unreadable" } });
   });
 
-  it("is status 0 with the error's message, or a stock one for a non-error", () => {
-    expect(networkError(new Error("offline"))).toEqual({ ok: false, error: { status: 0, message: "offline" } });
+  it("is status 0 with our own words, never the thrower's", () => {
+    expect(networkError(new TypeError("Failed to fetch"))).toEqual({ ok: false, error: { status: 0, message: "No connection. Try again once you are back online." } });
     expect(networkError("x")).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
   });
 });

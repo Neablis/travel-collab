@@ -1217,7 +1217,7 @@ describe("reads in the offline shell", () => {
     await vi.advanceTimersByTimeAsync(2_999);
     expect(got).toBe("nothing yet");
     await vi.advanceTimersByTimeAsync(1);
-    expect(got).toMatchObject({ ok: false, error: { status: 0 } });
+    expect(got).toMatchObject({ ok: false, error: { status: 0, message: "No connection, and this was not saved on this device." } });
   });
 
   it("leaves a read that must be the server's own word waiting for it", async () => {

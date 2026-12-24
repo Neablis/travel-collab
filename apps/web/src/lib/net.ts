@@ -604,7 +604,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   } catch (err) {
     write?.rollback();
     if (write) {
-      recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error", order, null);
+      recordFailure({ path, ...init }, options, networkError(err).error.message, order, null);
     }
     throw err;
   } finally {
@@ -633,12 +633,20 @@ async function refusalReason(res: Response): Promise<string | undefined> {
 // `pagesClient` and `savedNotebooksClient` read a failure the way `apiClient`
 // does rather than each keeping a copy (PR 223 review).
 
+const NO_CONNECTION = "No connection. Try again once you are back online.";
+const UNREADABLE = "The server's answer could not be read.";
+
 /** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
 export function networkError(err: unknown): { ok: false; error: ApiError } {
-  const message = err instanceof Error ? err.message : "Network error";
   // `unreadable`: the server did answer. By name, not `instanceof`: no zod here (`offline/rules.ts`).
   const unreadable = err instanceof Error && err.name === "ZodError" ? { code: "unreadable" } : {};
   const code = err instanceof WriteNotSent ? { code: err.code } : unreadable;
+  // A screen prints this as it is, so it is never the thrower's own words ("Failed to fetch", a zod dump).
+  const message =
+    err instanceof WriteNotSent ? err.message
+    : !(err instanceof Error) ? "Network error"
+    : err.name === "ZodError" || err.name === "SyntaxError" ? UNREADABLE
+    : NO_CONNECTION;
   return { ok: false, error: { status: 0, message, ...code } };
 }
 
