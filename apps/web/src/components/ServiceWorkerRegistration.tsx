@@ -2,6 +2,8 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
+// Not `import()`: the saved page must be able to save the next build's files, and a lazy chunk is in no file list.
+import { saveCodeSet } from "@/lib/offline/codeSet";
 import { hasSignedInHint } from "@/lib/sessionHint";
 import { whenIdle } from "@/lib/whenIdle";
 
@@ -18,7 +20,7 @@ const RETRY_MOST_MS = 5 * 60_000;
  * at all.
  *
  * Code is saved only in a browser somebody has signed in on (the hint cookie):
- * a visitor reading the landing page is not sent the whole app.
+ * a visitor reading the landing page downloads no saved copy.
  *
  * `updateViaCache: "none"` makes every update check fetch `sw.js` past the HTTP
  * cache, whatever headers it was served with, so a fixed worker reaches every
@@ -62,7 +64,7 @@ export function ServiceWorkerRegistration() {
 
   // Asked again on each change of screen until it has been done once: the hint is set after the
   // app's first screen has its user, and a sign-in moves here without loading a document. A save
-  // that fails, or finds no signal, also tries again by itself: one file of hundreds can fail it.
+  // that fails, or finds no signal, also tries again by itself: one lost file fails the whole set.
   const pathname = usePathname();
   const save = useRef({ done: false, running: false, delay: RETRY_FIRST_MS, timer: undefined as number | undefined });
   const attempt = useRef<() => void>(() => undefined);
@@ -78,8 +80,7 @@ export function ServiceWorkerRegistration() {
       if (state.done || state.running || !hasSignedInHint(document.cookie)) return;
       if (!navigator.onLine) return later();
       state.running = true;
-      void import("@/lib/offline/codeSet")
-        .then(({ saveCodeSet }) => saveCodeSet())
+      void saveCodeSet()
         .catch(() => "failed")
         .then((result) => {
           state.running = false;

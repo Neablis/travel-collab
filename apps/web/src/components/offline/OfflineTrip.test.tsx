@@ -165,15 +165,19 @@ describe("OfflineTrip and the signal", () => {
     vi.restoreAllMocks();
   });
 
+  const unanswered = () => vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+
   it.each([
-    ["nothing answers", () => vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))))],
-    ["only a gateway answers", () => answers(502)],
-  ])("says there is still no connection when %s, and stays", async (_why, server) => {
+    ["the browser has no signal", false, unanswered, "Still no connection."],
+    ["nothing answers", true, unanswered, "Caesura did not answer. The connection may be too weak."],
+    ["only a gateway answers", true, () => answers(502), "Caesura's server is not available just now (502)."],
+  ])("says why when %s, and stays", async (_why, signal, server, words) => {
     window.history.replaceState(null, "", "/trips/t1");
     server();
     await draw(saved());
+    await onLine(signal);
     await press("Try again");
-    expect(await screen.findByText("Still no connection.")).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
     expect(reload).not.toHaveBeenCalled();
     expect(go).not.toHaveBeenCalled();
   });
@@ -206,6 +210,49 @@ describe("OfflineTrip and the signal", () => {
     expect(go).not.toHaveBeenCalled();
     await press("Open Caesura");
     await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
+  });
+
+  // A captive portal: the browser says it is online, and the button must not look dead.
+  it("says why Open Caesura failed, in place of saying the signal is back", async () => {
+    unanswered();
+    await draw(saved());
+    await onLine(false);
+    await onLine(true);
+    await press("Open Caesura");
+    expect(await screen.findByText(/^Caesura did not answer/)).toBeTruthy();
+    expect(screen.queryByText("You're back online.")).toBeNull();
+    // A signal that goes and comes back again is news once more.
+    await onLine(false);
+    await onLine(true);
+    expect(screen.getByText("You're back online.")).toBeTruthy();
+  });
+
+  it("shows that it is asking, and takes no second press", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    await draw(saved());
+    await press("Try again");
+    expect(screen.getByText("Checking…")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("tells the worker to wait for the page it is about to load, and loads only after", async () => {
+    const told: unknown[] = [];
+    const controller = {
+      postMessage: (data: unknown, [port]: MessagePort[]) => {
+        told.push([data, go.mock.calls.length]);
+        port!.postMessage(null);
+      },
+    };
+    Object.defineProperty(window.navigator, "serviceWorker", { configurable: true, value: { controller } });
+    try {
+      answers(200);
+      await draw(saved());
+      await press("Try again");
+      await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
+      expect(told).toEqual([["wait-for-page", 0]]);
+    } finally {
+      Reflect.deleteProperty(window.navigator, "serviceWorker");
+    }
   });
 
   it("can be tried again with nothing saved", async () => {

@@ -140,6 +140,47 @@ describe("what the service worker answers", () => {
     expect(got).toBe("shell b1");
   });
 
+  // Try again / Open Caesura: the server just answered, so a slow page is waited for, once.
+  describe("a page load the person asked for", () => {
+    const ask = (w: ReturnType<typeof loadWorker>) =>
+      w.listeners.get("message")?.({ origin: ORIGIN, data: "wait-for-page", ports: [], waitUntil: () => undefined });
+
+    it("waits past 5 seconds for the page, and the next load does not", async () => {
+      vi.useFakeTimers();
+      let answer: (value: unknown) => void = () => undefined;
+      const w = loadWorker(SAVED, () => new Promise((resolve) => void (answer = resolve)));
+      ask(w);
+      let got: unknown = "nothing yet";
+      void answered(w, "/trips/t1", "navigate")!.then((a) => (got = a));
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(got).toBe("nothing yet");
+      answer({ status: 200, headers: new Headers() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(got).toMatchObject({ status: 200 });
+
+      let next: unknown = "nothing yet";
+      void answered(w, "/trips/t1", "navigate")!.then((a) => (next = a));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(next).toBe("shell b1");
+    });
+
+    it("still gets the saved trip when the load fails", async () => {
+      const w = loadWorker(SAVED, offline);
+      ask(w);
+      expect(await answered(w, "/home", "navigate")).toBe("shell b1");
+    });
+  });
+
+  // PR 912's phone: its worker is replaced at once, while its set has only that build's page.
+  describe("a set saved by the worker before this one", () => {
+    const earlier = { "/offline-shell": "the earlier shell", "/offline-complete": "a0", [BUILD_FILE]: "a0 file" };
+
+    it.each(["/home", "/trips/t1", "/offline-trip"])("opens %s with its own page, until a new set is whole", async (path) => {
+      const sets = { "caesura-code-a0": earlier, "caesura-code-b2": { "/offline-trip": "half saved" } };
+      expect(await answered(loadWorker(sets, offline), path, "navigate")).toBe("the earlier shell");
+    });
+  });
+
   it.each(["/maplibre/w.mjs", "/icons/icon-192-v2.png", "/offline-covers/ridge.svg"])("leaves %s, which the saved trip does not draw, to the browser", (path) => {
     expect(answered(loadWorker(SAVED, online), path)).toBeUndefined();
   });

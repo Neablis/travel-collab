@@ -7,15 +7,17 @@
 // runs THIS file and pins them):
 //
 // - A page load of an app address, `/` or Playbooks: the network first. If that
-//   fails, or gives no answer in 5 seconds, the saved trip's page
-//   (`app/offline-trip`), in place: the address stays. Playbooks, which is public
-//   and only linked from the tab bar, waits for a real failure. `/offline-trip`
-//   itself is the saved copy first, so a weak signal does not hold its button.
-//   `/offline-status` answers with its own saved page. Sign-in, invites, shared
-//   pages, `/admin`, `/api` and `/monitoring` are left to the browser. The
-//   server's answer is never saved, so a redirect to sign-in never is. A 502, 503
-//   or 504 (a deploy, a gateway) is no answer. Maintenance mode's 503 says what it
-//   is in a header, and its notice is shown.
+//   fails, or no response headers arrive in 5 seconds, the saved trip's page
+//   (`app/offline-trip`), in place: the address stays. A body that then stalls is
+//   waited for (KI-2026-12-24-c). The one load after a `wait-for-page` message has
+//   no time limit: the person asked for it, and the server had just answered.
+//   Playbooks, which is public and only linked from the tab bar, waits for a real
+//   failure. `/offline-trip` itself is the saved copy first, so a weak signal does
+//   not hold its button. `/offline-status` answers with its own saved page.
+//   Sign-in, invites, shared pages, `/admin`, `/api` and `/monitoring` are left to
+//   the browser. The server's answer is never saved, so a redirect to sign-in never
+//   is. A 502, 503 or 504 (a deploy, a gateway) is no answer. Maintenance mode's 503
+//   says what it is in a header, and its notice is shown.
 // - Build files under `/_next/static/`, the saved copy first: their names change
 //   with their content. The page saves them as one set
 //   (`lib/offline/codeSet.ts`); this file only reads a set that is complete.
@@ -31,6 +33,8 @@
 // **To turn all of this off, ship this file with no `fetch` listener.** It is
 // never cached (`updateViaCache: "none"`), it skips the wait and claims the open
 // pages, so the next navigation of every installed copy drops the listener.
+// That does not stop pages saving the file set, which is turned off apart
+// (`ServiceWorkerRegistration`).
 //
 // A page load or build file that got no answer (and was not called off) is noted (`lib/offline/lastFailure.ts`
 // reads it for `/offline-status`): a phone has no console to look in.
@@ -42,7 +46,13 @@ const CODE_PREFIX = "caesura-code-";
 // Written last into a set: without it the set is half saved and is not read.
 const COMPLETE = "/offline-complete";
 const SHELL = "/offline-trip";
+// The same page in a set saved by the worker before this one, which is what a phone holds until
+// its first whole set of this kind. Drop once no such set is left.
+const EARLIER_SHELL = "/offline-shell";
 const NETWORK_WAIT_MS = 5000;
+// A `wait-for-page` is for the load that follows it, never one made much later.
+const ASKED_MS = 10_000;
+let askedAt = 0;
 const APP_ADDRESS = /^\/(?:$|(?:home|plans|account|trips\/[^/]+)(?:\/|$))/;
 const STATUS = "/offline-status";
 const PLAYBOOKS = /^\/playbooks(?:\/|$)/;
@@ -96,7 +106,9 @@ async function savedFile(address) {
   try {
     const set = await savedSet();
     // Vary is ignored: the saved page answers for every address, and a build file is one file.
-    return set ? await set.match(address, { ignoreVary: true }) : undefined;
+    if (!set) return undefined;
+    const found = await set.match(address, { ignoreVary: true });
+    return found || address !== SHELL ? found : await set.match(EARLIER_SHELL, { ignoreVary: true });
   } catch {
     return undefined;
   }
@@ -169,7 +181,11 @@ self.addEventListener("fetch", (event) => {
     const page = failed(LAST_PAGE);
     const copied = failed(LAST_SAVED_PAGE);
     if (url.pathname === SHELL) event.respondWith(savedFile(SHELL).then((saved) => saved ?? fromNetwork(request, page)));
-    else if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, copied, page));
+    else if (APP_ADDRESS.test(url.pathname)) {
+      const asked = Date.now() - askedAt < ASKED_MS;
+      askedAt = 0;
+      event.respondWith(pageLoad(request, SHELL, copied, page, { timed: !asked }));
+    }
     // Not noted: the page that shows the note would replace it with itself.
     else if (url.pathname === STATUS) event.respondWith(pageLoad(request, STATUS, () => undefined, () => undefined));
     else if (PLAYBOOKS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, copied, page, { timed: false, gateways: false }));
@@ -179,10 +195,16 @@ self.addEventListener("fetch", (event) => {
   if (HASHED_FILE.test(url.pathname)) event.respondWith(savedFile(request.url).then((saved) => saved ?? fromNetwork(request, failed(LAST_REQUEST))));
 });
 
-// `/offline-status` asks which build this worker would open with. A worker from before this says nothing.
+// `/offline-status` asks which build this worker would open with, and the saved page asks it to
+// wait for the next page. A worker from before either says nothing.
 self.addEventListener("message", (event) => {
   // Only our own pages can reach a worker; checked anyway, tolerating a browser that leaves `origin` empty.
   if (event.origin && event.origin !== self.location.origin) return;
+  if (event.data === "wait-for-page") {
+    askedAt = Date.now();
+    event.ports[0]?.postMessage(null);
+    return;
+  }
   if (event.data !== "which-build") return;
   event.waitUntil(
     (async () => {

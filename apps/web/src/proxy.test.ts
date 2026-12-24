@@ -88,6 +88,13 @@ describe("maintenance mode", () => {
     expect(await doc.json()).toEqual({ error: "maintenance" });
   });
 
+  // Behind the notice, a worker that must be turned off could not be replaced.
+  it("lets the service worker's file through, so its off switch still works", () => {
+    vi.stubEnv("MAINTENANCE_MODE", "true");
+    const res = handle(request("/sw.js", { session: false, hint: false }));
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+  });
+
   // The failure D9 exists to prevent: with this entry gone, `/` and `/signin`
   // keep running through the cutover and the notice shows on eight routes only.
   // `/api` is deliberately outside it (see `proxy.ts`), as is `/_next`.

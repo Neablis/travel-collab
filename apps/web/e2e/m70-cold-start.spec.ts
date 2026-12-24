@@ -34,28 +34,36 @@ async function forwarder(target: string) {
   // Served in place of `sw.js`, with the file list unreadable, so a page saves no set of its own.
   let worker: string | null = null;
   let silent: ((path: string) => boolean) | null = null;
+  let unlisted = false;
+  let pageDelay = 0;
   const server: Server = createServer((incoming, answer) => {
     if (worker !== null && incoming.url === "/sw.js") {
       answer.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
       answer.end(worker);
       return;
     }
-    if (worker === EARLIER_WORKER && incoming.url === "/offline-files.json") {
+    if ((unlisted || worker === EARLIER_WORKER) && incoming.url === "/offline-files.json") {
       answer.writeHead(404);
       answer.end();
       return;
     }
     // A weak signal: the request leaves and nothing ever comes back.
     if (silent?.(incoming.url ?? "")) return;
-    const outgoing = forward(
-      { host: to.hostname, port: to.port, path: incoming.url, method: incoming.method, headers: incoming.headers },
-      (response) => {
-        answer.writeHead(response.statusCode ?? 502, response.headers);
-        response.pipe(answer);
-      },
-    );
-    outgoing.on("error", () => answer.destroy());
-    incoming.pipe(outgoing);
+    const pass = () => {
+      const outgoing = forward(
+        { host: to.hostname, port: to.port, path: incoming.url, method: incoming.method, headers: incoming.headers },
+        (response) => {
+          answer.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(answer);
+        },
+      );
+      outgoing.on("error", () => answer.destroy());
+      incoming.pipe(outgoing);
+    };
+    // A slow signal: pages arrive late, and the small requests in time.
+    const page = incoming.headers.accept?.includes("text/html");
+    if (page && pageDelay > 0) setTimeout(pass, pageDelay);
+    else pass();
   });
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -76,6 +84,8 @@ async function forwarder(target: string) {
     reopen: () => listen(port),
     serveWorker: (script: string | null) => void (worker = script),
     goSilent: (path: (path: string) => boolean = () => true) => void (silent = path),
+    hideFileList: () => void (unlisted = true),
+    slowPages: (ms: number) => void (pageDelay = ms),
   };
 }
 
@@ -267,6 +277,23 @@ test("from scratch with no signal: /, Home, the trip and a notebook page are the
     await button.getByRole("button", { name: /Try again|Open Caesura/ }).click();
     await expect(button).toHaveURL(new RegExp(`/trips/${tripId}`));
     await expectTheApp(button, tripName);
+
+    // Everything the saved page loads is in the set: the browser's own HTTP cache would hide a gap offline.
+    const own = await context.newPage();
+    const loaded = new Set<string>();
+    own.on("request", (r) => void (new URL(r.url()).pathname.startsWith("/_next/static/") && loaded.add(r.url())));
+    // The save's own request for the list: everything the page imports to make it has been asked for.
+    const saving = own.waitForRequest((r) => r.url().endsWith("/offline-files.json"));
+    await own.goto("/offline-trip");
+    await expectSavedTrip(own, "/offline-trip", tripName);
+    await saving;
+    expect(loaded.size).toBeGreaterThan(5);
+    const missing = await own.evaluate(async (urls) => {
+      const gaps: string[] = [];
+      for (const url of urls) if (!(await caches.match(url, { ignoreVary: true }))) gaps.push(new URL(url).pathname);
+      return gaps;
+    }, [...loaded]);
+    expect(missing).toEqual([]);
   });
 });
 
@@ -287,7 +314,23 @@ test("from scratch on a signal that neither answers nor fails: the saved trip, w
     );
     // The browser still says it is online, and asking the server gets nothing back either.
     await first!.getByRole("button", { name: "Try again" }).click();
-    await expect(first!.getByText("Still no connection.")).toBeVisible({ timeout: 10_000 });
+    await expect(first!.getByText("Caesura did not answer. The connection may be too weak.")).toBeVisible({ timeout: 10_000 });
+  });
+});
+
+// Without the worker this page would have opened, late: the saved trip must not be all there is.
+test("on a signal too slow for a page in 5 seconds, Try again still reaches the app", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdSlow");
+    await openOnce(context, tripName, tripId);
+    await Promise.all(context.pages().map((page) => page.close()));
+    app.slowPages(7_000);
+
+    const slow = await open(context, `/trips/${tripId}`);
+    await expectSavedTrip(slow, `/trips/${tripId}`, tripName);
+    await slow.getByRole("button", { name: "Try again" }).click();
+    await expect(slow.getByRole("button", { name: "Notebooks" })).toBeVisible({ timeout: 30_000 });
+    await expectTheApp(slow, tripName);
   });
 });
 
@@ -364,26 +407,52 @@ test("with a new build half saved, the whole set before it still opens", async (
   });
 });
 
+/** Puts part 2's worker in charge, with a set of its shape, and the trip's copy on the device. */
+async function earlierPhone(context: BrowserContext, app: App, tripName: string, tripId: string): Promise<void> {
+  app.serveWorker(EARLIER_WORKER);
+  const before = await context.newPage();
+  await before.goto("/home");
+  await before.getByRole("link", { name: tripName }).click();
+  await boardHydrated(before);
+  await expect.poll(() => before.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  await before.reload();
+  await boardHydrated(before);
+  await expect.poll(() => before.evaluate(missingFor, tripId), { timeout: 30_000 }).toEqual([]);
+  await before.evaluate(async () => {
+    const set = await caches.open("caesura-code-earlier");
+    await set.put("/offline-shell", new Response("the earlier shell"));
+    for (let i = 0; i < 305; i += 1) await set.put(`/_next/static/chunks/earlier-${i}.js`, new Response(""));
+    await set.put("/offline-complete", new Response("earlier"));
+  });
+  await Promise.all(context.pages().map((page) => page.close()));
+}
+
+test("the earlier set still opens under this worker, while no new set is whole", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdEarlier");
+    await earlierPhone(context, app, tripName, tripId);
+
+    app.hideFileList();
+    app.serveWorker(null);
+    const home = await open(context, "/home");
+    await home.evaluate(async () => {
+      const replaced = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
+      await (await navigator.serviceWorker.getRegistration())!.update();
+      // The page asks for it too, on load, and may have it already.
+      await Promise.race([replaced, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+    });
+    expect(await setNames(home)).toEqual(["caesura-code-earlier"]);
+    await goOffline(context, app);
+
+    await expect((await open(context, "/home")).getByText("the earlier shell")).toBeVisible();
+  });
+});
+
 // Mitchell's phone holds part 2's worker and its set. Opening the app once with a signal is all it takes.
 test("a phone holding the earlier worker and set moves to this one by itself", async ({ browser, baseURL }) => {
   await onPhone(browser, baseURL!, async (context, app) => {
     const { tripName, tripId } = await tripUnderWay(context, "ColdMove");
-    app.serveWorker(EARLIER_WORKER);
-    const before = await context.newPage();
-    await before.goto("/home");
-    await before.getByRole("link", { name: tripName }).click();
-    await boardHydrated(before);
-    await expect.poll(() => before.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
-    await before.reload();
-    await boardHydrated(before);
-    await expect.poll(() => before.evaluate(missingFor, tripId), { timeout: 30_000 }).toEqual([]);
-    await before.evaluate(async () => {
-      const set = await caches.open("caesura-code-earlier");
-      await set.put("/offline-shell", new Response("the earlier shell"));
-      for (let i = 0; i < 305; i += 1) await set.put(`/_next/static/chunks/earlier-${i}.js`, new Response(""));
-      await set.put("/offline-complete", new Response("earlier"));
-    });
-    await Promise.all(context.pages().map((page) => page.close()));
+    await earlierPhone(context, app, tripName, tripId);
 
     app.serveWorker(null);
     const home = await open(context, "/home");

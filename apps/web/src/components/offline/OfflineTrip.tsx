@@ -46,6 +46,8 @@ const useHash = () => useSyncExternalStore(onHashChange, () => window.location.h
 
 /** How long Try again waits to hear anything, as the worker waits for a page. */
 const ANSWER_WAIT_MS = 5_000;
+/** How long the worker has to take note: one from before the question never replies. */
+const WORKER_WAIT_MS = 500;
 
 /** The two ways out of the page, held here so a test can watch them. */
 export const savedPage = {
@@ -53,14 +55,31 @@ export const savedPage = {
   go: (address: string) => window.location.assign(address),
 };
 
-/** Whether a page load would reach the app: a gateway's answer is one the worker covers over too. */
-async function serverAnswers(): Promise<boolean> {
+/** Why a page load would not reach the app, or `undefined`: a gateway's answer is one the worker covers over too. */
+async function whyNoApp(): Promise<string | undefined> {
   try {
     const { status } = await send({ path: "/api/health", cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
-    return status < 502 || status > 504;
+    return status < 502 || status > 504 ? undefined : `Caesura's server is not available just now (${status}).`;
   } catch {
-    return false;
+    return navigator.onLine ? "Caesura did not answer. The connection may be too weak." : "Still no connection.";
   }
+}
+
+/** Has the worker give the next page load all the time it needs: without this a slow signal gets this page again. */
+async function askToWait(): Promise<void> {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker) return;
+  await new Promise<void>((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const done = () => {
+      clearTimeout(timer);
+      port1.close();
+      resolve();
+    };
+    const timer = setTimeout(done, WORKER_WAIT_MS);
+    port1.onmessage = done;
+    worker.postMessage("wait-for-page", [port2]);
+  });
 }
 
 /**
@@ -72,21 +91,40 @@ async function serverAnswers(): Promise<boolean> {
 function WayBack({ tripId }: { tripId?: string }) {
   const online = useOnline();
   const [lost, setLost] = useState(false);
-  const [still, setStill] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [why, setWhy] = useState<string>();
+  const [was, setWas] = useState(online);
   if (!online && !lost) setLost(true);
+  // A change of signal is newer than what the last press found.
+  if (was !== online) {
+    setWas(online);
+    setWhy(undefined);
+  }
   const back = online && lost;
+  // Back from the page it left for, as a browser keeps it: the button is good again.
+  useEffect(() => {
+    const restored = () => setAsking(false);
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
   async function leave() {
-    setStill(false);
-    if (!(await serverAnswers())) return setStill(true);
+    setAsking(true);
+    setWhy(undefined);
+    const failed = await whyNoApp();
+    if (failed !== undefined) {
+      setWhy(failed);
+      return setAsking(false);
+    }
+    await askToWait();
     if (window.location.pathname === "/offline-trip") savedPage.go(tripId === undefined ? "/home" : `/trips/${tripId}`);
     else savedPage.reload();
   }
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <div role="status">
-        {back ? <Text variant="secondary">{"You're back online."}</Text> : still ? <Text variant="secondary">Still no connection.</Text> : null}
+        {asking || why !== undefined || back ? <Text variant="secondary">{asking ? "Checking…" : (why ?? "You're back online.")}</Text> : null}
       </div>
-      <Button variant="ghost" size="sm" onClick={() => void leave()}>
+      <Button variant="ghost" size="sm" disabled={asking} onClick={() => void leave()}>
         {back ? "Open Caesura" : "Try again"}
       </Button>
     </div>
