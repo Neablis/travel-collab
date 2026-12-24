@@ -1,46 +1,77 @@
 # M70 plan — One trip, fully offline
 
-Milestone: `docs/milestones/M70-one-trip-fully-offline.md` (decisions D1–D12, answered 2026-12-24). ADR: `docs/architecture/ADR-100-one-trip-is-saved-whole-and-the-service-worker-opens-it.md`, amending ADR-098.
-Part 0 is the prose-only tracking PR on `claude/m70-plan`; it merges last.
+Milestone: `docs/milestones/M70-one-trip-fully-offline.md` (decisions D1–D14, answered 2026-12-24; two questions open, for parts 5 and 6). ADR: `docs/architecture/ADR-100-one-trip-is-saved-whole-and-the-service-worker-opens-it.md`, amending ADR-098.
+Part 0 is the prose-only tracking PR on `claude/m70-plan` (PR 910); it merges last.
 Deleted at gate close (`docs/plans/README.md`).
 
+**Re-planned 2026-12-24 around D13 and D14:** offline is one small page, and the normal screens are not made to work offline. Parts 1 and 2 are built; parts 3 to 7 are new.
+
 Paths are relative to `apps/web/src/` unless they start with `packages/`, `apps/`, `public/` (`apps/web/public/`), `e2e/` (`apps/web/e2e/`) or `docs/`.
-Line numbers are from `main` at `0a5779ab1`, so treat them as a starting point, not as fact.
+Line numbers in parts 3 to 7 are from PR 912 at `4e3ae13d`, and in part 1 from `main` at `0a5779ab1`: a starting point, not a fact.
 **New** marks a file that does not exist yet.
 
 ## Order
 
 | Part | Branch | Depends on | Can run beside |
 |---|---|---|---|
-| 1 Unsent edits kept on the device | `claude/m70-part1-durable-edits` | — | — |
-| 2 Opens from scratch | `claude/m70-part2-cold-start` | 1 (never before it) | — |
-| **Stop: Mitchell tries part 2 on his phone** | | | |
-| 3 One active trip | `claude/m70-part3-active-trip` | 2 | — |
-| 4 Ready means checked | `claude/m70-part4-ready` | 3 | — |
-| 5 Status and *Keep offline* | `claude/m70-part5-status` | 4 | — |
-| 6 Placeholders | `claude/m70-part6-placeholders` | 5 | — |
+| 1 Unsent edits kept on the device | `claude/m70-part1-durable-edits` (PR 911) | — | — |
+| 2 Opens from scratch | `claude/m70-part2-cold-start` (PR 912) | 1 (never before it) | — |
+| **Before part 4: PR 912's preview reads the device copy on Mitchell's phone** | | | |
+| 3 The saved trip | `claude/m70-part3-saved-trip` | 2 | the fix on PR 912 |
+| 4 It opens with no signal | `claude/m70-part4-opens-small` | 3, and the phone reading its copy | — |
+| **Stop: Mitchell tries part 4 on his phone** | | | |
+| 5 The bar and the button | `claude/m70-part5-offline-bar` | 4, question 2 | — |
+| 6 Always saved and current | `claude/m70-part6-always-current` | 5, question 1 | — |
 | 7 The lock opens on the phone | `claude/m70-part7-lock` | 6 | — |
 
-One stack: part 1 branches from `main`; part K+1 branches from part K's head. Files more than one part touches: `lib/offline/policy.ts` and `lib/offline/warm.ts` (3, 4, 6), `lib/offline/store.ts` (1, 2, 3, 4), `components/offline/OfflineRouter.tsx` (2, 6), `components/home/HomeScreen.tsx` (5 only).
+One stack: part K+1 branches from part K's head. PR 912 is based on `main` for its CI run and contains part 1. Files more than one part touches: `public/sw.js` (2, 4), `components/offline/OfflineTrip.tsx` (3, 6, 7), `lib/offline/store.ts` (1, 2, 6, 7), `components/offline/OfflineBar.tsx` (5, 6).
+
+**Why the phone comes first.** `/offline-status` on his phone could not read the device copy. The saved trip reads the same copy, so until that is fixed and seen on his phone, part 4 would show him *could not be read*. The fix is on PR 912, separately. If it turns out IndexedDB cannot be relied on there, stop and re-plan where the trip is stored.
 
 Rules for every brief:
-- No offline branch in a screen or a data handler. It goes in the shared path or a shared component.
-- Offline e2e must prove the **worker** has no network too: assert that an uncached fetch made by the worker fails. If `context.setOffline` does not cover the worker, stop the server instead.
+- The saved view imports no app provider, router, `cachedRead`, `send()` or map, and has no `import()`. It reads the device copy.
+- No offline branch in a normal screen or a data handler.
+- Offline e2e must prove the **worker** has no network too. `context.setOffline` does not cover it; use the forwarder in `e2e/m70-cold-start.spec.ts`.
 - Playwright here is desktop Chrome only. Say what is unverified on a phone.
 
-Facts the parts share (the survey, 2026-12-24):
-- **The window today:** `keepsTrip` (`lib/offline/policy.ts:201-209`): under way, `SOON_DAYS = 3` before (`packages/pages/src/now.ts:19`, also used by the public API, so leave it), or `KEEP_DAYS_AFTER_END` after (`policy.ts:192`). Undated trips are never kept.
-- **Warm runs only from `TripProvider.tsx:123`** (`warm.ts:195-201`). `warm.ts:159-162` and the sweep in `store.ts:236` delete a trip outside the window, so they would delete a hand-picked one.
-- **Two copies of a page:** Overview reads `page:` (`OverviewLens.tsx:240`), notebook screens read `pageView:`. Warming one does not fill the other.
-- **The copy attaches only once the session names a user** (`components/offline/DeviceCopy.tsx:18-21`), which never happens offline. The owner is in IndexedDB `tc-device`, `meta.account` (`store.ts:59-62`).
-- **Board units** are keyed (`TripProvider.tsx:533`) and applied once (`server/commands.ts:123-205`, `commandReceipts.ts`).
-- **Builds:** Next with Turbopack, no build id exposed to the client, no list of a route's files, and a deploy removes the old files (`Dockerfile:131`).
-- **`sw.js` deletes `caesura-static-*` caches** on activate, so use another prefix.
-- **CSP** `connect-src` excludes Unsplash (`next.config.ts:102`). `worker-src 'self' blob:` is enough.
+Facts the parts share (surveys, 2026-12-24):
+- **Size, measured** by building PR 912 with a throwaway page holding `PwaLockGate`, `MacroView` with every widget, `ReadOnlyPageDoc`, the policy table and the store: its HTML names 35 files, and its stylesheets 15 fonts: **50 files, 2.3 MB, 0.9 MB compressed**. An almost empty page is 37 files and 1.4 MB, so most of it is the framework, styles and fonts. The same build's current list is 307 files, 12.6 MB.
+- **The list can be read** from `.next/server/app/<page>.html`, because the page is static. What it names is all it needs, as long as it has no `import()`. The root layout's own lazy files (9 more) are not needed to draw.
+- **The reader exists.** `PublicPageDoc` (`components/pages/editor/ReadOnlyPageDoc.tsx`) draws a notebook with no editor. `MacroView` resolves a widget from `detail`, `context` and `globals` with no provider. `ReadOnlyPageDoc` itself draws a widget as its title only, so it needs a way to be handed a widget renderer, and one for `repeat` (`resolveRepeat`, `sentenceLines` from `@tc/pages`).
+- **Three pieces ask the network themselves:** `PollBlock.tsx:7`, `LinkCardBlock.tsx:128` (the missing-notebook card) and `people.tsx:60`. The saved view must not mount them as they are.
+- **The device already holds what it needs:** `trip:<id>:detail`, `:globals`, `:pages`, `:access` and `:pageView:<page>`. `page:` is not needed: Overview is a notebook page too, chosen by `pickOverviewPage` (`lib/overviewPage.ts`), which shows Today from 3 days before the trip.
+- **The next trip exists too:** `orderHomeTrips` (`lib/homeTripOrder.ts`), whose first trip is Home's *Next trip* card. It can also be an undated or past one, which is not kept.
+- **The window today:** `keepsTrip` (`lib/offline/policy.ts:205`): under way, 3 days before, or 3 after. `warm.ts:159`, the sweep (`store.ts:239`) and `queryCache.ts:542` ask it. `SOON_DAYS` is shared with the public API; leave it.
+- **Warm runs only from `TripProvider.tsx:125`.**
+- **CSP** `connect-src` excludes Unsplash. `worker-src 'self' blob:` is enough.
 
-## Part 1 — Unsent edits kept on the device (~12 files)
+## What goes from PR 912, and what stays
 
-**Theme.** ADR-100 decision 1. A board unit is stored when it is made and removed when the server answers. The board stays read-only offline (D8).
+**Recommendation: strip it, in the same stack, and do not merge PR 912 by itself.** Merged alone it would ship the whole-app version, with a 12.6 MB download for every signed-in browser, and then have to be undone. Part 4 removes it when the replacement works, so `main` never has it. PR 912 stays open: it carries the phone fix and is where part 3 starts. Removing it in PR 912 itself would leave that PR with nothing to open offline, and its approval would no longer describe it.
+
+| Goes | Where | Part |
+|---|---|---|
+| The app inside the shell | `components/offline/OfflineShell.tsx`, `app/offline-shell/` | 4 |
+| `cold` mode: asking the session, reloading by itself, its waits (~160 lines) | `components/offline/OfflineRouter.tsx` | 4 |
+| Reads that answer from the copy first: `setShellReads`, `setShellServerAnswers`, `shellRead` | `lib/queryCache.ts` | 4 |
+| `DeviceAccount` | `components/offline/DeviceCopy.tsx` | 4 |
+| Listing every built file: the console's chunks, what chunks load, MapLibre, icons, covers | `scripts/offline-files.mjs` | 4 |
+| The rule for files that keep their names, and `/` redirecting to Home | `public/sw.js` | 4 |
+| Most of the spec: Home, the views, moving between screens | `e2e/m70-cold-start.spec.ts` | 4 |
+| M69's offline router, from `main`: `OfflineRouter`, `offlineScreens`, `popstateFirst` | `components/offline/`, `lib/popstateFirst.ts` | 5 |
+
+| Stays | Why |
+|---|---|
+| All of part 1 | A listener without it loses edits |
+| `lib/offline/codeSet.ts`, `ServiceWorkerRegistration.tsx` | The same save, of a shorter list |
+| The worker's network-first load with its 5 seconds, maintenance header, notes and message | The same rules for one page |
+| The manifest link, the proxy test, the lock's `userId`, `useSignOut` | Needed by the saved view, or right anyway |
+| `networkError`'s and `notSaved`'s wording; `NotebooksMenu` through the cache | Right with or without offline |
+| `/offline-status`, `deviceReport.ts`, `lastFailure.ts` | The only way to see why a phone fails. Part 6 removes the page if the phone walk after part 4 passed |
+
+## Part 1 — Unsent edits kept on the device (built: PR 911)
+
+**Theme.** ADR-100 decision 1. A board unit is stored when it is made and removed when the server answers. The board stays read-only offline (D8). Nothing in it changes with D13.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
@@ -56,113 +87,111 @@ A refused replay says what was lost, through `SaveLight`. If the device has no s
 **Red first:** `e2e/m6-unload-flush.spec.ts`, a new case: the unload request is dropped, the page reopens, and every edit lands once.
 **Preview walk:** nothing on screen. Make several quick edits, close the tab at once, reopen: all there.
 
-## Part 2 — Opens from scratch (~15 files)
+## Part 2 — Opens from scratch (built: PR 912)
 
-**Theme.** ADR-100 decisions 2, 3, 4 and the code half of 6. It works for whatever M69 already keeps.
+**Theme.** The worker, the set of files, and a page that opens with no signal. Built for the whole app before D13. What is left of it is in the table above.
 
-| File | Entry point | Change | Test |
-|---|---|---|---|
-| `public/sw.js` | whole file | the listener, exactly as decision 2; `addRoutes` where it exists | `lib/serviceWorker.test.ts:45` rewritten to pin what is answered |
-| `app/offline-shell/page.tsx` **New** | page | static, no personal data, draws the address through the router | beside it |
-| `components/offline/OfflineRouter.tsx`, `offlineScreens.tsx` | mount | can start with no server screen under it; on signal, loads the address properly once nothing is unsent | `OfflineRouter.test.tsx` |
-| `components/offline/DeviceCopy.tsx` | :18-21 | attaches for `meta.account` when the session cannot be asked | `DeviceCopy.test.tsx` |
-| `apps/web/scripts/offline-files.mjs` **New** | after build | writes the list of files the shell and every trip screen need, with the build's name | script test |
-| `lib/offline/codeSet.ts` **New** | `saveCodeSet` | saves the list as one set; swaps only when complete | beside it |
-| `components/ServiceWorkerRegistration.tsx` :20 | registration | starts the code save once idle | its test |
-| `components/PwaLockGate.tsx` | `signedIn` | the shell passes the device's account, so the lock is **not** skipped; until part 7 it stays locked offline | `PwaLockGate.test.tsx` |
-| `proxy.ts` | :332 | the shell needs no sign-in | its test |
+**What it still owes:** the device copy being readable on Mitchell's phone. Seen on his phone, on the preview: `/offline-status` lists the saved trips.
 
-**Open question for the builder, first:** can the file list be read from Turbopack's output? If not, save every built file except the admin console's, and report the size.
-**Red first:** `e2e/m70-cold-start.spec.ts` **New** (from scratch: Home, trip, each view, notebooks, a page). Update `e2e/m39-installable.spec.ts:15`.
-**Also prove:** the unload spec 20 of 20 with the listener; a worker shipped with no listener turns it off; a signed-out phone draws nothing personal; a redirect to sign-in is never kept.
-**Preview walk (Mitchell's phone, before part 3):** install the preview, open a trip under way, wait, close the app, airplane mode, open it. If the preview's password gets in the way of installing it, say so and find another way before asking him.
+## Part 3 — The saved trip (~12 files)
 
-## Part 3 — One active trip (~14 files)
-
-**Theme.** D1–D4, ADR-100 decision 5.
+**Theme.** D13, D7, D8, ADR-100 decisions 2 and 3. The page itself, reached by its address with a signal. The worker still opens the old shell. It shows what M69 already keeps.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
-| `lib/offline/activeTrip.ts` **New** | `activeTrip(trips, now, choice)` | D2's rule, with its own 7-day constant | table test beside it |
-| `lib/offline/store.ts` | :59, sweep :236 | keeps the choice; drops every other trip, never an unsent write | `store.test.ts` |
-| `lib/offline/policy.ts` | `keepsTrip` :201, left out :187 | asks for the active trip; weather becomes kept; rows for polls, recent chat and trip covers | `policy.test.ts` |
-| `lib/offline/warm.ts` | :159, :195 | warms the active trip from the app shell; one page answer fills `page:` and `pageView:` | `warm.test.ts` |
-| `components/trip/context/TripProvider.tsx` | :123 | no longer starts the warm | its test |
-| `components/AppShell.tsx` | beside `OfflineBar` :75 | starts it, on any screen | its test |
-| `components/pages/blocks/PollBlock.tsx` :44, `components/trip/NotebooksMenu.tsx` :79, recent chat | reads | through `cachedRead` | their tests |
+| `app/offline-trip/page.tsx` **New** | page | static, `noindex`, no session | beside it |
+| `components/offline/OfflineTrip.tsx` **New** | component | the header, tabs, back and its empty and unreadable states, behind `PwaLockGate` | beside it |
+| `components/offline/SavedDays.tsx` **New** | component | days and stops; a stop opens in place | beside it |
+| `components/offline/SavedNotebook.tsx` **New** | component | the list, a page, and Overview, with the widgets resolved from the copy | beside it |
+| `lib/offline/savedTrip.ts` **New** | `readSavedTrip` | one read of the copy, each entry parsed by its policy row: the trip, *nothing saved*, or *could not be read*. With several kept, the first in `orderHomeTrips` | beside it |
+| `components/pages/editor/ReadOnlyPageDoc.tsx` | `ReadOnlyPageDoc` | takes what draws a widget and a repeat; without it, as today | `ReadOnlyPageDoc.test.tsx` |
+| `components/pages/BlockView.tsx`, `blocks/LinkCardBlock.tsx`, `blocks/PollBlock.tsx` | poll, chat, link card | a *Needs a connection* form chosen by the caller; a link to a notebook of this trip is handed back to the view | their tests |
+| `lib/offline/policy.ts` | weather row, `leaveOut` | the last weather read is kept, not fetched for it | `policy.test.ts` |
+| `scripts/route-artboard-index.mjs` | list | the route has no artboard | `pnpm lint` |
 
-Trip settings' people list must be read through the cached read (`PeopleSection`, deferred from PR 912).
-Bounded: at most 4 requests at once, and it yields to what the person is doing.
-**Red first:** `e2e/m70-active-trip.spec.ts` **New**: open only Home, go offline, open a page never visited.
-**Preview walk:** open Home, wait, airplane mode, open any page of the trip.
+The tab and the open notebook are in the address's `#`, so phone Back works. Check first that Next leaves a `#` change alone on a page drawn at another address.
+Trip dates and *today* are the trip's (`tripNow`), not the phone's.
+**Red first:** a table test draws every widget type with `fetch` failing, and expects no *Failed to fetch*, no spinner and no control that does nothing.
+**Preview walk:** with a signal, open a trip under way, then `/offline-trip`: the three tabs, a stop, a notebook, phone Back.
 
-## Part 4 — Ready means checked (~9 files)
+## Part 4 — It opens with no signal (~14 files)
 
-**Theme.** D5's facts, without the screens. ADR-100 decisions 6 and 7.
-
-| File | Entry point | Change | Test |
-|---|---|---|---|
-| `lib/offline/readiness.ts` **New** | `checkReady` | reads back every item and every code file; returns ready, or what is missing | beside it |
-| `lib/offline/status.ts` | store | progress, result and confirmed-at, stored on the device (today `savedAt` is memory only) | `status.test.ts` |
-| `lib/offline/warm.ts` | refresh | on open, return, reconnect and every 5 minutes; a cheap check first, and a full read only if the trip moved | `warm.test.ts` |
-| `lib/offline/codeSet.ts` | build change | the old set stays until the new one is complete | its test |
-| `lib/offline/device.ts` | storage | asks for persistent storage; a full disk is *Not ready*, never silence | `device.test.ts` |
-
-**Red first:** delete one saved item and expect *not ready* with a count of one.
-**Preview walk:** nothing on screen until part 5.
-
-## Part 5 — Status and *Keep offline* (~12 files)
-
-**Theme.** D2, D5, D7 (other trips), D11, and asking before a sign-out that loses unsent work (KI-20261221-c).
+**Theme.** D6, ADR-100 decisions 4, 5 and 8. The worker answers with the saved trip, and part 2's version of it goes.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
-| `components/offline/OfflineStatus.tsx` **New** | component | the one status, used everywhere | beside it |
-| `components/home/HomeScreen.tsx` | :613 `tripMenu`, :796-913 | *Keep offline*; the *isn't saved* warning | `HomeScreen.test.tsx` |
-| `components/home/TripCard.tsx` :303, `NextTripHero.tsx` :333 | status row | the status; dimmed, *Needs a connection* | their tests |
-| `components/trip/TripHeader.tsx` | :275-323, :336 | the status; in the ⋯ menu on a phone | `TripHeader*.test.tsx` |
-| `components/offline/OfflineBar.tsx` | copy | warns when older than 24 hours | `OfflineBar.test.tsx` |
-| `lib/signOutHere.ts` | sign-out | asks when the outbox is not empty | `signOutHere.test.ts` |
+| `apps/web/scripts/offline-files.mjs` | `offlineFiles`, `main` | the files `offline-trip.html` and its stylesheets name, and `/offline-status`'s; the build fails above 80 files | `offline-files.test.ts` |
+| `public/sw.js` | `SHELL`, `fetch` listener | the saved page for app addresses, `/` and Playbooks; `/offline-trip` from the saved copy first; the named-file rule goes | `lib/serviceWorker.test.ts` |
+| `lib/offline/codeSet.ts` | `SHELL_URL` | the new page | `codeSet.test.ts` |
+| `components/offline/OfflineTrip.tsx` | header | [Try again] loads the address, or the trip when opened at `/offline-trip`; *You're back online* with [Open Caesura] | its test |
+| `components/offline/OfflineShell.tsx`, `app/offline-shell/page.tsx` | — | deleted | — |
+| `components/offline/OfflineRouter.tsx` | `cold` | back to `main`'s version | `OfflineRouter.test.tsx` |
+| `lib/queryCache.ts` | `setShellReads`, `shellRead` | removed; `notSaved` stays | `queryCache.test.ts` |
+| `components/offline/DeviceCopy.tsx` | `DeviceAccount` | removed | `DeviceCopy.test.tsx` |
+| `proxy.test.ts`, `scripts/route-artboard-index.mjs` | — | the new address | — |
 
-Dimming comes from one shared answer (*can this trip open now?*), not from a check in each card.
-**Red first:** `e2e/m70-status.spec.ts` **New**.
-**Preview walk:** watch Home go from *Saving* to *Ready offline*; choose another trip; airplane mode; try a dimmed one.
+A phone holding part 2's worker and set must move to this one by itself (previews only, but Mitchell's phone is one).
+**Red first:** `e2e/m70-cold-start.spec.ts`, rewritten: from scratch at `/`, `/home`, a trip and a notebook page, on no signal and on one that never answers; signed out; another account; a new build half saved.
+**Also prove:** the unload spec 20 of 20 with the listener; a worker shipped with no listener turns it off.
+**Extra review:** this part and part 7 get a second, fresh review pass.
+**Preview walk (Mitchell's phone, before part 5):** open a trip under way, wait for `/offline-status` to say saved, close the app, airplane mode, open it: overview, days, a notebook. Then the signal back and [Open Caesura].
 
-## Part 6 — Placeholders (~14 files)
+## Part 5 — The bar and the button (~12 files)
 
-**Theme.** D7, D10, KI-20261221-b (moves made in code) and KI-20261222-e (missing code).
+**Theme.** D14, ADR-100 decision 6, and asking before a sign-out that loses unsent work (KI-20261221-c). Needs question 2.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
-| `components/offline/NeedsConnection.tsx` **New** | component | the one placeholder | beside it |
-| `components/lenses/MapLens.tsx` | `MapOfflineState` :999 | the day's stops, each with *Open in Maps* | `MapLens.test.tsx` |
-| `lib/directions.ts` | :25 | a link that shows a place, not a route | `directions.test.ts` |
-| `components/pages/BlockView.tsx`, `useExternalInputs.ts:63` | weather, poll, chat | last value with *as of*, or the placeholder | `useExternalInputs.test.ts` and each block's |
-| `components/cover/CoverImage.tsx` | fallback | a drawing from `public/offline-covers/` | `CoverImage.test.tsx` |
-| `lib/net.ts` | `networkError` :608 | our words, never the browser's | `net.test.ts` |
-| `components/offline/OfflineRouter.tsx` | `navigate` | one way to move in code; an error boundary | `OfflineRouter.test.tsx` |
-| chat panel, share, snapshots, nearby, saved days | their openers | *Needs a connection*, from one shared control | their tests |
+| `components/offline/OfflineBar.tsx` | component | *You're offline* and [Open saved trip], a page load of `/offline-trip`; no button with nothing saved | `OfflineBar.test.tsx` |
+| `components/offline/OfflineLinks.tsx` **New** | capture-phase click | offline: a link to another screen is held and the bar says so; the same path with another query is pushed, as M69 did | beside it |
+| `components/offline/OfflineRouter.tsx`, `offlineScreens.tsx`, `lib/popstateFirst.ts` | — | deleted | — |
+| `app/(app)/layout.tsx` :34, `instrumentation-client.ts` | mounts | the two above | — |
+| `app/global-error.tsx` | component | offline: *This needs a connection*, and the same button | its test |
+| `components/AccountMenu.tsx` :469, `account/AccountScreen.tsx` :301 | sign out | through `useSignOut`, which says how many | their tests |
+| `e2e/m69-offline-read.spec.ts` | — | goes with the router; what still holds (an open page stays readable) moves to this part's spec | — |
 
-Widget types, each with an offline test: weather, poll, recent chat, internal link, directions, the four charts, sunrise, time from home, country facts. The rest draw from kept data; one table test covers them.
-**Red first:** a table test over every widget type and trip screen that fails on *Failed to fetch*.
-**Preview walk:** airplane mode; the map view; a page with weather and a poll; ⌘K to a notebook.
+Closes KI-20261222-g, KI-20261222-h and KI-20261224-a with the code they are about; KI-20261221-b becomes the limit in ADR-100 decision 6; KI-20261222-e is answered by the error page. `m69-offline-notebook` must still pass: typing in an open page is kept.
+The bar also shows when reads fail though the browser claims a signal (`offlineStatus.served`), as today.
+**Red first:** `e2e/m70-offline-bar.spec.ts` **New**: the signal goes, 30 seconds pass, a link is tapped; page and address are the same.
+**Preview walk:** a trip open, airplane mode: the bar; tap Home; the button; signal back.
+
+## Part 6 — Always saved and current (~14 files)
+
+**Theme.** D2, D4, D5, ADR-100 decisions 7 and 9. Needs question 1; written for option A.
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `lib/offline/nextTrip.ts` **New** | `savedTripOf(trips, today)` | the first of `orderHomeTrips` if under way or upcoming; else the last one ended no more than 3 days ago; else none | table test beside it |
+| `lib/offline/policy.ts`, `rules.ts`, `store.ts`, `lib/queryCache.ts` :542 | `keepsTrip`, `inTripWindow`, `sweepExpired` | ask *is this the saved trip?*; every other trip is dropped, never an unsent write | their tests |
+| `lib/offline/warm.ts` | `warmTrip`, `useWarmTrip` | from the shell; on open, return, reconnect and every 5 minutes; only pages whose `updatedAt` moved | `warm.test.ts` |
+| `components/AppShell.tsx`, `components/trip/context/TripProvider.tsx` :125 | mounts | the first starts it, the second stops | their tests |
+| `lib/offline/readiness.ts` **New** | `checkSaved` | reads back every item and finds every code file: saved, or what is missing | beside it |
+| `lib/offline/status.ts` | store | the result and the confirmed-at time, kept on the device | `status.test.ts` |
+| `components/offline/SavedStatus.tsx` **New** | component | the one line, used in both places | beside it |
+| `components/home/NextTripHero.tsx`, `components/trip/TripHeader.tsx` | status row, ⋯ menu | draw it | their tests |
+
+A full disk is *Not saved*, never silence. At most 4 requests at once, and none while the person waits on one. The old copy stays until the new trip is whole.
+Option B of question 1 adds *Keep offline* to Home's trip menu and D11's warning: a part of its own.
+If the phone walk after part 4 passed, `/offline-status` and its files go here.
+**Red first:** `e2e/m70-saved.spec.ts` **New**: open only Home, go offline, read a page never visited. Then, on Home, somebody else changes a stop and it arrives.
+**Preview walk:** Home until *Saved for offline*; change a stop on the computer; wait; airplane mode on the phone; it is there.
 
 ## Part 7 — The lock opens on the phone (~8 files)
 
-**Theme.** D9, ADR-100 decision 8.
+**Theme.** D9, ADR-100 decision 10.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
-| `lib/pwaLock.ts` | unlock :170-190 | offline: a local challenge, checked against the kept public key | `pwaLock.test.ts` |
+| `lib/pwaLock.ts` | `unlockWithPasskey` | in the saved view with no signal: a local challenge, checked against the kept public key | `pwaLock.test.ts` |
 | `lib/offline/store.ts` | `meta` | keeps the account's passkey public keys, emptied with the copy | `store.test.ts` |
 | a session route that returns those keys | — | public keys only, to their owner | route int test |
-| `components/PwaLockGate.tsx` | states | *Unlock* offline; the server's check again once online | `PwaLockGate.test.tsx` |
+| `components/PwaLockGate.tsx` | states | *Unlock* works in the saved view; the app still asks the server | `PwaLockGate.test.tsx` |
 
+Until this part, a locked app stays locked with no signal. A local unlock must not count as activity for the app itself.
 **Red first:** a signature from another key, and a replayed one, both stay locked. `e2e/m62-pwa-lock.spec.ts` gains an offline case.
-**Extra review:** this part and part 2 get a second, fresh review pass.
 **Unknown until a phone:** whether Android offers the passkey with no signal. If it does not, stop and ask Mitchell.
 **Preview walk:** set the lock to its shortest time, airplane mode, reopen.
 
 ## Gate
 
-The boxes are in the milestone. E2e evidence is CI on the top part. Two walks are Mitchell's: after part 2, and at the end.
+The boxes are in the milestone. E2e evidence is CI on the top part. Two walks are Mitchell's: after part 4, and at the end.
