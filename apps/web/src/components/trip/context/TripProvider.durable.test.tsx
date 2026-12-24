@@ -343,9 +343,66 @@ describe("a board edit on its way", () => {
     await press(/^Retry saving/);
     await waitFor(() => expect(writes.length).toBeGreaterThan(tries));
     await press(/^Discard 1 unsent change$/);
+    await press(/^Discard$/);
     await waitFor(() => expect(writes.filter((w) => !w.keys.includes("old"))).toHaveLength(1));
     await waitFor(async () => expect(await keptUnits()).toEqual([]));
     await waitFor(() => expect(light()).toBe("All changes saved"));
+  });
+
+  /** An edit left behind that has been retried once and faulted again: the mark now offers to discard it. */
+  const faultedTwice = async () => {
+    poisoned();
+    await leftBehind();
+    await lit();
+    await add();
+    await screen.findByRole("button", { name: /^Retry saving/ });
+    const tries = writes.length;
+    await press(/^Retry saving/);
+    await waitFor(() => expect(writes.length).toBeGreaterThan(tries));
+    await screen.findByRole("button", { name: /^Discard 1 unsent change$/ });
+  };
+
+  it("asks before the second press of the red mark discards an edit, and keeping it leaves Retry", async () => {
+    await faultedTwice();
+    await press(/^Discard 1 unsent change$/);
+    await settle();
+    expect(await keptUnits()).toHaveLength(2);
+    expect(screen.getByRole("dialog", { name: "Discard this unsent change?" }).textContent).toContain("“An edit” has not been saved");
+    await press(/^Keep it$/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await keptUnits()).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /^Retry saving/ })).toBeTruthy();
+    // Back up, so nothing is still on its way when the test ends.
+    server.use(http.post("/api/trips/:tripId/commands/batch", () => HttpResponse.json(outcome as unknown as JsonBodyType)));
+    act(() => void window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(light()).toBe("All changes saved"));
+  });
+
+  it("still offers the discard while the board's own send is failing", async () => {
+    poisoned();
+    await leftBehind();
+    vi.spyOn(adapter, "put").mockImplementation(async (entry) => !entry.key.startsWith("outbox:unit:"));
+    await lit();
+    await add();
+    await screen.findByRole("button", { name: /^Retry saving 2 changes$/ });
+    const tries = writes.length;
+    await press(/^Retry saving/);
+    await waitFor(() => expect(writes.length).toBeGreaterThan(tries));
+    await press(/^Discard 1 unsent change$/);
+    expect(screen.getByRole("dialog", { name: "Discard this unsent change?" })).toBeTruthy();
+  });
+
+  it("sends an edit it could not keep, retried and then left while the older ones are asked for", async () => {
+    single = () => HttpResponse.error();
+    const view = await board();
+    vi.spyOn(adapter, "put").mockImplementation(async (entry) => !entry.key.startsWith("outbox:unit:"));
+    await add();
+    await settle();
+    expect(writes).toHaveLength(1);
+    single = () => HttpResponse.json(outcome as unknown as JsonBodyType);
+    act(() => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+    view.unmount();
+    await waitFor(() => expect(writes).toHaveLength(2));
   });
 
   it("does not read as Saving while an edit waits behind one that got no answer", async () => {

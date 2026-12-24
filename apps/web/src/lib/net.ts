@@ -298,9 +298,10 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
 /**
  * A write `send()` could not confirm, held for the save light's Retry. `refused` is a retry the server
  * answered for good (403, 409...): nobody awaits it, so the light says why, and Retry only lets it go.
- * `discards`: that press throws away a change still kept on this device.
+ * `discards`: the words for a change still kept on this device, which the person may now throw away
+ * (`discardStuckSends`); no Retry does it.
  */
-export type SentFailure = { id: number; at: string; message: string; refused?: true; discards?: true };
+export type SentFailure = { id: number; at: string; message: string; refused?: true; discards?: string };
 
 type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number; lost?: string; stuck?: string };
 // The kept units a Retry has been pressed for: one the server faults again is offered to be discarded.
@@ -376,26 +377,36 @@ export function retryFailedSends(): void {
   // reason. With no signal, a write the table refuses would be refused and lost, so it stays listed too.
   const retrying = failed.some((entry) => !entry.refused);
   // A kept unit is the outbox's to send, in its order, so it stays listed until it lands or is discarded.
-  const kept = failed.filter((entry) =>
-    entry.refused ? retrying : entry.stuck !== undefined || (isOffline() && heldBy(entry.options)?.mode === "refuse"),
+  const kept = failed.filter(
+    (entry) =>
+      entry.stuck !== undefined || (entry.refused ? retrying : isOffline() && heldBy(entry.options)?.mode === "refuse"),
   );
   const batch = failed.filter((entry) => !entry.refused && !kept.includes(entry)).sort((a, b) => a.order - b.order);
-  const discarded: Promise<void>[] = [];
   for (const entry of failed) {
     if (!kept.includes(entry)) {
-      // Dismissed, so the device stops saying it too; discarded, so the change itself goes.
+      // Dismissed, so the device stops saying it too.
       if (entry.lost !== undefined) void outbox.forgetLost(entry.lost).catch(() => undefined);
-      if (entry.stuck !== undefined) discarded.push(outbox.drop(entry.stuck));
     } else if (entry.stuck !== undefined && !entry.refused) pressed.add(entry.stuck);
   }
   setFailed(kept);
-  // What waited behind a discarded one can go now.
-  if (discarded.length > 0 || kept.some((entry) => entry.stuck !== undefined)) {
-    void Promise.all(discarded).then(() => replayOutbox());
-  }
+  if (kept.some((entry) => entry.stuck !== undefined)) void replayOutbox();
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
   }
+}
+
+/** Throws away the kept changes offered for it, once the person has said so; what waited behind them goes. */
+export function discardStuckSends(): void {
+  const gone = failed.filter((entry) => entry.discards !== undefined);
+  setFailed(failed.filter((entry) => !gone.includes(entry)));
+  for (const entry of gone) pressed.delete(entry.stuck!);
+  void Promise.all(gone.map((entry) => outbox.drop(entry.stuck!))).then(() => replayOutbox());
+}
+
+/** The person would rather keep them: the light offers Retry again, until the server faults one once more. */
+export function keepStuckSends(): void {
+  for (const entry of failed) if (entry.discards !== undefined) pressed.delete(entry.stuck!);
+  setFailed(failed.map((entry) => (entry.discards === undefined ? entry : { ...entry, refused: undefined, discards: undefined })));
 }
 
 const retryListeners = new Set<{ scope: string; listener: () => void }>();
@@ -753,12 +764,13 @@ function unitLanded(scope: string | undefined): void {
 
 /**
  * A kept unit the server faulted: nothing behind it can go, so the save light says it is not saved and
- * offers Retry, as for a live edit. Faulted again after that press, it offers to discard it.
+ * offers Retry, as for a live edit. Faulted again after that press, it offers to discard it, which the
+ * light asks about first.
  */
 function sayStuck(entry: OutboxEntry): void {
-  const discards = pressed.has(entry.key);
+  const discards = pressed.has(entry.key) ? `“${entry.label ?? "An edit"}”` : undefined;
   const listed = failed.find((f) => f.stuck === entry.key);
-  if (listed !== undefined && (listed.discards ?? false) === discards) return;
+  if (listed !== undefined && listed.discards === discards) return;
   const { path, method, headers, body } = entry.request;
   setFailed([
     ...failed.filter((f) => f !== listed),
@@ -770,7 +782,7 @@ function sayStuck(entry: OutboxEntry): void {
       options: {},
       order: ++nextOrder,
       stuck: entry.key,
-      ...(discards ? { refused: true as const, discards: true as const } : {}),
+      ...(discards === undefined ? {} : { refused: true as const, discards }),
     },
   ]);
 }

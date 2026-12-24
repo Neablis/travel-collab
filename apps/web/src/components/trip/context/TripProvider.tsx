@@ -428,7 +428,10 @@ export function TripProvider({
         if (attachedAccount() !== null || browserCopy() !== null) {
           ahead = await unitsAhead(tripId, head.id);
           // The drain or the unload flush took it while this was being decided.
-          if (!mounted.current || handedOff.current.has(head.id)) return;
+          // With the board gone it is the drain's, unless an earlier send of it got no answer: then the
+          // cleanup counted it as on the wire, the drain will not send it, and it goes from here.
+          const resend = sentIds.current.has(head.id);
+          if (handedOff.current.has(head.id) || (!mounted.current && !resend)) return;
           // Kept, it waits on the device until the outbox moves.
           if (ahead && outbox.holds(unitKey(tripId, head.id))) {
             inFlight.current = false;
@@ -438,7 +441,7 @@ export function TripProvider({
           }
         }
         // Not kept, it has nowhere to wait: a send that failed, with the light's Retry like any other.
-        if (ahead) result = { ok: false, error: { status: 0, message: "Your earlier changes have not been saved yet" } };
+        if (ahead && mounted.current) result = { ok: false, error: { status: 0, message: "Your earlier changes have not been saved yet" } };
         else {
           sentIds.current.add(head.id);
           result = await sendUnit(tripId, head);
