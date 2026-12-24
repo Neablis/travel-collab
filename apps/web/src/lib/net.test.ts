@@ -694,6 +694,37 @@ describe("send with no signal", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // ADR-100 decision 1: what a replayed board unit's answer means.
+  describe("replaying a board unit", () => {
+    const keep = () =>
+      outbox.enqueue(
+        `unit:${TRIP}:u1`,
+        { path: `/api/trips/${TRIP}/commands/batch`, method: "POST", headers: {}, body: "{}" },
+        { account: "acct", family: "units", label: "Added Day 2" },
+      );
+
+    it("counts a change the server already has as landed, not as a conflict", async () => {
+      await keep();
+      setOnline(true);
+      answer(() => new Response(JSON.stringify({ error: "This change would have no effect.", code: "no-op" }), { status: 400 }));
+      await replayOutbox();
+      expect(writes()).toHaveLength(1);
+      expect(outbox.getSnapshot().pending).toEqual([]);
+      expect(getSendFailures()).toEqual([]);
+      expect(conflicts.getSnapshot()).toEqual([]);
+    });
+
+    it("says what was lost when the server refuses it, and makes no conflict of it", async () => {
+      await keep();
+      setOnline(true);
+      answer(() => new Response(JSON.stringify({ error: "Not a member of this trip.", code: "forbidden" }), { status: 403 }));
+      await replayOutbox();
+      expect(outbox.getSnapshot().pending).toEqual([]);
+      expect(getSendFailures()).toMatchObject([{ refused: true, message: "“Added Day 2” was not saved: Not a member of this trip." }]);
+      expect(conflicts.getSnapshot()).toEqual([]);
+    });
+  });
+
   it("leaves a write the table says nothing of to fail as it always did", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await expect(send({ path: "/api/account", method: "POST", body: "{}" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT })).rejects.toThrow("Failed to fetch");

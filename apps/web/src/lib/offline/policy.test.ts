@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { pageFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
-import { KEEP_DAYS_AFTER_END, keepsTrip, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
+import { KEEP_DAYS_AFTER_END, keepsTrip, keepsUnsent, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -67,6 +67,15 @@ describe("writeModeFor: what a write does with no signal", () => {
     expect(writeModeFor("account", [])).toBeNull();
     expect(writeModeFor("chat", [tripKeys.history(TRIP)])).toBeNull();
     expect(writeModeFor(undefined, [])).toBeNull();
+  });
+});
+
+describe("keepsUnsent", () => {
+  // Kept until the server answers, and still refused as a new edit with no signal (D8).
+  it("keeps the board's units on the device without letting them be made offline", () => {
+    expect(keepsUnsent("units")).toBe(true);
+    expect(writeModeFor("units", [])?.mode).toBe("refuse");
+    expect(keepsUnsent("chat")).toBe(false);
   });
 });
 

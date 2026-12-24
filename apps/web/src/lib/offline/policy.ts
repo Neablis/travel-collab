@@ -41,12 +41,14 @@ const keep = (
     refill,
     gone,
     unkeyed,
+    durable,
     changedCode,
     goneWith,
     older,
-  }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "unkeyed" | "changedCode" | "goneWith" | "older"> = {},
+  }: Pick<Partial<PolicyRow>, "warm" | "refusal" | "refill" | "gone" | "unkeyed" | "durable" | "changedCode" | "goneWith" | "older"> = {},
 ): PolicyRow => ({
   unkeyed,
+  durable,
   changedCode,
   family,
   matches: under(tail),
@@ -175,6 +177,8 @@ offlinePolicy.push(
   keep("detail", "detail", TripDetail, "refuse", {
     // Everything else that changes a trip: its members, invites, guests, cover, snapshots and links.
     unkeyed: ["units", "trip", "cover", "snapshot", "share"],
+    // The board's edits outlive the page: a dropped request is sent at the next open.
+    durable: ["units"],
     refill: (_kept, { answer }, key) => {
       const detail = carried(answer, "detail") as TripDetail | undefined;
       return detail !== undefined && key === tripKeys.detail(detail.tripId) ? detail : undefined;

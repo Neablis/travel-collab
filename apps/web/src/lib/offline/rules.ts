@@ -42,6 +42,11 @@ export type PolicyRow = {
    * `writes` answers for: the board's units, the trip's settings, a new page.
    */
   unkeyed?: readonly string[];
+  /**
+   * Write families kept on the device from the moment they are made until the server answers, signal or
+   * not (ADR-100 decision 1). It says nothing about `writes`: a new one offline can still be refused.
+   */
+  durable?: readonly string[];
   /** The `code` of a 409 that means the document this family holds changed under a queued write. */
   changedCode?: string;
   /**
@@ -97,6 +102,11 @@ export function writeModeFor(family: string | undefined, keys: readonly string[]
   }
   const row = offlinePolicy.find((candidate) => family !== undefined && candidate.unkeyed?.includes(family));
   return row ? { mode: row.writes, key: null } : null;
+}
+
+/** Whether a write of this family is kept until the server answers it (`durable`). */
+export function keepsUnsent(family: string): boolean {
+  return offlinePolicy.some((row) => row.durable?.includes(family));
 }
 
 /** The trip a key belongs to, or `null` for a key outside any trip's family. */

@@ -5,6 +5,10 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
+import { replayOutbox } from "@/lib/net";
+import { attachedAccount } from "@/lib/offline/device";
+import { outbox, unitKey } from "@/lib/offline/outbox";
+import { keepsUnsent } from "@/lib/offline/rules";
 import { beginWrite, endWrite } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import type { PendingUnit } from "./optimistic";
@@ -21,6 +25,49 @@ export function sendUnit(tripId: string, unit: PendingUnit): Promise<ApiResult<C
   return unit.commands.length === 1
     ? sendTripCommand(unit.commands[0]! as BoardCommand, { idempotencyKey: unit.id })
     : sendTripUnits(tripId, [{ key: unit.id, commands: unit.commands }]);
+}
+
+/**
+ * Keeps a unit on the device until the server answers it (ADR-100 decision 1), as the request the
+ * outbox will send if this page never gets that answer. With no device copy it does nothing.
+ */
+export function keepUnit(tripId: string, unit: PendingUnit): void {
+  const account = attachedAccount();
+  const key = unitKey(tripId, unit.id);
+  if (account === null || !keepsUnsent("units") || outbox.holds(key)) return;
+  void outbox.keep(
+    key,
+    {
+      path: `/api/trips/${tripId}/commands/batch`,
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ units: [{ key: unit.id, commands: unit.commands }] }),
+    },
+    { account, family: "units", scope: tripKeys.all(tripId), group: unitKey(tripId, ""), label: unit.description },
+  );
+}
+
+/** Takes units' kept copies away: the server answered them, or they were undone. */
+export function dropKeptUnits(tripId: string, units: readonly PendingUnit[]): void {
+  for (const unit of units) void outbox.drop(unitKey(tripId, unit.id));
+}
+
+/** This page stops sending these units: the outbox's replay sends the kept ones. */
+export function releaseUnits(tripId: string, units: readonly PendingUnit[]): void {
+  const kept = units.map((unit) => unitKey(tripId, unit.id)).filter((key) => outbox.holds(key));
+  if (kept.length === 0) return;
+  for (const key of kept) outbox.release(key);
+  void replayOutbox();
+}
+
+/**
+ * Whether the server has decided a send: applied it, found nothing to change, or refused it for
+ * good. No signal, a fault, a lost race, a rate limit and an ended session decide nothing.
+ */
+export function answered(result: { ok: true } | { ok: false; error: { status: number; code?: string } }): boolean {
+  if (result.ok || result.error.code === "no-op") return true;
+  const { status } = result.error;
+  return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);
 }
 
 /** The drain still running for each trip, so a second one queues behind it. */
@@ -81,7 +128,11 @@ function flushHeld(tripId: string): void {
   const flush = unloadFlushAfterHead(units, { headSent: true });
   if (!flush) return;
   const answer = sendTripUnits(tripId, flush.body, { keepalive: flush.keepalive }).then(
-    (result) => result.ok || result.error.code === "no-op",
+    (result) => {
+      const applied = result.ok || result.error.code === "no-op";
+      if (applied) dropKeptUnits(tripId, flush.units);
+      return applied;
+    },
     () => false,
   );
   const taken = flushed.get(tripId) ?? new Map<string, Promise<boolean>>();
@@ -130,13 +181,26 @@ export function drainAfter(
   const before = [(drains.get(tripId) ?? Promise.resolve()).catch(() => {}), inFlightDone];
   const run: Promise<void> = Promise.all(before)
     .then(async () => {
+      // Once one kept unit goes unanswered, the kept ones behind it are left to the outbox, which
+      // sends them after it. Still held here means the sender's own unit got no answer.
+      let stranded = onWire !== null && outbox.holds(unitKey(tripId, onWire.id));
+      const left: PendingUnit[] = stranded ? [onWire!] : [];
       for (const unit of units) {
         const taken = flushed.get(tripId)?.get(unit.id);
-        // `sendUnit` resolves rather than rejects (apiClient's invariant); the
-        // catch keeps one bad unit from ending the drain if that ever breaks.
-        if (taken === undefined || !(await taken)) await sendUnit(tripId, unit).catch(() => {});
+        if (stranded && outbox.holds(unitKey(tripId, unit.id))) left.push(unit);
+        else if (taken === undefined || !(await taken)) {
+          // `sendUnit` resolves rather than rejects (apiClient's invariant); the
+          // catch keeps one bad unit from ending the drain if that ever breaks.
+          const result = await sendUnit(tripId, unit).catch(() => null);
+          if (result !== null && answered(result)) dropKeptUnits(tripId, [unit]);
+          else if (outbox.holds(unitKey(tripId, unit.id))) {
+            stranded = true;
+            left.push(unit);
+          }
+        }
         release(tripId, unit);
       }
+      releaseUnits(tripId, left);
     })
     .finally(() => {
       if (drains.get(tripId) === run) {

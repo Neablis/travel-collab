@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   PRESENCE_WINDOW_MS,
   SUGGESTION_UNIT_COMMANDS_MAX,
@@ -23,7 +23,9 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { subscribeRetriedWrites } from "@/lib/net";
+import { replayOutbox, subscribeRetriedWrites } from "@/lib/net";
+import { deviceCopy } from "@/lib/offline/device";
+import { outbox } from "@/lib/offline/outbox";
 import { cachedRead, invalidate, writesOpen, writesSettled } from "@/lib/queryCache";
 import { useWarmTrip } from "@/lib/offline/warm";
 import { tripKeys } from "@/lib/queryKeys";
@@ -49,7 +51,7 @@ import { writeModeFor } from "@/lib/offline/policy";
 import { useOnline } from "@/lib/useOnline";
 import { headSeqOf, useTripBroadcast } from "./broadcast";
 import { draftStops, enqueueDraft } from "./draftQueue";
-import { drainAfter, sendUnit } from "./queueDrain";
+import { answered, drainAfter, dropKeptUnits, keepUnit, releaseUnits, sendUnit } from "./queueDrain";
 import { unloadFlushAfterHead } from "./unloadFlush";
 import { useTripSuggestions } from "./useTripSuggestions";
 import { TripSeedContext } from "./tripSeed";
@@ -411,6 +413,8 @@ export function TripProvider({
     inFlightSend.current = (async () => {
       let result: { ok: true; value: CommandOutcome } | { ok: false; error: { status: number; message: string; code?: string } };
       try {
+        // Units an earlier page left on the device were made first, so they go first.
+        if (outbox.hasStranded(tripId)) await replayOutbox();
         result = await sendUnit(tripId, head);
       } catch (err) {
         // A throw here is a failed send like any other, and is treated as one
@@ -427,6 +431,8 @@ export function TripProvider({
         // any path may leave the sequential sender permanently in flight.
         inFlight.current = false;
       }
+      // Unanswered stays kept; with the board gone, the drain that took this unit over releases it.
+      if (answered(result)) dropKeptUnits(tripId, [head]);
       // Built out here, not inside the updater below: `new Date()` is a
       // wall-clock read and updaters must stay pure (React may invoke them
       // more than once), which is the same reason setError is decided out
@@ -549,8 +555,10 @@ export function TripProvider({
     optimisticRef.current = result.state;
     setError(null);
     setOptimistic(result.state);
+    // On the device before it is sent (ADR-100). Never a draft: only its author sends one.
+    if (mode !== "suggest") keepUnit(tripId, result.state.pending.at(-1)!);
     return { ok: true };
-  }, [mode, refusal, offline]);
+  }, [mode, refusal, offline, tripId]);
 
   // ---- M13 link 2: a co-traveller's edits arrive ------------------------
   //
@@ -800,6 +808,8 @@ export function TripProvider({
         // back/forward cache, or a provider that survived its own cleanup. A
         // provider that is gone ignores both updates.
         const applied = result.ok || result.error.code === "no-op";
+        if (applied) dropKeptUnits(tripId, flush.units);
+        else if (!mounted.current) releaseUnits(tripId, flush.units);
         for (const id of ids) {
           handedOff.current.delete(id);
           if (applied) sentIds.current.add(id);
@@ -836,6 +846,11 @@ export function TripProvider({
       // nothing queued behind it is handed over as well (PR 568 review): the
       // drain then sends nothing itself, and only guards it until it answers.
       const onWire = inFlight.current ? (optimisticRef.current?.pending[0] ?? null) : null;
+      // What neither the drain nor the sender will send is the outbox's now.
+      const rest = (optimisticRef.current?.pending ?? []).filter(
+        (u) => u !== onWire && !units.includes(u) && !handed.has(u.id),
+      );
+      releaseUnits(tripId, rest);
       if (units.length === 0 && onWire === null) return;
       for (const unit of units) handed.add(unit.id);
       void drainAfter(tripId, inFlightSend.current && { send: inFlightSend.current, unit: onWire }, units);
@@ -845,10 +860,19 @@ export function TripProvider({
   // KI-36: the manual retry. Clearing the failure is all it takes — the
   // sequential sender's effect re-runs on the new state and picks the retained
   // head back up. No re-enqueue, no re-prediction: the queue never left.
+  // Units made before the device copy attached, or dropped at a refusal the person is retrying.
+  const keepPending = useCallback(() => {
+    if (suggesting.current) return;
+    for (const unit of optimisticRef.current?.pending ?? []) keepUnit(tripId, unit);
+  }, [tripId]);
+  const copy = useSyncExternalStore(deviceCopy.subscribe, deviceCopy.getVersion, () => 0);
+  useEffect(() => keepPending(), [copy, keepPending]);
+
   const retry = useCallback(() => {
+    keepPending();
     setError(null);
     setOptimistic((prev) => (prev ? clearFailure(prev) : prev));
-  }, []);
+  }, [keepPending]);
 
   const dispatchBatch = useCallback(
     async (commands: BatchableCommand[]) => runDispatch(commands),
@@ -862,10 +886,15 @@ export function TripProvider({
   // sits on top of. Confirmed itself never moves — a suggestion applies
   // nothing (ADR-064).
   const dropUnits = useCallback((ids: ReadonlySet<string>) => {
+    dropKeptUnits(tripId, (optimisticRef.current?.pending ?? []).filter((u) => ids.has(u.id)));
     setOptimistic((prev) =>
       prev ? adoptOutcome({ ...prev, pending: prev.pending.filter((u) => !ids.has(u.id)) }, prev.confirmed) : prev,
     );
-  }, []);
+  }, [tripId]);
+  // A role that turned out to be a suggester's: what was kept is a draft now.
+  useEffect(() => {
+    if (mode === "suggest") dropKeptUnits(tripId, optimisticRef.current?.pending ?? []);
+  }, [mode, tripId]);
 
   // Re-read the trip's suggestions once a draft is stored, so its author sees
   // the changes as ghosts without waiting for the poll.

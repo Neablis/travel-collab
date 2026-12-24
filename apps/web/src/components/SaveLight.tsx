@@ -9,7 +9,8 @@ import type { SendFailure } from "@/components/trip/context/optimistic";
 import { HOME_PATH } from "@/lib/homePath";
 import { getPendingSends, getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
 import { useConflictCount } from "@/lib/offline/conflicts";
-import { outbox } from "@/lib/offline/outbox";
+import { isUnitKey, outbox } from "@/lib/offline/outbox";
+import { useOnline } from "@/lib/useOnline";
 
 // RULES.md 1 says the top bar is account scope only, and SPEC §"The logo is
 // the save light" answers the objection head-on rather than leaving it to be
@@ -67,7 +68,7 @@ export function SaveLightProvider({ children }: { children: React.ReactNode }) {
       unsent: screen.unsent + sendFailures.length + pending,
       // Only refusals left: nothing to send again, so the light says why instead.
       refusal:
-        !screen.failure && sendFailures.every((f) => f.refused) ? sendFailures[0]?.message : undefined,
+        !screen.failure && sendFailures.every((f) => f.refused) ? sendFailures.map((f) => f.message).join("; ") : undefined,
       failure: screen.failure ?? sendFailures[0] ?? null,
       retry: () => {
         screen.retry();
@@ -124,7 +125,13 @@ function useSaveLight(): SaveState {
 export function SaveLightMark() {
   const { unsent, failure, retry, refusal } = useSaveLight();
   // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
-  const onDevice = useSyncExternalStore(outbox.subscribe, () => outbox.getSnapshot().pending.length > 0, noneQueued);
+  // A board unit is kept while it is simply on its way (ADR-100), which is not worth saying; with no signal it is.
+  const online = useOnline();
+  const onDevice = useSyncExternalStore(
+    outbox.subscribe,
+    () => outbox.getSnapshot().pending.some((key) => !online || !isUnitKey(key)),
+    noneQueued,
+  );
   // A refused one has left the outbox for a record only its own page shows, so the light says so anywhere.
   const toChoose = useConflictCount();
   const failed = Boolean(failure);

@@ -2,7 +2,7 @@ import { BASE_URL } from "@/config";
 import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
 import { conflicts } from "@/lib/offline/conflicts";
 import { attachedAccount, deviceCopy } from "@/lib/offline/device";
-import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { isUnitKey, outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { policyFor, writeModeFor } from "@/lib/offline/rules";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
@@ -698,12 +698,16 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
       { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, replay: true },
     );
     if (res.ok) {
-      return { kind: "sent", body: await res.json().catch(() => null) };
+      const sent = await res.json().catch(() => null);
+      if (isUnitKey(entry.key)) unitLanded(entry.scope);
+      return { kind: "sent", body: sent };
     }
     // Signed out between the two, or too many requests: everything waits, as for no signal.
     if (res.status === 401 || res.status === 429) return { kind: "retry" };
     if (retryable(res.status)) return { kind: "retry", only: "key" };
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+    // A board unit that changes nothing is already there: it landed.
+    if (isUnitKey(entry.key) && data.code === "no-op") return { kind: "sent", body: null };
     if (res.status === 409) {
       // A 409 with no code is the trip moving under the request: the route asks for another try.
       if (!movedUnder(entry, data.code)) return { kind: "retry", only: "key" };
@@ -721,8 +725,29 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
   }
 }
 
+/** A replayed unit has no screen waiting on it, so whoever holds its trip is told to read again. */
+function unitLanded(scope: string | undefined): void {
+  for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
+}
+
+/** A replayed board unit the server refused: the save light says what was lost, and its press lets it go. */
+function sayLost(entry: OutboxEntry, message: string): void {
+  const { path, method, headers, body } = entry.request;
+  const lost = `“${entry.label ?? "An edit"}” was not saved: ${message}`;
+  setFailed([
+    ...failed,
+    { id: ++nextFailureId, at: new Date().toISOString(), message: lost, request: { path, method, headers, body }, options: {}, order: ++nextOrder, refused: true },
+  ]);
+}
+
 /** A permanent refusal becomes a conflict record, which is what the person sees and chooses from (invariant 3). */
 async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>): Promise<boolean> {
+  // A board edit is not words to choose between, so it is no conflict record (ADR-100).
+  if (isUnitKey(entry.key)) {
+    if (entry.account !== attachedAccount()) return false;
+    sayLost(entry, refused.message);
+    return true;
+  }
   let mine: unknown = null;
   try {
     mine = JSON.parse(entry.request.body);

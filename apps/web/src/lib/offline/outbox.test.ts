@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createOutbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { createOutbox, unitKey, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { memoryAdapter } from "@/lib/offline/store";
 
 const request = (body: string, path = "/api/p"): QueuedRequest => ({ path, method: "PATCH", headers: {}, body });
@@ -199,6 +199,60 @@ describe("the outbox and the copy it writes to", () => {
       },
     };
     expect(await createOutbox(async () => taken).enqueue("page:a", request, { account: "acct-a" })).toBe(false);
+    expect(await adapter.keys()).toEqual([]);
+  });
+});
+
+// ADR-100 decision 1: a board unit is kept under a key of its own while the page that made it sends it.
+describe("a board unit", () => {
+  const unit = (id: string) => unitKey("t", id);
+  const group = { group: unitKey("t", "") };
+  const replayed = async (box: ReturnType<typeof createOutbox>, outcome: (entry: OutboxEntry) => Delivery = sent) => {
+    const tried: string[] = [];
+    await box.replay(async (entry) => (tried.push(entry.request.body), outcome(entry)), async () => true);
+    return tried;
+  };
+
+  it("is not replayed while its page holds it, nor is anything behind it in its trip", async () => {
+    const { box } = outboxOver();
+    await box.keep(unit("a"), request("a"), group);
+    await box.enqueue(unit("b"), request("b"), group);
+    await box.enqueue("page:p", request("p"), extra);
+    expect(await replayed(box)).toEqual(["p"]);
+    box.release(unit("a"));
+    expect(await replayed(box)).toEqual(["a", "b"]);
+  });
+
+  it("is not replayed by another tab while the page that holds it is open", async () => {
+    const adapter = memoryAdapter();
+    const mine = createOutbox(async () => adapter, "one");
+    const other = createOutbox(async () => adapter, "two");
+    let open = true;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        query: async () => ({ held: open ? [{ name: "tc-page:one" }] : [] }),
+        request: async (_name: string, _options: unknown, work?: (lock: unknown) => unknown) => work?.({}),
+      },
+    });
+    await mine.keep(unit("a"), request("a"), group);
+    expect(await replayed(other)).toEqual([]);
+    open = false;
+    expect(await replayed(other)).toEqual(["a"]);
+  });
+
+  it("holds back the rest of its trip when it has a fault of its own", async () => {
+    const { box } = outboxOver();
+    await box.enqueue(unit("a"), request("a"), group);
+    await box.enqueue(unit("b"), request("b"), group);
+    expect(await replayed(box, () => ({ kind: "retry", only: "key" }))).toEqual(["a"]);
+  });
+
+  it("is gone once dropped, though its keeping was still under way", async () => {
+    const { box, adapter } = outboxOver();
+    const keeping = box.keep(unit("a"), request("a"), group);
+    await box.drop(unit("a"));
+    await keeping;
     expect(await adapter.keys()).toEqual([]);
   });
 });
