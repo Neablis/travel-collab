@@ -28,7 +28,7 @@ afterEach(() => void (document.cookie = "tc_signed_in=; Path=/; Max-Age=0"));
 describe("readSavedTrip", () => {
   it("reads the trip Home would show first of those kept", async () => {
     const read = await readSavedTrip(await copy({ id: ENDED, start: "2027-05-20" }, { id: SOON, start: "2027-06-03" }), NOW);
-    expect(read).toMatchObject({ status: "trip", userId: "dev-alice", trip: { tripId: SOON, savedAt: 5 } });
+    expect(read).toMatchObject({ status: "trip", userId: "dev-alice", trip: { tripId: SOON, savedAt: 5, pagesKept: false } });
   });
 
   it.each([
@@ -47,12 +47,10 @@ describe("readSavedTrip", () => {
     expect(await readSavedTrip(await copy({ id: SOON, start: "2027-06-03" }), NOW)).toEqual({ status: "none", userId: null });
   });
 
-  it("says the copy could not be read, with the store's reason, rather than that nothing is saved", async () => {
+  it("says the copy could not be read, rather than that nothing is saved", async () => {
     const adapter = await copy({ id: SOON, start: "2027-06-03" });
     adapter.keys = () => Promise.reject(new DOMException("tc-device did not answer in 5s (opening)", "TimeoutError"));
-    expect(await readSavedTrip(adapter, NOW)).toEqual({
-      status: "unreadable", userId: "dev-alice", reason: "TimeoutError: tc-device did not answer in 5s (opening)",
-    });
+    expect(await readSavedTrip(adapter, NOW)).toEqual({ status: "unreadable", userId: "dev-alice" });
   });
 
   it("says it could not be read when a trip is kept in a form this build does not parse", async () => {

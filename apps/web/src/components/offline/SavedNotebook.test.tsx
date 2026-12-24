@@ -94,6 +94,22 @@ describe("a widget in the saved trip, with no network", () => {
     expectSettled();
   });
 
+  it("draws the weather from the forecast that was kept", async () => {
+    const forecast = { source: "met-norway" as const, asOf: "2027-05-30T05:00:00Z", highC: 24, lowC: 15, precipitationMm: 0, symbol: null, hours: [] };
+    const trip = savedTripFixture([{ title: "Here", content: newPageDoc([widget("day.weather", {})]) }], {
+      weather: { points: [{ date: "2027-06-01", city: "Lisbon", forecast, typical: { unavailable: "source" } }] },
+    });
+    render(<SavedNotebook trip={trip} pageId={trip.pages[0]!.id} />);
+    expect(screen.getByRole("note", { name: "Weather sources" })).toBeTruthy();
+    expectSettled();
+  });
+
+  it("says a notebook written by a newer version could not be read", () => {
+    const trip = savedTripFixture([{ title: "Here", content: { ...newPageDoc([]), v: 999 } }]);
+    render(<SavedNotebook trip={trip} pageId={trip.pages[0]!.id} />);
+    expect(screen.getByText("This notebook could not be read.")).toBeTruthy();
+  });
+
   it("says a notebook that was not kept is not saved", () => {
     const trip = savedTripFixture();
     render(<SavedNotebook trip={{ ...trip, views: new Map() }} pageId={trip.pages[0]!.id} />);

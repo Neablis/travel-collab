@@ -33,6 +33,6 @@ export function savedTripFixture(
     tripId: detail.tripId, userId: "dev-alice", detail, globals, access, weather: null, weatherToday: null,
     pages: [...views.values()].map(({ id, tripId, title, kind, context, createdAt, updatedAt }) =>
       ({ id, tripId, title, kind, context, createdAt, updatedAt }) as SavedTrip["pages"][number]),
-    views, savedAt: Date.parse("2027-05-30T06:17:00"), ...overrides,
+    pagesKept: true, views, savedAt: Date.parse("2027-05-30T06:17:00"), ...overrides,
   };
 }

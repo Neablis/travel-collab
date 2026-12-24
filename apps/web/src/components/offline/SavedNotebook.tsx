@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type Ref } from "react";
 import { repeatTemplate, resolveRepeat, sentenceLines, type ExternalInputs } from "@tc/pages";
-import { PageDoc, migratePageDoc, type Page } from "@tc/contracts";
+import { parsePageDoc, type Page, type PageDoc } from "@tc/contracts";
 import { SpendBreakdownChart } from "@/components/pages/blocks/SpendBreakdownChart";
 import { SpendByDayChart } from "@/components/pages/blocks/SpendByDayChart";
 import { TagBreakdownChart, TagsByDayChart } from "@/components/pages/blocks/TagCharts";
@@ -21,12 +21,22 @@ import { useMinuteClock } from "@/lib/useMinuteClock";
 const SAVED_READER = { SpendByDayChart, SpendBreakdownChart, TagBreakdownChart, TagsByDayChart };
 
 /** A notebook of the saved trip, its widgets answered from the copy. */
-export function SavedNotebook({ trip, pageId }: { trip: SavedTrip; pageId: string }) {
+export function SavedNotebook({
+  trip,
+  pageId,
+  headingRef,
+}: {
+  trip: SavedTrip;
+  pageId: string;
+  headingRef?: Ref<HTMLHeadingElement>;
+}) {
   const page = trip.views.get(pageId);
   if (page === undefined) return <Text variant="secondary">This notebook is not saved on this phone.</Text>;
   return (
     <>
-      <Heading level={2}>{page.title}</Heading>
+      <Heading level={2} ref={headingRef} tabIndex={-1}>
+        {page.title}
+      </Heading>
       <SavedDocument trip={trip} page={page} />
     </>
   );
@@ -79,13 +89,18 @@ function SavedDocument({ trip, page }: { trip: SavedTrip; page: Page }) {
       ));
     },
   };
-  const stored = PageDoc.safeParse(page.content);
-  if (!stored.success) return <Text variant="secondary">This notebook could not be read.</Text>;
+  // Also throws on a document from a newer build than this cached page.
+  let doc: PageDoc;
+  try {
+    doc = parsePageDoc(page.content);
+  } catch {
+    return <Text variant="secondary">This notebook could not be read.</Text>;
+  }
   return (
     <MacroEditorContext.Provider value={{ detail, context, user: null, globals, external, now, editing: false }}>
       <PeopleContext.Provider value={people}>
         <SavedReader.Provider value={SAVED_READER}>
-          <ReadOnlyPageDoc doc={migratePageDoc(stored.data)} widgets={widgets} />
+          <ReadOnlyPageDoc doc={doc} widgets={widgets} />
         </SavedReader.Provider>
       </PeopleContext.Provider>
     </MacroEditorContext.Provider>

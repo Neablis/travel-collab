@@ -7,7 +7,7 @@ import { renderMacro, getMacro, UNBOUND_GHOSTS, type ExternalInputs, type Extern
 import type { AccentFamily } from "@/lib/dayAccent";
 import type { AccentTable } from "@/lib/publicDoc";
 import { cn } from "@/lib/cn";
-import { usePeople, usePersonas, useGuests } from "./people";
+import { usePeople, usePersonas, useGuests } from "./peopleCore";
 import { cityAccents, type CityAccents } from "./cityAccents";
 import { Segs } from "./WidgetSegs";
 import { EmptyChip } from "./EmptyChip";

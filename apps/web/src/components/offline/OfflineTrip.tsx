@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { isOverviewPage, tripNow } from "@tc/pages";
 import { useTimeFormat } from "@/components/account/preferencesContext";
 import { PwaLockGate } from "@/components/PwaLockGate";
@@ -25,12 +25,19 @@ const TABS = [
 type Tab = (typeof TABS)[number]["value"];
 
 const DAY_MS = 86_400_000;
+const NOT_KEPT = "The notebooks are not saved on this phone.";
 
-// The tab and the open notebook are in the address's `#`, so the phone's Back
-// walks them. A `#` change carries no history state, which Next's router leaves alone.
+// The tab and the open notebook are in the address's `#`. A link to a notebook
+// adds a history entry, which the phone's Back walks; a tab change replaces the
+// one there is, or arrowing along the strip would leave a step for every tab.
 function onHashChange(listener: () => void): () => void {
   window.addEventListener("hashchange", listener);
   return () => window.removeEventListener("hashchange", listener);
+}
+function showTab(tab: Tab): void {
+  window.history.replaceState(window.history.state, "", `#${tab}`);
+  // `replaceState` fires nothing itself.
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 const useHash = () => useSyncExternalStore(onHashChange, () => window.location.hash, () => "");
 
@@ -55,10 +62,7 @@ export function OfflineTrip() {
         ) : read.status === "none" ? (
           <Text variant="secondary">No trip is saved on this phone. Open Caesura with a signal to save one.</Text>
         ) : (
-          <>
-            <Text variant="secondary">The saved trip could not be read on this phone.</Text>
-            <Text variant="muted">{read.reason}</Text>
-          </>
+          <Text variant="secondary">The saved trip could not be read on this phone.</Text>
         )}
       </PageContainer>
     </PwaLockGate>
@@ -83,6 +87,17 @@ function Saved({ trip, openedAt }: { trip: SavedTrip; openedAt: number }) {
   const tab: Tab = TABS.find((t) => t.value === first)?.value ?? (now.phase === "underway" ? "days" : "overview");
   const dates = trip.detail.days.flatMap((day) => day.date ?? []);
   const saved = useSavedWords(trip.savedAt, clock.at);
+  // Following a link takes the link away with it, and no `#` names an element:
+  // focus and scroll are moved to what opened, or they are left where they fell.
+  const arrival = useRef<HTMLHeadingElement & HTMLUListElement>(null);
+  const shown = useRef(open);
+  useEffect(() => {
+    if (shown.current === open) return;
+    shown.current = open;
+    if (tab !== "notebooks") return;
+    arrival.current?.focus({ preventScroll: true });
+    arrival.current?.scrollIntoView?.({ block: "start" });
+  }, [tab, open]);
   return (
     <div className="flex flex-col gap-4">
       <header className="flex flex-col gap-1">
@@ -96,7 +111,7 @@ function Saved({ trip, openedAt }: { trip: SavedTrip; openedAt: number }) {
         hasPanel
         value={tab}
         options={TABS}
-        onValueChange={(next) => void (window.location.hash = next)}
+        onValueChange={showTab}
       />
       <div role="tabpanel" id={tabPanelId("saved", tab)} aria-labelledby={tabId("saved", tab)} className="flex flex-col gap-3">
         {tab === "days" ? (
@@ -104,13 +119,13 @@ function Saved({ trip, openedAt }: { trip: SavedTrip; openedAt: number }) {
         ) : tab === "overview" ? (
           <Overview trip={trip} phase={now.phase} />
         ) : open === undefined ? (
-          <NotebookList trip={trip} />
+          <NotebookList trip={trip} listRef={arrival} />
         ) : (
           <>
             <a href="#notebooks" className="self-start text-sm text-brand underline">
               All notebooks
             </a>
-            <SavedNotebook key={open} trip={trip} pageId={open} />
+            <SavedNotebook key={open} trip={trip} pageId={open} headingRef={arrival} />
           </>
         )}
       </div>
@@ -119,16 +134,18 @@ function Saved({ trip, openedAt }: { trip: SavedTrip; openedAt: number }) {
 }
 
 function Overview({ trip, phase }: { trip: SavedTrip; phase: ReturnType<typeof tripNow>["phase"] }) {
+  if (!trip.pagesKept) return <Text variant="secondary">{NOT_KEPT}</Text>;
   const pick = pickOverviewPage(trip.pages, null, phase);
   return pick.ok ? <SavedNotebook trip={trip} pageId={pick.page.id} /> : <Text variant="secondary">{pick.message}</Text>;
 }
 
 /** Every notebook but the Overview, which has its own tab. */
-function NotebookList({ trip }: { trip: SavedTrip }) {
+function NotebookList({ trip, listRef }: { trip: SavedTrip; listRef: Ref<HTMLUListElement> }) {
+  if (!trip.pagesKept) return <Text variant="secondary">{NOT_KEPT}</Text>;
   const pages = trip.pages.filter((page) => !isOverviewPage(page));
   if (pages.length === 0) return <Text variant="secondary">No notebooks are saved.</Text>;
   return (
-    <ul className="flex flex-col">
+    <ul ref={listRef} tabIndex={-1} className="flex flex-col">
       {pages.map((page) => (
         <li key={page.id} className="border-b border-hairline">
           <a href={`#notebooks/${page.id}`} className="flex min-h-11 items-center text-base text-ink">

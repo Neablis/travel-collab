@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useTimeFormat } from "@/components/account/preferencesContext";
 import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
@@ -9,6 +10,8 @@ import { formatTripDate } from "@/lib/formatDate";
 import { formatMoney } from "@/lib/formatMoney";
 import type { SavedTrip } from "@/lib/offline/savedTrip";
 import { toClockLabel, toClockRange } from "@/lib/time";
+import { cn } from "@/lib/cn";
+import { MODE_LABEL } from "@/lib/travelMode";
 
 /** The saved trip's days and stops, scrolled to `todayId` while the trip is under way. */
 export function SavedDays({ trip, todayId }: { trip: SavedTrip; todayId: string | null }) {
@@ -38,14 +41,28 @@ export function SavedDays({ trip, todayId }: { trip: SavedTrip; todayId: string 
   );
 }
 
+type Place = NonNullable<SavedTrip["detail"]["activities"][string]["location"]>;
+
+/** The street address on one line, joined as `lib/directions.ts` joins it. */
+function addressOf({ address }: Place): string {
+  return [...(address?.lines ?? []), address?.locality, address?.postalCode].filter(Boolean).join(", ");
+}
+
 /** One stop; it opens in place when there is more to say about it. */
 function SavedStop({ stop }: { stop: SavedTrip["detail"]["activities"][string] }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
   const clock = useTimeFormat();
   const booking = stop.booking;
+  // The travel leg is read on a transit stop only, as the app does.
+  const leg = stop.kind === "transit" ? stop : null;
+  const end = leg?.endLocation;
   const facts = [
     stop.location?.name,
+    stop.location ? addressOf(stop.location) : null,
+    leg?.mode === "flight" && leg.flightNumber ? null : leg?.mode ? MODE_LABEL[leg.mode] : null,
+    leg?.flightNumber ? `Flight ${leg.flightNumber}` : null,
+    end ? ["To " + end.name, addressOf(end)].filter(Boolean).join(", ") : null,
     stop.timeWindow ? toClockRange(stop.timeWindow.start, stop.timeWindow.end, clock) : null,
     stop.cost ? formatMoney(stop.cost.amountMinor, stop.cost.currency) : null,
     booking?.provider ? `Booked with ${booking.provider}` : null,
@@ -72,6 +89,11 @@ function SavedStop({ stop }: { stop: SavedTrip["detail"]["activities"][string] }
           className="h-auto min-h-11 w-full justify-start gap-3 px-0 text-left font-normal whitespace-normal"
         >
           {row}
+          <ChevronDown
+            aria-hidden
+            data-testid="stop-chevron"
+            className={cn("size-4 shrink-0 text-slate transition-transform", open && "rotate-180")}
+          />
         </Button>
       )}
       {open ? (

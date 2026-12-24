@@ -16,6 +16,8 @@ export type SavedTrip = {
   weather: TripWeather | null;
   weatherToday: TripWeather | null;
   pages: PageListEntry[];
+  /** False when the list of notebooks was never kept, which is not a trip with none. */
+  pagesKept: boolean;
   views: Map<string, Page>;
   /** When the plan was last written to this device. */
   savedAt: number;
@@ -25,7 +27,7 @@ export type SavedTrip = {
 export type SavedTripRead =
   | { status: "trip"; userId: string; trip: SavedTrip }
   | { status: "none"; userId: string | null }
-  | { status: "unreadable"; userId: string | null; reason: string };
+  | { status: "unreadable"; userId: string | null };
 
 /**
  * One read of the device copy for the saved view (ADR-100 decision 3). It asks
@@ -41,9 +43,9 @@ export async function readSavedTrip(adapter: StoreAdapter = defaultAdapter(), no
     userId = await adapter.account();
     if (userId === null) return { status: "none", userId };
     return await read(adapter, userId, now);
-  } catch (error) {
-    const { name, message } = error as Error;
-    return { status: "unreadable", userId, reason: `${name}: ${message}` };
+  } catch {
+    // No error text on screen (M70 D7); `/offline-status` says why.
+    return { status: "unreadable", userId };
   }
 }
 
@@ -62,7 +64,7 @@ async function read(adapter: StoreAdapter, userId: string, now: number): Promise
   const ids = [...new Set(keys.map(tripIdOf).filter((id) => id !== null))].filter((id) => keys.includes(tripKeys.detail(id)));
   const details = await Promise.all(ids.map((id) => kept<TripDetail>(tripKeys.detail(id))));
   if (ids.length > 0 && details.every((entry) => entry === null)) {
-    return { status: "unreadable", userId, reason: "The saved plan is in a form this version does not read." };
+    return { status: "unreadable", userId };
   }
   const trips = details.flatMap((entry) => {
     if (entry === null || entry.value.status === "deleted") return [];
@@ -74,7 +76,8 @@ async function read(adapter: StoreAdapter, userId: string, now: number): Promise
 
   const tripId = first.value.tripId;
   const value = async <T,>(key: string) => (await kept<T>(key))?.value ?? null;
-  const pages = (await value<NotebookList>(tripKeys.pages(tripId)))?.pages ?? [];
+  const list = await value<NotebookList>(tripKeys.pages(tripId));
+  const pages = list?.pages ?? [];
   const views = await Promise.all(pages.map((page) => value<PageView>(tripKeys.pageView(tripId, page.id))));
   return {
     status: "trip",
@@ -88,6 +91,7 @@ async function read(adapter: StoreAdapter, userId: string, now: number): Promise
       weather: await value<TripWeather>(tripKeys.weather(tripId)),
       weatherToday: await value<TripWeather>(tripKeys.weather(tripId, { today: true })),
       pages,
+      pagesKept: list !== null,
       views: new Map(views.flatMap((view) => (view === null ? [] : [[view.page.id, view.page] as const]))),
       savedAt: first.savedAt,
     },

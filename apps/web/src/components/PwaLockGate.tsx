@@ -63,7 +63,11 @@ async function accountHasPasskey(): Promise<boolean | null> {
   }
 }
 
-/** Covers the app with a lock screen once the installed app has sat idle past this device's setting. */
+/**
+ * Covers the app with a lock screen once the installed app has sat idle past this
+ * device's setting. With a setting chosen it asks the server on mount whether the
+ * account still has a passkey; with no answer the setting stands.
+ */
 export function PwaLockGate({
   signedIn,
   userId,
