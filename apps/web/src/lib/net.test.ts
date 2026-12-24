@@ -1110,6 +1110,64 @@ describe("send with no signal", () => {
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
   });
 
+  /** A rename left on the device by an earlier page, which this one has not read yet. */
+  const keptRename = async () => {
+    await adapter.put({
+      key: `outbox:${pageKey}#1`,
+      value: { key: pageKey, seq: 1, rev: 1, account: "acct", family: "page", request: { path: `/api/trips/${TRIP}/pages/${PAGE}`, method: "PATCH", headers: {}, body: JSON.stringify({ title: "Old" }) }, queuedAt: 1 },
+      savedAt: 1,
+      schemaVersion: SCHEMA_VERSION,
+    });
+    outbox.stale();
+    setOnline(true);
+    answer(() => new Response(JSON.stringify({ page })));
+  };
+  const unreadable = () => new DOMException("tc-device", "UnknownError");
+
+  it("queues a rename behind a kept one when the queue could not be read", async () => {
+    await keptRename();
+    vi.spyOn(adapter, "keys").mockRejectedValueOnce(unreadable());
+    const err = await caught(patch({ title: "New" }));
+    expect(networkError(err).error.code).toBe(QUEUED_CODE);
+    await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+    expect(writes().map((_, i) => sentBody(i).title)).toEqual(["New"]);
+  });
+
+  it("fails a rename it can neither keep nor put in order, and still sends a document", async () => {
+    await keptRename();
+    const keys = vi.spyOn(adapter, "keys").mockRejectedValue(unreadable());
+    const err = await caught(patch({ title: "New" }));
+    expect(networkError(err).error.code).toBe(OFFLINE_REFUSED_CODE);
+    expect(writes()).toEqual([]);
+    expect(await caught(patch({ content: "typed", expectedUpdatedAt: "rev-1" }))).toBeNull();
+    expect(writes()).toHaveLength(1);
+    keys.mockRestore();
+  });
+
+  it("tries again after a queue it could not read", async () => {
+    await keptRename();
+    vi.useFakeTimers();
+    const keys = vi.spyOn(adapter, "keys").mockRejectedValue(unreadable());
+    await replayOutbox();
+    keys.mockRestore();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(PATCHED()).toHaveLength(1);
+  });
+
+  it("does not answer at once that a unit must wait, when the queue can no longer be read", async () => {
+    setOnline(true);
+    answer(() => new Response("{}"));
+    vi.useFakeTimers();
+    const keys = vi.spyOn(adapter, "keys").mockRejectedValue(unreadable());
+    let ahead: boolean | null = null;
+    void unitsAhead(TRIP, "unit-1").then((answer) => (ahead = answer));
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(ahead).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ahead).toBe(true);
+    keys.mockRestore();
+  });
+
   it("drops another account's conflicts from memory when the copy changes hands", async () => {
     await conflicts.record({ key: pageKey, kind: "changed", mine: {}, base: null, message: "m", at: "2026-12-20T10:00:00.000Z", adopted: true });
     detachAccount();

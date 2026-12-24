@@ -40,12 +40,15 @@ export function OfflineShell() {
   }, [account]);
   if (account === undefined) return null;
   // Nothing of the copy is drawn, so there is nothing for the lock to keep.
+  // The router still goes over it: it is what leaves for the real page once the server answers.
   if (account === "unreadable") {
     return (
-      <PageContainer as="main">
-        <Text variant="secondary">The trip saved on this phone could not be read.</Text>
-        <Button onClick={() => setAccount(undefined)}>Try again</Button>
-      </PageContainer>
+      <OfflineRouter cold account={null}>
+        <PageContainer as="main">
+          <Text variant="secondary">The trip saved on this phone could not be read.</Text>
+          <Button onClick={() => setAccount(undefined)}>Try again</Button>
+        </PageContainer>
+      </OfflineRouter>
     );
   }
   return (

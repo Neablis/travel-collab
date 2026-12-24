@@ -282,7 +282,7 @@ function heldBy(options: SendOptions): ReturnType<typeof writeModeFor> {
 }
 
 /** Throws `WriteNotSent` for a write that was refused or kept; returns when neither could be done, and it goes to the network. */
-async function hold(request: SendRequest, options: SendOptions, mode: NonNullable<ReturnType<typeof writeModeFor>>): Promise<void> {
+async function hold(request: SendRequest, options: SendOptions, mode: NonNullable<ReturnType<typeof writeModeFor>>, unread = false): Promise<void> {
   if (mode.mode === "refuse") throw new WriteNotSent(OFFLINE_REFUSED_CODE, RECONNECT_TO_EDIT);
   const { path, body, method = "POST", headers } = request;
   const account = attachedAccount();
@@ -298,7 +298,11 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
     mergeBodies,
   );
   // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
-  if (!kept) return;
+  if (!kept) {
+    // A rename names no revision, so one kept unseen would later be sent over it. A document does, and goes.
+    if (unread && !words) throw new WriteNotSent(OFFLINE_REFUSED_CODE, "Not saved: this phone could not read the changes waiting to be sent");
+    return;
+  }
   if (!isOffline()) void replayOutbox();
   throw new WriteNotSent(QUEUED_CODE, "Saved on this device");
 }
@@ -561,11 +565,15 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   const holdable = isWrite && options.keepalive === undefined && !options.replay;
   let mode = holdable ? heldBy(options) : null;
   // Until the queue has been read from the device, "nothing is waiting" is not known.
-  if (holdable && mode === null && attachedAccount() !== null && !outbox.isHydrated() && writeModeFor(options.family, options.target ?? [])?.mode === "queue") {
-    await outbox.hydrate().catch(() => undefined);
-    mode = heldBy(options);
+  let unread = false;
+  if (holdable && mode === null && attachedAccount() !== null && !outbox.isHydrated()) {
+    const queueing = writeModeFor(options.family, options.target ?? []);
+    if (queueing?.mode === "queue") {
+      unread = !(await outbox.hydrate().catch(() => false));
+      mode = unread ? queueing : heldBy(options);
+    }
   }
-  if (mode !== null) await hold({ path, ...init }, options, mode);
+  if (mode !== null) await hold({ path, ...init }, options, mode, unread);
   // An unload flush goes past whatever is queued: the queued words are told, so they are not sent over it.
   const key = options.target?.[0];
   if (options.keepalive !== undefined && key !== undefined && options.lineage !== undefined && typeof init.body === "string") {
@@ -602,7 +610,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   let landed: boolean;
   try {
     if (turn?.before !== undefined) await turn.before;
-    // A bare read keeps the one-argument call it always made.
+    // One argument where there is nothing to pass: a read before iOS 16, which gets no signal.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // A retried DELETE answered 404: the first one committed and its answer was lost.
     landed = res.ok || (res.status === 404 && options.inOrder === true && method === "DELETE");
@@ -848,7 +856,10 @@ export async function unitsAhead(tripId: string, unitId: string): Promise<boolea
   const key = unitKey(tripId, unitId);
   if (!(await outbox.stranded(tripId, key))) return false;
   await replayOutbox();
-  return outbox.stranded(tripId, key);
+  const left = await outbox.stranded(tripId, key);
+  // Unreadable counts as left, and is not answered at once either.
+  if (left && !(await outbox.hydrate().catch(() => false))) await new Promise((resolve) => setTimeout(resolve, UNREADABLE_WAIT_MS));
+  return left;
 }
 
 /** Lists the board units the device says were refused: the save light says what was lost, and its press lets it go. */
@@ -905,9 +916,10 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
 /** Sends the outbox, in this tab if no other is. Called on `online`, at start and when a device copy attaches. */
 export async function replayOutbox(): Promise<void> {
   clearTimeout(retryTimer);
+  let unread = false;
   try {
     // Read even with no signal: a reload offline still shows what waits.
-    await outbox.hydrate();
+    unread = !(await outbox.hydrate());
     await conflicts.hydrate();
     await sayLost();
     if (isOffline()) return;
@@ -916,7 +928,7 @@ export async function replayOutbox(): Promise<void> {
     // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
     // the retry below, the next `online`, start or attached copy tries again.
   }
-  retryLater();
+  retryLater(unread);
 }
 
 const RETRY_FIRST_MS = 5_000;
@@ -927,11 +939,11 @@ let retryDelay = RETRY_FIRST_MS;
 /**
  * A server fault or a rate limit leaves writes queued with the signal up, so no
  * `online` is coming: try again, twice as long after each time, until the queue
- * is empty.
+ * is empty. So too where the queue could not be read: it is not known to be empty.
  */
-function retryLater(): void {
+function retryLater(unread: boolean): void {
   clearTimeout(retryTimer);
-  if (attachedAccount() === null || outbox.getSnapshot().pending.length === 0) {
+  if (attachedAccount() === null || (!unread && outbox.getSnapshot().pending.length === 0)) {
     retryDelay = RETRY_FIRST_MS;
     return;
   }
