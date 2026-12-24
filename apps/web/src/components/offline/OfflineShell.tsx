@@ -1,0 +1,53 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { PwaLockGate } from "@/components/PwaLockGate";
+import { DeviceAccount } from "@/components/offline/DeviceCopy";
+import { OfflineRouter } from "@/components/offline/OfflineRouter";
+import { PageContainer } from "@/components/ui/page-container";
+import { Text } from "@/components/ui/text";
+import { defaultAdapter } from "@/lib/offline/store";
+
+/** Whose trips this device keeps, or `null`: no copy, or one emptied of all but what waits to be sent. */
+async function savedAccount(): Promise<string | null> {
+  try {
+    const adapter = defaultAdapter();
+    const account = await adapter.account();
+    return (await adapter.keys()).some((key) => !/^(outbox|conflict):/.test(key)) ? account : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * **The app, opened with no server behind it** (M70, ADR-100 decisions 3 and 4):
+ * the same chrome, router and screens as `(app)/layout.tsx`, for the account
+ * that owns the device copy. The app lock is in front of it like anywhere else.
+ */
+export function OfflineShell() {
+  // `undefined` until the device has been read. Nothing is drawn till then, which also keeps the
+  // first client render the same as the static one, whatever address this is.
+  const [account, setAccount] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    void savedAccount().then(setAccount);
+  }, []);
+  if (account === undefined) return null;
+  return (
+    <DeviceAccount.Provider value={account}>
+      <PwaLockGate signedIn={account !== null} userId={account}>
+        <AppShell noSessionCookie={false} served={null}>
+          <OfflineRouter cold account={account}>
+            <PageContainer as="main">
+              <Text variant="secondary">
+                {account === null
+                  ? "No trip is saved on this phone. Open Caesura with a signal to save one."
+                  : "This screen needs a connection."}
+              </Text>
+            </PageContainer>
+          </OfflineRouter>
+        </AppShell>
+      </PwaLockGate>
+    </DeviceAccount.Provider>
+  );
+}

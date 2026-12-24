@@ -40,7 +40,13 @@ vi.mock("@/components/trip/context/LensRouter", () => ({ LensRouter: ({ children
 
 vi.mock("@/components/home/HomeScreen", () => ({ HomeScreen: () => <p>home screen</p> }));
 
-import { loadOfflineScreens, OfflineRouter } from "./OfflineRouter";
+const attached = vi.hoisted(() => ({ keys: [] as string[] }));
+vi.mock("@/lib/offline/store", async (original) => ({
+  ...(await original<typeof import("@/lib/offline/store")>()),
+  defaultAdapter: () => ({ keys: async () => attached.keys }),
+}));
+
+import { loadOfflineScreens, OfflineRouter, shellPage } from "./OfflineRouter";
 
 function setOnLine(value: boolean) {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
@@ -350,5 +356,72 @@ describe("OfflineRouter", () => {
     act(() => setOnLine(false));
     act(() => setOnLine(true));
     expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+// M70 (ADR-100 decision 3): in the offline shell there is no server screen under the router.
+describe("OfflineRouter in the offline shell", () => {
+  const session = (user: string | null) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(user === null ? null : { user: { id: user } }))));
+  const shell = (account: string | null = "acct-a") =>
+    render(
+      <>
+        <a href={`/trips/${TRIP}/pages`}>Notebook</a>
+        <OfflineRouter cold account={account}>
+          <p>nothing to draw</p>
+        </OfflineRouter>
+      </>,
+    );
+  let loadAgain: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    loadAgain = vi.spyOn(shellPage, "loadAgain").mockImplementation(() => undefined);
+    attached.keys = [];
+    window.sessionStorage.clear();
+  });
+  afterEach(() => {
+    loadAgain.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("draws the address it was opened at, and takes a link whatever the browser says of the signal", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    shell();
+    expect(await screen.findByText("board screen")).toBeTruthy();
+    expect(click(screen.getByRole("link", { name: "Notebook" }))).toBe(true);
+    expect(screen.getByText("notebook list")).toBeTruthy();
+    expect(loadAgain).not.toHaveBeenCalled();
+  });
+
+  it("draws nothing for a device with no copy", () => {
+    setOnLine(false);
+    shell(null);
+    expect(screen.getByText("nothing to draw")).toBeTruthy();
+    expect(screen.queryByText("board screen")).toBeNull();
+  });
+
+  it("loads the address properly once the signal is back", async () => {
+    setOnLine(false);
+    shell();
+    session("acct-a");
+    expect(loadAgain).not.toHaveBeenCalled();
+    act(() => setOnLine(true));
+    await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
+    // The server is slower than the worker's wait: the shell comes back, and must not load again at once.
+    cleanup();
+    shell();
+    await screen.findByText("board screen");
+    expect(loadAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while something this account typed is unsent, and not for another account", async () => {
+    attached.keys = ["outbox:1"];
+    session("acct-a");
+    shell();
+    await screen.findByText("board screen");
+    expect(loadAgain).not.toHaveBeenCalled();
+    cleanup();
+    session("acct-b");
+    shell();
+    await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
   });
 });

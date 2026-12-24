@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect } from "react";
+import { createContext, useContext, useEffect } from "react";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { attachAccount, detachAccount } from "@/lib/offline/device";
 import { shedDeviceCopy } from "@/lib/offline/store";
+
+/**
+ * The account that owns this device's copy, told by the offline shell (ADR-100
+ * decision 4), where there may be no session to ask. `null` everywhere else.
+ */
+export const DeviceAccount = createContext<string | null>(null);
 
 /**
  * Opens the copy of trips this browser keeps for whoever is signed in
@@ -13,10 +19,14 @@ import { shedDeviceCopy } from "@/lib/offline/store";
  * screen opens, attaches or wipes anything. Mounted by the app shell and by
  * `/signin`, where an ended session is redirected before any shell renders. A copy that belongs to another
  * account, or to nobody, is wiped as it opens (`openDeviceStore`).
+ *
+ * Until a session answers, the offline shell's `DeviceAccount` stands for it;
+ * an answer, of another account or of nobody, decides again.
  */
 export function DeviceCopy() {
   const user = useSessionUser();
-  const accountKey = user?.id ?? null;
+  const deviceAccount = useContext(DeviceAccount);
+  const accountKey = user === null ? null : (user?.id ?? deviceAccount);
   useEffect(() => {
     if (accountKey !== null) attachAccount(accountKey);
     // `undefined` is "not known yet": leave whatever is attached alone. A confirmed sign-out is `null`.

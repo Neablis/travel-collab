@@ -17,7 +17,7 @@ const wipeMock = vi.fn(async () => undefined);
 const shedMock = vi.fn(async () => undefined);
 vi.mock("@/lib/offline/store", () => ({ wipeDeviceStore: () => wipeMock(), shedDeviceCopy: () => shedMock() }));
 
-import { DeviceCopy } from "./DeviceCopy";
+import { DeviceAccount, DeviceCopy } from "./DeviceCopy";
 
 afterEach(() => {
   cleanup();
@@ -112,5 +112,29 @@ describe("DeviceCopy", () => {
     );
     vi.unstubAllGlobals();
     expect(shedMock).not.toHaveBeenCalled();
+  });
+
+  // The offline shell (ADR-100 decision 4): no session can be asked, so the copy's owner stands for it.
+  it("opens the device's own account's copy while no session answers", () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("offline"))));
+    render(
+      <DeviceAccount.Provider value="acct-a">
+        <DeviceCopy />
+      </DeviceAccount.Provider>,
+    );
+    vi.unstubAllGlobals();
+    expect(attachAccountMock).toHaveBeenCalledWith("acct-a");
+  });
+
+  it("lets a session that answers decide: nobody signed in attaches nothing", () => {
+    render(
+      <SessionUserProvider noSessionCookie>
+        <DeviceAccount.Provider value="acct-a">
+          <DeviceCopy />
+        </DeviceAccount.Provider>
+      </SessionUserProvider>,
+    );
+    expect(attachAccountMock).not.toHaveBeenCalled();
+    expect(detachAccountMock).toHaveBeenCalled();
   });
 });

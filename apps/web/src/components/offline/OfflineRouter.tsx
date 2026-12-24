@@ -2,6 +2,10 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
+import { send } from "@/lib/net";
+import { deviceStore } from "@/lib/offline/device";
+import { outbox } from "@/lib/offline/outbox";
+import { defaultAdapter, type StoreAdapter } from "@/lib/offline/store";
 import { takePopstate } from "@/lib/popstateFirst";
 import { useOnline } from "@/lib/useOnline";
 import { whenIdle } from "@/lib/whenIdle";
@@ -17,6 +21,50 @@ export async function loadOfflineScreens(): Promise<void> {
 
 /** The mark on a history entry whose screen was drawn here. Next keeps it until it navigates for itself. */
 const drawnState = () => ({ tcDrawn: true });
+
+const SESSION_WAIT_MS = 8_000;
+const LOADED_KEY = "tc-shell-loaded";
+/** How soon after loading an address properly the shell may not do it again: a server slower than the worker's wait would loop. */
+const LOAD_AGAIN_AFTER_MS = 60_000;
+
+let adapter: StoreAdapter | null = null;
+
+/** The one call that leaves the document, held here so a test can watch it. */
+export const shellPage = { loadAgain: () => window.location.reload() };
+
+/** Who the server says is signed in, or `undefined` when it cannot be asked. */
+async function askServer(): Promise<{ userId: string | null } | undefined> {
+  if (!navigator.onLine) return undefined;
+  try {
+    const response = await send({ path: "/api/auth/session", cache: "no-store", signal: AbortSignal.timeout(SESSION_WAIT_MS) });
+    if (!response.ok) return undefined;
+    const session = (await response.json()) as { user?: { id?: string } | null } | null;
+    return { userId: session?.user?.id ?? null };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * **Leaves the offline shell for the real page**, once the server answers and
+ * nothing this account typed is still waiting on the device. A whole load, not a
+ * router move: the shell's tree is not this address's. Another account, or
+ * nobody, leaves at once: what waits is not theirs to send.
+ */
+async function loadProperly(deviceAccount: string | null): Promise<void> {
+  const session = await askServer();
+  if (session === undefined) return;
+  if (deviceAccount !== null && session.userId === deviceAccount) {
+    adapter ??= defaultAdapter();
+    // The device's own keys, not the outbox's list, which is empty until it has been read.
+    if ((await adapter.keys()).some((key) => key.startsWith("outbox:"))) return;
+  }
+  const address = window.location.href;
+  const last = JSON.parse(sessionStorage.getItem(LOADED_KEY) ?? "null") as { address: string; at: number } | null;
+  if (last?.address === address && Date.now() - last.at < LOAD_AGAIN_AFTER_MS) return;
+  sessionStorage.setItem(LOADED_KEY, JSON.stringify({ address, at: Date.now() }));
+  shellPage.loadAgain();
+}
 
 /**
  * **Moving between Home and a trip's screens with no signal** (ADR-098 decision
@@ -45,8 +93,22 @@ const drawnState = () => ({ tcDrawn: true });
  * While Next's own screen is up, a change of query only is pushed and nothing is
  * drawn: swapping its tree for the table's would remount it.
  * The tab title is set from the route table; the pages' own `metadata` is not run.
+ *
+ * **In the offline shell (`cold`, M70)** there is no server screen under it: it
+ * draws the address it was opened at, takes every link whatever the browser says
+ * of the signal, and `loadProperly` replaces the shell with the real page.
+ * `children` is what an address it cannot draw shows. `account` is whose copy
+ * there is to draw, and `null` draws nothing.
  */
-export function OfflineRouter({ children }: { children: React.ReactNode }) {
+export function OfflineRouter({
+  children,
+  cold = false,
+  account = null,
+}: {
+  children: React.ReactNode;
+  cold?: boolean;
+  account?: string | null;
+}) {
   const router = useRouter();
   const online = useOnline();
   // The address being drawn from the table, or null while Next's own tree is on screen.
@@ -54,6 +116,8 @@ export function OfflineRouter({ children }: { children: React.ReactNode }) {
   // True from the navigation being asked for until the server's tree has landed.
   const [settling, setSettling] = useState(false);
   const [navigationPending, startTransition] = useTransition();
+  // The shell draws nothing until it has tried to: `children` would flash before the screen.
+  const [starting, setStarting] = useState(cold && account !== null);
   // What was on screen before the event in hand: at `popstate` the address has already moved.
   const shown = useRef({ drawn, pathname: "" });
   const pathname = usePathname();
@@ -65,16 +129,46 @@ export function OfflineRouter({ children }: { children: React.ReactNode }) {
     return whenIdle(() => void loadOfflineScreens().catch(() => undefined));
   }, [online]);
 
+  useEffect(() => {
+    if (!cold || account === null) return;
+    let gone = false;
+    // The copy first: with no signal a read fails at once, and must find it.
+    void Promise.all([loadOfflineScreens(), deviceStore()])
+      .then(() => {
+        if (!gone) setDrawn(window.location.pathname + window.location.search);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!gone) setStarting(false);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [cold, account]);
+
+  useEffect(() => {
+    if (!cold) return;
+    const attempt = () => void loadProperly(account).catch(() => undefined);
+    attempt();
+    window.addEventListener("online", attempt);
+    // The last unsent write going is the other moment.
+    const stop = outbox.subscribe(attempt);
+    return () => {
+      window.removeEventListener("online", attempt);
+      stop();
+    };
+  }, [cold, account]);
+
   // Next moved for itself (a route outside the table it could still serve): its tree is the screen now.
   useEffect(() => {
-    if (pathname !== window.location.pathname) return;
+    if (cold || pathname !== window.location.pathname) return;
     setDrawn((at) => (at !== null && new URL(at, window.location.origin).pathname !== pathname ? null : at));
-  }, [pathname]);
+  }, [cold, pathname]);
 
   useEffect(() => {
     const draw = (url: URL) => (screens?.drawRoute(url) ?? null) !== null;
     const onClick = (event: MouseEvent) => {
-      if (navigator.onLine || event.defaultPrevented || event.button !== 0) return;
+      if ((!cold && navigator.onLine) || event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
       if (!(link instanceof HTMLAnchorElement) || link.hasAttribute("download")) return;
@@ -102,7 +196,7 @@ export function OfflineRouter({ children }: { children: React.ReactNode }) {
     const onPopState = (event: PopStateEvent) => {
       const url = new URL(window.location.href);
       const drawnHere = (event.state as { tcDrawn?: boolean } | null)?.tcDrawn === true;
-      if (navigator.onLine) {
+      if (!cold && navigator.onLine) {
         // An entry drawn here carries another screen's tree, which Next would show under this address.
         if (!drawnHere) return;
         event.stopImmediatePropagation();
@@ -130,14 +224,14 @@ export function OfflineRouter({ children }: { children: React.ReactNode }) {
       document.removeEventListener("click", onClick, true);
       stopTaking();
     };
-  }, [router]);
+  }, [cold, router]);
 
   useEffect(() => {
-    if (!online || drawn === null || settling) return;
+    if (cold || !online || drawn === null || settling) return;
     setSettling(true);
     const { pathname, search, hash } = window.location;
     startTransition(() => router.replace(pathname + search + hash, { scroll: false }));
-  }, [online, drawn, settling, router]);
+  }, [cold, online, drawn, settling, router]);
 
   useEffect(() => {
     if (!settling || navigationPending) return;
@@ -151,5 +245,6 @@ export function OfflineRouter({ children }: { children: React.ReactNode }) {
     if (title !== undefined) document.title = title;
   }, [title]);
 
-  return route === null ? children : <Fragment key={route.key}>{route.screen}</Fragment>;
+  if (route === null) return starting ? null : children;
+  return <Fragment key={route.key}>{route.screen}</Fragment>;
 }

@@ -1,35 +1,53 @@
-// Caesura's service worker (M39 Part 4, D4). Hand-written, because the build is
-// Turbopack and no PWA plugin supports it; served as a plain public file. It
-// exists so the app can be installed, and does nothing else.
+// Caesura's service worker (M39 Part 4; M70, ADR-100 decisions 2 and 3).
+// Hand-written, because the build is Turbopack and no PWA plugin supports it;
+// served as a plain public file. It makes the app installable and opens it with
+// no signal.
 //
-// **It has no `fetch` listener, deliberately — do not add one.** A worker with
-// a fetch listener sits in the path of EVERY request its pages make, including
-// the ones the listener declines by returning without `respondWith`: the
-// browser still dispatches the event to the worker and only then falls back to
-// the network. Part 4 shipped a listener that cached `/_next/static/**` and
-// declined the rest, and that fall-back is what lost edits: the `pagehide`
-// keepalive flush (`POST /commands/batch`, KI-5, ADR-066) went through the
-// worker, whose fall-back often ran after the page was gone, and the batch never
-// reached the server — 13 of 20 reloads on a 400ms network lost queued edits,
-// 0 of 20 with the worker blocked (KI-2026-10-09-e). Chrome's static routing
-// (`addRoutes`) could exempt the API in Chrome 123+ only; Safari and Firefox
-// would still route through the listener. Caching static assets is not worth
-// that, and offline trip data needs its own ADR anyway (ADR-012, ADR-046,
-// M39 D4). `src/lib/serviceWorker.test.ts` runs THIS file and fails if a fetch
-// listener appears.
+// **It answers two kinds of request, and nothing else** (`src/lib/serviceWorker.test.ts`
+// runs THIS file and pins them):
 //
-// Activation deletes every `caesura-static-*` cache: the worker that filled
-// them is gone, and nothing reads them now.
+// - A page load of an app address: the network first. If that fails, or gives no
+//   answer in 5 seconds, the saved offline shell (`app/offline-shell`), which
+//   draws the address from the device copy. Sign-in, invites, public pages,
+//   `/admin`, `/api` and `/monitoring` are left to the browser. The server's
+//   answer is never saved, so a redirect to sign-in never is.
+// - Build files: the saved copy first. The page saves them as one set
+//   (`lib/offline/codeSet.ts`); this file only reads a set that is complete.
 //
-// **A new version skips the wait.** Without `skipWaiting()` a changed worker
-// activates only once no page uses the old one — and an installed standalone
-// window is rarely closed, while Next's client navigation never unloads a tab,
-// so a fix here would never reach the people it matters most to. This one is
-// exactly that fix: it has to replace the listener-carrying worker in windows
-// that are already open. `clients.claim()` on activate takes the open pages,
-// the one that installed a first worker included.
-self.addEventListener("install", () => {
+// **A listener is in the path of every request**, even one it declines
+// (KI-2026-10-09-e: the `pagehide` flush was lost on 13 of 20 reloads). Where the
+// browser has static routes (`addRoutes`), the API never reaches the listener.
+// Elsewhere it passes through undelayed, and what makes that safe is that a unit
+// is on the device until the server answers (ADR-100 decision 1): a dropped
+// unload request is sent at the next open. Do not add work ahead of a `return`
+// in the listener.
+//
+// **To turn all of this off, ship this file with no `fetch` listener.** It is
+// never cached (`updateViaCache: "none"`), it skips the wait and claims the open
+// pages, so the next navigation of every installed copy drops the listener.
+//
+// Activation deletes every `caesura-static-*` cache, which M39's first worker
+// filled and nothing reads.
+
+const CODE_PREFIX = "caesura-code-";
+// Written last into a set: without it the set is half saved and is not read.
+const COMPLETE = "/offline-complete";
+const SHELL = "/offline-shell";
+const NETWORK_WAIT_MS = 5000;
+const APP_ADDRESS = /^\/(?:home|plans|account|trips\/[^/]+)(?:\/|$)/;
+const BUILD_FILE = /^\/(?:_next\/static|maplibre|icons|offline-covers)\//;
+
+self.addEventListener("install", (event) => {
   self.skipWaiting();
+  if (!event.addRoutes) return;
+  // A browser that refuses the rule only loses the shortcut: the listener below declines these too.
+  event.waitUntil(
+    (async () => {
+      try {
+        await event.addRoutes(["/api/*", "/monitoring*"].map((urlPattern) => ({ condition: { urlPattern }, source: "network" })));
+      } catch {}
+    })(),
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -41,4 +59,48 @@ self.addEventListener("activate", (event) => {
       await self.clients.claim();
     })(),
   );
+});
+
+/** The newest complete set, or undefined. */
+async function savedSet() {
+  for (const name of (await caches.keys()).reverse()) {
+    if (!name.startsWith(CODE_PREFIX)) continue;
+    const cache = await caches.open(name);
+    if (await cache.match(COMPLETE)) return cache;
+  }
+  return undefined;
+}
+
+async function savedFile(address) {
+  const set = await savedSet();
+  // Vary is ignored: the shell answers for every address, and a build file is one file.
+  return set ? set.match(address, { ignoreVary: true }) : undefined;
+}
+
+async function pageLoad(request) {
+  const shell = await savedFile(SHELL);
+  // Nothing saved: the browser does what it always did, with no time limit of ours.
+  if (!shell) return fetch(request);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(shell), NETWORK_WAIT_MS);
+    const answer = (response) => {
+      clearTimeout(timer);
+      resolve(response);
+    };
+    fetch(request).then(answer, () => answer(shell));
+  });
+}
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (request.mode === "navigate") {
+    if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request));
+    return;
+  }
+  if (BUILD_FILE.test(url.pathname)) {
+    event.respondWith(savedFile(request.url).then((saved) => saved ?? fetch(request)));
+  }
 });
