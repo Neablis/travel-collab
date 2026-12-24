@@ -1,7 +1,7 @@
 # ADR-100: One trip is saved whole, and the service worker opens it
 
 **Status:** **Accepted 2026-12-24**, and reshaped by Mitchell the same day, before any of it merged
-(M70 D13, D14): with no signal the worker opens one small view of the next trip, not the whole app.
+(M70 D13 to D16): with no signal the worker opens one small view of the one saved trip, not the whole app.
 This text replaces the first version; *Rejected* keeps what it said.
 **Deciders:** Mitchell (product/eng); Claude (drafted).
 **Amends:** ADR-098: its decision 5 (the offline router, removed), decision 6 (what is kept), decision
@@ -60,10 +60,16 @@ in memory.
    `/offline-trip`. The saved view shows a button back. Neither moves on a signal change. ADR-098's
    offline router, which drew normal screens with no signal, is removed.
    **A limit:** when Next cannot fetch a screen it falls back to a page load, which the worker answers
-   with the saved trip. Link taps are held so that this does not happen. A move made in code, or Back to
+   with the saved trip. A link tapped with no signal is held, and the bar says it needs a connection (D16), so that this does not
+   happen. A move made in code, or Back to
    an earlier document, can still end there.
 7. **One trip is saved, from the app shell, on any screen.** One function chooses it from the trips
-   list and the clock. The old window stops deciding what is kept. While online it is fetched again on open, on
+   list, the clock and the choice made by hand (D15): the chosen trip until its last day has passed; else the
+   one under way; else the next one starting within 7 days; else one that ended in the last 3 days; else none.
+   The old window stops deciding what is kept. The choice is kept on the device, per account, and emptied
+   with the copy. The earlier trip stays until the new one is whole, and the saved view reads the trip
+   recorded as whole, not the one the clock would choose. Home warns of a trip under way or starting
+   within 7 days that is not the one kept. While online the saved trip is fetched again on open, on
    return, on reconnect and every 5 minutes; only pages whose `updatedAt` moved are read again. What a
    screen reads in between is kept too.
 8. **Code is swapped in as a set.** A set is used only when complete, and the previous one stays until
@@ -91,6 +97,8 @@ in memory.
 - A broken worker could affect every page load. `sw.js` is never cached by the browser
   (`updateViaCache: "none"`), so shipping a worker with no listener turns it off.
 - A web app cannot update itself reliably while closed. The age is shown instead.
+- A trip nobody chose is saved only if the app is opened with a signal in the 7 days before it. Someone who
+  does not open it then has nothing offline. Home names the day saving starts; it cannot do more.
 - Chrome's emulation is not a phone. The gate has two walks on a real Android phone. iPhone, Safari and
   Firefox are untested.
 
@@ -105,6 +113,8 @@ in memory.
 - **A saved-trip file of its own**, beside the device copy. It would be a second copy to keep in step.
 - **A second worker under its own path.** A page the phone discarded reloads at `/trips/…`, where it
   would not apply. That is the common case on a hike.
+- **Always the next trip, however far off.** Recommended, for having nothing to choose or warn about.
+  Mitchell chose 7 days and a choice by hand (D15).
 - **Saving every trip.** Harder to explain, and *Saved* would mean little.
 - **Saving the server's pages.** They hold personal data and go stale with each deploy.
 - **A listener without part 1.** That is KI-20261009-e again.

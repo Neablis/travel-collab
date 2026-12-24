@@ -1,13 +1,13 @@
 # M70 plan — One trip, fully offline
 
-Milestone: `docs/milestones/M70-one-trip-fully-offline.md` (decisions D1–D14, answered 2026-12-24; two questions open, for parts 5 and 6). ADR: `docs/architecture/ADR-100-one-trip-is-saved-whole-and-the-service-worker-opens-it.md`, amending ADR-098.
+Milestone: `docs/milestones/M70-one-trip-fully-offline.md` (decisions D1–D16, all answered 2026-12-24). ADR: `docs/architecture/ADR-100-one-trip-is-saved-whole-and-the-service-worker-opens-it.md`, amending ADR-098.
 Part 0 is the prose-only tracking PR on `claude/m70-plan` (PR 910); it merges last.
 Deleted at gate close (`docs/plans/README.md`).
 
-**Re-planned 2026-12-24 around D13 and D14:** offline is one small page, and the normal screens are not made to work offline. Parts 1 and 2 are built; parts 3 to 7 are new.
+**Re-planned 2026-12-24 around D13 and D14:** offline is one small page, and the normal screens are not made to work offline. Parts 1 and 2 are built, part 3 is being built, and parts 4 to 8 are to come. D15 (*within 7 days + manual*) added part 7 and moved the lock to part 8. Part 3 is unchanged by it.
 
 Paths are relative to `apps/web/src/` unless they start with `packages/`, `apps/`, `public/` (`apps/web/public/`), `e2e/` (`apps/web/e2e/`) or `docs/`.
-Line numbers in parts 3 to 7 are from PR 912 at `4e3ae13d`, and in part 1 from `main` at `0a5779ab1`: a starting point, not a fact.
+Line numbers in parts 3 to 8 are from PR 912 at `4e3ae13d`, and in part 1 from `main` at `0a5779ab1`: a starting point, not a fact.
 **New** marks a file that does not exist yet.
 
 ## Order
@@ -17,16 +17,18 @@ Line numbers in parts 3 to 7 are from PR 912 at `4e3ae13d`, and in part 1 from `
 | 1 Unsent edits kept on the device | `claude/m70-part1-durable-edits` (PR 911) | — | — |
 | 2 Opens from scratch | `claude/m70-part2-cold-start` (PR 912) | 1 (never before it) | — |
 | **Before part 4: PR 912's preview reads the device copy on Mitchell's phone** | | | |
-| 3 The saved trip | `claude/m70-part3-saved-trip` | 2 | the fix on PR 912 |
+| 3 The saved trip | `claude/m70-part3-saved-trip` | 2, with its fix 3941dd59 | — |
 | 4 It opens with no signal | `claude/m70-part4-opens-small` | 3, and the phone reading its copy | — |
 | **Stop: Mitchell tries part 4 on his phone** | | | |
-| 5 The bar and the button | `claude/m70-part5-offline-bar` | 4, question 2 | — |
-| 6 Always saved and current | `claude/m70-part6-always-current` | 5, question 1 | — |
-| 7 The lock opens on the phone | `claude/m70-part7-lock` | 6 | — |
+| 5 The bar and the button | `claude/m70-part5-offline-bar` | 4 | — |
+| 6 Saved and current | `claude/m70-part6-always-current` | 5 | — |
+| 7 *Keep offline* and the warning | `claude/m70-part7-keep-offline` | 6 | — |
+| 8 The lock opens on the phone | `claude/m70-part8-lock` | 7 | — |
 
-One stack: part K+1 branches from part K's head. PR 912 is based on `main` for its CI run and contains part 1. Files more than one part touches: `public/sw.js` (2, 4), `components/offline/OfflineTrip.tsx` (3, 6, 7), `lib/offline/store.ts` (1, 2, 6, 7), `components/offline/OfflineBar.tsx` (5, 6).
+One stack: part K+1 branches from part K's head. PR 912 is based on `main` for its CI run and contains part 1. Files more than one part touches: `public/sw.js` (2, 4), `components/offline/OfflineTrip.tsx` (3, 4), `components/offline/SavedDays.tsx` (3, 7), `lib/offline/savedTrip.ts` (3, 6), `lib/offline/store.ts` (1, 2, 6, 7, 8), `lib/offline/nextTrip.ts`, `components/offline/SavedStatus.tsx`, `components/home/NextTripHero.tsx` and `components/trip/TripHeader.tsx` (6, 7).
 
-**Why the phone comes first.** `/offline-status` on his phone could not read the device copy. The saved trip reads the same copy, so until that is fixed and seen on his phone, part 4 would show him *could not be read*. The fix is on PR 912, separately. If it turns out IndexedDB cannot be relied on there, stop and re-plan where the trip is stored.
+**Why the phone comes first.** `/offline-status` on his phone could not read the device copy. The saved trip reads the same copy, so until that is fixed and seen on his phone, part 4 would show him *could not be read*.
+**The fix landed on PR 912 (3941dd59, 2026-12-24); the cause on his phone is still unconfirmed, so part 4 still waits.** Every call to the database now settles within 5 seconds, all callers share one connection, a connection the browser closed is reopened once, and `/offline-status` prints why the copy was not read. Part 4 may start when `/offline-status` on his phone, on PR 912's preview, lists the saved trips. If it prints a reason instead, that reason is the next thing to fix. If it turns out IndexedDB cannot be relied on there, stop and re-plan where the trip is stored.
 
 Rules for every brief:
 - The saved view imports no app provider, router, `cachedRead`, `send()` or map, and has no `import()`. It reads the device copy.
@@ -40,7 +42,7 @@ Facts the parts share (surveys, 2026-12-24):
 - **The reader exists.** `PublicPageDoc` (`components/pages/editor/ReadOnlyPageDoc.tsx`) draws a notebook with no editor. `MacroView` resolves a widget from `detail`, `context` and `globals` with no provider. `ReadOnlyPageDoc` itself draws a widget as its title only, so it needs a way to be handed a widget renderer, and one for `repeat` (`resolveRepeat`, `sentenceLines` from `@tc/pages`).
 - **Three pieces ask the network themselves:** `PollBlock.tsx:7`, `LinkCardBlock.tsx:128` (the missing-notebook card) and `people.tsx:60`. The saved view must not mount them as they are.
 - **The device already holds what it needs:** `trip:<id>:detail`, `:globals`, `:pages`, `:access` and `:pageView:<page>`. `page:` is not needed: Overview is a notebook page too, chosen by `pickOverviewPage` (`lib/overviewPage.ts`), which shows Today from 3 days before the trip.
-- **The next trip exists too:** `orderHomeTrips` (`lib/homeTripOrder.ts`), whose first trip is Home's *Next trip* card. It can also be an undated or past one, which is not kept.
+- **The next trip exists too:** `orderHomeTrips` (`lib/homeTripOrder.ts`), whose first trip is Home's *Next trip* card. It can also be one more than 7 days away, undated or past, which is not kept by itself.
 - **The window today:** `keepsTrip` (`lib/offline/policy.ts:205`): under way, 3 days before, or 3 after. `warm.ts:159`, the sweep (`store.ts:239`) and `queryCache.ts:542` ask it. `SOON_DAYS` is shared with the public API; leave it.
 - **Warm runs only from `TripProvider.tsx:125`.**
 - **CSP** `connect-src` excludes Unsplash. `worker-src 'self' blob:` is enough.
@@ -91,7 +93,7 @@ A refused replay says what was lost, through `SaveLight`. If the device has no s
 
 **Theme.** The worker, the set of files, and a page that opens with no signal. Built for the whole app before D13. What is left of it is in the table above.
 
-**What it still owes:** the device copy being readable on Mitchell's phone. Seen on his phone, on the preview: `/offline-status` lists the saved trips.
+**What it still owes:** proof that 3941dd59 made the device copy readable on Mitchell's phone. Seen on his phone, on the preview: `/offline-status` lists the saved trips.
 
 ## Part 3 — The saved trip (~12 files)
 
@@ -133,12 +135,12 @@ Trip dates and *today* are the trip's (`tripNow`), not the phone's.
 A phone holding part 2's worker and set must move to this one by itself (previews only, but Mitchell's phone is one).
 **Red first:** `e2e/m70-cold-start.spec.ts`, rewritten: from scratch at `/`, `/home`, a trip and a notebook page, on no signal and on one that never answers; signed out; another account; a new build half saved.
 **Also prove:** the unload spec 20 of 20 with the listener; a worker shipped with no listener turns it off.
-**Extra review:** this part and part 7 get a second, fresh review pass.
+**Extra review:** this part and part 8 get a second, fresh review pass.
 **Preview walk (Mitchell's phone, before part 5):** open a trip under way, wait for `/offline-status` to say saved, close the app, airplane mode, open it: overview, days, a notebook. Then the signal back and [Open Caesura].
 
 ## Part 5 — The bar and the button (~12 files)
 
-**Theme.** D14, ADR-100 decision 6, and asking before a sign-out that loses unsent work (KI-20261221-c). Needs question 2.
+**Theme.** D14, ADR-100 decision 6, and asking before a sign-out that loses unsent work (KI-20261221-c). D16: a held tap leaves the page where it is.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
@@ -155,28 +157,49 @@ The bar also shows when reads fail though the browser claims a signal (`offlineS
 **Red first:** `e2e/m70-offline-bar.spec.ts` **New**: the signal goes, 30 seconds pass, a link is tapped; page and address are the same.
 **Preview walk:** a trip open, airplane mode: the bar; tap Home; the button; signal back.
 
-## Part 6 — Always saved and current (~14 files)
+## Part 6 — Saved and current (~15 files)
 
-**Theme.** D2, D4, D5, ADR-100 decisions 7 and 9. Needs question 1; written for option A.
+**Theme.** D4, D5 and the automatic half of D15, ADR-100 decisions 7 and 9. The rules are in the milestone, *Which trip is saved*, rows 2 to 5.
 
 | File | Entry point | Change | Test |
 |---|---|---|---|
-| `lib/offline/nextTrip.ts` **New** | `savedTripOf(trips, today)` | the first of `orderHomeTrips` if under way or upcoming; else the last one ended no more than 3 days ago; else none | table test beside it |
+| `lib/offline/nextTrip.ts` **New** | `savedTripOf(trips, today)` | the first of `orderHomeTrips` if under way or starting within 7 days (a constant of its own, not `SOON_DAYS`); else the last one ended no more than 3 days ago; else none | table test beside it |
 | `lib/offline/policy.ts`, `rules.ts`, `store.ts`, `lib/queryCache.ts` :542 | `keepsTrip`, `inTripWindow`, `sweepExpired` | ask *is this the saved trip?*; every other trip is dropped, never an unsent write | their tests |
 | `lib/offline/warm.ts` | `warmTrip`, `useWarmTrip` | from the shell; on open, return, reconnect and every 5 minutes; only pages whose `updatedAt` moved | `warm.test.ts` |
 | `components/AppShell.tsx`, `components/trip/context/TripProvider.tsx` :125 | mounts | the first starts it, the second stops | their tests |
 | `lib/offline/readiness.ts` **New** | `checkSaved` | reads back every item and finds every code file: saved, or what is missing | beside it |
-| `lib/offline/status.ts` | store | the result and the confirmed-at time, kept on the device | `status.test.ts` |
-| `components/offline/SavedStatus.tsx` **New** | component | the one line, used in both places | beside it |
+| `lib/offline/status.ts` | store | the result, the confirmed-at time and the id of the trip that is whole, kept on the device | `status.test.ts` |
+| `lib/offline/savedTrip.ts` | `readSavedTrip` | reads the trip recorded as whole, not the first in `orderHomeTrips`: with no signal the clock may name one that is not on the phone | `savedTrip.test.ts` |
+| `components/offline/SavedStatus.tsx` **New** | component | the one line, used in both places; a next trip more than 7 days away says from which day it saves | beside it |
 | `components/home/NextTripHero.tsx`, `components/trip/TripHeader.tsx` | status row, ⋯ menu | draw it | their tests |
 
 A full disk is *Not saved*, never silence. At most 4 requests at once, and none while the person waits on one. The old copy stays until the new trip is whole.
-Option B of question 1 adds *Keep offline* to Home's trip menu and D11's warning: a part of its own.
 If the phone walk after part 4 passed, `/offline-status` and its files go here.
 **Red first:** `e2e/m70-saved.spec.ts` **New**: open only Home, go offline, read a page never visited. Then, on Home, somebody else changes a stop and it arrives.
 **Preview walk:** Home until *Saved for offline*; change a stop on the computer; wait; airplane mode on the phone; it is there.
 
-## Part 7 — The lock opens on the phone (~8 files)
+## Part 7 — *Keep offline* and the warning (~10 files)
+
+**Theme.** D11 and the rest of D15. The sketch and the rules are in the milestone (part 7's sketch; *Which trip is saved*, row 1).
+
+| File | Entry point | Change | Test |
+|---|---|---|---|
+| `lib/offline/nextTrip.ts` | `savedTripOf`, `unsavedTripDue` **New** | takes the chosen trip, which wins until its last day has passed; the second names the first other trip under way or starting within 7 days | its table test |
+| `lib/offline/store.ts` | `meta` | keeps the chosen trip's id for the account, emptied with the copy | `store.test.ts` |
+| `lib/offline/chosenTrip.ts` **New** | choose, hand back, read | one place that writes it, starts the save, and forgets it when the trip ends, is deleted or is left | beside it |
+| `components/offline/KeepOffline.tsx` **New** | menu item | ticked when chosen; absent on a trip that has ended | beside it |
+| `components/offline/UnsavedTripWarning.tsx` **New** | component | the line and [Save it instead] | beside it |
+| `components/home/HomeScreen.tsx` | `tripMenu` :613, above the hero :802 | mounts the two above | `HomeScreen.test.tsx` |
+| `components/home/TripCard.tsx` | status row | draws `SavedStatus` on a chosen trip that is not the *Next trip* | `TripCard.test.tsx` |
+| `components/trip/TripHeader.tsx` | ⋯ menu :338, and beside the status on a desktop | `KeepOffline` | `TripHeader*.test.tsx` |
+| `components/offline/SavedDays.tsx` | day titles | an undated trip can now be saved: its days are *Day 1*, *Day 2*, with no *today* | `SavedDays.test.tsx` |
+
+The sweep and the save ask `savedTripOf`, so a chosen trip far away is not deleted as out of the window. Check that no other reader still asks `keepsTrip`.
+The choice is remembered with no signal too, and saved at the next one; no screen checks for a signal itself.
+**Red first:** the table test's chosen rows; then `e2e/m70-keep-offline.spec.ts` **New**: a trip 30 days away is chosen, the app restarts with no signal, and it opens. Then a trip 2 days away is warned about, and the button saves it.
+**Preview walk:** choose a trip next month; wait for *Saved for offline*; airplane mode, reopen: it is there. Signal back, give another trip a date 2 days away: the warning, and its button.
+
+## Part 8 — The lock opens on the phone (~8 files)
 
 **Theme.** D9, ADR-100 decision 10.
 
