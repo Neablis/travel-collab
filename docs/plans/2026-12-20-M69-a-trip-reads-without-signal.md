@@ -257,3 +257,90 @@ retargeted to `main` and marked ready: `m69-day-cover-reposition` (or the extend
 `m69-offline-read` and `m69-offline-notebook`, plus every earlier spec staying green, above all
 `m6-unload-flush` and `m49-cover-reposition`. The wall's own proof is `scripts/check-lint-wall.mjs` in the root `pnpm lint`, and the opt-out pin is `lib/net.optOuts.test.ts`. Mitchell's [walk] is on the top part's preview,
 desktop and phone, with airplane mode.
+
+## Retro data (for the close; goes when this plan is deleted)
+
+**Outcome of Mitchell's phone walk, 2026-12-22 and 2026-12-23, on production:** no bugs reported in the online parts. Offline **failed**: a swipe reloaded the app away (fixed, PR 907), Home did not work offline (fixed, PR 909), and after both, *"The offline functionality really isn't working well. Just the entire experience."* The app does not open from scratch, most listed trips fail to open, and notebooks showed *Failed to fetch*. M70 replaces the experience. He did not name each walk item separately, so do not tick one he did not mention.
+
+**Merged:** parts 1 to 10, PRs 892-900 and 902, 2026-12-22 (902 is `175aee709`); then PR 907 (`3db40397b`) and PR 909 (`0a5779ab1`), deployed 2026-12-22 15:48Z.
+
+**What to learn from:** PR 902 was called ready on green tests that only covered a trip already under way and opened online. No test opened a trip outside the window, or from scratch. The agent walk of the preview never ran (its password was not set), and this was said, but the milestone was still handed over. The date window was never visible to the person using it.
+
+**Other sessions:**
+- Plan (Opus, 2026-12-20 16:45Z to 2026-12-21 02:55Z): $15.26, cache read 21,379,133, cache write 1,272,164, output 136,217; 80 tool calls, 64 requests, re-read multiplier 14.8x, peak context about 285k, 5 Explore and 1 Plan subagents.
+- Orchestrator 1: share 25.4% (missed), worst implementer context 172k, coordinator re-writes 0, brief-check denials 2.
+- Orchestrator 2: share 15.7% (missed), worst implementer context 139k, re-writes 0, 1 `SendMessage`, closed-agent denials 1, brief-check denials 1.
+- Two agents died on a rate limit; one fixer stalled about 50 minutes on a permission prompt.
+
+**Orchestrator 3** (this includes planning M70 on 2026-12-23 and 24; session cost $75.96 at 2026-12-24 00:43Z):
+
+$ node scripts/session-metrics.mjs --milestone /root/.claude/projects/-home-user-travel-collab/c9f3f1ed-8d35-57a2-87a3-e251c5dbfc1d.jsonl
+## Spend
+<!-- session-metrics:milestone v1 -->
+
+39 agents, 1,325 API calls, 36.95M units. One call is one assistant `message.id`; units = input + 1.25 × cache write + 0.1 × cache read (output excluded, transcripts understate it).
+
+**By agent type**
+
+| Who | Agents | Calls | Avg context | Peak context | Units | Share |
+|---|---|---|---|---|---|---|
+| `phase-implementer` | 20 | 887 | 162k | 365k | 24.70M | 66.8% |
+| `orchestrator` | 1 | 202 | 222k | 335k | 6.28M | 17.0% |
+| `part-reviewer` | 13 | 176 | 111k | 257k | 4.07M | 11.0% |
+| `claude` | 3 | 33 | 121k | 181k | 1.00M | 2.7% |
+| `Explore` | 1 | 14 | 235k | 365k | 749k | 2.0% |
+| `phase-verifier` | 1 | 13 | 52k | 74k | 153k | 0.4% |
+
+**Costliest agents**
+
+| Agent (description) | Type | Calls | Avg context | Peak context | Units |
+|---|---|---|---|---|---|
+| Fix CI and Copilot, M69 parts 6-10 | `phase-implementer` | 115 | 200k | 365k | 4.02M |
+| Fix last M69 review findings | `phase-implementer` | 89 | 181k | 254k | 2.93M |
+| Make the remaining M69 writes instant | `phase-implementer` | 56 | 220k | 289k | 2.16M |
+| Fix CI and Copilot, M69 parts 1-5 | `phase-implementer` | 61 | 173k | 256k | 1.62M |
+| Finish M69 part 10 outbox | `phase-implementer` | 57 | 181k | 247k | 1.57M |
+| Fix M69 zod load and Retry gaps | `phase-implementer` | 49 | 200k | 248k | 1.54M |
+| Fix M69 optimistic review findings | `phase-implementer` | 61 | 155k | 212k | 1.41M |
+| Fix M69 part 10 blockers | `phase-implementer` | 39 | 212k | 283k | 1.14M |
+| Merge part 5 up and get CI green | `phase-implementer` | 42 | 81k | 116k | 1.07M |
+| Finish M69 parts 6-9 fixes | `phase-implementer` | 46 | 172k | 219k | 1.03M |
+
+**Orchestrator turns, by what started them**
+
+| What started the turn | Turns | Units | Share of orchestrator | Idle |
+|---|---|---|---|---|
+| GitHub / trigger notification | 0 | 0 | 0.0% | 0 of 0 (0 units) |
+| Subagent report | 36 | 2.35M | 37.4% | – |
+| Subagent finished | 25 | 1.83M | 29.1% | – |
+| Harness | 10 | 198k | 3.2% | – |
+| Human | 13 | 1.90M | 30.3% | – |
+| Other (unrecognised frame) | 0 | 0 | 0.0% | – |
+
+**Follow-ups and cache re-writes**
+
+| Measure | Count | Tokens |
+|---|---|---|
+| `SendMessage` calls by the orchestrator | 3 | – |
+| Coordinator messages received mid-life, by 0 subagent(s) | 0 | – |
+| Full cache re-writes in subagents | 33 | 5.20M |
+| — directly after a coordinator message | 0 | 0 |
+
+**Guard hooks**
+
+| Hook | deny | note |
+|---|---|---|
+| `closed-agent-guard` | 2 | 0 |
+| `implementer-brief-check` | 3 | 0 |
+| `orchestrator-context-limit` | 0 | 32 |
+| `reviewer-report-check` | 2 | 0 |
+
+**Targets**
+
+| Target | Result | Measured |
+|---|---|---|
+| Orchestrator share of units < 15% | missed | 17.0% |
+| No phase-implementer averaging > 250k context | met | worst 220k |
+| GitHub wakes per merged part < 5 | not measurable | needs --parts |
+| Dollars per 1k lines added < 20 | not measurable | needs --cost-usd and --lines-added |
+| Coordinator-message re-writes <= 2 | met | 0 |
