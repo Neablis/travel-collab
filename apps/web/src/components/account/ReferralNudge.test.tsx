@@ -37,7 +37,7 @@ describe("ReferralNudge", () => {
   it("renders nothing new when the server says the account earns nothing", async () => {
     const fetchMock = serveMint(200, [], false);
     render(<ReferralNudge />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/account\/referrals$/)));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/account\/referrals$/), expect.anything()));
     // Let the answer land before asserting that it changed nothing (the
     // same pattern the Share panel and invite dialog used for this wait).
     await act(async () => {

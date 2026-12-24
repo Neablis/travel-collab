@@ -138,7 +138,10 @@ function connect(factory: IDBFactory): Connection {
 function withDb<T>(factory: IDBFactory, work: (db: IDBDatabase) => Promise<T>, again = true): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const connection = connect(factory);
+    // A caller told it failed must not have it done afterwards by the retry.
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       const stage = connection.opened ? "reading" : connection.blocked ? "opening, blocked by another tab or window" : "opening";
       drop(factory, connection);
       reject(new DOMException(`tc-device did not answer in ${DEVICE_WAIT_MS / 1000}s (${stage})`, "TimeoutError"));
@@ -151,8 +154,9 @@ function withDb<T>(factory: IDBFactory, work: (db: IDBDatabase) => Promise<T>, a
       (error: Error) => {
         clearTimeout(timer);
         drop(factory, connection);
-        // A connection closed under us, or lost by the browser ("UnknownError" on iOS): once more, on a new one.
-        if (again && (error.name === "InvalidStateError" || error.name === "UnknownError")) {
+        // A connection closed under us, lost by the browser ("UnknownError" on iOS), or given up on by
+        // another caller while this one waited for it ("AbortError"): once more, on a new one.
+        if (again && !timedOut && ["InvalidStateError", "UnknownError", "AbortError"].includes(error.name)) {
           withDb(factory, work, false).then(resolve, reject);
         } else reject(error);
       },

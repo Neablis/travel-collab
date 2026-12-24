@@ -18,6 +18,7 @@ import {
   writesSettled,
   attachDeviceStore,
   setShellReads,
+  refillFromWrite,
 } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import type { ApiResult } from "@/lib/apiClient";
@@ -1218,6 +1219,18 @@ describe("reads in the offline shell", () => {
     expect(got).toBe("nothing yet");
     await vi.advanceTimersByTimeAsync(1);
     expect(got).toMatchObject({ ok: false, error: { status: 0, message: "No connection, and this was not saved on this device." } });
+  });
+
+  // A write whose headers arrived and whose body never does holds the queue of device work.
+  it("answers from the copy within 3 seconds while device work is stuck behind a write", async () => {
+    let finish: (body: unknown) => void = () => undefined;
+    const stalled = new Promise((resolve) => (finish = resolve));
+    refillFromWrite(tripKeys.all(TRIP), { clone: () => ({ json: () => stalled }) } as unknown as Response);
+    let got: unknown = "nothing yet";
+    void cachedRead(tripKeys.access(TRIP), never).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(got).toEqual({ ok: true, value: access });
+    finish(undefined);
   });
 
   it("leaves a read that must be the server's own word waiting for it", async () => {

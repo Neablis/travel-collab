@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { PwaLockGate } from "@/components/PwaLockGate";
 import { DeviceAccount } from "@/components/offline/DeviceCopy";
 import { OfflineRouter } from "@/components/offline/OfflineRouter";
+import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import { Text } from "@/components/ui/text";
 import { defaultAdapter } from "@/lib/offline/store";
@@ -14,14 +15,14 @@ import { hasSignedInHint } from "@/lib/sessionHint";
  * Whose trips this device keeps, or `null`: no copy, one emptied of all but what waits to be sent,
  * or nobody signed in here. Sign-out clears the hint at once, and its wipe can fail or run out of time.
  */
-async function savedAccount(): Promise<string | null> {
+async function savedAccount(): Promise<string | null | "unreadable"> {
   if (!hasSignedInHint(document.cookie)) return null;
   try {
     const adapter = defaultAdapter();
     const account = await adapter.account();
     return (await adapter.keys()).some((key) => !/^(outbox|conflict):/.test(key)) ? account : null;
   } catch {
-    return null;
+    return "unreadable";
   }
 }
 
@@ -35,9 +36,21 @@ export function OfflineShell() {
   // first client render the same as the static one, whatever address this is.
   const [account, setAccount] = useState<string | null | undefined>(undefined);
   useEffect(() => {
-    void savedAccount().then(setAccount);
-  }, []);
+    if (account === undefined) void savedAccount().then(setAccount);
+  }, [account]);
   if (account === undefined) return null;
+  // Nothing of the copy is drawn, so there is nothing for the lock to keep.
+  // The router still goes over it: it is what leaves for the real page once the server answers.
+  if (account === "unreadable") {
+    return (
+      <OfflineRouter cold account={null}>
+        <PageContainer as="main">
+          <Text variant="secondary">The trip saved on this phone could not be read.</Text>
+          <Button onClick={() => setAccount(undefined)}>Try again</Button>
+        </PageContainer>
+      </OfflineRouter>
+    );
+  }
   return (
     <DeviceAccount.Provider value={account}>
       <PwaLockGate signedIn={account !== null} userId={account}>
