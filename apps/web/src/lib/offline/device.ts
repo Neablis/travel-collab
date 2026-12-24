@@ -82,7 +82,6 @@ export function attachedAccount(): string | null {
  * the session (is an edit waiting to be sent?). `null` where nothing outlives a page. Nothing is shown from it.
  */
 export function browserCopy(): StoreAdapter | null {
-  // Once: each IndexedDB adapter holds a connection of its own.
   browser ??= defaultAdapter();
   return browser.volatile ? null : browser;
 }

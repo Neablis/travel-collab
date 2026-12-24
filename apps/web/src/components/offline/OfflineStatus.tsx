@@ -53,9 +53,9 @@ function tripWords(trip: SavedTrip): string {
 }
 
 /** Past the lock: how many trips, and no name, account, date or address, which say who is away and when. */
-function copyWords({ owner, trips }: DeviceReport, locked: boolean): string[] {
+function copyWords({ owner, trips, unread }: DeviceReport, locked: boolean): string[] {
   if (trips === null) return ["Nobody is signed in on this device."];
-  if (trips === undefined) return ["The device copy could not be read."];
+  if (trips === undefined) return [`The device copy could not be read. ${unread}`];
   const account = locked ? "an account hidden while the app is locked" : owner;
   const listed = locked ? [`${trips.length} saved, hidden while the app is locked.`] : trips.map(tripWords);
   return [owner === null ? "This copy belongs to nobody yet." : `This copy belongs to ${account}.`, ...(trips.length > 0 ? listed : ["No trip is saved."])];

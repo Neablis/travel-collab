@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
 import { tripDetailFixture } from "@tc/factories";
 import { memoryAdapter } from "@/lib/offline/store";
 import { deviceReport } from "./deviceReport";
@@ -41,7 +42,7 @@ describe("deviceReport", () => {
   });
 
   // A blocked database never answers, and each ask of the status page opened another connection.
-  it("says so where the copy cannot be read in time, over one connection", async () => {
+  it("says why where the copy cannot be read in time, over one connection", async () => {
     vi.useFakeTimers();
     try {
       log();
@@ -49,13 +50,23 @@ describe("deviceReport", () => {
       vi.stubGlobal("indexedDB", { open });
       document.cookie = "tc_signed_in=1; Path=/";
       const reports = Promise.all([deviceReport(), deviceReport()]);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect((await reports)[0]).toMatchObject({ owner: null, trips: undefined });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await reports)[0]).toMatchObject({ owner: null, trips: undefined, unread: expect.stringMatching(/^TimeoutError: /) });
       expect(open).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   }, 4_000);
+
+  // Every PR's preview is one origin, so the phone may hold a later build's database.
+  it("names the error where the phone holds a newer database", async () => {
+    log();
+    const factory = new IDBFactory();
+    await new Promise((resolve) => (factory.open("tc-device", 2).onsuccess = resolve));
+    vi.stubGlobal("indexedDB", factory);
+    document.cookie = "tc_signed_in=1; Path=/";
+    expect((await deviceReport()).unread).toMatch(/^VersionError: ./);
+  });
 
   it("reads out no address with nobody signed in", async () => {
     log();

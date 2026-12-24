@@ -105,10 +105,10 @@ describe("OfflineStatus", () => {
 
   it("says the device copy could not be read, rather than that it is empty", async () => {
     progress.mockResolvedValue({ saved: 2, total: 2, complete: true, build: "b1" });
-    report.mockResolvedValue({ ...REPORT, owner: null, trips: undefined });
+    report.mockResolvedValue({ ...REPORT, owner: null, trips: undefined, unread: "VersionError: too old" });
     render(<OfflineStatus />);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(lines()).toContain("The device copy could not be read.");
+    expect(lines()).toContain("The device copy could not be read. VersionError: too old");
   });
 
   it.each([

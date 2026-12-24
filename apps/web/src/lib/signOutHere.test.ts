@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tripDetailFixture } from "@tc/factories";
 import { memoryAdapter, openDeviceStore, openIndexedDbAdapter, type StoreAdapter } from "@/lib/offline/store";
@@ -45,6 +46,8 @@ function stubCaches() {
 }
 
 beforeEach(() => {
+  // The page keeps one connection per factory: a fresh one, so a test that stubs `open` is asked to open.
+  globalThis.indexedDB = new IDBFactory();
   signedOutWith.length = 0;
   clearQueryCache();
 });
@@ -120,7 +123,8 @@ describe("signOutHere and the device copy", () => {
   });
 
   it("does not wait on an empty-out that never finishes", async () => {
-    adapter = openIndexedDbAdapter();
+    // What `signOut` reads afterwards is not this test's question, and must not be the hung database.
+    adapter = memoryAdapter();
     attachDeviceStore(await openDeviceStore("acct-a", memoryAdapter()));
     vi.useFakeTimers();
     // A request that never answers: a blocked database.

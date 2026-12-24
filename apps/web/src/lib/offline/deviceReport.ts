@@ -5,17 +5,17 @@ import { tripKeys } from "@/lib/queryKeys";
 import { hasSignedInHint } from "@/lib/sessionHint";
 
 const WORKER_WAIT_MS = 2_000;
-const COPY_WAIT_MS = 2_000;
 
 /** `build` is the one the worker would open with; `undefined` where it did not say, which a worker from before the question does not. */
 export type WorkerReport = { state: "in control" | "installed, not in control" | "none"; waiting: boolean; build?: string | null };
 export type SavedTrip = { id: string; name: string | null; from: string | null; to: string | null; pages: number; savedAt: number | null };
-/** What `/offline-status` shows. With nobody signed in `trips` is `null` and no address is given: nothing is read out. `undefined` is a copy that could not be read. */
+/** What `/offline-status` shows. With nobody signed in `trips` is `null` and no address is given: nothing is read out. `undefined` is a copy that could not be read, and `unread` says why. */
 export type DeviceReport = {
   worker: WorkerReport;
   sets: Awaited<ReturnType<typeof codeSets>>;
   owner: string | null;
   trips: SavedTrip[] | null | undefined;
+  unread?: string;
   page: Failure | null;
   copy: Failure | null;
   request: Failure | null;
@@ -62,34 +62,25 @@ async function savedTrips(adapter: StoreAdapter): Promise<SavedTrip[]> {
   );
 }
 
-// Once: each IndexedDB adapter holds a connection of its own, and the status page asks every 2 seconds.
-let kept: StoreAdapter | undefined;
-
-/** `work`, or `undefined` where it fails or does not answer in time: a blocked database answers nothing. */
-function inTime<T>(work: Promise<T>): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(undefined), COPY_WAIT_MS);
-    const done = (value?: T) => {
-      clearTimeout(timer);
-      resolve(value);
-    };
-    work.then(done, () => done());
-  });
-}
-
 /** Reads what this device would open with, asking no server. */
-export async function deviceReport(adapter: StoreAdapter = (kept ??= defaultAdapter())): Promise<DeviceReport> {
+export async function deviceReport(adapter: StoreAdapter = defaultAdapter()): Promise<DeviceReport> {
   const signedIn = hasSignedInHint(document.cookie);
   const noted = (kind: "page" | "copy" | "request") => (signedIn ? lastFailure(kind) : null);
+  let unread: string | undefined;
   const [worker, sets, copied, page, copy, request] = await Promise.all([
     workerReport(),
     "caches" in window ? codeSets().catch(() => []) : [],
-    signedIn ? inTime(Promise.all([adapter.account(), savedTrips(adapter)])) : null,
+    signedIn
+      ? Promise.all([adapter.account(), savedTrips(adapter)]).catch((error: Error) => {
+          unread = `${error.name}: ${error.message}`;
+          return undefined;
+        })
+      : null,
     noted("page"),
     noted("copy"),
     noted("request"),
   ]);
   const owner = copied?.[0] ?? null;
   const trips = copied === null ? null : copied?.[1];
-  return { worker, sets, owner, trips, page, copy, request };
+  return { worker, sets, owner, trips, unread, page, copy, request };
 }

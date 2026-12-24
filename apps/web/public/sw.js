@@ -200,6 +200,8 @@ self.addEventListener("fetch", (event) => {
 
 // `/offline-status` asks which build this worker would open with. A worker from before this says nothing.
 self.addEventListener("message", (event) => {
+  // Only our own pages can reach a worker; checked anyway, tolerating a browser that leaves `origin` empty.
+  if (event.origin && event.origin !== self.location.origin) return;
   if (event.data !== "which-build") return;
   event.waitUntil(
     (async () => {

@@ -83,65 +83,129 @@ function finished(tx: IDBTransaction): Promise<void> {
   });
 }
 
-/** The IndexedDB adapter. `factory` is the browser's `indexedDB`, or a fake one in a test. */
-export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdapter {
-  const opened = new Promise<IDBDatabase>((resolve, reject) => {
+/** The longest one call waits for the database before it fails with a `TimeoutError`. */
+const DEVICE_WAIT_MS = 5_000;
+
+type Connection = { db: Promise<IDBDatabase>; blocked: boolean; opened: boolean };
+
+// One per factory, not per adapter: the app makes adapters freely, and each held a connection of its own.
+const connections = new WeakMap<IDBFactory, Connection>();
+
+/** Forgets `connection` and closes it, so the next call opens afresh. An open answering after this is closed too. */
+function drop(factory: IDBFactory, connection: Connection): void {
+  if (connections.get(factory) !== connection) return;
+  connections.delete(factory);
+  connection.db.then((db) => db.close()).catch(() => undefined);
+}
+
+function connect(factory: IDBFactory): Connection {
+  const held = connections.get(factory);
+  if (held) return held;
+  const connection = { blocked: false, opened: false } as Connection;
+  connections.set(factory, connection);
+  connection.db = new Promise<IDBDatabase>((resolve, reject) => {
     const request = factory.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore(ENTRIES, { keyPath: "key" });
       request.result.createObjectStore(META);
     };
+    request.onblocked = () => (connection.blocked = true);
     request.onsuccess = () => {
       const db = request.result;
-      // Another tab opening a newer version waits on every connection to this one; closing lets
-      // it through. This tab's later calls then fail and are swallowed, and it reads from the network.
-      db.onversionchange = () => db.close();
+      if (connections.get(factory) !== connection) {
+        db.close();
+        return reject(new DOMException("tc-device opened after it was given up on", "AbortError"));
+      }
+      connection.opened = true;
+      // Another tab opening a newer version waits on this connection; closing lets it through.
+      db.onversionchange = () => drop(factory, connection);
+      // The browser closed it: iOS does this to an app left in the background.
+      db.onclose = () => drop(factory, connection);
       resolve(db);
     };
+    // A `VersionError` lands here: the device holds a database from a later build than this one.
     request.onerror = () => reject(failure(request.error));
   });
-  // A failed open reaches the caller through the first call; this only stops it also being an unhandled rejection.
-  opened.catch(() => undefined);
-  const run = async <T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
-    const tx = (await opened).transaction(store, mode);
-    const result = await done(work(tx.objectStore(store)));
-    if (mode === "readwrite") await finished(tx);
-    return result;
-  };
+  // Never memoized once failed. Also stops an unhandled rejection where nothing awaits it.
+  connection.db.catch(() => drop(factory, connection));
+  return connection;
+}
+
+/**
+ * `work` against the open database. It settles within `DEVICE_WAIT_MS` whatever the database does: a
+ * read that never answers leaves a screen drawing skeletons for ever.
+ */
+function withDb<T>(factory: IDBFactory, work: (db: IDBDatabase) => Promise<T>, again = true): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const connection = connect(factory);
+    const timer = setTimeout(() => {
+      const stage = connection.opened ? "reading" : connection.blocked ? "opening, blocked by another tab or window" : "opening";
+      drop(factory, connection);
+      reject(new DOMException(`tc-device did not answer in ${DEVICE_WAIT_MS / 1000}s (${stage})`, "TimeoutError"));
+    }, DEVICE_WAIT_MS);
+    connection.db.then(work).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: Error) => {
+        clearTimeout(timer);
+        drop(factory, connection);
+        // A connection closed under us, or lost by the browser ("UnknownError" on iOS): once more, on a new one.
+        if (again && (error.name === "InvalidStateError" || error.name === "UnknownError")) {
+          withDb(factory, work, false).then(resolve, reject);
+        } else reject(error);
+      },
+    );
+  });
+}
+
+/** The IndexedDB adapter. `factory` is the browser's `indexedDB`, or a fake one in a test. */
+export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdapter {
+  const run = <T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+    withDb(factory, async (db) => {
+      const tx = db.transaction(store, mode);
+      const result = await done(work(tx.objectStore(store)));
+      if (mode === "readwrite") await finished(tx);
+      return result;
+    });
   return {
     get: (key) => run<StoredEntry | undefined>(ENTRIES, "readonly", (s) => s.get(key)),
-    put: async (entry, account) => {
-      // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
-      const tx = (await opened).transaction([ENTRIES, META], "readwrite");
-      const owner = tx.objectStore(META).get(ACCOUNT);
-      let kept = false;
-      owner.onsuccess = () => {
-        kept = account === undefined || owner.result === account;
-        if (kept) tx.objectStore(ENTRIES).put(entry);
-      };
-      await finished(tx);
-      return kept;
-    },
-    remove: async (keys) => {
-      const tx = (await opened).transaction(ENTRIES, "readwrite");
-      for (const key of keys) tx.objectStore(ENTRIES).delete(key);
-      await finished(tx);
-    },
+    put: (entry, account) =>
+      withDb(factory, async (db) => {
+        // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
+        const tx = db.transaction([ENTRIES, META], "readwrite");
+        const owner = tx.objectStore(META).get(ACCOUNT);
+        let kept = false;
+        owner.onsuccess = () => {
+          kept = account === undefined || owner.result === account;
+          if (kept) tx.objectStore(ENTRIES).put(entry);
+        };
+        await finished(tx);
+        return kept;
+      }),
+    remove: (keys) =>
+      withDb(factory, async (db) => {
+        const tx = db.transaction(ENTRIES, "readwrite");
+        for (const key of keys) tx.objectStore(ENTRIES).delete(key);
+        await finished(tx);
+      }),
     keys: () => run<IDBValidKey[]>(ENTRIES, "readonly", (s) => s.getAllKeys()).then((keys) => keys.map(String)),
     account: () => run<string | undefined>(META, "readonly", (s) => s.get(ACCOUNT)).then((a) => a ?? null),
     setAccount: (account) => run(META, "readwrite", (s) => s.put(account, ACCOUNT)).then(() => undefined),
-    clear: async () => {
-      const tx = (await opened).transaction([ENTRIES, META], "readwrite");
-      tx.objectStore(ENTRIES).clear();
-      tx.objectStore(META).clear();
-      await finished(tx);
-    },
+    clear: () =>
+      withDb(factory, async (db) => {
+        const tx = db.transaction([ENTRIES, META], "readwrite");
+        tx.objectStore(ENTRIES).clear();
+        tx.objectStore(META).clear();
+        await finished(tx);
+      }),
   };
 }
 
 /**
  * IndexedDB when the browser has it and lets this page use it; memory where touching it throws. A database
- * that fails to OPEN has no fallback: every call fails and is swallowed, and the app reads from the network.
+ * that fails or does not answer has no fallback: the call rejects, naming why, and the next one tries again.
  */
 export function defaultAdapter(): StoreAdapter {
   try {

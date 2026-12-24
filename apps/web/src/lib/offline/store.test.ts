@@ -1,5 +1,5 @@
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tripDetailFixture } from "@tc/factories";
 import {
   SCHEMA_VERSION,
@@ -115,6 +115,77 @@ describe("the IndexedDB adapter and a newer version", () => {
       request.onblocked = () => resolve("blocked");
     });
     expect(upgraded).toBe("upgraded");
+  });
+});
+
+// PR 912, on a real phone: the copy was "not read" and screens drew skeletons for ever.
+describe("a database that does not answer as it should", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** An `open` the test answers by hand, or never. */
+  function stuck() {
+    const requests: Record<string, (() => void) | undefined | object>[] = [];
+    const open = vi.fn(() => {
+      const request = {} as Record<string, (() => void) | undefined | object>;
+      requests.push(request);
+      return request;
+    });
+    return { factory: { open } as unknown as IDBFactory, open, requests };
+  }
+
+  /** What `call` came to after `ms`, or "still waiting". */
+  async function after(ms: number, call: Promise<unknown>): Promise<string> {
+    let came = "still waiting";
+    void call.then(
+      () => (came = "answered"),
+      (error: Error) => (came = `${error.name}: ${error.message}`),
+    );
+    await vi.advanceTimersByTimeAsync(ms);
+    return came;
+  }
+
+  it("fails, saying it timed out, where the open is never answered", async () => {
+    vi.useFakeTimers();
+    const { factory } = stuck();
+    expect(await after(10_000, openIndexedDbAdapter(factory).account())).toMatch(/^TimeoutError: .*opening/);
+  });
+
+  it("says the open is blocked, and closes a connection that arrives too late", async () => {
+    vi.useFakeTimers();
+    const { factory, requests } = stuck();
+    const call = openIndexedDbAdapter(factory).account();
+    (requests[0]!.onblocked as () => void)();
+    expect(await after(10_000, call)).toMatch(/^TimeoutError: .*blocked/);
+    const close = vi.fn();
+    requests[0]!.result = { close };
+    (requests[0]!.onsuccess as () => void)();
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("opens again after one that was never answered", async () => {
+    vi.useFakeTimers();
+    const { factory, open } = stuck();
+    const adapter = openIndexedDbAdapter(factory);
+    await after(10_000, adapter.account());
+    await after(0, adapter.account());
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds one connection however many adapters the app makes", async () => {
+    const factory = new IDBFactory();
+    const open = vi.spyOn(factory, "open");
+    for (let n = 0; n < 3; n += 1) await openIndexedDbAdapter(factory).account();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  // iOS drops an installed app's connections while it is in the background.
+  it("reconnects where the browser has closed the connection under it", async () => {
+    const factory = new IDBFactory();
+    const open = vi.spyOn(factory, "open");
+    const adapter = openIndexedDbAdapter(factory);
+    await adapter.setAccount("acct-a");
+    (open.mock.results[0]!.value as IDBOpenDBRequest).result.close();
+    expect(await adapter.account()).toBe("acct-a");
   });
 });
 
