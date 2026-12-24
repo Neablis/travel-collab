@@ -5,11 +5,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { historyFixture, tripDetailFixture } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
 import { clearSendFailures } from "@/lib/net";
+import * as device from "@/lib/offline/device";
 import { attachAccount, deviceStore, detachAccount } from "@/lib/offline/device";
 import { outbox } from "@/lib/offline/outbox";
 import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { clearQueryCache } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
+import { SaveLightMark, SaveLightProvider } from "@/components/SaveLight";
 import { resetQueueDrains } from "./queueDrain";
 import { TripProvider, useTrip } from "./TripProvider";
 
@@ -79,6 +81,7 @@ afterEach(async () => {
   detachAccount();
   await outbox.hydrate();
   server.resetHandlers();
+  vi.restoreAllMocks();
 });
 
 /** The days added, in the order they were asked for. */
@@ -299,5 +302,103 @@ describe("a board edit on its way", () => {
     act(() => void window.dispatchEvent(new Event("online")));
     await waitFor(async () => expect(await keptUnits()).toEqual([]));
   });
-});
 
+  /** The board under the save light, which is where a person reads and presses. */
+  async function lit() {
+    const view = render(
+      <SaveLightProvider>
+        <SaveLightMark />
+        <TripProvider tripId={tripId}>
+          <Probe />
+        </TripProvider>
+      </SaveLightProvider>,
+    );
+    await screen.findByRole("button", { name: "add" });
+    return view;
+  }
+  const press = async (name: RegExp) => {
+    const button = await screen.findByRole("button", { name });
+    await act(async () => void fireEvent.click(button));
+  };
+  const light = () => screen.getAllByRole("status").map((el) => el.getAttribute("aria-label")).find(Boolean)!;
+  /** The batch route answers 500 to the unit left behind, every time, and takes anything else. */
+  const poisoned = () =>
+    server.use(
+      http.post("/api/trips/:tripId/commands/batch", async ({ request }) => {
+        const keys = ((await request.json()) as { units: { key: string }[] }).units.map((u) => u.key);
+        writes.push({ route: "batch", keys });
+        if (keys.includes("old")) return HttpResponse.json({ error: "down" }, { status: 500 });
+        return HttpResponse.json(outcome as unknown as JsonBodyType);
+      }),
+    );
+
+  it("says a kept unit the server keeps failing is not saved, and lets it be discarded so later edits save", async () => {
+    poisoned();
+    await leftBehind();
+    await lit();
+    await add();
+    await screen.findByRole("button", { name: /^Retry saving/ });
+    expect(light()).toMatch(/Couldn't save/);
+    const tries = writes.length;
+    await press(/^Retry saving/);
+    await waitFor(() => expect(writes.length).toBeGreaterThan(tries));
+    await press(/^Discard 1 unsent change$/);
+    await waitFor(() => expect(writes.filter((w) => !w.keys.includes("old"))).toHaveLength(1));
+    await waitFor(async () => expect(await keptUnits()).toEqual([]));
+    await waitFor(() => expect(light()).toBe("All changes saved"));
+  });
+
+  it("does not read as Saving while an edit waits behind one that got no answer", async () => {
+    server.use(http.post("/api/trips/:tripId/commands/batch", () => HttpResponse.error()));
+    await leftBehind();
+    await lit();
+    await add();
+    await settle();
+    expect(light()).toBe("Saved on this device");
+    // Back up, so nothing is still on its way when the test ends.
+    server.use(http.post("/api/trips/:tripId/commands/batch", () => HttpResponse.json(outcome as unknown as JsonBodyType)));
+    act(() => void window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(light()).toBe("All changes saved"));
+  });
+
+  /** The page a reload draws before the session has answered: a unit is on the device, and nothing is attached. */
+  const beforeSession = async () => {
+    await leftBehind();
+    detachAccount();
+    vi.spyOn(device, "browserCopy").mockReturnValue(adapter);
+  };
+
+  it("sends one left behind ahead of an edit made before the session answers", async () => {
+    await beforeSession();
+    await board();
+    await add();
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[0]).toEqual({ route: "batch", keys: ["old"] });
+  });
+
+  it("sends nothing past one left behind while the session cannot be read, even as the page goes", async () => {
+    server.use(http.get("/api/auth/session", () => HttpResponse.error()));
+    await beforeSession();
+    await lit();
+    await add();
+    await screen.findByRole("button", { name: /^Retry saving/ });
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    await settle();
+    expect(writes).toEqual([]);
+  });
+
+  it("sends an edit the device could not keep when the board is left while the older ones are being asked for", async () => {
+    let answer!: (res: Response) => void;
+    server.use(
+      http.post("/api/trips/:tripId/commands/batch", async () => new Promise<Response>((resolve) => (answer = resolve)), { once: true }),
+    );
+    await leftBehind();
+    const view = await board();
+    vi.spyOn(adapter, "put").mockImplementation(async (entry) => !entry.key.startsWith("outbox:unit:"));
+    await add();
+    await waitFor(() => expect(answer).toBeDefined());
+    view.unmount();
+    await act(async () => answer(HttpResponse.json({ error: "down" }, { status: 500 })));
+    await waitFor(() => expect(writes.filter((w) => w.route === "one")).toHaveLength(1));
+  });
+});

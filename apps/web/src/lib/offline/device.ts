@@ -1,4 +1,4 @@
-import { openDeviceStore, sweepExpired, type DeviceStore } from "@/lib/offline/store";
+import { defaultAdapter, openDeviceStore, sweepExpired, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore } from "@/lib/queryCache";
 
@@ -76,6 +76,17 @@ export function detachAccount(): void {
 export function attachedAccount(): string | null {
   return attachedFor;
 }
+
+/**
+ * The bytes this browser already holds, whoever's they are, for the one question that cannot wait for
+ * the session (is an edit waiting to be sent?). `null` where nothing outlives a page. Nothing is shown from it.
+ */
+export function browserCopy(): StoreAdapter | null {
+  // Once: each IndexedDB adapter holds a connection of its own.
+  browser ??= defaultAdapter();
+  return browser.volatile ? null : browser;
+}
+let browser: StoreAdapter | undefined;
 
 /** The attached copy, waiting for an open still running; `null` with none. */
 export function deviceStore(): Promise<DeviceStore | null> {

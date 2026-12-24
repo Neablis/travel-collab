@@ -36,6 +36,8 @@ export type SaveState = {
   retry: () => void;
   /** Set here, never published: why the writes left were refused, when `retry` only dismisses them. */
   refusal?: string;
+  /** Set here too: how many of the refused are changes still on this device, which the press throws away. */
+  discards?: number;
 };
 
 const REST: SaveState = { unsent: 0, failure: null, retry: () => {} };
@@ -69,6 +71,7 @@ export function SaveLightProvider({ children }: { children: React.ReactNode }) {
       // Only refusals left: nothing to send again, so the light says why instead.
       refusal:
         !screen.failure && sendFailures.every((f) => f.refused) ? sendFailures.map((f) => f.message).join("; ") : undefined,
+      discards: sendFailures.filter((f) => f.discards).length,
       failure: screen.failure ?? sendFailures[0] ?? null,
       retry: () => {
         screen.retry();
@@ -123,7 +126,7 @@ function useSaveLight(): SaveState {
 // icon-sized target with an accessible name, not new chrome, and it is a
 // button *only* while there is a failure to clear.
 export function SaveLightMark() {
-  const { unsent, failure, retry, refusal } = useSaveLight();
+  const { unsent, failure, retry, refusal, discards = 0 } = useSaveLight();
   // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
   // A board unit is kept while this page sends it (ADR-100), which is not worth saying; with no signal, or with no
   // sender here, it is.
@@ -133,10 +136,16 @@ export function SaveLightMark() {
     () => outbox.getSnapshot().pending.some((key) => !online || !isUnitKey(key) || !outbox.claims(key)),
     noneQueued,
   );
+  // One with no sender here may be stuck for good, so what waits behind it is not "Saving…".
+  const unsentHere = useSyncExternalStore(
+    outbox.subscribe,
+    () => outbox.getSnapshot().pending.some((key) => isUnitKey(key) && !outbox.claims(key)),
+    noneQueued,
+  );
   // A refused one has left the outbox for a record only its own page shows, so the light says so anywhere.
   const toChoose = useConflictCount();
   const failed = Boolean(failure);
-  const saving = !failed && unsent > 0;
+  const saving = !failed && !unsentHere && unsent > 0;
   const changes = `${unsent} ${unsent === 1 ? "change" : "changes"}`;
   // M54: when the breathing stops on a save, not a failure, the mark takes one
   // short beat (`[data-save-beat]` in globals.css), so "saved" is a moment and
@@ -171,9 +180,13 @@ export function SaveLightMark() {
       : resting
     : refusal === undefined
       ? `Couldn't save — ${changes} not sent`
-      : `Couldn't save — ${changes} refused: ${refusal}`;
+      : `Couldn't save — ${changes} ${discards > 0 ? "not sent" : "refused"}: ${refusal}`;
   const action =
-    refusal === undefined ? `Retry saving ${changes}` : `Dismiss ${unsent} refused ${unsent === 1 ? "change" : "changes"}`;
+    refusal === undefined
+      ? `Retry saving ${changes}`
+      : discards > 0
+        ? `Discard ${discards} unsent ${discards === 1 ? "change" : "changes"}`
+        : `Dismiss ${unsent} refused ${unsent === 1 ? "change" : "changes"}`;
   const status = (
     <span role="status" aria-label={name} title={name} className="sr-only">
       {name}

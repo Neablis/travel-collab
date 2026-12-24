@@ -28,7 +28,8 @@ import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offli
  * - **Never drops silently.** An entry leaves the outbox only when the server
  *   took it, or when the server refused it for good AND the refusal is kept
  *   (`onRefused`: a conflict record, or for a board unit a lost record, `keepLost`). If keeping the
- *   refusal fails the entry stays.
+ *   refusal fails the entry stays. The person's own Discard of a stuck unit is the exception (`net.ts`), and
+ *   a refusal a mounted board hears itself keeps no record (KI-2026-12-24).
  *
  * It knows nothing of pages or of `fetch`: what is sent, and what a refusal
  * means, are `deliver` and `onRefused`, given by `net.ts`, the one place a
@@ -116,6 +117,7 @@ type Source = () => Promise<StoreAdapter | null>;
 
 /** The key of one board unit: its own, so units never merge. */
 export const unitKey = (tripId: string, unitId: string): string => `${UNIT}${tripId}:${unitId}`;
+/** Whether `key` is a board unit's. */
 export const isUnitKey = (key: string): boolean => key.startsWith(UNIT);
 
 /** The outbox kept in `source`'s copy: queueing, replaying, and the list of keys waiting. */

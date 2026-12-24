@@ -5,7 +5,7 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { replayOutbox } from "@/lib/net";
+import { replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
 import { attachedAccount } from "@/lib/offline/device";
 import { outbox, unitKey } from "@/lib/offline/outbox";
 import { keepsUnsent } from "@/lib/offline/rules";
@@ -63,7 +63,7 @@ export function keepUnits(tripId: string, units: readonly PendingUnit[], madeBy:
 
 /** Whether a unit must not be sent from here: an earlier one of its trip waits with no sender. */
 export function behindStranded(tripId: string, unit: PendingUnit): boolean {
-  return outbox.strandedAhead(tripId, unitKey(tripId, unit.id));
+  return unitsUnseen(tripId) || outbox.strandedAhead(tripId, unitKey(tripId, unit.id));
 }
 
 /** Takes units' kept copies away: the server answered them, or they were undone. */
@@ -212,7 +212,8 @@ export function drainAfter(
         if (stranded && outbox.holds(key)) left.push(unit);
         else if (taken === undefined || !(await taken)) {
           // Asked of the device: an earlier drain, or an earlier page, may have left one ahead.
-          if (outbox.holds(key) && (await outbox.stranded(tripId, key))) {
+          // One the device could not keep has nowhere to wait, so it goes after they have been asked for.
+          if ((await unitsAhead(tripId, unit.id)) && outbox.holds(key)) {
             stranded = true;
             left.push(unit);
             release(tripId, unit);

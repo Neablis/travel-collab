@@ -779,6 +779,22 @@ describe("send with no signal", () => {
     }
   });
 
+  // Every edit on a held board asks for a replay; those must not push the next automatic try away.
+  it("waits no longer for its next try because it was asked to replay in between", async () => {
+    await caught(patch({ content: "typed" }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      answer(() => new Response("{}", { status: 503 }));
+      setOnline(true);
+      for (let i = 0; i < 6; i++) await replayOutbox();
+      const asked = writes().length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(writes()).toHaveLength(asked + 1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // The account changed under a refusal in flight: these words are not for the new one to read.
   it("keeps a refusal away from an account that attached while it was in flight", async () => {
     await caught(patch({ content: "mine" }));

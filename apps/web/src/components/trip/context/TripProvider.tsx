@@ -23,8 +23,8 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { replayOutbox, subscribeRetriedWrites } from "@/lib/net";
-import { attachedAccount, deviceCopy } from "@/lib/offline/device";
+import { subscribeRetriedWrites, unitsAhead } from "@/lib/net";
+import { attachedAccount, browserCopy, deviceCopy } from "@/lib/offline/device";
 import { outbox, unitKey } from "@/lib/offline/outbox";
 import { cachedRead, invalidate, writesOpen, writesSettled } from "@/lib/queryCache";
 import { useWarmTrip } from "@/lib/offline/warm";
@@ -418,24 +418,31 @@ export function TripProvider({
     const head = optimistic.pending[0]!;
     if (handedOff.current.has(head.id)) return;
     inFlight.current = true;
-    sentIds.current.add(head.id);
     inFlightSend.current = (async () => {
       let result: { ok: true; value: CommandOutcome } | { ok: false; error: { status: number; message: string; code?: string } };
       try {
         // Units an earlier page left on the device were made first, so they go first. Until the server
         // has answered them this one waits: sent now, they would land on top of it.
-        const key = unitKey(tripId, head.id);
-        if (attachedAccount() !== null && (await outbox.stranded(tripId, key))) {
-          await replayOutbox();
-          if (await outbox.stranded(tripId, key)) {
-            sentIds.current.delete(head.id);
+        let ahead = false;
+        // Asked only where there can be an answer: with no copy at all, the send goes in this same tick.
+        if (attachedAccount() !== null || browserCopy() !== null) {
+          ahead = await unitsAhead(tripId, head.id);
+          // The drain or the unload flush took it while this was being decided.
+          if (!mounted.current || handedOff.current.has(head.id)) return;
+          // Kept, it waits on the device until the outbox moves.
+          if (ahead && outbox.holds(unitKey(tripId, head.id))) {
             inFlight.current = false;
             // Gone while this was being decided: no change of the outbox is coming to run it again.
             if (!behindStranded(tripId, head)) setWake((n) => n + 1);
             return;
           }
         }
-        result = await sendUnit(tripId, head);
+        // Not kept, it has nowhere to wait: a send that failed, with the light's Retry like any other.
+        if (ahead) result = { ok: false, error: { status: 0, message: "Your earlier changes have not been saved yet" } };
+        else {
+          sentIds.current.add(head.id);
+          result = await sendUnit(tripId, head);
+        }
       } catch (err) {
         // A throw here is a failed send like any other, and is treated as one
         // so the user gets KI-36's retained queue and manual retry. It should
@@ -860,6 +867,7 @@ export function TripProvider({
 
   useEffect(() => {
     const handed = handedOff.current; // one Set for the provider's life
+    const onTheWire = sentIds.current;
     window.addEventListener("pagehide", flushOnPageHide);
     return () => {
       window.removeEventListener("pagehide", flushOnPageHide);
@@ -873,7 +881,9 @@ export function TripProvider({
       // (window 6); the sender only ever sends `pending[0]`. A lone head with
       // nothing queued behind it is handed over as well (PR 568 review): the
       // drain then sends nothing itself, and only guards it until it answers.
-      const onWire = inFlight.current ? (optimisticRef.current?.pending[0] ?? null) : null;
+      const first = optimisticRef.current?.pending[0];
+      // Not on the wire while the sender is still asking what goes ahead of it: then it is the drain's.
+      const onWire = inFlight.current && first !== undefined && onTheWire.has(first.id) ? first : null;
       // What neither the drain nor the sender will send is the outbox's now.
       const rest = (optimisticRef.current?.pending ?? []).filter(
         (u) => u !== onWire && !units.includes(u) && !handed.has(u.id),
