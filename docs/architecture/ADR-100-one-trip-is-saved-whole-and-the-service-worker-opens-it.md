@@ -28,13 +28,17 @@ in memory.
      seconds, the saved offline shell. Sign-in, invites, public pages, `/admin`, `/api` and
      `/monitoring` are left alone.
    - **Amended 2026-12-24.** The installed app opened to Chrome's offline page on a phone. So, only
-     after a page load has **failed** (no network; a slow or refused one does not count), and only
      if the shell is saved, the worker also answers `/` (an app installed before 2026-10-18 starts
-     there), by redirecting to Home, and Home's Playbooks tab (`/playbooks`), with the shell. Public
-     pages are otherwise left alone. `/offline-status` is answered like an app address, with its own
-     saved page.
-   - **Build files** (`/_next/static/**`, the map worker, icons, `offline-covers`): the saved copy
-     first, because their names change with their content.
+     there), by redirecting to Home, and Home's Playbooks tab (`/playbooks`), with the shell.
+     Playbooks gets the shell only after its load has **failed** (no network; a slow or refused one
+     does not count). `/` also waits no more than 5 seconds, so a weak signal does not hold an older
+     install on it; a signed-out browser with saved files on a slow signal therefore lands on
+     `/home`. Public pages are otherwise left alone. `/offline-status` is answered like an app
+     address, with its own saved page.
+   - **Build files.** `/_next/static/**`: the saved copy first, because their names change with
+     their content. The map worker, icons and `offline-covers` keep their names, so the network
+     comes first and the saved copy stands in when it gives no answer; a `no-store` request (the
+     save's own) is left to the browser.
    - API calls never reach the listener where the browser supports static routes (`addRoutes`).
      Elsewhere they pass through it undelayed, and decision 1 covers the loss.
 3. **The offline shell is one static page with no personal data.** It draws whatever address it was
