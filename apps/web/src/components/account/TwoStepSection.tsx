@@ -22,6 +22,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { AddAuthenticatorDialog } from "./AddAuthenticatorDialog";
 import { FreshCheckDialog } from "./FreshCheckDialog";
 import { RecoveryCodesSheet } from "./RecoveryCodesSheet";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // *Two-step sign-in* on the Security tab (M62). Off, it offers a second step after
 // Google; on, it lists every factor so each can be told apart and renamed. The
@@ -150,8 +151,7 @@ export function TwoStepSection({ onRevoked }: { onRevoked?: () => void } = {}) {
 
   const load = useCallback(async () => {
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/account/mfa/factors");
+      const res = await send({ path: "/api/account/mfa/factors" });
       setStatus(res.ok ? ((await res.json()) as MfaStatusResponse) : "failed");
     } catch {
       setStatus("failed");
@@ -243,12 +243,15 @@ export function TwoStepSection({ onRevoked }: { onRevoked?: () => void } = {}) {
 
   async function rename() {
     if (renaming === null) return;
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    const res = await fetch(`/api/account/mfa/factors/${renaming.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: renaming.name }),
-    });
+    const res = await send(
+      {
+        path: `/api/account/mfa/factors/${renaming.id}`,
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: renaming.name }),
+      },
+      { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT },
+    );
     if (!res.ok) {
       setProblem("The name could not be changed just now. Try again.");
       return;

@@ -282,7 +282,7 @@ describe("AccountPage", () => {
       await confirmRevoke(user);
 
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/admin/grants",
+        expect.stringContaining("/api/admin/grants"),
         expect.objectContaining({ method: "DELETE", body: JSON.stringify({ grantId: "grant-1" }) }),
       );
       expect((await within(card()).findByRole("alert")).textContent).toBe(

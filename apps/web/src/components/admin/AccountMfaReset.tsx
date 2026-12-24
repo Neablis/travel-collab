@@ -10,6 +10,7 @@ import { Text } from "@/components/ui/text";
 import { Textarea } from "@/components/ui/textarea";
 import type { AdminAccountDetail } from "@/lib/adminAccount";
 import { dayLabel } from "./accountFormat";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **Reset two-step sign-in** (M62 D9, D15), on the account page: the one way back
 // for an account that lost every factor and every recovery code. Reset stays
@@ -56,12 +57,15 @@ export function AccountMfaReset({
     setBusy(true);
     setFailed(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(accountId)}/mfa-reset`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ reason: reason.trim(), confirmed }),
-      });
+      const res = await send(
+        {
+          path: `/api/admin/accounts/${encodeURIComponent(accountId)}/mfa-reset`,
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reason: reason.trim(), confirmed }),
+        },
+        { family: "admin", optimistic: false, reason: OPT_OUT_REASON.ADMIN },
+      );
       if (!res.ok) {
         const body: unknown = await res.json().catch(() => null);
         const code = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : null;

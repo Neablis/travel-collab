@@ -62,7 +62,7 @@ describe("ImportTripButton", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/v1/trips/import");
+    expect(url).toMatch(/\/api\/v1\/trips\/import$/);
     expect(init.method).toBe("POST");
     // **The file's bytes, not a re-serialisation of them** — so the size the
     // server measures is the size the person chose, and the limit it names in

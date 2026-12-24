@@ -20,6 +20,21 @@ describe("useEditSession", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  // Switching apps with no signal fails the hidden-page write, which is never queued: the ordinary
+  // write, made when the signal returns or the tab is looked at again, is.
+  it.each(["online", "visibilitychange"])("sends a failed hidden-page write again as an ordinary one on %s", async (event) => {
+    const commit = vi.fn<CommitSession>().mockResolvedValue(false);
+    const { result } = mount(true, commit);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => result.current.change(doc("a")));
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(commit).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    await act(async () => void (event === "online" ? window : document).dispatchEvent(new Event(event)));
+    expect(commit.mock.calls[1]).toEqual([doc("a"), { keepalive: false, overtaking: false }]);
+    visibility.mockRestore();
+  });
+
   // The whole point of dropping autosave: a pause is not the end of a session.
   it("writes nothing while the author is still editing", () => {
     const { result, commit } = mount();
@@ -422,5 +437,45 @@ describe("useEditSession", () => {
     act(() => result.current.change(doc("a")));
     act(() => void result.current.flush());
     expect(commit.mock.calls).toEqual([[doc("a"), { keepalive: false, overtaking: false }]]);
+  });
+
+  // ADR-098 decision 2: with no signal the commit is kept on the device. It is
+  // not a failure (no Retry banner, no idle retry: the outbox sends it), and the
+  // screen says where it is.
+  it("reports a queued commit as queued, not failed, and does not send it again on idle", async () => {
+    const commit = vi.fn<CommitSession>().mockResolvedValue("queued");
+    const { result } = mount(true, commit);
+    act(() => result.current.change(doc("a")));
+    await act(async () => void result.current.flush());
+    expect(result.current.queued).toBe(true);
+    expect(result.current.failed).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(EDIT_SESSION_IDLE_MS * 2);
+    });
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  // PR 902 review: the device takes a moment, and what was typed meanwhile is not on it.
+  it("does not say queued when more was typed while the write was being kept", async () => {
+    let kept: (taken: "queued") => void = () => {};
+    const commit = vi.fn<CommitSession>().mockReturnValue(new Promise((resolve) => (kept = resolve)));
+    const { result } = mount(true, commit);
+    act(() => result.current.change(doc("a")));
+    await act(async () => void vi.advanceTimersByTime(EDIT_SESSION_IDLE_MS));
+    act(() => result.current.change(doc("ab")));
+    await act(async () => kept("queued"));
+    expect(result.current.queued).toBe(false);
+  });
+
+  it("stops saying queued once something is typed, and after a commit that was taken", async () => {
+    const commit = vi.fn<CommitSession>().mockResolvedValueOnce("queued").mockResolvedValue(true);
+    const { result } = mount(true, commit);
+    act(() => result.current.change(doc("a")));
+    await act(async () => void result.current.flush());
+    expect(result.current.queued).toBe(true);
+    act(() => result.current.change(doc("ab")));
+    expect(result.current.queued).toBe(false);
+    await act(async () => void result.current.flush());
+    expect(result.current.queued).toBe(false);
   });
 });

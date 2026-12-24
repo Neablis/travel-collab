@@ -132,10 +132,10 @@ function serve(routes: Routes = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : String(input);
     calls.push(`${init?.method ?? "GET"} ${url}`);
-    if (url.startsWith("/api/account/plan")) {
+    if (url.includes("/api/account/plan")) {
       return new Response(JSON.stringify({ plan: routes.plan ?? VIEW }), { status: 200 });
     }
-    if (url.startsWith("/api/billing/change") && (init?.method ?? "GET") === "GET") {
+    if (url.includes("/api/billing/change") && (init?.method ?? "GET") === "GET") {
       return new Response(JSON.stringify({ preview: routes.preview ?? PREVIEW }), {
         status: routes.previewStatus ?? 200,
       });
@@ -396,7 +396,7 @@ describe("the confirm step", () => {
     serve();
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).startsWith("/api/billing/change") && (init?.method ?? "GET") === "GET"
+      String(input).includes("/api/billing/change") && (init?.method ?? "GET") === "GET"
         ? new Promise<never>(() => {})
         : realFetch(input, init),
     );
@@ -421,7 +421,7 @@ describe("the confirm step", () => {
 
   // **A stale plan version at pay time is a conflict, not an error** (§29).
   it("re-renders with the new numbers and says so when the plans changed", async () => {
-    serve({ change: { error: "stale-version", shown: "plus@v1", live: "plus@v2" }, changeStatus: 409 });
+    const calls = serve({ change: { error: "stale-version", shown: "plus@v1", live: "plus@v2" }, changeStatus: 409 });
     render(<PlansScreen />);
     await screen.findByTestId("plan-cards");
     await userEvent.click(screen.getByTestId("plan-choose-plus"));
@@ -430,6 +430,8 @@ describe("the confirm step", () => {
 
     const conflict = await screen.findByTestId("plans-version-conflict");
     expect(conflict.textContent).toContain("Nothing has been charged");
+    // Paying is a POST to the change route; the preview before it was a GET.
+    expect(calls.some((call) => /^POST .*\/api\/billing\/change$/.test(call))).toBe(true);
   });
 
   // Moving to free has no money in it: the order card collapses to one button
@@ -668,7 +670,7 @@ describe("coming back from Stripe", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : String(input);
-        if (url.startsWith("/api/account/plan")) {
+        if (url.includes("/api/account/plan")) {
           const body = JSON.stringify({ plan: served });
           // From the second read on, the webhook has landed.
           served = {

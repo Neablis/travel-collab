@@ -12,6 +12,7 @@ import { Heading } from "@/components/ui/heading";
 import { PageContainer } from "@/components/ui/page-container";
 import { Text } from "@/components/ui/text";
 import { FreshCheckOnDemand } from "@/components/account/FreshCheckOnDemand";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **The consent page is the defence** (ADR-083 §6). Registration is open, so
 // anyone can show a person this screen under any name. What it can say for
@@ -118,13 +119,16 @@ export function ConsentScreen({
     setBusy(true);
     setError(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch("/api/oauth/authorize", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        // The name too: the server refuses Allow if the app's name changed since this page showed it.
-        body: JSON.stringify({ params, decision, scopes: chosen, clientName }),
-      });
+      const res = await send(
+        {
+          path: "/api/oauth/authorize",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          // The name too: the server refuses Allow if the app's name changed since this page showed it.
+          body: JSON.stringify({ params, decision, scopes: chosen, clientName }),
+        },
+        { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT },
+      );
       const body = (await res.json().catch(() => null)) as { redirectTo?: unknown; error?: unknown } | null;
       // By name: the route's other 403 (a cross-origin post) would only be refused
       // again after the check, and the person would never see why.

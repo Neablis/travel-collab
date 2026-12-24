@@ -1,6 +1,7 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { getCsrfToken } from "next-auth/react";
 import type { SecondFactorProofBody } from "./mfaWire";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // The browser half of the second step (M62): the routes under `/api/mfa` and
 // `/api/account/mfa` say what to ask the authenticator, and this asks it. Kept out
@@ -8,8 +9,10 @@ import type { SecondFactorProofBody } from "./mfaWire";
 // easy to get wrong, telling the token what passed, is written once.
 
 async function post(url: string, body: unknown, method = "POST"): Promise<{ status: number; body: Record<string, unknown> | null }> {
-  // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-  const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await send(
+    { path: url, method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    { family: "account", optimistic: false, reason: OPT_OUT_REASON.AUTH },
+  );
   return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
 }
 

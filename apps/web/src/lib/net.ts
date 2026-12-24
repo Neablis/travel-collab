@@ -1,0 +1,797 @@
+import { BASE_URL } from "@/config";
+import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
+import { conflicts } from "@/lib/offline/conflicts";
+import { attachedAccount, deviceCopy } from "@/lib/offline/device";
+import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { policyFor, writeModeFor } from "@/lib/offline/rules";
+
+// The one place a browser request to the app is made (ADR-099, M69). Reads,
+// writes, polls and keepalive flushes all go through `send()`; the fetch wall
+// (`apps/web/eslint.config.mjs`) exempts this file and nothing else, so a
+// request that goes around it fails `pnpm lint`.
+//
+// What the client modules once sent with a bare `fetch`, `send()` sends, with
+// one honest difference. A write scope used to
+// be closed (`endWrite`) after the caller had read and parsed the body; `send()`
+// closes it when the response HEADERS arrive and the caller reads the body after.
+// That is safe: the server has committed before it sends headers, so a read begun
+// in the gap sees post-write data, and one begun earlier is kept out of the cache
+// by the `invalidate` stamped at `endWrite`. `net.test.ts` pins the ordering.
+//
+// **A write is optimistic unless it opts out** (ADR-099 decisions 3 to 5, M69
+// part 6). It names the cached reads it changes (`affects`); `send()` shows the
+// change on them at once (`queryCache.applyOptimistic`), confirms in the
+// background, and on a refusal or a lost connection takes the change back by
+// REPLAYING the writes still pending, never by restoring a snapshot. The failure
+// goes to the shared save light (`SaveLight.tsx`) with Retry, which sends the same
+// request again. Every write carries an `Idempotency-Key`. Offline (ADR-098) hangs
+// off the same function, which is the reason a write names its family and must
+// say why it is not optimistic.
+//
+// **With no signal** (ADR-098 decisions 2 and 3, M69 part 10) `send()` asks the
+// policy table what the write does (`writeModeFor`): a `queue` write is kept in
+// the outbox and the caller hears `QUEUED_CODE`; a `refuse` write is not sent
+// and the caller hears `OFFLINE_REFUSED_CODE`. Both arrive as a failed
+// `ApiResult` with that `code`. No data handler or screen decides what a write
+// does with no signal, but a caller that shows its own result still reads the
+// code: a queued write is not a failed one, and there is no saved value to show
+// yet (`useKeptDocument`'s save, `PageScreen`'s rename). `TripProvider` asks the same table row
+// ahead of time, so the board never predicts an edit that would be refused.
+// The replay of the outbox is also here, since this is the one place a request
+// is made. An unload flush is never queued or refused: it goes as it always did.
+
+export type ApiError = { status: number; message: string; code?: string };
+
+/** The write was not sent because there is no signal, and the policy table says this family waits (`outbox.ts`). */
+export const QUEUED_CODE = "queued-offline";
+/** The write was not sent because there is no signal, and the policy table says this family needs one: the board. */
+export const OFFLINE_REFUSED_CODE = "offline-refused";
+export const RECONNECT_TO_EDIT = "Reconnect to edit";
+
+/**
+ * A write `send()` did not send for want of signal, and says why through `code`.
+ * Thrown rather than resolved so the client modules turn it into the failed
+ * `ApiResult` they turn any request that produced no response into
+ * (`networkError`), which is why none of them changed.
+ */
+export class WriteNotSent extends Error {
+  readonly code: typeof QUEUED_CODE | typeof OFFLINE_REFUSED_CODE;
+  constructor(code: typeof QUEUED_CODE | typeof OFFLINE_REFUSED_CODE, message: string) {
+    super(message);
+    this.name = "WriteNotSent";
+    this.code = code;
+  }
+}
+export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
+
+/**
+ * The kinds of write the offline policy will give a mode to (ADR-098). One
+ * convention: a family is the resource a write CHANGES, so a create and its
+ * revoke share one (`share`), and a write that reverts or merges into the trip's
+ * own planning data is `trip` even when it starts from a snapshot or a saved day.
+ */
+export type Family =
+  | "account"
+  | "admin"
+  | "assistant"
+  | "chat"
+  | "cover"
+  | "notebook"
+  | "page"
+  | "poll"
+  | "preferences"
+  | "publish"
+  | "report"
+  | "review"
+  | "saved-day"
+  | "share"
+  | "snapshot"
+  | "trip"
+  | "units";
+
+/**
+ * Why a write is not optimistic. The list only shrinks (ADR-099 decision 4):
+ * `NOT_YET_CONVERTED` is a write nobody has converted yet, `NO_CACHED_READ` one
+ * with no cached read to show its effect on, and the rest are permanent.
+ * `net.optOuts.test.ts` pins every use.
+ */
+export const OPT_OUT_REASON = {
+  NOT_YET_CONVERTED: "not yet converted (M69 part 6)",
+  NO_CACHED_READ: "no cached read to apply it to: the screen holds the state itself",
+  SERVER_RESULT: "never optimistic here: the server computes the result, which no cached read can show in advance",
+  UNLOAD_FLUSH: "never optimistic: an unload flush, sent as the page goes",
+  NEEDS_SERVER_ID: "never optimistic: it needs an id from the server",
+  OWN_QUEUE: "never optimistic here: the board's units keep their own queue (ADR-066)",
+  ASSISTANT: "never optimistic: an assistant call",
+  ADMIN: "never optimistic: an admin action",
+  ACCOUNT: "never optimistic: an account, token or connected-app write",
+  AUTH: "never optimistic: a sign-in or second-step write",
+  MONEY: "never optimistic: a billing write",
+  COVER_LINK: "never optimistic: a pasted cover link needs the server's refusal reason",
+} as const;
+
+export type SendRequest = RequestInit & {
+  /** A path on the app's own origin, `/api/...`; `send()` resolves it with `apiUrl`. */
+  path: string;
+};
+
+/**
+ * One cached read a write changes. `apply` turns the value stored under `key`
+ * into the value the write will leave there; without it the fields the write
+ * sent (its JSON body) are merged over the stored value, which is right for a
+ * write that is "set these fields". A write whose result is anything else
+ * (a removal, a changed list) must pass its own, or the screen shows a wrong
+ * state until the server answers (ADR-099 Consequences).
+ */
+export type Affect = {
+  key: CacheKey;
+  /**
+   * Which part of the value this write changes, for a key that holds many things
+   * (a member list, a notebook list): `member:<id>:role`. A landed write makes
+   * an older failed one out of date only where its part is a prefix of the
+   * failed one's, so removing a member (`member:<id>:`) covers their role. Left
+   * out, the write is the whole key.
+   */
+  part?: string;
+  apply?: (current: unknown, sent: unknown) => unknown;
+};
+
+/**
+ * An `Affect` whose `apply` is typed for the value it expects. The cast lives
+ * here once: the cache stores `unknown`, and a key names its own shape.
+ */
+export function affect<T>(key: CacheKey, apply: (current: T, sent: unknown) => T): Affect {
+  return { key, apply: apply as (current: unknown, sent: unknown) => unknown };
+}
+
+export type SendOptions = {
+  /** What the request is about, for the offline policy. A read may leave it out; a write must name it. */
+  family?: Family;
+  /**
+   * The cached reads this write changes. A write that names some is optimistic:
+   * `send()` shows its effect on them before the server answers, and takes it back
+   * if the server refuses. A write names these or opts out; it never does neither.
+   */
+  affects?: readonly Affect[];
+  /** The write waits for the server: it is not optimistic, and the `reason` says why. */
+  optimistic?: false;
+  /** Required with `optimistic: false`: an opt-out is never silent. */
+  reason?: (typeof OPT_OUT_REASON)[keyof typeof OPT_OUT_REASON];
+  /** Set by the outbox's own replay: the write was queued once and is being sent now, so it is not queued again. */
+  replay?: true;
+  /**
+   * Given at all, this is an unload flush: never optimistic, never an outbox.
+   * `true` sends it with `keepalive`, so it outlives the page; `false` is one
+   * too large for that.
+   */
+  keepalive?: boolean;
+  /**
+   * Queue on this write's keys: it goes on the wire after the writes already queued there, and later
+   * writes to those keys queue behind it. The change still shows at once. Retry's (`retryFailedSends`).
+   */
+  inOrder?: true;
+  /**
+   * For a write that opted out: the cached reads it replaces all the same. It shows nothing early, but it
+   * takes its turn behind the writes queued on them, and once it lands drops the failed ones it overtook.
+   */
+  supersedes?: readonly Pick<Affect, "key" | "part">[];
+  /**
+   * A write scope to hold open around the request (`queryCache.beginWrite`), so
+   * the cached reads under it are cleared on the way out, whatever the outcome.
+   */
+  scope?: string;
+  /**
+   * The cached entries this write deletes (key prefixes). Their device copies go when it lands; every
+   * other copy under `scope` stays, rewritten from the answer where the policy table can.
+   */
+  removes?: readonly CacheKey[];
+  /**
+   * The device keys of the one thing this write changes. A write that names them
+   * can wait in the outbox, if their policy row queues: the first is what the
+   * outbox merges on.
+   */
+  target?: readonly string[];
+  /**
+   * For a write that carries a document: whose words these are, and the document
+   * they were typed on. The outbox merges only one lineage's words
+   * (`outbox.ts`), and a replay refused as stale is sent again when the server
+   * still holds `was`.
+   */
+  lineage?: string;
+  was?: unknown;
+};
+
+const READ_METHODS = new Set(["GET", "HEAD"]);
+
+// Browsers resolve relative URLs against the page; Node's fetch (jsdom tests)
+// rejects them. Resolve explicitly against the window origin, falling back to
+// the dev config (Task 0) when no DOM is present.
+
+/** `path` as an absolute URL on the app's own origin, which is also what a link meant to be pasted needs. */
+export function apiUrl(path: string): string {
+  const origin =
+    typeof window !== "undefined" && window.location.origin !== "null"
+      ? window.location.origin
+      : BASE_URL;
+  return new URL(path, origin).toString();
+}
+
+/** `navigator.onLine`'s `false` is reliable; its `true` only means not known to be offline. */
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function plainHeaders(headers: HeadersInit | undefined): Record<string, string> {
+  return Object.fromEntries(new Headers(headers).entries());
+}
+
+function parseBody(body: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(body) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The newer write's fields over the older's, so a rename does not take a typed
+ * document with it, and still naming the revision the older was typed against:
+ * those words were typed on that page.
+ */
+function mergeBodies(older: QueuedRequest, newer: QueuedRequest): QueuedRequest {
+  const was = parseBody(older.body);
+  const now = parseBody(newer.body);
+  if (was === null || now === null) return newer;
+  const base = "expectedUpdatedAt" in was ? { expectedUpdatedAt: was.expectedUpdatedAt } : {};
+  return { ...newer, body: JSON.stringify({ ...was, ...now, ...base }) };
+}
+
+/**
+ * A write merged in while the one before it was being sent was typed over that one: it names the
+ * revision that one made. Only when the one sent carried the document: a rename's answer may hold
+ * somebody else's words, and the queued document was not typed on those.
+ */
+function rebaseBody(newer: QueuedRequest, answer: unknown, delivered: QueuedRequest): QueuedRequest {
+  const body = parseBody(newer.body);
+  const at = (answer as { page?: { updatedAt?: unknown } } | null)?.page?.updatedAt;
+  if (parseBody(delivered.body)?.content === undefined) return newer;
+  if (body === null || !("expectedUpdatedAt" in body) || typeof at !== "string") return newer;
+  return { ...newer, body: JSON.stringify({ ...body, expectedUpdatedAt: at }) };
+}
+
+/**
+ * Whether a write must be held back from the network now, and what the table
+ * says of it. With no signal that is the policy table's say. With one, a write to
+ * something that still has a write waiting joins the queue behind it: sent past
+ * it, the older words would land second. Synchronous, because an optimistic
+ * write must show on the cached reads the moment `send()` is called.
+ */
+function heldBy(options: SendOptions): ReturnType<typeof writeModeFor> {
+  const mode = writeModeFor(options.family, options.target ?? []);
+  if (mode === null || isOffline()) return mode;
+  return mode.key !== null && outbox.getSnapshot().pending.includes(mode.key) ? mode : null;
+}
+
+/** Throws `WriteNotSent` for a write that was refused or kept; returns when neither could be done, and it goes to the network. */
+async function hold(request: SendRequest, options: SendOptions, mode: NonNullable<ReturnType<typeof writeModeFor>>): Promise<void> {
+  if (mode.mode === "refuse") throw new WriteNotSent(OFFLINE_REFUSED_CODE, RECONNECT_TO_EDIT);
+  const { path, body, method = "POST", headers } = request;
+  const account = attachedAccount();
+  if (mode.key === null || account === null || typeof body !== "string") return;
+  // A document whose lineage nobody says is not taken to contain the one queued before it.
+  const words = parseBody(body)?.content !== undefined;
+  const lineage = words ? (options.lineage ?? mint()) : undefined;
+  const was = words ? options.was : undefined;
+  const kept = await outbox.enqueue(
+    mode.key,
+    { path, method, headers: plainHeaders(headers), body },
+    { scope: options.scope, family: options.family, target: options.target, account, lineage, was },
+    mergeBodies,
+  );
+  // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
+  if (!kept) return;
+  if (!isOffline()) void replayOutbox();
+  throw new WriteNotSent(QUEUED_CODE, "Saved on this device");
+}
+
+/**
+ * A write `send()` could not confirm, held for the save light's Retry. `refused` is a retry the server
+ * answered for good (403, 409...): nobody awaits it, so the light says why, and Retry only lets it go.
+ */
+export type SentFailure = { id: number; at: string; message: string; refused?: true };
+
+type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number };
+
+let failed: readonly Failed[] = [];
+let nextFailureId = 0;
+// The order writes were sent in. A failed write is a stale one once a later write
+// to the same key has landed, and this is how that is told.
+let nextOrder = 0;
+// Per key and part, the latest-sent write that has landed: a write that fails after
+// one sent later than it landed is already out of date, however late it answers.
+const confirmedOrder = new Map<CacheKey, Map<string, number>>();
+const failureListeners = new Set<() => void>();
+// The optimistic writes still waiting for their answer, by `order`: the save light counts them as saving.
+const unanswered = new Set<number>();
+// Per key, or per key and part, the newest write queued on it, settled once that write has its
+// answer. With no entry nothing is queued, and a write goes at once.
+const queued = new Map<CacheKey, Promise<void>>();
+
+/** Takes a place at the back of the queue on `keys`: wait for `before`, then call `done` once answered. */
+function enqueue(keys: readonly CacheKey[]): { before: Promise<unknown> | undefined; done: () => void } {
+  const earlier = keys.flatMap((key) => queued.get(key) ?? []);
+  let done!: () => void;
+  const answered = new Promise<void>((resolve) => (done = resolve));
+  for (const key of keys) queued.set(key, answered);
+  return {
+    before: earlier.length > 0 ? Promise.all(earlier) : undefined,
+    done: () => {
+      for (const key of keys) if (queued.get(key) === answered) queued.delete(key);
+      done();
+    },
+  };
+}
+
+function setFailed(next: readonly Failed[]): void {
+  failed = next;
+  failureListeners.forEach((listener) => listener());
+}
+
+/** How many optimistic writes have no answer yet. */
+export function getPendingSends(): number {
+  return unanswered.size;
+}
+
+function setUnanswered(order: number, waiting: boolean): void {
+  if (waiting) unanswered.add(order);
+  else unanswered.delete(order);
+  failureListeners.forEach((listener) => listener());
+}
+
+/** Calls `listener` when a write is sent, answered, fails or leaves the failed list; returns the unsubscribe. */
+export function subscribeSendFailures(listener: () => void): () => void {
+  failureListeners.add(listener);
+  return () => {
+    failureListeners.delete(listener);
+  };
+}
+
+/** The writes that failed and have not been retried: the same array until it changes. */
+export function getSendFailures(): readonly SentFailure[] {
+  return failed;
+}
+
+/**
+ * Send every failed write again, with the key it first carried. One that fails again is listed again.
+ * Writes that share a key go one at a time, in the order they were first sent: at once, the server
+ * could apply the newer first and leave the older value on top. A write made while they wait queues
+ * behind them, or it would be overtaken the same way.
+ */
+export function retryFailedSends(): void {
+  // A refused one is let go only by a press that sends nothing: that press is its Dismiss, offered with the
+  // reason. With no signal, a write the table refuses would be refused and lost, so it stays listed too.
+  const retrying = failed.some((entry) => !entry.refused);
+  const kept = failed.filter((entry) =>
+    entry.refused ? retrying : isOffline() && heldBy(entry.options)?.mode === "refuse",
+  );
+  const batch = failed.filter((entry) => !entry.refused && !kept.includes(entry)).sort((a, b) => a.order - b.order);
+  setFailed(kept);
+  for (const { request, options } of batch) {
+    void send(request, { ...options, inOrder: true }).catch(() => {});
+  }
+}
+
+const retryListeners = new Set<{ scope: string; listener: () => void }>();
+
+/**
+ * Calls `listener` when a Retry's write under `scope` lands; returns the unsubscribe. Nobody awaits
+ * that write, so what it moved besides its own cached reads (a trip's per-person totals) is read
+ * again by whoever holds it, not by the screen that first sent it.
+ */
+export function subscribeRetriedWrites(scope: string, listener: () => void): () => void {
+  const entry = { scope, listener };
+  retryListeners.add(entry);
+  return () => {
+    retryListeners.delete(entry);
+  };
+}
+
+/** Forget the failed writes without sending them. For tests. */
+export function clearSendFailures(): void {
+  confirmedOrder.clear();
+  queued.clear();
+  unanswered.clear();
+  setFailed([]);
+}
+
+/**
+ * Whether sending the same write again could work: a lost connection, a server
+ * fault, a timeout or a rate limit. A refusal (403, 404, 409, 422...) is the
+ * server's answer and would be the same answer again, so it is the caller's to
+ * report and is not held for Retry, which would only turn the light red for good.
+ */
+function retryable(status: number | null): boolean {
+  return status === null || status >= 500 || status === 408 || status === 429;
+}
+
+function recordFailure(
+  request: SendRequest,
+  options: SendOptions,
+  message: string,
+  order: number,
+  status: number | null,
+): void {
+  const refused = !retryable(status);
+  // The first send's refusal is its caller's to report. A retry has no caller.
+  if (refused && !options.inOrder) return;
+  const overtaken = (options.affects ?? []).some(({ key, part = "" }) =>
+    [...(confirmedOrder.get(key) ?? [])].some(([landed, at]) => at > order && part.startsWith(landed)),
+  );
+  if (overtaken) return;
+  const entry = { id: ++nextFailureId, at: new Date().toISOString(), message, request, options, order };
+  setFailed([...failed, refused ? { ...entry, refused } : entry]);
+}
+
+/**
+ * A write has landed, so a failed one sent before it that touched the same part
+ * of the same key is out of date: sending it again would put the older value
+ * over the newer one, on the server and on the screen. Also remembered, for one
+ * that has not failed yet (`recordFailure`).
+ *
+ * This works per key and `Affect.part`, not per field of the request body.
+ */
+function dropSuperseded(affects: readonly Pick<Affect, "key" | "part">[], order: number): void {
+  for (const { key, part = "" } of affects) {
+    const parts = confirmedOrder.get(key) ?? new Map<string, number>();
+    confirmedOrder.set(key, parts.set(part, Math.max(parts.get(part) ?? 0, order)));
+  }
+  const covers = (older: Pick<Affect, "key" | "part">) =>
+    affects.some(({ key, part = "" }) => older.key === key && (older.part ?? "").startsWith(part));
+  const next = failed.filter((entry) => !(entry.order < order && (entry.options.affects ?? []).some(covers)));
+  if (next.length !== failed.length) setFailed(next);
+}
+
+/** The request's own JSON body, for the default merge; `undefined` when it has none. */
+function sentFields(body: BodyInit | null | undefined): unknown {
+  if (typeof body !== "string") return undefined;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The default `apply`: the sent fields over the stored value, shallowly. */
+function mergeSent(current: unknown, sent: unknown): unknown {
+  return isRecord(current) && isRecord(sent) ? { ...current, ...sent } : current;
+}
+
+const IDEMPOTENCY_KEY = "Idempotency-Key";
+
+// `crypto.randomUUID` exists only in a secure context, and a preview opened by a LAN
+// address over plain http is not one: there a write that threw here would never be sent.
+// `getRandomValues` is available everywhere, so it is the fallback.
+function mint(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** `headers` with an `Idempotency-Key`, unless the caller already set one. */
+function withIdempotencyKey(headers: HeadersInit | undefined): HeadersInit {
+  if (headers === undefined) return { [IDEMPOTENCY_KEY]: mint() };
+  if (headers instanceof Headers || Array.isArray(headers)) {
+    const all = new Headers(headers);
+    if (!all.has(IDEMPOTENCY_KEY)) all.set(IDEMPOTENCY_KEY, mint());
+    return all;
+  }
+  const has = Object.keys(headers).some((name) => name.toLowerCase() === IDEMPOTENCY_KEY.toLowerCase());
+  return has ? headers : { ...headers, [IDEMPOTENCY_KEY]: mint() };
+}
+
+/**
+ * Make one request to the app. Resolves the `Response`, whatever its status, and
+ * REJECTS only for a request that never produced one (offline, DNS) or a write
+ * that names neither `affects` nor an opt-out; the client modules turn both into
+ * an `ApiResult`.
+ *
+ * An optimistic write has its effect on the cached reads from the moment this is
+ * called. It still resolves when the server answers, so a caller that wants the
+ * server's own answer (to prime a cache entry with it, to learn a refusal's
+ * reason) reads it as before.
+ */
+export async function send(request: SendRequest, options: SendOptions = {}): Promise<Response> {
+  const { path, ...init } = request;
+  const method = (init.method ?? "GET").toUpperCase();
+  const isWrite = !READ_METHODS.has(method);
+  const affects = options.affects ?? [];
+  const optedOut = options.optimistic === false && Boolean(options.reason);
+  if (isWrite && (!options.family || (!optedOut && affects.length === 0))) {
+    throw new TypeError(
+      `send(): a ${method} to ${path} needs a family and either affects or { optimistic: false, reason } (ADR-099)`,
+    );
+  }
+  if (options.keepalive !== undefined) init.keepalive = options.keepalive;
+  // The board's units carry the queue's own key (ADR-066), or none by design.
+  if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
+  // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
+  const holdable = isWrite && options.keepalive === undefined && !options.replay;
+  let mode = holdable ? heldBy(options) : null;
+  // Until the queue has been read from the device, "nothing is waiting" is not known.
+  if (holdable && mode === null && attachedAccount() !== null && !outbox.isHydrated() && writeModeFor(options.family, options.target ?? [])?.mode === "queue") {
+    await outbox.hydrate().catch(() => undefined);
+    mode = heldBy(options);
+  }
+  if (mode !== null) await hold({ path, ...init }, options, mode);
+  // An unload flush goes past whatever is queued: the queued words are told, so they are not sent over it.
+  const key = options.target?.[0];
+  if (options.keepalive !== undefined && key !== undefined && options.lineage !== undefined && typeof init.body === "string") {
+    void outbox.passed(key, options.lineage, init.body);
+  }
+  const { scope } = options;
+  // An unload flush has no page left to show anything on, and must not have
+  // anything to roll back that would need one.
+  const optimistic = isWrite && options.optimistic !== false && affects.length > 0 && options.keepalive !== true;
+  const sent = optimistic ? sentFields(init.body) : undefined;
+  const order = ++nextOrder;
+  // Applied BEFORE the scope opens: `beginWrite` clears the scope's entries, and
+  // an entry with a layer on it is kept (and cleared once the layer settles), so
+  // the layer must exist first.
+  const write = optimistic
+    ? applyOptimistic(
+        affects.map(({ key, apply }) => ({ key, apply: (current: unknown) => (apply ?? mergeSent)(current, sent) })),
+      )
+    : null;
+  if (scope !== undefined) beginWrite(scope);
+  // Taken now, before anything is awaited, so the queue is in call order. A write queues behind any
+  // other to the same part of a key (a double toggle must land as clicked), behind the whole key where
+  // it names no part, and behind whole keys once a Retry has queued on them.
+  const replaced = optimistic ? affects : isWrite && options.keepalive !== true ? (options.supersedes ?? []) : [];
+  const keys = replaced.map(({ key }) => key);
+  const parts = replaced.flatMap(({ key, part }) => (part === undefined ? [] : [`${key} ${part}`]));
+  const whole =
+    options.inOrder === true || keys.some((key) => queued.has(key))
+      ? keys
+      : replaced.flatMap(({ key, part }) => (part === undefined ? [key] : []));
+  const turn = whole.length + parts.length > 0 ? enqueue([...new Set([...whole, ...parts])]) : null;
+  if (write) setUnanswered(order, true);
+  let res: Response;
+  let landed: boolean;
+  try {
+    if (turn?.before !== undefined) await turn.before;
+    // A bare read keeps the one-argument call it always made.
+    res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
+    // A retried DELETE answered 404: the first one committed and its answer was lost.
+    landed = res.ok || (res.status === 404 && options.inOrder === true && method === "DELETE");
+    // Settled before the scope closes, so the entries it clears are the ones the
+    // surviving writes' layers no longer sit on.
+    if (landed) write?.confirm();
+    else write?.rollback();
+    if (landed && replaced.length > 0) dropSuperseded(replaced, order);
+  } catch (err) {
+    write?.rollback();
+    if (write) {
+      recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error", order, null);
+    }
+    throw err;
+  } finally {
+    if (write) setUnanswered(order, false);
+    turn?.done();
+    if (scope !== undefined) endWrite(scope);
+  }
+  if (landed && scope !== undefined) refillFromWrite(scope, res, options.removes);
+  if (landed && scope !== undefined && options.inOrder === true) {
+    for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
+  }
+  if (write && !landed) {
+    const reason = options.inOrder === true && !retryable(res.status) ? await refusalReason(res) : undefined;
+    recordFailure({ path, ...init }, options, reason ?? (res.statusText || `Refused (${res.status})`), order, res.status);
+  }
+  return res;
+}
+
+/** What a refusal's body says, in either shape a route answers with. A clone, so the caller can still read it. */
+async function refusalReason(res: Response): Promise<string | undefined> {
+  const body = (await res.clone().json().catch(() => null)) as { error?: string | { message?: string } } | null;
+  return typeof body?.error === "string" ? body.error : body?.error?.message;
+}
+
+// The two failure shapes every client module resolves to, shared so
+// `pagesClient` and `savedNotebooksClient` read a failure the way `apiClient`
+// does rather than each keeping a copy (PR 223 review).
+
+/** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
+export function networkError(err: unknown): { ok: false; error: ApiError } {
+  const message = err instanceof Error ? err.message : "Network error";
+  // `unreadable`: the server did answer. By name, not `instanceof`: no zod here (`offline/rules.ts`).
+  const unreadable = err instanceof Error && err.name === "ZodError" ? { code: "unreadable" } : {};
+  const code = err instanceof WriteNotSent ? { code: err.code } : unreadable;
+  return { ok: false, error: { status: 0, message, ...code } };
+}
+
+/**
+ * A not-ok response: the body's `error` field when there is one, the status
+ * text when there is not. `code` when the route sent one: two refusals can
+ * share a status and want different handling (a 409 `page-changed` must not be
+ * retried, a stream conflict may be). `extra` reads any field one route adds
+ * from the same body, which can only be read once.
+ */
+export async function refusal<E extends object = object>(
+  res: Response,
+  extra?: (body: Record<string, unknown>) => E,
+): Promise<{ ok: false; error: ApiError & E }> {
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: unknown };
+  const code = typeof data.code === "string" ? { code: data.code } : {};
+  const more = extra?.(data as Record<string, unknown>) ?? ({} as E);
+  return { ok: false, error: { status: res.status, message: data.error ?? res.statusText, ...code, ...more } };
+}
+
+// ---- the outbox's replay (ADR-098 decision 2) ---------------------------------
+
+/** Whose session a request made now would carry, or `null` for nobody or for no answer. */
+async function sessionAccount(): Promise<string | null> {
+  const res = await send({ path: "/api/auth/session", credentials: "same-origin" });
+  if (!res.ok) return null;
+  return ((await res.json()) as { user?: { id?: string } } | null)?.user?.id ?? null;
+}
+
+/** Whether two JSON values say the same, whatever order their keys are in. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && sameValue((a as never)[k], (b as never)[k]));
+}
+
+const documentOf = (body: string): unknown => parseBody(body)?.content;
+
+/**
+ * A queued write refused as typed against an older page may be refused by this
+ * device's own doing: an answer that was lost, a flush that went past it, a
+ * rename. What the page holds now says which. `null`: it is somebody else's.
+ */
+async function ownDoing(entry: OutboxEntry): Promise<Delivery | null> {
+  const res = await send({ path: entry.request.path, credentials: "same-origin" });
+  // A page that cannot be read at all (gone, no longer theirs) leaves the refusal to stand.
+  if (!res.ok) return retryable(res.status) || res.status === 401 ? { kind: "retry", only: "key" } : null;
+  const answer = (await res.json()) as { page?: { content?: unknown; updatedAt?: unknown } };
+  const now = answer.page;
+  const body = parseBody(entry.request.body);
+  if (now === undefined || body === null || typeof now.updatedAt !== "string") return null;
+  const holds = (sent: string) => documentOf(sent) !== undefined && sameValue(documentOf(sent), now.content);
+  const again = (next: Record<string, unknown>) =>
+    deliver(
+      { ...entry, request: { ...entry.request, headers: { ...entry.request.headers, [IDEMPOTENCY_KEY.toLowerCase()]: mint() }, body: JSON.stringify(next) } },
+      true,
+    );
+  // Newer words of this lineage are on the page already. A title queued with the older ones still goes.
+  if (entry.passed?.some(holds)) {
+    const rest = Object.fromEntries(Object.entries(body).filter(([k]) => k !== "content" && k !== "expectedUpdatedAt"));
+    return Object.keys(rest).length === 0 ? { kind: "sent", body: answer } : again(rest);
+  }
+  // Still the page the words were typed on (only its title moved), or words sent from here before.
+  if ((entry.was !== undefined && sameValue(entry.was, now.content)) || entry.tried?.some(holds)) {
+    return again({ ...body, expectedUpdatedAt: now.updatedAt });
+  }
+  return null;
+}
+
+/** Whether a refusal says the document itself moved under the queued write: the one a person chooses over. */
+const movedUnder = (entry: OutboxEntry, code: unknown): boolean =>
+  code !== undefined && code === policyFor(entry.key)?.changedCode;
+
+/** Sends one queued write, as `send()` would, and says what it came to. */
+async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
+  const { path, method, headers, body } = entry.request;
+  try {
+    // Another tab can have signed in as someone else: this person's words wait for their own session.
+    const account = await sessionAccount();
+    if (account === null || account !== entry.account) return { kind: "retry" };
+    const res = await send(
+      { path, method, headers, body },
+      // The key is already on `headers` and is kept: a write that did land before the signal dropped is not made twice.
+      { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, replay: true },
+    );
+    if (res.ok) {
+      return { kind: "sent", body: await res.json().catch(() => null) };
+    }
+    // Signed out between the two, or too many requests: everything waits, as for no signal.
+    if (res.status === 401 || res.status === 429) return { kind: "retry" };
+    if (retryable(res.status)) return { kind: "retry", only: "key" };
+    const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+    if (res.status === 409) {
+      // A 409 with no code is the trip moving under the request: the route asks for another try.
+      if (!movedUnder(entry, data.code)) return { kind: "retry", only: "key" };
+      const own = rebased ? ({ kind: "retry", only: "key" } as const) : await ownDoing(entry);
+      if (own !== null) return own;
+    }
+    return {
+      kind: "refused",
+      status: res.status,
+      ...(typeof data.code === "string" ? { code: data.code } : {}),
+      message: typeof data.error === "string" ? data.error : res.statusText || `Refused (${res.status})`,
+    };
+  } catch {
+    return { kind: "retry" };
+  }
+}
+
+/** A permanent refusal becomes a conflict record, which is what the person sees and chooses from (invariant 3). */
+async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>): Promise<boolean> {
+  let mine: unknown = null;
+  try {
+    mine = JSON.parse(entry.request.body);
+  } catch {
+    // Kept as null: the record still says what was refused.
+  }
+  const base = (mine as { expectedUpdatedAt?: unknown } | null)?.expectedUpdatedAt;
+  // The account can change while the refusal is on its way: another's copy is not where these words go.
+  if (entry.account !== attachedAccount()) return false;
+  return conflicts.record({
+    key: entry.key,
+    kind: movedUnder(entry, refused.code) ? "changed" : "refused",
+    mine,
+    base: typeof base === "string" ? base : null,
+    message: refused.message,
+    at: new Date().toISOString(),
+    adopted: false,
+    account: entry.account,
+    lineage: entry.lineage,
+  });
+}
+
+/** Sends the outbox, in this tab if no other is. Called on `online`, at start and when a device copy attaches. */
+export async function replayOutbox(): Promise<void> {
+  clearTimeout(retryTimer);
+  try {
+    // Read even with no signal: a reload offline still shows what waits.
+    await outbox.hydrate();
+    await conflicts.hydrate();
+    if (isOffline()) return;
+    await outbox.replay((entry) => deliver(entry), keepRefusal, rebaseBody);
+  } catch {
+    // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
+    // the retry below, the next `online`, start or attached copy tries again.
+  }
+  retryLater();
+}
+
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MOST_MS = 5 * 60_000;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryDelay = RETRY_FIRST_MS;
+
+/**
+ * A server fault or a rate limit leaves writes queued with the signal up, so no
+ * `online` is coming: try again, twice as long after each time, until the queue
+ * is empty.
+ */
+function retryLater(): void {
+  clearTimeout(retryTimer);
+  if (attachedAccount() === null || outbox.getSnapshot().pending.length === 0) {
+    retryDelay = RETRY_FIRST_MS;
+    return;
+  }
+  retryTimer = setTimeout(() => void replayOutbox(), retryDelay);
+  retryDelay = Math.min(retryDelay * 2, RETRY_MOST_MS);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    retryDelay = RETRY_FIRST_MS;
+    void replayOutbox();
+  });
+  // A copy attaching is the start of a visit to the account's queue; detaching is a sign-out or another
+  // account, whose conflicts must not stay on the screen.
+  deviceCopy.subscribe(() => {
+    conflicts.forget();
+    outbox.stale();
+    void replayOutbox();
+  });
+  void replayOutbox();
+}

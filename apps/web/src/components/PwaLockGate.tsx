@@ -20,6 +20,7 @@ import {
 } from "@/lib/pwaLock";
 import { signOutHere } from "@/lib/signOutHere";
 import { cn } from "@/lib/cn";
+import { send } from "@/lib/net";
 
 // The installed app's idle lock (M62 D3b, `lib/pwaLock.ts`). The app stays
 // mounted under the lock, only `inert`, so whatever was open is still there,
@@ -52,8 +53,7 @@ function prefersReducedMotion(): boolean {
 
 async function accountHasPasskey(): Promise<boolean | null> {
   try {
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    const res = await fetch("/api/account/mfa/factors");
+    const res = await send({ path: "/api/account/mfa/factors" });
     if (!res.ok) return null;
     const status = (await res.json()) as MfaStatusResponse;
     return status.enabled && status.factors.some((factor) => factor.kind === "passkey");

@@ -7,6 +7,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { displayPlace } from "@/lib/place";
+import { send } from "@/lib/net";
 
 /**
  * One `/api/geocode` result. `canonicalName` is the vendor's whole address;
@@ -54,8 +55,7 @@ export function LocationInput({
   async function search() {
     setError(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`);
+      const res = await send({ path: `/api/geocode?q=${encodeURIComponent(query)}` });
       if (!res.ok) throw new Error(`geocode failed: ${res.status}`);
       const data = (await res.json()) as { results: GeocodeResult[] };
       setResults(data.results);

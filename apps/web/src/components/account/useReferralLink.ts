@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 /**
  * **The referral link, in one place** (M50 part 8). Account › Plan had the
@@ -19,8 +20,7 @@ export function referralLink(code: string): string {
  */
 export async function mintReferralCode(): Promise<{ ok: true; code: string } | { ok: false; full: boolean }> {
   try {
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    const res = await fetch("/api/account/referrals", { method: "POST" });
+    const res = await send({ path: "/api/account/referrals", method: "POST" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT });
     if (!res.ok) return { ok: false, full: res.status === 409 };
     const body = (await res.json()) as { code: string };
     return { ok: true, code: body.code };
@@ -63,8 +63,7 @@ export function useReferralLink(): ReferralLinkState {
 
   useEffect(() => {
     let live = true;
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    void fetch("/api/account/referrals")
+    void send({ path: "/api/account/referrals" })
       .then((res) => (res.ok ? (res.json() as Promise<ReferralsBody>) : null))
       .then((next) => live && setBody(next))
       .catch(() => live && setBody(null));

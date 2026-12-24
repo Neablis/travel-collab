@@ -48,13 +48,11 @@ export function RolePicker({ value, onChange }: { value: InviteRole; onChange: (
 export function RoleDialog({
   name,
   role,
-  busy,
   onOpenChange,
   onChange,
 }: {
   name: string;
   role: InviteRole;
-  busy: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (role: InviteRole) => void;
 }) {
@@ -66,7 +64,7 @@ export function RoleDialog({
         <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
-        <Button variant="primary" size="sm" disabled={busy || choice === role} onClick={() => onChange(choice)}>
+        <Button variant="primary" size="sm" disabled={choice === role} onClick={() => onChange(choice)}>
           Change role
         </Button>
       </DialogFooter>

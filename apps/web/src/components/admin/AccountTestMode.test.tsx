@@ -34,7 +34,7 @@ describe("AccountTestMode", () => {
     await user.click(toggle());
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/admin/accounts/dev-mei/test-mode",
+      expect.stringContaining("/api/admin/accounts/dev-mei/test-mode"),
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ enabled: true }) }),
     );
     expect(await screen.findByText(/Nothing it buys counts as revenue/)).toBeTruthy();
@@ -81,7 +81,7 @@ describe("AccountTestMode", () => {
     fetchMock.mockResolvedValue(json({ enabled: false, available: true }));
     await user.keyboard(" ");
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/admin/accounts/dev-mei/test-mode",
+      expect.stringContaining("/api/admin/accounts/dev-mei/test-mode"),
       expect.objectContaining({ body: JSON.stringify({ enabled: false }) }),
     );
   });

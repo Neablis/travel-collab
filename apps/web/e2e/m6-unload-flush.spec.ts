@@ -1,6 +1,10 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
 import { openPlan, createEmptyTripViaWizard } from "./helpers";
 import { e2eTripName } from "./tripNames";
+
+/** The save light, by the name it carries: the offline bar's status region (always mounted in the shell) has none. */
+const saveLight = (page: Page) => page.getByRole("status", { name: /^(Saving…|All changes saved|Couldn't save)/ });
 
 // KI-5: several edits made quickly, then a reload before the send queue has
 // drained. The sender persists one unit at a time, so everything queued behind
@@ -183,7 +187,7 @@ test("edits queued at a reload reach the server with the service worker in contr
   // AND missing on the server, or this run proves nothing. The server read is
   // the one that bites — with the latency removed the light still read
   // "Saving…" while the server already held all six.
-  await expect(page.getByRole("status")).toHaveAttribute("aria-label", "Saving…");
+  await expect(saveLight(page)).toHaveAttribute("aria-label", "Saving…");
   expect(await persistedDays()).toBeLessThan(before + 6);
   await page.reload();
 

@@ -636,6 +636,25 @@ export function unsplashPickQuota(paid: boolean): QuotaPolicy[] {
 }
 
 /**
+ * Covers set from an image link (M69 D10): 30 an hour per person, on any plan,
+ * so that our image proxy is not used as free hosting. A link is fetched by us
+ * once to check it, and then served through the proxy on every view; the
+ * ceiling bounds how many such images one person can put there. Shared by trip
+ * and playbook-day covers, as `unsplashPickQuota` is. Not tiered: a free
+ * person changing a cover is not what it guards against.
+ */
+export function coverLinkQuota(): QuotaPolicy[] {
+  return [
+    {
+      name: "cover-link-hourly",
+      windowMs: HOUR_MS,
+      perUser: envCeiling("COVER_LINK_RATE_LIMIT_PER_USER_HOURLY", 30),
+      global: envCeiling("COVER_LINK_RATE_LIMIT_GLOBAL_HOURLY", 2000),
+    },
+  ];
+}
+
+/**
  * Link-preview quota (spec 2026-09-27 §2.2): the four public `/api/og/**`
  * routes, keyed by client IP because their callers have no account.
  *

@@ -77,7 +77,7 @@ function serve(
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL) => {
-      const href = String(url);
+      const href = new URL(String(url), "http://localhost").pathname;
       if (href === "/api/account/plan") {
         if (plan === "offline") throw new TypeError("Failed to fetch");
         return plan === "fails"

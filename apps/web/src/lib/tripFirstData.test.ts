@@ -1,6 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tripDetailFixture, uuidFrom } from "@tc/factories";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
+import { offlineStatus } from "@/lib/offline/status";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
-import { peekCached, subscribeQueryCache } from "@/lib/queryCache";
+import { attachDeviceStore, peekCached, subscribeQueryCache } from "@/lib/queryCache";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { primeTripSeed, seedFrom } from "./tripFirstData";
 
@@ -46,5 +49,62 @@ describe("primeTripSeed", () => {
     unsubscribe();
     expect(peekCached(tripKeys.detail(seed.detail.tripId))).toBe(seed.detail);
     expect(heard).not.toHaveBeenCalled();
+  });
+});
+
+// M69 part 8: a trip opened from the server's first data is kept on the device
+// like any other read (ADR-098), so the board it opened can be read with no
+// signal. The priming goes through the cache's own `primeCached`, so this holds
+// the seed to that path: a seed that skipped it would be on screen and not saved.
+describe("primeTripSeed with a device copy attached", () => {
+  const underway = tripDetailFixture({
+    days: [
+      { dayId: uuidFrom(1), activityIds: [], date: "2027-06-10", costSubtotal: 0 },
+      { dayId: uuidFrom(2), activityIds: [], date: "2027-06-12", costSubtotal: 0 },
+    ],
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
+    offlineStatus.reset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    attachDeviceStore(null);
+    offlineStatus.reset();
+  });
+
+  it("keeps what the board reads of a trip in the window, and says when it was saved", async () => {
+    const store = await openDeviceStore("acct-a", memoryAdapter(), () => Date.now());
+    attachDeviceStore(store);
+    const seed = seedFrom(tripFirstDataFixture({ trip: underway }));
+    const tripId = seed.detail.tripId;
+    vi.stubGlobal("window", {});
+    primeTripSeed(tripId, seed);
+    vi.unstubAllGlobals();
+
+    // Device writes go one at a time, so wait for all four rather than for one of them.
+    const keys = [tripKeys.detail, tripKeys.globals, tripKeys.access, tripKeys.pages].map((key) => key(tripId));
+    const entries = () => Promise.all(keys.map((key) => store.read(key)));
+    await vi.waitFor(async () => expect(await entries()).not.toContain(null));
+    expect((await store.read(tripKeys.detail(tripId)))?.value).toEqual(seed.detail);
+    expect((await store.read(tripKeys.access(tripId)))?.value).toEqual(seed.access);
+    expect((await store.read(tripKeys.pages(tripId)))?.value).toEqual(seed.pages);
+    // The history is outside the policy: on the board, not on the device.
+    expect(await store.read(tripKeys.history(tripId))).toBeNull();
+    const saved = (await entries()).map((entry) => entry!.savedAt);
+    expect(offlineStatus.getSnapshot().savedAt[tripId]).toBe(Math.max(...saved));
+  });
+
+  it("keeps nothing of a trip outside the window", async () => {
+    const store = await openDeviceStore("acct-a", memoryAdapter(), () => Date.now());
+    attachDeviceStore(store);
+    const seed = seedFrom(tripFirstDataFixture());
+    vi.stubGlobal("window", {});
+    primeTripSeed(seed.detail.tripId, seed);
+    vi.unstubAllGlobals();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await store.read(tripKeys.detail(seed.detail.tripId))).toBeNull();
   });
 });

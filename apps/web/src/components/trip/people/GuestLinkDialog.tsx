@@ -15,14 +15,12 @@ import { Text } from "@/components/ui/text";
 export function GuestLinkDialog({
   guestName,
   members,
-  busy,
   onOpenChange,
   onLink,
 }: {
   guestName: string;
   /** The members the record may be claimed for, in the trip's join order. */
   members: readonly { userId: string; name: string }[];
-  busy: boolean;
   onOpenChange: (open: boolean) => void;
   onLink: (userId: string) => void;
 }) {
@@ -48,7 +46,7 @@ export function GuestLinkDialog({
         <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
-        <Button variant="primary" size="sm" disabled={busy || choice === ""} onClick={() => onLink(choice)}>
+        <Button variant="primary" size="sm" disabled={choice === ""} onClick={() => onLink(choice)}>
           Link
         </Button>
       </DialogFooter>

@@ -1,3 +1,4 @@
+import "server-only";
 import type { Metadata } from "next";
 import { LinkPreviewMeta } from "@tc/contracts";
 import { deploymentOrigin } from "./deploymentOrigin";
@@ -36,7 +37,6 @@ const META_REVALIDATE_SECONDS = 3600;
  */
 export async function linkPreviewMetadata(imagePath: string, fallback: Metadata): Promise<Metadata> {
   try {
-    // eslint-disable-next-line no-restricted-globals -- a server-side generateMetadata call to an absolute deploymentOrigin() URL, which apiClient's browser-origin apiUrl() cannot build; this function never rejects either
     const response = await fetch(new URL(`${imagePath}/meta`, deploymentOrigin()), {
       signal: AbortSignal.timeout(META_TIMEOUT_MS),
       next: { revalidate: META_REVALIDATE_SECONDS },

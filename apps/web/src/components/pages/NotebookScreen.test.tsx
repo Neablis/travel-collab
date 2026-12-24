@@ -34,8 +34,12 @@ import { registerPhoneAsk, usePhoneAsk } from "@/components/nav/phoneAsk";
 import { DEMO_TRIPS } from "@/lib/demoTrip";
 import { fetchTripAccess } from "@/lib/apiClient";
 import { fetchSavedNotebooks } from "@/lib/savedNotebooksClient";
-import { cachedRead } from "@/lib/queryCache";
+import { attachDeviceStore, cachedRead, clearQueryCache } from "@/lib/queryCache";
+import { offlinePolicy } from "@/lib/offline/policy";
+import { warmSteps } from "@/lib/offline/warm";
+import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
+import { clearSendFailures, getSendFailures } from "@/lib/net";
 
 /**
  * ⌘K's *Ask:* row as the palette reads it: the mounted screen's entry, and its
@@ -281,6 +285,60 @@ describe("NotebookScreen", () => {
 
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith(page.id));
     await waitFor(() => expect(within(list).queryByText(page.title)).toBeNull());
+  });
+
+  // M69 part 6 (ADR-099): the row goes before the server answers, and comes
+  // back with the reason when it refuses.
+  it("takes a deleted notebook off the list before the answer, and puts it back on a refusal", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // Apart, so the held refusal is the handler that answers.
+    server.use(...makePagesHandlers([page]));
+    server.use(
+      http.delete("/api/trips/:tripId/pages/:pageId", async () => {
+        await gate;
+        return HttpResponse.json({ error: "the server said no" }, { status: 500 });
+      }),
+    );
+
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    const list = await screen.findByRole("region", { name: "Your notebooks" });
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${page.title}` }));
+
+    await waitFor(() => expect(within(list).queryByText(page.title)).toBeNull());
+    release();
+    expect((await screen.findByRole("alert")).textContent).toContain("the server said no");
+    expect(within(list).getByText(page.title)).toBeTruthy();
+    expect(getSendFailures()).toHaveLength(1);
+    clearSendFailures();
+  });
+
+  // The screen that comes back mid-delete reads the list from the cache, which already shows it gone.
+  it("puts a notebook back on a screen reopened while its delete was still out, on a refusal", async () => {
+    const page = pageFixture({ tripId: TRIP_ID });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(...makePagesHandlers([page]));
+    server.use(
+      http.delete("/api/trips/:tripId/pages/:pageId", async () => {
+        await gate;
+        return HttpResponse.json({ error: "the server said no" }, { status: 500 });
+      }),
+    );
+    const first = render(<NotebookScreen tripId={TRIP_ID} />);
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${page.title}` }));
+    first.unmount();
+
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    const list = await screen.findByRole("region", { name: "Your notebooks" });
+    // Ready, so what is asserted next is the list the screen holds and not its skeleton.
+    await screen.findByRole("button", { name: "Start from Blank notebook" });
+    expect(within(list).queryByText(page.title)).toBeNull();
+    release();
+
+    expect(await within(list).findByText(page.title)).toBeTruthy();
+    clearSendFailures();
   });
 
   // **A viewer reads the notebooks and writes none of them** (Mitchell,
@@ -999,5 +1057,48 @@ describe("NotebookScreen — the states between asked and answered", () => {
 
     expect(await screen.findByRole("region", { name: "Your notebooks" })).toBeTruthy();
     expect(screen.queryByTestId("ask-tab")).toBeNull();
+  });
+});
+
+// M69 part 8: the device can answer this screen offline only for the keys it was
+// given when the trip opened. The screen is not changed for it; what has to
+// agree is the key each read is made under and the key `warmTrip` fills.
+describe("NotebookScreen's reads and what a trip's warm fills", () => {
+  afterEach(() => attachDeviceStore(null));
+
+  it("asks the device for no key that warming does not fill", async () => {
+    clearQueryCache();
+    const asked: string[] = [];
+    const recording: DeviceStore = {
+      read: async (key) => {
+        asked.push(key);
+        return null;
+      },
+      write: async () => false,
+      tripIds: async () => [],
+      keys: async () => [],
+      dropTrip: async () => undefined,
+      dropUnder: async () => undefined,
+    };
+    attachDeviceStore(recording);
+    // No network: each read falls back to the device, which is where its key shows.
+    server.use(
+      http.get("/api/trips/:tripId/pages", () => HttpResponse.error()),
+      http.get("/api/trips/:tripId", () => HttpResponse.error()),
+    );
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    await waitFor(() => expect(asked).toContain(tripKeys.pages(TRIP_ID)));
+    await waitFor(() => expect(asked).toContain(tripKeys.detail(TRIP_ID)));
+
+    const filled: string[] = [];
+    for (const row of offlinePolicy.filter((r) => r.warm)) {
+      await warmSteps[row.family]?.(TRIP_ID, async (key) => {
+        filled.push(key);
+        return { ok: false, error: { status: 0, message: "not read here" } };
+      });
+    }
+    const screenKeys = asked.filter((key) => key.startsWith(tripKeys.all(TRIP_ID)));
+    expect(screenKeys.length).toBeGreaterThan(0);
+    for (const key of screenKeys) expect(filled, key).toContain(key);
   });
 });

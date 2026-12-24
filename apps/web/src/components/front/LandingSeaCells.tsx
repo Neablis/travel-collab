@@ -62,6 +62,20 @@ export const SEA_REGIONS: Record<string, { label: string; mat: string }> = {
   japan: { label: "Japan", mat: "bg-mat-brick" },
 };
 
+const MATS = [...new Set(Object.values(SEA_REGIONS).map((region) => region.mat))];
+
+/**
+ * The name and mat a cell sits on: its bundle's, or for a live day or accent
+ * its country's, on that country's own mat where a bundle has one ("Italy") and
+ * otherwise on one its name picks, so a refresh never changes a country's colour.
+ */
+export function regionOf({ group, live }: Pick<SeaCell, "group" | "live">): { label: string; mat: string } {
+  if (live === undefined) return SEA_REGIONS[group]!;
+  const own = Object.values(SEA_REGIONS).find((region) => region.label === live);
+  const pick = [...live].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % MATS.length;
+  return { label: live, mat: own?.mat ?? MATS[pick]! };
+}
+
 /** A cell's footprint as the snapshot sizes it, columns by rows. */
 /** A cell size's span in grid units: the square, the wide, and the tall. */
 export const SIZE: Record<SeaCellSize, [w: number, h: number]> = {
@@ -304,7 +318,7 @@ export function Cell({
   /** The grid's unit in px, for a deferred cell's intrinsic size. */
   unit?: number;
 }) {
-  const region = SEA_REGIONS[cell.group]!;
+  const region = regionOf(cell);
   const compact = (at === undefined ? SIZE[cell.size][0] : at.w) === 1;
   return (
     <div
@@ -378,7 +392,7 @@ export function Accent({
       aria-hidden
       // eslint-disable-next-line no-restricted-syntax -- the cell's area on the sea's grid, computed by `layoutSea`; a first-screen cell has none, and CSS places it; a deferred cell's intrinsic size is the same grid geometry
       style={placedStyle(at, defer === true, unit)}
-      className={cn("landing-sea-cell relative flex min-h-0 min-w-0 flex-col rounded-xl", SEA_REGIONS[accent.group]!.mat, at === undefined && SPAN[accent.size])}
+      className={cn("landing-sea-cell relative flex min-h-0 min-w-0 flex-col rounded-xl", regionOf(accent).mat, at === undefined && SPAN[accent.size])}
     >
       <Link href={accent.href} prefetch={false} tabIndex={-1} className="landing-sea-door landing-sea-stamp no-underline">
         <span className="landing-sea-stamp-label">{accent.label}</span>

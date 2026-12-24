@@ -30,6 +30,8 @@ import { ImportTripButton, type ImportTripHandle } from "@/components/home/Impor
  */
 const FIRST_TRIP_PAGE_ID = "first-trip-page";
 import { duplicateTrip, createTrip as createTripApi, leaveTrip, sendTripCommand, fetchTrips } from "@/lib/apiClient";
+import { cachedRead, invalidate } from "@/lib/queryCache";
+import { accountKeys } from "@/lib/queryKeys";
 import { viewerOwnsTrip } from "@/lib/tripRole";
 import { useSessionUser } from "@/components/account/useSessionUser";
 import { takeDemoClone } from "@/lib/pendingDemoClone";
@@ -316,8 +318,10 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
     const isStale = () => ticket !== loadTicket.current;
     // Through the client rather than a bare fetch (KI-2026-09-05-q): it never
     // rejects, so there is no try/catch to forget, and it parses each summary
-    // against the contract rather than casting.
-    const result = await fetchTrips();
+    // against the contract rather than casting. And through the shared read path, which keeps the list on
+    // the device and answers from there with no signal; never from memory, so each load asks the server.
+    invalidate(accountKeys.trips);
+    const result = await cachedRead(accountKeys.trips, fetchTrips, { inMemory: false });
     if (isStale()) return;
     if (!result.ok) {
       if (result.error.status === 401) {

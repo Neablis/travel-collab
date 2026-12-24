@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { setupServer } from "msw/node";
 import { HttpResponse, http } from "msw";
 import * as apiClientModule from "@/lib/apiClient";
+import { apiUrl } from "@/lib/net";
 import {
   acceptInvite,
   applyAssistantProposal,
@@ -75,7 +76,10 @@ import {
   searchSavedDayCovers,
   searchTripCovers,
   setSavedDayCover,
+  setSavedDayCoverFromUrl,
+  setSavedDayCoverPosition,
   setTripCover,
+  setTripCoverFromUrl,
   setTripCoverPosition,
   unlinkGuest,
   updateGuest,
@@ -94,8 +98,9 @@ import {
   updatePreferences,
   type ApiResult,
 } from "@/lib/apiClient";
-import { cachedRead, clearQueryCache } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
+import { clearSendFailures, getSendFailures } from "@/lib/net";
+import { coverKeys, tripKeys } from "@/lib/queryKeys";
 import { ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
 import { historyFixture, tripDetailFixture, tripSummaryFactory } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
@@ -209,6 +214,22 @@ describe("apiClient", () => {
     const r = await sendTripUnits(fixture.tripId, [{ key: "unit-1", commands: [...commands] }]);
     expect(r.ok).toBe(true);
     expect(body).toEqual({ units: [{ key: "unit-1", commands }] });
+  });
+
+  // The unload flush rides `send()` with `keepalive`, never an outbox (ADR-099).
+  it("sendTripUnits sends with keepalive only when asked", async () => {
+    const fixture = tripDetailFixture();
+    const seen: boolean[] = [];
+    server.use(
+      http.post("/api/trips/:tripId/commands/batch", ({ request }) => {
+        seen.push(request.keepalive);
+        return HttpResponse.json({ ok: true, tripId: fixture.tripId, detail: fixture, history: historyFixture(fixture.tripId) });
+      }),
+    );
+    const units = [{ key: "unit-1", commands: [{ type: "AddDay", tripId: fixture.tripId, dayId: "44444444-4444-4444-8444-444444444444" } as const] }];
+    await sendTripUnits(fixture.tripId, units, { keepalive: true });
+    await sendTripUnits(fixture.tripId, units);
+    expect(seen).toEqual([true, false]);
   });
 
   it("surfaces HTTP errors as typed results", async () => {
@@ -332,6 +353,7 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
       photoPageUrl: "https://unsplash.com/photos/p1",
       downloadLocation: "https://api.unsplash.com/photos/p1/download",
     }),
+  setTripCoverFromUrl: () => setTripCoverFromUrl(TRIP_ID, { url: "https://example.com/a.jpg" }),
   setTripCoverPosition: () => setTripCoverPosition(TRIP_ID, 40),
   clearTripCover: () => clearTripCover(TRIP_ID),
   fetchSavedDayCover: () => fetchSavedDayCover(UUID),
@@ -346,6 +368,8 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
       photoPageUrl: "https://unsplash.com/photos/p1",
       downloadLocation: "https://api.unsplash.com/photos/p1/download",
     }),
+  setSavedDayCoverFromUrl: () => setSavedDayCoverFromUrl(UUID, { url: "https://example.com/a.jpg" }),
+  setSavedDayCoverPosition: () => setSavedDayCoverPosition(UUID, 40),
   clearSavedDayCover: () => clearSavedDayCover(UUID),
   fetchSharedTrip: () => fetchSharedTrip("tok"),
   cloneSharedTrip: () => cloneSharedTrip("tok"),
@@ -386,11 +410,11 @@ const FETCHING_HELPERS: Record<string, () => Promise<ApiResult<unknown>>> = {
   stopAsk: () => stopAsk(TRIP_ID, UUID),
 };
 
-// Pure URL builders, and the two failure-shape builders every client module
-// shares — they touch no network, so totality is not a claim about them.
+// Pure link and frame builders — they touch no network, so totality is not a
+// claim about them.
 // Anything else exported as a function has to be in the table above.
 const NON_FETCHING_EXPORTS = new Set([
-  "apiUrl", "inviteLink", "shareLink", "askEventsFromFrame", "withoutRetracted", "networkError", "refusal",
+  "inviteLink", "shareLink", "askEventsFromFrame", "withoutRetracted",
 ]);
 
 // **The screen→client seam was covered; the client→URL seam was not.**
@@ -678,6 +702,73 @@ describe("member writes on the wire", () => {
   });
 });
 
+describe("setSavedDayCoverPosition", () => {
+  it("PATCHes the day's cover route with the position and answers the stored cover", async () => {
+    const stored = {
+      source: "unsplash",
+      unsplashId: "p1",
+      urls: { raw: "https://images.unsplash.com/r", regular: "https://images.unsplash.com/g", small: "https://images.unsplash.com/s" },
+      alt: null,
+      photographerName: "Ada",
+      photographerUrl: "https://unsplash.com/@ada",
+      photoPageUrl: "https://unsplash.com/photos/p1",
+      position: 40,
+    };
+    let sent: unknown = null;
+    server.use(
+      http.patch("*/api/saved-days/:id/cover", async ({ request, params }) => {
+        sent = { id: params["id"], body: await request.json() };
+        return HttpResponse.json({ cover: stored });
+      }),
+    );
+    const result = await setSavedDayCoverPosition(UUID, 40);
+    expect(sent).toEqual({ id: UUID, body: { position: 40 } });
+    expect(result).toMatchObject({ ok: true, value: { position: 40 } });
+  });
+});
+
+describe("setTripCoverFromUrl and setSavedDayCoverFromUrl", () => {
+  const input = { url: "https://example.com/a.jpg", alt: "A harbour", credit: { name: "Ana", url: null } };
+  const stored = { source: "url", url: input.url, alt: "A harbour", credit: input.credit, position: 50 };
+
+  it.each([
+    ["trip", "*/api/trips/:id/cover", (id: string) => setTripCoverFromUrl(id, input)],
+    ["saved day", "*/api/saved-days/:id/cover", (id: string) => setSavedDayCoverFromUrl(id, input)],
+  ] as const)("PUTs the %s's cover route the link and answers the stored cover", async (_what, path, call) => {
+    let sent: unknown = null;
+    server.use(
+      http.put(path, async ({ request, params }) => {
+        sent = { id: params["id"], body: await request.json() };
+        return HttpResponse.json({ cover: stored });
+      }),
+    );
+    const result = await call(UUID);
+    expect(sent).toEqual({ id: UUID, body: input });
+    expect(result).toMatchObject({ ok: true, value: { source: "url", url: input.url } });
+  });
+
+  it("surfaces a refused link's reason, and a quota's retry hint", async () => {
+    server.use(
+      http.put("*/api/trips/:id/cover", () =>
+        HttpResponse.json({ error: "cover-url-rejected", reason: "not-an-image" }, { status: 422 }),
+      ),
+    );
+    expect(await setTripCoverFromUrl(UUID, input)).toEqual({
+      ok: false,
+      error: { status: 422, message: "cover-url-rejected", reason: "not-an-image" },
+    });
+    server.use(
+      http.put("*/api/saved-days/:id/cover", () =>
+        HttpResponse.json({ error: "slow down", reason: "user", retryAfterSeconds: 90 }, { status: 429 }),
+      ),
+    );
+    expect(await setSavedDayCoverFromUrl(UUID, input)).toMatchObject({
+      ok: false,
+      error: { status: 429, retryAfterSeconds: 90 },
+    });
+  });
+});
+
 describe("apiClient totality — no helper ever rejects", () => {
   // The witness for the suite below: it asserts nothing about behaviour, only
   // that the table is the whole module. Without it a helper added tomorrow
@@ -703,7 +794,7 @@ describe("apiClient totality — no helper ever rejects", () => {
   // nothing would say so.
   it("HttpResponse.error() makes a bare fetch reject, not resolve", async () => {
     server.use(http.all("*", () => HttpResponse.error()));
-    await expect(fetch(apiClientModule.apiUrl("/api/trips"))).rejects.toThrow();
+    await expect(fetch(apiUrl("/api/trips"))).rejects.toThrow();
   });
 
   it.each(Object.keys(FETCHING_HELPERS))(
@@ -931,6 +1022,23 @@ describe("trip writes invalidate the trip's cached reads", () => {
 
     const still = await cachedRead(tripKeys.detail(other), async () => ({ ok: true, value: "refetched" }));
     expect(still.ok && still.value).toBe("theirs");
+  });
+
+  // The reset deletes every trip the account has, so its write scope is the whole cache, not one
+  // trip's keys: while it is in flight a read of ANY trip must not be stored (PR 175). The
+  // `clearQueryCache()` after it covers only what was cached before.
+  it("resetDemoData holds a write scope open over every trip while it is in flight", async () => {
+    const other = "33333333-3333-4333-8333-333333333333";
+    let during: boolean | null = null;
+    server.use(
+      http.post(apiUrl("/api/dev/reset-demo-data"), () => {
+        during = writesOpen(tripKeys.all(other));
+        return HttpResponse.json({ tripId: TRIP_ID });
+      }),
+    );
+    await resetDemoData();
+    expect(during).toBe(true);
+    expect(writesOpen(tripKeys.all(other))).toBe(false);
   });
 });
 
@@ -1600,5 +1708,93 @@ describe("createTripSuggestion", () => {
     );
     const result = await createTripSuggestion(TRIP_ID, draft);
     expect(result).toEqual({ ok: false, error: { status: 409, message: "nope" } });
+  });
+});
+
+// M69 part 6 (ADR-099): the cover and trip writes the plan names show on the cached read
+// before the server answers, and take it back if the server refuses.
+describe("optimistic cover writes", () => {
+  const cover = {
+    source: "unsplash",
+    unsplashId: "p1",
+    urls: { raw: "https://images.unsplash.com/r", regular: "https://images.unsplash.com/g", small: "https://images.unsplash.com/s" },
+    alt: null,
+    photographerName: "Ada",
+    photographerUrl: "https://unsplash.com/@ada",
+    photoPageUrl: "https://unsplash.com/photos/p1",
+    position: 50,
+  } as const;
+
+  afterEach(() => {
+    clearQueryCache();
+    clearSendFailures();
+  });
+
+  /** A server that holds its answer until `release`, so the screen's state in between can be read. */
+  function gate(handler: (request: Request) => Response) {
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { release, respond: async ({ request }: { request: Request }) => (await open, handler(request)) };
+  }
+
+  it("moves the cached cover to the new position before the server answers, and keeps it once it does", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), cover);
+    const server_ = gate(() => HttpResponse.json({ cover: { ...cover, position: 80 } }));
+    server.use(http.patch("*/api/trips/:tripId/cover", server_.respond));
+    const sending = setTripCoverPosition(TRIP_ID, 80);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual({ ...cover, position: 80 });
+    server_.release();
+    expect(await sending).toMatchObject({ ok: true, value: { position: 80 } });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual({ ...cover, position: 80 });
+  });
+
+  it("puts the cover back when the server refuses the position", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), cover);
+    server.use(http.patch("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no-cover" }, { status: 404 })));
+    expect(await setTripCoverPosition(TRIP_ID, 80)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
+  });
+
+  it("shows a picked photo at the centre, and no cover at all for a removal, before the server answers", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), { ...cover, unsplashId: "old", position: 10 });
+    const picked = gate(() => HttpResponse.json({ cover }));
+    server.use(http.put("*/api/trips/:tripId/cover", picked.respond));
+    const candidate = { id: "p1", urls: cover.urls, alt: null, photographerName: "Ada", photographerUrl: cover.photographerUrl, photoPageUrl: cover.photoPageUrl, downloadLocation: "https://api.unsplash.com/photos/p1/download" };
+    const pick = setTripCover(TRIP_ID, candidate);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
+    picked.release();
+    await pick;
+
+    const removed = gate(() => HttpResponse.json({}));
+    server.use(http.delete("*/api/trips/:tripId/cover", removed.respond));
+    const removal = clearTripCover(TRIP_ID);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toBeNull();
+    removed.release();
+    await removal;
+  });
+
+  it("puts the cover back when a pick or a removal fails, and lists each for Retry", async () => {
+    const old = { ...cover, unsplashId: "old", position: 10 };
+    primeCached(coverKeys.trip(TRIP_ID), old);
+    server.use(
+      http.put("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no" }, { status: 500 })),
+      http.delete("*/api/trips/:tripId/cover", () => HttpResponse.json({ error: "no" }, { status: 500 })),
+    );
+    const candidate = { id: "p1", urls: cover.urls, alt: null, photographerName: "Ada", photographerUrl: cover.photographerUrl, photoPageUrl: cover.photoPageUrl, downloadLocation: "https://api.unsplash.com/photos/p1/download" };
+    expect(await setTripCover(TRIP_ID, candidate)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
+    expect(await clearTripCover(TRIP_ID)).toMatchObject({ ok: false });
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(old);
+    expect(getSendFailures()).toHaveLength(2);
+    clearSendFailures();
+  });
+
+  it("does not touch a playbook day's cover, which the screen holds itself", async () => {
+    primeCached(coverKeys.trip(TRIP_ID), cover);
+    server.use(http.patch("*/api/saved-days/:id/cover", () => HttpResponse.json({ cover })));
+    await setSavedDayCoverPosition(UUID, 80);
+    expect(peekCached(coverKeys.trip(TRIP_ID))).toEqual(cover);
   });
 });

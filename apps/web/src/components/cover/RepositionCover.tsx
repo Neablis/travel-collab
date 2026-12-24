@@ -35,7 +35,7 @@ function travelIn(band: HTMLElement): number {
 }
 
 /**
- * **Reposition mode on the trip's cover band** (M49 decision 10, Notion's
+ * **Reposition mode on a cover band**, the trip's and a playbook day's (M49 decision 10, M69 D8; Notion's
  * pattern): laid over the band's exposed part, a vertical slider that a mouse
  * or touch drag moves, live, and `↑`/`↓` move 1% (10% with `Shift`). `Enter`
  * or *Save position* hands the position to `onSave`; `Esc` or *Cancel* calls

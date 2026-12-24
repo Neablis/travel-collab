@@ -701,19 +701,27 @@ export default [
     },
   },
   {
-    // THE FETCH WALL (KI-2026-09-05-q, F-E03): client code reaches the app's
-    // API through the client modules, never through a bare `fetch`. Their
-    // invariant is that a helper NEVER rejects — every failure comes back as
-    // an `ApiResult` — and `apiClient.test.ts` / `pagesClient.test.ts` guard
-    // it by enumerating their own exports, which means a raw `fetch` anywhere
-    // else is outside every guard there is. This is the cheap half of that
-    // entry; collapsing the clients onto one core is the half still open.
+    // THE FETCH WALL (KI-2026-09-05-q, F-E03; tightened by ADR-099, M69 part 3):
+    // every browser request to the app goes through `send()` in `lib/net.ts`,
+    // never through a bare `fetch`. The client modules' invariant is that a
+    // helper NEVER rejects — every failure comes back as an `ApiResult` — and
+    // `apiClient.test.ts` / `pagesClient.test.ts` guard it by enumerating their
+    // own exports, so a raw `fetch` anywhere else is outside every guard there
+    // is. One choke point is also where offline, retries and the shared failure
+    // notice live (ADR-098, ADR-099), so the three client modules are NOT
+    // exempt: they call `send()` like everyone else.
     //
     // `no-restricted-globals`, not `no-restricted-syntax`: flat config
     // REPLACES a rule's options with the last matching block's, and the
     // element wall above already owns `no-restricted-syntax` for every
     // `.tsx` file. A second `no-restricted-syntax` block here would silently
     // switch that wall off for the whole UI.
+    //
+    // A global rule cannot see `navigator.sendBeacon` or `window.fetch`, which
+    // are member accesses, so `no-restricted-properties` carries those. Nothing
+    // else sets it for `src/**` (the sleep wall's block is `e2e/**` only).
+    // Still an honest-mistake guard, not a sandbox: `Reflect.get(window, "fetch")`
+    // or a computed key built at run time is not seen.
     files: ["src/**/*.{ts,tsx}"],
     ignores: [
       // Server code: route handlers, the server tree and the public API are
@@ -722,11 +730,11 @@ export default [
       "src/server/**",
       "src/app/api/**",
       "src/app/.well-known/**/route.ts",
-      // The client modules themselves — the only place a fetch is supposed
-      // to be written.
-      "src/lib/apiClient.ts",
-      "src/lib/pagesClient.ts",
-      "src/lib/savedNotebooksClient.ts",
+      // Imports `server-only`: a generateMetadata call to an absolute origin,
+      // which `send()`'s browser-origin path cannot build.
+      "src/lib/linkPreview.ts",
+      // The one place a browser request is made.
+      "src/lib/net.ts",
       // Tests stub `fetch` rather than calling it, and the network guard
       // exists to wrap it.
       "src/**/*.test.{ts,tsx}",
@@ -739,8 +747,22 @@ export default [
         {
           name: "fetch",
           message:
-            "Call the app's API through src/lib/apiClient.ts (or pagesClient / savedNotebooksClient) — its helpers never reject, and a bare fetch is outside the guard that proves it (KI-2026-09-05-q). A fetch that is not an API call needs a line disable with its reason.",
+            "Send the request through send() in src/lib/net.ts (the client modules call it for you) — its helpers never reject, and a bare fetch is outside the guard that proves it (KI-2026-09-05-q, ADR-099). Nothing in `src` is exempt but the files listed above, and no line disable is accepted.",
         },
+        ...["XMLHttpRequest", "EventSource", "WebSocket"].map((name) => ({
+          name,
+          message: `A browser request goes through send() in src/lib/net.ts (ADR-099); ${name} is another way around it.`,
+        })),
+      ],
+      // By property name alone, not `object: "window"`: a rule that names the
+      // receiver misses `const w = window; w.fetch` and `(window as X).fetch`.
+      // Nothing else in `src` has a member called any of these.
+      "no-restricted-properties": [
+        "error",
+        ...["fetch", "sendBeacon", "XMLHttpRequest", "EventSource", "WebSocket"].map((property) => ({
+          property,
+          message: `A browser request goes through send() in src/lib/net.ts (ADR-099); .${property} is another way around it.`,
+        })),
       ],
     },
   },
@@ -815,10 +837,10 @@ export default [
     // This catches the property on ANY object. On `page.waitForTimeout` both
     // rules fire, so an exemption there names both.
     //
-    // Nothing else in this file sets `no-restricted-properties`. Flat config
-    // REPLACES a rule's options rather than merging them, so a later block that
-    // adds one for `e2e/**` must merge this entry into it, or it silently
-    // switches this off — `check-lint-wall.mjs` fixtures `bob.waitForTimeout`.
+    // No other block sets `no-restricted-properties` for `e2e/**` (the fetch
+    // wall sets it for `src` only). Flat config REPLACES a rule's options rather
+    // than merging them, so a later block that adds one for `e2e/**` must merge
+    // this entry into it, or it silently switches this off — `check-lint-wall.mjs` fixtures `bob.waitForTimeout`.
     files: ["e2e/**/*.ts"],
     rules: {
       "no-restricted-properties": [

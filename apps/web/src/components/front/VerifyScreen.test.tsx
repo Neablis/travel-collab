@@ -1,3 +1,7 @@
+import "fake-indexeddb/auto";
+import { tripDetailFixture } from "@tc/factories";
+import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
+import { tripKeys } from "@/lib/queryKeys";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLayoutEffect } from "react";
@@ -8,6 +12,16 @@ const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 const signOutMock = vi.fn();
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
+
+// Sign-out must go through `signOutHere`, which wipes the device copy first
+// (ADR-098 decision 6): a path that calls next-auth directly leaves it behind.
+// The copy is on disk and attached to nothing, as on a page with no AppShell.
+async function keepATripOnDevice() {
+  const adapter = openIndexedDbAdapter();
+  const store = await openDeviceStore("acct-a", adapter);
+  await store.write(tripKeys.detail("11111111-1111-4111-8111-111111111111"), tripDetailFixture());
+  return adapter;
+}
 const check = vi.fn<() => Promise<PasskeyCheck>>();
 const checkCode = vi.fn<(kind: "otp" | "recovery", code: string) => Promise<CodeCheck>>();
 vi.mock("@/lib/mfaClient", () => ({
@@ -98,7 +112,19 @@ describe("VerifyScreen", () => {
     check.mockResolvedValue("cancelled");
     render(<VerifyScreen callbackUrl="/home" />);
     await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" });
+    await waitFor(() => expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" }));
+  });
+
+  it("empties the trips kept on this device before it signs out", async () => {
+    const adapter = await keepATripOnDevice();
+    let keptAtSignOut: string[] | null = null;
+    signOutMock.mockImplementation(async () => {
+      keptAtSignOut = await adapter.keys();
+    });
+    check.mockResolvedValue("cancelled");
+    render(<VerifyScreen callbackUrl="/home" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(keptAtSignOut).toEqual([]));
   });
 
   describe("with a code", () => {

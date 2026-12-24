@@ -38,7 +38,7 @@ describe("useReferralLink", () => {
   it("does not earn until the server says the account earns the reward", async () => {
     const fetchMock = serve({ earnsReward: false });
     const { result } = renderHook(() => useReferralLink());
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/account/referrals"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/account\/referrals$/)));
     await act(async () => {
       await fetchMock.mock.results[0]?.value;
     });

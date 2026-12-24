@@ -21,6 +21,13 @@ export type SeaCell = {
   size: SeaCellSize;
   /** The bundle the day came from (`greek-islands`), which is how a moment finds its own cluster. */
   group: string;
+  /**
+   * Set on a day the weekly refresh took from production's library
+   * (`scripts/landing-live.ts`), to the country its mat names; absent on every
+   * day of `content/`, which is what the moments raise and light. Its group is
+   * `live-<code>`, never a bundle's, so no moment can pick one up.
+   */
+  live?: string;
 };
 
 /** A library day on the sea, linked to its canonical day page. */
@@ -42,12 +49,14 @@ export type SeaAccent = {
   group: string;
   /** Its page, `/playbooks/<country|city|tag>/<slug>`, which the content import fills with days. */
   href: string;
+  /** Set as `SeaCell.live` is: a country only production's library fills. */
+  live?: string;
 };
 
 export type LandingSea = {
   /**
-   * Every public library day, in a fixed shuffled order, each linked to its
-   * canonical day page, then the accents. One list, so the preview's link
+   * Every public day of `content/` and the live days beside them, in a fixed
+   * shuffled order, each linked to its canonical day page, then the accents. One list, so the preview's link
    * check (`scripts/check-preview-links.mjs`) reads every link the sea draws.
    */
   cells: (SeaDayCell | SeaAccent)[];
@@ -63,7 +72,13 @@ export type LandingSea = {
 // checked by tsc and the verify step holds this file to it.
 export const LANDING_SEA = sea as unknown as LandingSea;
 
+// The e2e build leaves the live cells out (`test:e2e:ci-like`, `ci.yml`): its
+// full-page screenshots draw the whole background, and a weekly refresh would
+// turn every one red. The unit tests draw the sea with them. Nothing else sets
+// it, so every deployment shows them.
+const CELLS = LANDING_SEA.cells.filter((cell) => cell.live === undefined || process.env.NEXT_PUBLIC_LANDING_LIVE !== "off");
+
 /** The sea's library days, without its accents. */
-export const SEA_DAYS = LANDING_SEA.cells.filter((cell): cell is SeaDayCell => "day" in cell);
+export const SEA_DAYS = CELLS.filter((cell): cell is SeaDayCell => "day" in cell);
 /** The sea's accents, in the generator's order. */
-export const SEA_ACCENTS = LANDING_SEA.cells.filter((cell): cell is SeaAccent => !("day" in cell));
+export const SEA_ACCENTS = CELLS.filter((cell): cell is SeaAccent => !("day" in cell));

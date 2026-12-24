@@ -1,3 +1,7 @@
+import "fake-indexeddb/auto";
+import { tripDetailFixture } from "@tc/factories";
+import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
+import { tripKeys } from "@/lib/queryKeys";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CloseAccountSection } from "./CloseAccountSection";
@@ -7,6 +11,16 @@ import { CloseAccountSection } from "./CloseAccountSection";
 
 const signOut = vi.fn(async () => undefined);
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOut(...(args as [])) }));
+
+// Sign-out must go through `signOutHere`, which wipes the device copy first
+// (ADR-098 decision 6): a path that calls next-auth directly leaves it behind.
+// The copy is on disk and attached to nothing, as on a page with no AppShell.
+async function keepATripOnDevice() {
+  const adapter = openIndexedDbAdapter();
+  const store = await openDeviceStore("acct-a", adapter);
+  await store.write(tripKeys.detail("11111111-1111-4111-8111-111111111111"), tripDetailFixture());
+  return adapter;
+}
 
 afterEach(() => {
   cleanup();
@@ -20,7 +34,7 @@ describe("CloseAccountSection", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, init?: RequestInit) => {
-        calls.push({ url: String(url), method: init?.method ?? "GET" });
+        calls.push({ url: new URL(String(url), "http://localhost").pathname, method: init?.method ?? "GET" });
         return new Response(JSON.stringify({ closed: true }), { status: 200 });
       }),
     );
@@ -42,6 +56,32 @@ describe("CloseAccountSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close my account" }));
     await waitFor(() => expect(signOut).toHaveBeenCalled());
     expect(calls).toEqual([{ url: "/api/account/close", method: "POST" }]);
+  });
+
+  it("empties the trips kept on this device before it signs out", async () => {
+    const adapter = await keepATripOnDevice();
+    let keptAtSignOut: string[] | null = null;
+    signOut.mockImplementationOnce(async () => {
+      keptAtSignOut = await adapter.keys();
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ closed: true }), { status: 200 })));
+    render(<CloseAccountSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Close account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close my account" }));
+    await waitFor(() => expect(keptAtSignOut).toEqual([]));
+  });
+
+  // PR 898 review: sign-out waits on the wipe, and a second press got a 401 and said it was still open.
+  it("stays busy once sign-out has started, so the account cannot be closed twice", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ closed: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CloseAccountSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Close account" }));
+    const confirm = await screen.findByRole("button", { name: "Close my account" });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(signOut).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Close my account" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the account open and says so when the close fails", async () => {

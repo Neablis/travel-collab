@@ -10,6 +10,8 @@
 import * as Sentry from "@sentry/nextjs";
 import { sampleRate, scrubSentryPayload, sentryEnabled, sharedSentryOptions } from "../sentry.shared";
 import { loadSentryReplayWhenIdle } from "./lib/lazySentryReplay";
+// For its listener, which has to be on `window` before Next's.
+import "./lib/popstateFirst";
 
 Sentry.init({
   ...sharedSentryOptions,

@@ -97,6 +97,11 @@ export type TripCtx = {
   // suggester's edit as a suggestion (W8) — the board, the activity editor and
   // the trip fields in Settings.
   canEditBoard: boolean;
+  /**
+   * Why the board reads only, when it is for want of signal and not of a role (M69 D4): the words a
+   * screen shows in place of the role's. `null` otherwise, so no screen asks about the signal itself.
+   */
+  offlineReason?: string | null;
   // Present in suggest mode only.
   draft: SuggestionDraft | null;
   /**
