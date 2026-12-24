@@ -136,9 +136,9 @@ describe("proxy", () => {
 
   // M70: the service worker keeps this page to open the app with no signal, so it must
   // be the page itself for anyone, never a redirect to sign in.
-  it("serves the offline shell to a signed-out browser, without asking who they are", () => {
+  it("serves the saved trip's page to a signed-out browser, without asking who they are", () => {
     authCalls.count = 0;
-    const res = handle(request("/offline-shell", { session: false, hint: false }));
+    const res = handle(request("/offline-trip", { session: false, hint: false }));
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
     expect(authCalls.count).toBe(0);

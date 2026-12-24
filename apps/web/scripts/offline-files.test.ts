@@ -1,54 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { chunksNamed, offlineFiles } from "./offline-files.mjs";
+import { filesNamed, MOST_FILES, offlineFiles } from "./offline-files.mjs";
 
-// What is missing from this list is a screen that does not open with no signal.
+// What is missing from this list is a saved trip that does not open with no signal; what is extra is
+// data a phone pays for, and one more file whose failure means nothing opens.
+
+// As a prerendered page writes them: tags, and the payload's escaped strings.
+const PAGE = `<link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+<link rel="preload" href="/_next/static/media/body.woff2" as="font"/>
+<link rel="manifest" href="/manifest.webmanifest"/>
+<script src="/_next/static/chunks/a.js" async=""></script>
+<script>self.__next_f.push([1,"[\\"/_next/static/chunks/b.js\\",\\"static/chunks/a.js\\"]"])</script>`;
+const CSS = `@font-face{src:url(../media/bold.woff2)format("woff2")}.a{background:url("/_next/static/media/sea.svg")}.b{src:url(data:font/woff2;base64,AA==)}`;
+
 describe("offlineFiles", () => {
-  it("lists the shell, every built file but the console's own, and the public files the app draws with", () => {
+  it("is the two pages, what each names, and what their stylesheets name", () => {
     const list = offlineFiles({
-      staticFiles: [
-        "static/chunks/lazy.js",
-        "static/chunks/admin.js",
-        "static/chunks/shared.js",
-        "static/chunks/lazy.js.map",
-        "static/media/font.woff2",
-        "static/media/maplibre-gl-worker-dev.abc.mjs",
-      ],
-      publicFiles: ["sw.js", "offline-files.json", "icons/icon-192-v2.png", "icons/startup-1x1.png", "maplibre/w.mjs", "og/ai.png", "offline-covers/ridge.svg"],
-      admin: ["static/chunks/admin.js", "static/chunks/shared.js"],
-      others: ["static/chunks/shared.js"],
+      pages: [PAGE, `<script src="/_next/static/chunks/status.js"></script>`],
+      read: (file: string) => (file === "static/chunks/app.css" ? CSS : ""),
     });
     expect(list).toEqual([
-      "/offline-shell",
+      "/offline-trip",
       "/offline-status",
-      "/_next/static/chunks/lazy.js",
-      "/_next/static/chunks/shared.js",
-      "/_next/static/media/font.woff2",
-      "/icons/icon-192-v2.png",
-      "/maplibre/w.mjs",
-      "/offline-covers/ridge.svg",
+      "/_next/static/chunks/a.js",
+      "/_next/static/chunks/app.css",
+      "/_next/static/chunks/b.js",
+      "/_next/static/chunks/status.js",
+      "/_next/static/media/body.woff2",
+      "/_next/static/media/bold.woff2",
+      "/_next/static/media/sea.svg",
     ]);
   });
 
-  // Recharts: `lazy()` chunks are in no route's manifest, so one the console also imports looked like the console's own.
-  it("keeps a chunk the console names when a kept file loads it, and what that one loads", () => {
-    const refs: Record<string, string[]> = {
-      "static/chunks/screen.js": ["static/chunks/chart.js"],
-      "static/chunks/chart.js": ["static/chunks/charting.js"],
-    };
-    const list = offlineFiles({
-      staticFiles: ["static/chunks/screen.js", "static/chunks/chart.js", "static/chunks/charting.js", "static/chunks/admin.js"],
-      publicFiles: [],
-      admin: ["static/chunks/chart.js", "static/chunks/charting.js", "static/chunks/admin.js"],
-      others: ["static/chunks/screen.js"],
-      named: (file: string) => refs[file] ?? [],
-    });
-    expect(list).toEqual(["/offline-shell", "/offline-status", "/_next/static/chunks/chart.js", "/_next/static/chunks/charting.js", "/_next/static/chunks/screen.js"]);
+  it(`refuses a list above ${MOST_FILES}`, () => {
+    const page = (count: number) => Array.from({ length: count }, (_, i) => `"/_next/static/chunks/c${i}.js"`).join();
+    expect(offlineFiles({ pages: [page(MOST_FILES - 2), ""], read: () => "" })).toHaveLength(MOST_FILES);
+    expect(() => offlineFiles({ pages: [page(MOST_FILES - 1), ""], read: () => "" })).toThrow(`${MOST_FILES + 1} files`);
   });
 
-  it("reads chunk names out of a manifest's text, with or without the /_next prefix", () => {
-    expect(chunksNamed('{"a":["/_next/static/chunks/a.js","static/chunks/b.css"],"s":"server/chunks/ssr/c.js"}')).toEqual([
-      "static/chunks/a.js",
-      "static/chunks/b.css",
-    ]);
+  it("names no file for a server chunk", () => {
+    expect(filesNamed('"server/chunks/ssr/c.js" "/_next/static/chunks/a.js"')).toEqual(["static/chunks/a.js"]);
   });
 });

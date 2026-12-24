@@ -1,8 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearSendFailures, send } from "@/lib/net";
-import { cachedRead } from "@/lib/queryCache";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -42,13 +40,7 @@ vi.mock("@/components/trip/context/LensRouter", () => ({ LensRouter: ({ children
 
 vi.mock("@/components/home/HomeScreen", () => ({ HomeScreen: () => <p>home screen</p> }));
 
-const attached = vi.hoisted(() => ({ keys: [] as string[] }));
-vi.mock("@/lib/offline/store", async (original) => ({
-  ...(await original<typeof import("@/lib/offline/store")>()),
-  defaultAdapter: () => ({ keys: async () => attached.keys }),
-}));
-
-import { loadOfflineScreens, OfflineRouter, shellPage } from "./OfflineRouter";
+import { loadOfflineScreens, OfflineRouter } from "./OfflineRouter";
 
 function setOnLine(value: boolean) {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
@@ -358,161 +350,5 @@ describe("OfflineRouter", () => {
     act(() => setOnLine(false));
     act(() => setOnLine(true));
     expect(replace).not.toHaveBeenCalled();
-  });
-});
-
-// M70 (ADR-100 decision 3): in the offline shell there is no server screen under the router.
-describe("OfflineRouter in the offline shell", () => {
-  const session = (user: string | null) =>
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(user === null ? null : { user: { id: user } }))));
-  const shell = (account: string | null = "acct-a") =>
-    render(
-      <>
-        <a href={`/trips/${TRIP}/pages`}>Notebook</a>
-        <OfflineRouter cold account={account}>
-          <p>nothing to draw</p>
-        </OfflineRouter>
-      </>,
-    );
-  let loadAgain: ReturnType<typeof vi.spyOn>;
-  beforeEach(() => {
-    loadAgain = vi.spyOn(shellPage, "loadAgain").mockImplementation(() => undefined);
-    attached.keys = [];
-    window.sessionStorage.clear();
-  });
-  afterEach(() => {
-    loadAgain.mockRestore();
-    vi.unstubAllGlobals();
-  });
-
-  it("draws the address it was opened at, and takes a link whatever the browser says of the signal", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
-    shell();
-    expect(await screen.findByText("board screen")).toBeTruthy();
-    expect(click(screen.getByRole("link", { name: "Notebook" }))).toBe(true);
-    expect(screen.getByText("notebook list")).toBeTruthy();
-    expect(loadAgain).not.toHaveBeenCalled();
-  });
-
-  it("draws nothing for a device with no copy", () => {
-    setOnLine(false);
-    shell(null);
-    expect(screen.getByText("nothing to draw")).toBeTruthy();
-    expect(screen.queryByText("board screen")).toBeNull();
-  });
-
-  it("loads the address properly once the signal is back", async () => {
-    setOnLine(false);
-    shell();
-    session("acct-a");
-    expect(loadAgain).not.toHaveBeenCalled();
-    act(() => setOnLine(true));
-    await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
-    // The server is slower than the worker's wait: the shell comes back, and must not load again at once.
-    cleanup();
-    shell();
-    await screen.findByText("board screen");
-    expect(loadAgain).toHaveBeenCalledTimes(1);
-  });
-
-  it("waits while something this account typed is unsent, and not for another account", async () => {
-    attached.keys = ["outbox:1"];
-    session("acct-a");
-    shell();
-    await screen.findByText("board screen");
-    expect(loadAgain).not.toHaveBeenCalled();
-    cleanup();
-    session("acct-b");
-    shell();
-    await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
-  });
-
-  // Android can fire `online` when the radio attaches, before a request gets through.
-  it("asks again after a read that failed, with no further event", async () => {
-    vi.useFakeTimers();
-    try {
-      setOnLine(false);
-      shell();
-      vi.stubGlobal(
-        "fetch",
-        vi
-          .fn()
-          .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-          .mockImplementation(async () => new Response(JSON.stringify({ user: { id: "acct-a" } }))),
-      );
-      await act(async () => setOnLine(true));
-      expect(loadAgain).not.toHaveBeenCalled();
-      await act(() => vi.advanceTimersByTimeAsync(5_000));
-      expect(loadAgain).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not reload over a field being typed in, and does once it is left", async () => {
-    vi.useFakeTimers();
-    const field = document.body.appendChild(document.createElement("textarea"));
-    try {
-      field.focus();
-      session("acct-a");
-      shell();
-      await act(() => vi.advanceTimersByTimeAsync(5_000));
-      expect(loadAgain).not.toHaveBeenCalled();
-      field.blur();
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(loadAgain).toHaveBeenCalledTimes(1);
-    } finally {
-      field.remove();
-      vi.useRealTimers();
-    }
-  });
-
-  // PR 912 re-review: a weak signal can answer the session read, which needs no database, and nothing else.
-  it("still gives up on a read after the session answers, while the shell is on screen", async () => {
-    vi.useFakeTimers();
-    try {
-      session("acct-a");
-      shell();
-      await act(() => vi.advanceTimersByTimeAsync(10));
-      expect(loadAgain).toHaveBeenCalledTimes(1);
-      let got: unknown = "nothing yet";
-      void cachedRead("never-answered", () => new Promise<never>(() => undefined)).then((r) => (got = r));
-      await act(() => vi.advanceTimersByTimeAsync(3_000));
-      expect(got).toMatchObject({ ok: false, error: { status: 0 } });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("forgets the wait before loading again once a real page has drawn", () => {
-    window.sessionStorage.setItem("tc-shell-loaded", JSON.stringify({ address: window.location.href, at: Date.now(), times: 4 }));
-    mount();
-    expect(window.sessionStorage.getItem("tc-shell-loaded")).toBeNull();
-  });
-
-  // A failed write and its Retry are held in memory only: a reload would drop both without a word.
-  it("does not reload while the save light holds a failed write, and does once it is gone", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
-    await send(
-      { path: "/api/account/preferences", method: "PATCH", body: "{}" },
-      { family: "preferences", affects: [{ key: "preferences" }] },
-    ).catch(() => undefined);
-    session("acct-a");
-    shell();
-    try {
-      await screen.findByText("board screen");
-      expect(loadAgain).not.toHaveBeenCalled();
-      act(() => clearSendFailures());
-      await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
-    } finally {
-      clearSendFailures();
-    }
-  });
-
-  // The preview's password, asked again after the browser was killed: only a page load can ask for it.
-  it("loads properly when something in front of the app wants a password", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
-    shell();
-    await vi.waitFor(() => expect(loadAgain).toHaveBeenCalledTimes(1));
   });
 });

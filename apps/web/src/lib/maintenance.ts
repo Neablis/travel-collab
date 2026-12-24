@@ -55,7 +55,7 @@ export function maintenanceResponse(pathname: string): Response {
     "Retry-After": RETRY_AFTER_SECONDS,
     "X-Robots-Tag": "noindex",
     "Cache-Control": "no-store",
-    // `public/sw.js` shows this answer instead of the offline shell, which a bare 503 gets.
+    // `public/sw.js` shows this answer instead of the saved trip, which a bare 503 gets.
     "X-Caesura-Maintenance": "1",
   };
   if (MACHINE_PATH.test(pathname)) return Response.json({ error: "maintenance" }, { status: 503, headers });

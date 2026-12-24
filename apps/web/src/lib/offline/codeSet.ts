@@ -7,7 +7,7 @@ import { send } from "@/lib/net";
  * complete, and the earlier one is deleted only then, so a save cut off half way,
  * or a deploy during one, leaves the last whole set to open with.
  *
- * Nothing in it is about a person: the shell is one static page.
+ * Nothing in it is about a person: the saved trip's page is static.
  */
 
 /** Shared with `public/sw.js`, which cannot import. */
@@ -16,7 +16,7 @@ export const CODE_CACHE_PREFIX = "caesura-code-";
 export const COMPLETE_URL = "/offline-complete";
 
 const LIST_URL = "/offline-files.json";
-const SHELL_URL = "/offline-shell";
+const SHELL_URL = "/offline-trip";
 const AT_ONCE = 4;
 const HASHED = "/_next/static/";
 
@@ -64,7 +64,7 @@ export async function saveCodeSet(store: CacheStorage = caches): Promise<CodeSet
       broken = true;
       throw error;
     })));
-    // A deploy while saving would pair one build's shell with another's chunks. The shell names its
+    // A deploy while saving would pair one build's page with another's chunks. The page names its
     // build, which catches two containers answering during a rolling deploy.
     const shell = await cache.match(SHELL_URL, { ignoreVary: true });
     if (shell && !(await shell.text()).includes(build)) {

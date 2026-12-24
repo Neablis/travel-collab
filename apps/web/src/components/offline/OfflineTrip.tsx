@@ -6,16 +6,19 @@ import { useTimeFormat } from "@/components/account/preferencesContext";
 import { PwaLockGate } from "@/components/PwaLockGate";
 import { SavedDays } from "@/components/offline/SavedDays";
 import { SavedNotebook } from "@/components/offline/SavedNotebook";
+import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
 import { PageContainer } from "@/components/ui/page-container";
 import { Text } from "@/components/ui/text";
 import { UnderlineTabs, tabId, tabPanelId } from "@/components/ui/underline-tabs";
 import { formatTripDate } from "@/lib/formatDate";
+import { send } from "@/lib/net";
 import { readSavedTrip, type SavedTrip, type SavedTripRead } from "@/lib/offline/savedTrip";
 import { pickOverviewPage } from "@/lib/overviewPage";
 import { toClockLabel } from "@/lib/time";
 import { localTodayIso } from "@/lib/today";
 import { useMinuteClock } from "@/lib/useMinuteClock";
+import { useOnline } from "@/lib/useOnline";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -41,10 +44,61 @@ function showTab(tab: Tab): void {
 }
 const useHash = () => useSyncExternalStore(onHashChange, () => window.location.hash, () => "");
 
+/** How long Try again waits to hear anything, as the worker waits for a page. */
+const ANSWER_WAIT_MS = 5_000;
+
+/** The two ways out of the page, held here so a test can watch them. */
+export const savedPage = {
+  reload: () => window.location.reload(),
+  go: (address: string) => window.location.assign(address),
+};
+
+/** Whether a page load would reach the app: a gateway's answer is one the worker covers over too. */
+async function serverAnswers(): Promise<boolean> {
+  try {
+    const { status } = await send({ path: "/api/health", cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
+    return status < 502 || status > 504;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * **The way back to the app** (M70 part 4). The worker answers any app address
+ * with this page, so loading the address again is loading the app; at
+ * `/offline-trip` itself it would only draw this again, so the trip is opened.
+ * Nothing moves by itself when the signal returns (D14).
+ */
+function WayBack({ tripId }: { tripId?: string }) {
+  const online = useOnline();
+  const [lost, setLost] = useState(false);
+  const [still, setStill] = useState(false);
+  if (!online && !lost) setLost(true);
+  const back = online && lost;
+  async function leave() {
+    setStill(false);
+    if (!(await serverAnswers())) return setStill(true);
+    if (window.location.pathname === "/offline-trip") savedPage.go(tripId === undefined ? "/home" : `/trips/${tripId}`);
+    else savedPage.reload();
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div role="status">
+        {back ? <Text variant="secondary">{"You're back online."}</Text> : still ? <Text variant="secondary">Still no connection.</Text> : null}
+      </div>
+      <Button variant="ghost" size="sm" onClick={() => void leave()}>
+        {back ? "Open Caesura" : "Try again"}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * **The saved trip** (M70 D13, ADR-100 decisions 2 and 3): the overview, days
  * and notebooks of the trip kept on this device, for reading. No app chrome,
- * router, session or request: everything is read from the device copy.
+ * router or session, and nothing on screen waits on the network: everything is
+ * read from the device copy. It asks the network only when Try again is pressed;
+ * in an installed app the lock in front of it may ask for passkeys.
  */
 export function OfflineTrip() {
   // `undefined` until the device has been read, so the first client render is the static one.
@@ -59,10 +113,15 @@ export function OfflineTrip() {
       <PageContainer as="main">
         {read.status === "trip" ? (
           <Saved trip={read.trip} openedAt={at} />
-        ) : read.status === "none" ? (
-          <Text variant="secondary">No trip is saved on this phone. Open Caesura with a signal to save one.</Text>
         ) : (
-          <Text variant="secondary">The saved trip could not be read on this phone.</Text>
+          <>
+            <WayBack />
+            <Text variant="secondary">
+              {read.status === "none"
+                ? "No trip is saved on this phone. Open Caesura with a signal to save one."
+                : "The saved trip could not be read on this phone."}
+            </Text>
+          </>
         )}
       </PageContainer>
     </PwaLockGate>
@@ -101,7 +160,10 @@ function Saved({ trip, openedAt }: { trip: SavedTrip; openedAt: number }) {
   return (
     <div className="flex flex-col gap-4">
       <header className="flex flex-col gap-1">
-        <Text variant="muted">{saved}</Text>
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+          <Text variant="muted">{saved}</Text>
+          <WayBack tripId={trip.tripId} />
+        </div>
         <Heading level={1}>{trip.detail.name}</Heading>
         {dates.length === 0 ? null : <Text variant="secondary">{`${formatTripDate(dates[0]!)} – ${formatTripDate(dates.at(-1)!)}`}</Text>}
       </header>

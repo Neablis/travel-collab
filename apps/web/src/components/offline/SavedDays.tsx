@@ -43,9 +43,10 @@ export function SavedDays({ trip, todayId }: { trip: SavedTrip; todayId: string 
 
 type Place = NonNullable<SavedTrip["detail"]["activities"][string]["location"]>;
 
-/** The street address on one line, joined as `lib/directions.ts` joins it. */
+/** The street address on one line, in the order it is written; a district or region is part of some addresses. */
 function addressOf({ address }: Place): string {
-  return [...(address?.lines ?? []), address?.locality, address?.postalCode].filter(Boolean).join(", ");
+  const { lines = [], dependentLocality, locality, administrativeArea, postalCode } = address ?? {};
+  return [...lines, dependentLocality, locality, administrativeArea, postalCode].filter(Boolean).join(", ");
 }
 
 /** One stop; it opens in place when there is more to say about it. */

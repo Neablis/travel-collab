@@ -2,12 +2,13 @@ import { createServer, request as forward, type Server } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
+import { newPageDoc } from "@tc/contracts";
 import { boardHydrated, createMappedTrip, signInAsDevUser } from "./helpers";
 import { e2eTripName } from "./tripNames";
 
-// M70 part 2 (ADR-100 decisions 2 to 4): the installed app opens from scratch
-// with no signal. "From scratch" is every page closed, the network off for the
-// worker too, and a new page opening the address.
+// M70 part 4 (ADR-100 decisions 4, 5 and 8): the installed app opens from scratch
+// with no signal, to the saved trip. "From scratch" is every page closed, the
+// network off for the worker too, and a new page opening the address.
 //
 // `context.setOffline` does not cover a service worker's own requests, so the app
 // is reached through a small forwarder this file owns, and going offline closes
@@ -17,16 +18,31 @@ import { e2eTripName } from "./tripNames";
 const DAY = 24 * 60 * 60 * 1000;
 const dateOnly = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** The app behind a port that can be shut, and whose `sw.js` can be swapped for one with no listener. */
+const LIFECYCLE =
+  'self.addEventListener("install", () => self.skipWaiting());\nself.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));\n';
+/** A worker with no listener. */
+const PLAIN_WORKER = LIFECYCLE;
+/** A stand-in for part 2's (PR 912): a page load that fails is answered with `/offline-shell`. */
+const EARLIER_WORKER = `${LIFECYCLE}self.addEventListener("fetch", (e) => {
+  if (e.request.mode === "navigate") e.respondWith(fetch(e.request).catch(() => caches.match("/offline-shell")));
+});\n`;
+
+/** The app behind a port that can be shut, and whose `sw.js` can be swapped. */
 async function forwarder(target: string) {
   const to = new URL(target);
   const sockets = new Set<Socket>();
-  let plainWorker = false;
+  // Served in place of `sw.js`, with the file list unreadable, so a page saves no set of its own.
+  let worker: string | null = null;
   let silent: ((path: string) => boolean) | null = null;
   const server: Server = createServer((incoming, answer) => {
-    if (plainWorker && incoming.url === "/sw.js") {
+    if (worker !== null && incoming.url === "/sw.js") {
       answer.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
-      answer.end('self.addEventListener("install", () => self.skipWaiting());\nself.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));\n');
+      answer.end(worker);
+      return;
+    }
+    if (worker === EARLIER_WORKER && incoming.url === "/offline-files.json") {
+      answer.writeHead(404);
+      answer.end();
       return;
     }
     // A weak signal: the request leaves and nothing ever comes back.
@@ -58,16 +74,24 @@ async function forwarder(target: string) {
     origin: `http://${to.hostname}:${port}`,
     shut,
     reopen: () => listen(port),
-    servePlainWorker: (plain = true) => void (plainWorker = plain),
+    serveWorker: (script: string | null) => void (worker = script),
     goSilent: (path: (path: string) => boolean = () => true) => void (silent = path),
   };
 }
 
 type App = Awaited<ReturnType<typeof forwarder>>;
 
-/** A context on the forwarder's origin, signed in as the suite's shared user (cookies are not per port). */
+/** A dev user nobody else has: which trip is saved depends on every trip the account has. */
+async function signInAsNewUser(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  await signInAsDevUser(page, `cold${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+  await page.close();
+}
+
+/** A context on the forwarder's origin, signed in as a user of its own. */
 async function phone(browser: Browser, app: App): Promise<BrowserContext> {
-  const context = await browser.newContext({ baseURL: app.origin, storageState: ".auth/alice.json" });
+  const context = await browser.newContext({ baseURL: app.origin, storageState: { cookies: [], origins: [] } });
+  await signInAsNewUser(context);
   context.on("page", (page) => page.on("pageerror", (error) => void (watching && pageErrors.push(`${page.url()} ${error.message}`))));
   return context;
 }
@@ -108,7 +132,7 @@ async function goOffline(context: BrowserContext, app: App): Promise<void> {
 async function saved(page: Page, tripId: string): Promise<void> {
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
   await expect.poll(() => completeSets(page), { timeout: 60_000 }).toBe(1);
-  await expect.poll(() => page.evaluate(keptFor, tripId)).toBe(true);
+  await expect.poll(() => page.evaluate(missingFor, tripId), { timeout: 30_000 }).toEqual([]);
 }
 
 function completeSets(page: Page): Promise<number> {
@@ -121,22 +145,39 @@ function completeSets(page: Page): Promise<number> {
   });
 }
 
-/** Whether the device copy holds the trip list, the trip and a notebook page. */
-function keptFor(tripId: string): Promise<boolean> {
-  return new Promise<boolean>((resolve, reject) => {
+/** What the saved view reads of the trip that the device copy does not hold yet. */
+function missingFor(tripId: string): Promise<string[]> {
+  const held = ["trips:list", ...["detail", "globals", "pages", "access"].map((part) => `trip:${tripId}:${part}`)];
+  return new Promise<string[]>((resolve, reject) => {
     const open = indexedDB.open("tc-device");
     open.onerror = () => reject(new Error(open.error?.message ?? "indexedDB.open failed"));
     open.onsuccess = () => {
       const db = open.result;
-      if (!db.objectStoreNames.contains("entries")) return resolve(false);
+      if (!db.objectStoreNames.contains("entries")) return resolve(held);
       const keys = db.transaction("entries").objectStore("entries").getAllKeys();
       keys.onsuccess = () => {
         const all = keys.result.map(String);
-        resolve(all.includes("trips:list") && all.some((key) => key.startsWith(`trip:${tripId}:pageView:`)));
+        const views = all.filter((key) => key.startsWith(`trip:${tripId}:pageView:`)).length;
+        // The trip's own notebook, and the one the server adds when the trip is first opened.
+        resolve([...held.filter((key) => !all.includes(key)), ...(views < 2 ? [`notebook pages (${views} of 2)`] : [])]);
       };
       keys.onerror = () => reject(new Error(keys.error?.message ?? "getAllKeys failed"));
     };
   });
+}
+
+/** A trip under way with a notebook of its own, and that notebook's address. */
+async function tripUnderWay(context: BrowserContext, name: string): Promise<{ tripName: string; tripId: string; notebook: string }> {
+  const page = await context.newPage();
+  const tripName = e2eTripName(name);
+  const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+  const created = await page.request.post(`/api/trips/${tripId}/pages`, {
+    data: { title: "Packing", context: { tripId }, content: newPageDoc([{ type: "paragraph", content: [{ type: "text", text: "Bring a coat." }] }]) },
+  });
+  expect(created.ok()).toBe(true);
+  const { page: made } = (await created.json()) as { page: { id: string } };
+  await page.close();
+  return { tripName, tripId, notebook: `/trips/${tripId}/pages/${made.id}` };
 }
 
 /** Home, then the trip, so that its copy is kept, then the wait for both sets. */
@@ -144,6 +185,9 @@ async function openOnce(context: BrowserContext, tripName: string, tripId: strin
   const page = await context.newPage();
   await page.goto("/home");
   await page.getByRole("link", { name: tripName }).click();
+  await boardHydrated(page);
+  // A trip's first open adds a page, and a write overtakes the reads around it, so the next open keeps them.
+  await page.reload();
   await boardHydrated(page);
   await saved(page, tripId);
 }
@@ -155,192 +199,101 @@ async function open(context: BrowserContext, address: string): Promise<Page> {
   return page;
 }
 
-const underWay = () => ({ startDate: dateOnly(Date.now() - DAY) });
+/** The saved trip is what is on screen, at the address that was asked for. */
+async function expectSavedTrip(page: Page, address: string, tripName: string): Promise<void> {
+  await expect(page.getByRole("tablist", { name: "Saved trip" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  // The root layout sends a signed-in browser from `/` on to Home, which is the saved trip again.
+  await expect.poll(() => new URL(page.url()).pathname).toBe(address === "/" ? "/home" : address);
+}
 
-test("from scratch with no signal: Home, the trip, each view, the notebook list and a page", async ({ browser, baseURL }) => {
+/** The app itself, with a server behind it: its header has what the saved trip never does. */
+async function expectTheApp(page: Page, tripName: string): Promise<void> {
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Notebooks" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Saved trip" })).toHaveCount(0);
+}
+
+function setNames(page: Page): Promise<string[]> {
+  return page.evaluate(async () => (await caches.keys()).filter((name) => name.startsWith("caesura-code-")));
+}
+
+/** Runs `body` against its own origin, signed in. */
+async function onPhone(browser: Browser, baseURL: string, body: (context: BrowserContext, app: App) => Promise<void>): Promise<void> {
   test.slow();
-  const app = await forwarder(baseURL!);
+  const app = await forwarder(baseURL);
   const context = await phone(browser, app);
   try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdStart");
-    const tripId = await createMappedTrip(setup, tripName, 3, underWay());
+    await body(context, app);
+  } finally {
+    await context.close();
+    await app.shut();
+  }
+}
+
+test("from scratch with no signal: /, Home, the trip and a notebook page are the saved trip, and it leads back", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId, notebook } = await tripUnderWay(context, "ColdStart");
     await openOnce(context, tripName, tripId);
     await goOffline(context, app);
 
-    const home = await open(context, "/home");
-    await expect(home.getByRole("heading", { name: "Your trips", level: 1 })).toBeVisible();
-    await expect(home.getByRole("link", { name: tripName })).toBeVisible();
-    // And a link in it moves, with nothing to load.
-    await home.getByRole("link", { name: tripName }).click();
-    await expect(home.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
-
-    for (const view of ["", "?view=Plan", "?view=Calendar", "?view=Map"]) {
-      const board = await open(context, `/trips/${tripId}${view}`);
-      await expect(board.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
-      await expect(board.getByRole("tab", { selected: true })).toHaveAccessibleName(view === "" ? "Overview" : view.slice(6));
-      await expect(board.getByText(/^Offline — showing your trip as saved at \d\d:\d\d$/)).toBeVisible();
-      await board.close();
+    // `/` is where an install made before Home moved still starts.
+    for (const address of ["/", "/home", `/trips/${tripId}`, notebook]) {
+      const cold = await open(context, address);
+      await expectSavedTrip(cold, address, tripName);
+      await cold.close();
     }
 
-    const list = await open(context, `/trips/${tripId}/pages`);
-    await expect(list.getByRole("heading", { name: "Notebooks", exact: true, level: 1 })).toBeVisible();
-    const href = await list.getByRole("region", { name: "Your notebooks" }).getByRole("link", { name: /^Overview/ }).getAttribute("href");
-    const notebook = await open(context, href!);
-    await expect(notebook.getByRole("heading", { name: /^Overview/, level: 1 })).toBeVisible();
-
-    // The signal returns: the address is loaded properly, from the server.
-    const loaded = notebook.waitForResponse((r) => r.request().isNavigationRequest() && r.ok());
-    await app.reopen();
-    await context.setOffline(false);
-    await loaded;
-    await expect(notebook.getByRole("heading", { name: /^Overview/, level: 1 })).toBeVisible();
-    await expect(notebook.getByText(/^Offline — /)).toHaveCount(0);
-  } finally {
-    await context.close();
-    await app.shut();
-  }
-});
-
-// An installed app opens at the address its install recorded, which the server cannot change: `/` for one
-// made before Home moved. Found on a phone: the browser's own "You're offline", and no way to a trip.
-test("from scratch at the root, where an older install starts: Home, and what the status page says", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdRoot");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
-    await openOnce(context, tripName, tripId);
-
-    await goOffline(context, app);
-    const root = await open(context, "/");
-    await expect(root).toHaveURL(/\/home$/);
-    await expect(root.getByRole("link", { name: tripName })).toBeVisible();
-
+    const trip = await open(context, `/trips/${tripId}`);
+    await trip.getByRole("tab", { name: "Notebooks" }).click();
+    await trip.getByRole("link", { name: "Packing" }).click();
+    await expect(trip.getByRole("heading", { name: "Packing", level: 2 })).toBeVisible();
+    await expect(trip.getByText("Bring a coat.")).toBeVisible();
+    await trip.getByRole("button", { name: "Try again" }).click();
+    await expect(trip.getByText("Still no connection.")).toBeVisible();
+    const button = await open(context, "/offline-trip");
+    await expectSavedTrip(button, "/offline-trip", tripName);
     const status = await open(context, "/offline-status");
     await expect(status.getByRole("status")).toHaveText("Offline files saved");
-    await expect(status.getByRole("listitem").filter({ hasText: tripName })).toBeVisible();
-  } finally {
-    await context.close();
-    await app.shut();
-  }
+
+    // The signal returns: nothing moves until asked.
+    await app.reopen();
+    await context.setOffline(false);
+    await expect(trip.getByText("You're back online.")).toBeVisible();
+    await expect(trip.getByRole("heading", { name: "Packing", level: 2 })).toBeVisible();
+    await trip.getByRole("button", { name: "Open Caesura" }).click();
+    await expectTheApp(trip, tripName);
+    // And from the saved trip's own address, to the trip.
+    await button.getByRole("button", { name: /Try again|Open Caesura/ }).click();
+    await expect(button).toHaveURL(new RegExp(`/trips/${tripId}`));
+    await expectTheApp(button, tripName);
+  });
 });
 
-test("a tab that leads out of what is saved says it needs a connection, and leads back", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdTabs");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
-    await openOnce(context, tripName, tripId);
-
-    // Only the server goes: the browser still says it is online, as a phone does for a while.
-    const tabs = await open(context, "/home");
-    await tabs.setViewportSize({ width: 411, height: 852 });
-    await expect(tabs.getByRole("link", { name: tripName })).toBeVisible();
-    watching = true;
-    await app.shut();
-    const bar = tabs.getByRole("navigation", { name: "Phone navigation" });
-    await bar.getByRole("link", { name: "Playbooks" }).click();
-    await expect(tabs.getByText("This screen needs a connection.")).toBeVisible();
-    await bar.getByRole("link", { name: "Trips" }).click();
-    await expect(tabs.getByRole("link", { name: tripName })).toBeVisible();
-  } finally {
-    await context.close();
-    await app.shut();
-  }
-});
-
-// The browser looks for a newer worker only once a page has been quiet for a while, and the files were
-// saved well before that: "saved" was said while a worker that answers nothing was still in charge.
-test("once the status page says the files are saved, the app opens, though the phone had an older worker", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    app.servePlainWorker();
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdOldWorker");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
-    await openOnce(context, tripName, tripId);
-    await Promise.all(context.pages().map((page) => page.close()));
-
-    app.servePlainWorker(false);
-    const status = await open(context, "/offline-status");
-    await expect(status.getByRole("status")).toHaveText("Offline files saved", { timeout: 20_000 });
-    await goOffline(context, app);
-    const home = await open(context, "/home");
-    await expect(home.getByRole("link", { name: tripName })).toBeVisible();
-  } finally {
-    await context.close();
-    await app.shut();
-  }
-});
-
-test("from scratch on a signal that neither answers nor fails: the kept trip, within seconds", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdWeak");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+test("from scratch on a signal that neither answers nor fails: the saved trip, within seconds", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId, notebook } = await tripUnderWay(context, "ColdWeak");
     await openOnce(context, tripName, tripId);
     await Promise.all(context.pages().map((page) => page.close()));
     watching = true;
     app.goSilent();
 
-    const board = await open(context, `/trips/${tripId}`);
-    // The worker waits 5 seconds for the page, then the shell's reads come from the copy.
-    await expect(board.getByRole("heading", { name: tripName, level: 1 })).toBeVisible({ timeout: 15_000 });
-    await expect(board.getByText(/^Offline — showing your trip as saved at \d\d:\d\d$/)).toBeVisible();
-  } finally {
-    await context.close();
-    await app.shut();
-  }
-});
-
-// The session is read from the cookie alone, so it can answer while nothing that needs the database does.
-test("a signal that answers the session and nothing else: the kept trip and its notebooks, within seconds", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdSession");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
-    await openOnce(context, tripName, tripId);
-    await Promise.all(context.pages().map((page) => page.close()));
-    watching = true;
-    app.goSilent((path) => !path.startsWith("/api/auth/session"));
-
-    const board = await context.newPage();
-    const asked = board.waitForResponse((r) => r.url().includes("/api/auth/session") && r.ok(), { timeout: 30_000 });
-    await board.goto(`/trips/${tripId}`);
-    await asked;
-    await expect(board.getByRole("heading", { name: tripName, level: 1 })).toBeVisible({ timeout: 15_000 });
-    // And a screen reached from it, whose reads start after the session's answer.
-    await board.getByRole("button", { name: "Notebooks" }).click();
-    await board.getByRole("link", { name: /^Browse all notebooks/ }).click();
-    await expect(board.getByRole("region", { name: "Your notebooks" }).getByRole("link", { name: /^Overview/ })).toBeVisible({ timeout: 10_000 });
-  } finally {
-    await context.close();
-    await app.shut();
-  }
+    const [first] = await Promise.all(
+      ["/", "/home", `/trips/${tripId}`, notebook].map(async (address) => {
+        const page = await open(context, address);
+        await expectSavedTrip(page, address, tripName);
+        return page;
+      }),
+    );
+    // The browser still says it is online, and asking the server gets nothing back either.
+    await first!.getByRole("button", { name: "Try again" }).click();
+    await expect(first!.getByText("Still no connection.")).toBeVisible({ timeout: 10_000 });
+  });
 });
 
 test("past the idle time, a start with no signal is locked", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdLock");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdLock");
     await openOnce(context, tripName, tripId);
     // The installed app, last used longer ago than its setting.
     await context.addInitScript(() => {
@@ -359,20 +312,12 @@ test("past the idle time, a start with no signal is locked", async ({ browser, b
 
     const locked = await open(context, "/home");
     await expect(locked.getByRole("dialog", { name: "Caesura is locked" })).toBeVisible();
-  } finally {
-    await context.close();
-    await app.shut();
-  }
+  });
 });
 
 test("after signing out, or another account signing in, a start with no signal draws none of the earlier trip", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdSignOut");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdSignOut");
     await openOnce(context, tripName, tripId);
 
     const menu = await open(context, "/home");
@@ -392,36 +337,87 @@ test("after signing out, or another account signing in, a start with no signal d
     watching = false;
     await app.reopen();
     await context.setOffline(false);
-    const other = await context.newPage();
-    await signInAsDevUser(other, "bob");
-    const theirName = e2eTripName("ColdOther");
-    const theirId = await createMappedTrip(other, theirName, 2, underWay());
-    await openOnce(context, theirName, theirId);
+    await signInAsNewUser(context);
+    const theirs = await tripUnderWay(context, "ColdOther");
+    await openOnce(context, theirs.tripName, theirs.tripId);
     await goOffline(context, app);
 
-    const theirs = await open(context, "/home");
-    await expect(theirs.getByRole("link", { name: theirName })).toBeVisible();
-    await expect(theirs.getByText(tripName)).toHaveCount(0);
-    const earlier = await open(context, `/trips/${tripId}`);
-    await expect(earlier.getByText(/(?:^Offline — )|(?:No trip is saved)/).first()).toBeVisible();
-    await expect(earlier.getByText(tripName)).toHaveCount(0);
-  } finally {
-    await context.close();
-    await app.shut();
-  }
+    const after = await open(context, `/trips/${tripId}`);
+    await expectSavedTrip(after, `/trips/${tripId}`, theirs.tripName);
+    await expect(after.getByText(tripName)).toHaveCount(0);
+  });
+});
+
+test("with a new build half saved, the whole set before it still opens", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdHalf");
+    await openOnce(context, tripName, tripId);
+    const [page] = context.pages().slice(-1);
+    await page!.evaluate(async () => {
+      await (await caches.open("caesura-code-a-newer-build")).put("/offline-trip", new Response("half saved"));
+    });
+    // The witness: the newer set is there, and is the last one made.
+    expect((await setNames(page!)).at(-1)).toBe("caesura-code-a-newer-build");
+    await goOffline(context, app);
+
+    await expectSavedTrip(await open(context, "/home"), "/home", tripName);
+  });
+});
+
+// Mitchell's phone holds part 2's worker and its set. Opening the app once with a signal is all it takes.
+test("a phone holding the earlier worker and set moves to this one by itself", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdMove");
+    app.serveWorker(EARLIER_WORKER);
+    const before = await context.newPage();
+    await before.goto("/home");
+    await before.getByRole("link", { name: tripName }).click();
+    await boardHydrated(before);
+    await expect.poll(() => before.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+    await before.reload();
+    await boardHydrated(before);
+    await expect.poll(() => before.evaluate(missingFor, tripId), { timeout: 30_000 }).toEqual([]);
+    await before.evaluate(async () => {
+      const set = await caches.open("caesura-code-earlier");
+      await set.put("/offline-shell", new Response("the earlier shell"));
+      for (let i = 0; i < 305; i += 1) await set.put(`/_next/static/chunks/earlier-${i}.js`, new Response(""));
+      await set.put("/offline-complete", new Response("earlier"));
+    });
+    await Promise.all(context.pages().map((page) => page.close()));
+
+    app.serveWorker(null);
+    const home = await open(context, "/home");
+    await expect.poll(async () => (await setNames(home)).filter((name) => name !== "caesura-code-earlier").length, { timeout: 60_000 }).toBe(1);
+    await expect.poll(() => setNames(home), { timeout: 60_000 }).toHaveLength(1);
+    await goOffline(context, app);
+
+    await expectSavedTrip(await open(context, "/home"), "/home", tripName);
+  });
+});
+
+// The browser looks for a newer worker only once a page has been quiet for a while, and the files were
+// saved well before that: "saved" was said while a worker that answers nothing was still in charge.
+test("once the status page says the files are saved, the app opens, though the phone had an older worker", async ({ browser, baseURL }) => {
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdOldWorker");
+    app.serveWorker(PLAIN_WORKER);
+    await openOnce(context, tripName, tripId);
+    await Promise.all(context.pages().map((page) => page.close()));
+
+    app.serveWorker(null);
+    const status = await open(context, "/offline-status");
+    await expect(status.getByRole("status")).toHaveText("Offline files saved", { timeout: 20_000 });
+    await goOffline(context, app);
+    await expectSavedTrip(await open(context, "/home"), "/home", tripName);
+  });
 });
 
 test("a worker shipped with no listener turns the offline start off", async ({ browser, baseURL }) => {
-  test.slow();
-  const app = await forwarder(baseURL!);
-  const context = await phone(browser, app);
-  try {
-    const setup = await context.newPage();
-    const tripName = e2eTripName("ColdOff");
-    const tripId = await createMappedTrip(setup, tripName, 2, underWay());
+  await onPhone(browser, baseURL!, async (context, app) => {
+    const { tripName, tripId } = await tripUnderWay(context, "ColdOff");
     await openOnce(context, tripName, tripId);
 
-    app.servePlainWorker();
+    app.serveWorker(PLAIN_WORKER);
     const page = await open(context, "/home");
     await page.evaluate(async () => {
       const replaced = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
@@ -439,8 +435,5 @@ test("a worker shipped with no listener turns the offline start off", async ({ b
     await app.shut();
     const cold = await context.newPage();
     await expect(cold.goto("/home")).rejects.toThrow(/net::ERR_/);
-  } finally {
-    await context.close();
-    await app.shut();
-  }
+  });
 });

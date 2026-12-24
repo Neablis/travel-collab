@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { insertPreset, insertWidget } from "@tc/pages";
 import { newPageDoc, type PageNode } from "@tc/contracts";
@@ -113,6 +114,18 @@ describe("a widget in the saved trip, with no network", () => {
   it("says a notebook that was not kept is not saved", () => {
     const trip = savedTripFixture();
     render(<SavedNotebook trip={{ ...trip, views: new Map() }} pageId={trip.pages[0]!.id} />);
+    expect(screen.getByText("This notebook is not saved on this phone.")).toBeTruthy();
+  });
+});
+
+// Opening one from the list takes the link away, so what opens must be there to be focused.
+describe("a notebook listed but not kept", () => {
+  it("is named, and can take focus", () => {
+    const trip = savedTripFixture([{ title: "Packing" }]);
+    const headingRef = createRef<HTMLHeadingElement>();
+    render(<SavedNotebook trip={{ ...trip, views: new Map() }} pageId={trip.pages[0]!.id} headingRef={headingRef} />);
+    headingRef.current!.focus();
+    expect(screen.getByRole("heading", { name: "Packing" }).matches(":focus")).toBe(true);
     expect(screen.getByText("This notebook is not saved on this phone.")).toBeTruthy();
   });
 });

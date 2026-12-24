@@ -7,7 +7,7 @@ const copy = vi.hoisted(() => ({ read: null as SavedTripRead | null }));
 vi.mock("@/lib/offline/savedTrip", () => ({ readSavedTrip: async () => copy.read }));
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 
-import { OfflineTrip } from "./OfflineTrip";
+import { OfflineTrip, savedPage } from "./OfflineTrip";
 
 async function draw(read: SavedTripRead) {
   copy.read = read;
@@ -81,14 +81,14 @@ describe("OfflineTrip", () => {
       kind: "transit",
       mode: "flight",
       flightNumber: "TP 1927",
-      location: { name: "Lisbon Airport", address },
+      location: { name: "Lisbon Airport", address: { ...address, dependentLocality: "Olivais", administrativeArea: "Lisboa District" } },
       endLocation: { name: "Porto Airport", address: { countryCode: "PT", lines: ["Pedras Rubras"], locality: "Maia" } },
     };
     await draw(read);
     await go("#days");
     fireEvent.click(screen.getByRole("button", { name: /Fly north/ }));
     for (const fact of [
-      "Alameda das Comunidades, Lisboa, 1700-111",
+      "Alameda das Comunidades, Olivais, Lisboa, Lisboa District, 1700-111",
       "Flight TP 1927",
       "To Porto Airport, Pedras Rubras, Maia",
     ]) {
@@ -142,5 +142,76 @@ describe("OfflineTrip", () => {
     expect(window.location.hash).toBe("#notebooks");
     expect(screen.getByRole("tab", { name: "Notebooks" }).getAttribute("aria-selected")).toBe("true");
     expect(window.history.length).toBe(before);
+  });
+});
+
+// M70 part 4: the same page is what the app opens to with no signal, so it must lead back.
+describe("OfflineTrip and the signal", () => {
+  const onLine = (value: boolean) =>
+    act(async () => {
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+      window.dispatchEvent(new Event(value ? "online" : "offline"));
+    });
+  const answers = (status: number) => vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status })));
+  const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+  let reload: ReturnType<typeof vi.spyOn>;
+  let go: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    reload = vi.spyOn(savedPage, "reload").mockImplementation(() => undefined);
+    go = vi.spyOn(savedPage, "go").mockImplementation(() => undefined);
+  });
+  afterEach(async () => {
+    await onLine(true);
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["nothing answers", () => vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))))],
+    ["only a gateway answers", () => answers(502)],
+  ])("says there is still no connection when %s, and stays", async (_why, server) => {
+    window.history.replaceState(null, "", "/trips/t1");
+    server();
+    await draw(saved());
+    await press("Try again");
+    expect(await screen.findByText("Still no connection.")).toBeTruthy();
+    expect(reload).not.toHaveBeenCalled();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("loads the address again once something answers", async () => {
+    window.history.replaceState(null, "", "/trips/t1#days");
+    answers(200);
+    await draw(saved());
+    await press("Try again");
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("goes to the trip when opened by its own address, which would only draw itself again", async () => {
+    answers(200);
+    const read = saved() as Extract<SavedTripRead, { status: "trip" }>;
+    await draw(read);
+    await press("Try again");
+    await vi.waitFor(() => expect(go).toHaveBeenCalledWith(`/trips/${read.trip.tripId}`));
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("says the signal is back, without moving until asked", async () => {
+    answers(200);
+    await draw(saved());
+    expect(screen.queryByText("You're back online.")).toBeNull();
+    await onLine(false);
+    await onLine(true);
+    expect(screen.getByText("You're back online.")).toBeTruthy();
+    expect(go).not.toHaveBeenCalled();
+    await press("Open Caesura");
+    await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
+  });
+
+  it("can be tried again with nothing saved", async () => {
+    answers(200);
+    await draw({ status: "none", userId: null });
+    await press("Try again");
+    await vi.waitFor(() => expect(go).toHaveBeenCalledWith("/home"));
   });
 });

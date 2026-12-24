@@ -1,93 +1,70 @@
-// Lists the files the offline shell and every trip screen need, after `next
-// build` (M70, ADR-100 decision 6), into `public/offline-files.json` with the
-// build's name. `lib/offline/codeSet.ts` saves what is listed.
+// Lists the files the saved trip's page needs, after `next build` (M70, ADR-100
+// decision 4), into `public/offline-files.json` with the build's name.
+// `lib/offline/codeSet.ts` saves what is listed.
 //
-// Turbopack's output does not say which chunks a screen needs: a route's
-// manifest names its entry chunks, not what they `import()` later. So every
-// built file is listed, less what only the operator console uses and what
-// nothing loads. A `lazy()` chunk is in no manifest at all, so one the console
-// also imports looks like the console's own: whatever a listed file names stays.
+// The list is what the prerendered pages name and what their stylesheets name,
+// and nothing else. That is all they need only while they `import()` nothing of
+// their own: a lazy chunk is named by no page.
 import { existsSync } from "node:fs";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import vm from "node:vm";
 
-const CHUNK = /static\/(?:chunks|media)\/[^"'\\\s]+?\.(?:js|css)(?=["'\\]|$)/g;
+/** The saved trip first (`codeSet.ts` checks its build), and `/offline-status`, which says how the save went. */
+const PAGES = ["/offline-trip", "/offline-status"];
+/** Every file is one more that must arrive before anything opens. Measured at about 50. */
+export const MOST_FILES = 80;
 
-/** The static files a build manifest's text names. */
-export function chunksNamed(text) {
-  return [...text.matchAll(CHUNK)].map((match) => match[0]);
+// Ends at what closes a name in a tag, a stylesheet, or the payload's escaped strings.
+const BUILT = /static\/(?:chunks|media)\/[^"'\\\s()<>?#]+\.[a-z0-9]+/g;
+const CSS_URL = /url\(\s*["']?([^"')]+)["']?\s*\)/g;
+
+/** The static files a page's text names. */
+export function filesNamed(text) {
+  return [...text.matchAll(BUILT)].map((match) => match[0]);
+}
+
+/** A stylesheet's `url()`s, as paths under `.next/`; what is inline or somewhere else is no file of ours. */
+function styledFiles(sheet, css) {
+  return [...css.matchAll(CSS_URL)].flatMap(([, address]) => {
+    const [path] = address.split(/[?#]/);
+    if (path.startsWith("/_next/static/")) return [path.slice("/_next/".length)];
+    return /^(?:[a-z]+:|\/)/i.test(path) ? [] : [posix.join(posix.dirname(sheet), path)];
+  });
 }
 
 /**
- * The list the app saves: `staticFiles` are paths under `.next/` (`static/…`),
- * `publicFiles` paths under `public/`, `admin` and `others` the chunks named by
- * the console's routes and by every other route, `named` the chunks a built
- * file's own text loads.
+ * The list the app saves. `pages` are the prerendered HTML of `PAGES`; `read`
+ * gives the text of a stylesheet named by its path under `.next/`.
  *
- * @param {{ staticFiles: string[], publicFiles: string[], admin: string[], others: string[], named?: (file: string) => string[] }} input
+ * @param {{ pages: string[], read: (file: string) => string }} input
  */
-export function offlineFiles({ staticFiles, publicFiles, admin, others, named = () => [] }) {
-  const kept = new Set(others);
-  const adminOnly = new Set(admin.filter((file) => !kept.has(file)));
-  // Grows as it is walked: a chunk brought back is read for what it loads in turn.
-  const loading = staticFiles.filter((file) => !adminOnly.has(file));
-  for (const file of loading) {
-    for (const chunk of named(file)) if (adminOnly.delete(chunk)) loading.push(chunk);
+export function offlineFiles({ pages, read }) {
+  const named = new Set(pages.flatMap(filesNamed));
+  for (const file of [...named]) {
+    if (file.endsWith(".css")) for (const inner of styledFiles(file, read(file))) named.add(inner);
   }
-  const built = staticFiles
-    .filter((file) => !adminOnly.has(file) && !file.endsWith(".map"))
-    // MapLibre's copies beside the chunks are never loaded: the map's worker is `public/maplibre/`.
-    .filter((file) => !/^static\/media\/maplibre-gl.*\.mjs$/.test(file))
-    .map((file) => `/_next/${file}`);
-  // The launch screens are iOS's own, drawn before there is a page.
-  const own = publicFiles.filter((file) => /^(?:maplibre|offline-covers)\/|^icons\/icon-/.test(file)).map((file) => `/${file}`);
-  return ["/offline-shell", "/offline-status", ...built.sort(), ...own.sort()];
-}
-
-async function filesUnder(root) {
-  if (!existsSync(root)) return [];
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  return entries.filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split(sep).join("/"));
-}
-
-/** A client reference manifest is a script that fills `globalThis.__RSC_MANIFEST`. */
-function manifestText(source) {
-  const sandbox = vm.createContext({});
-  vm.runInContext(source, sandbox);
-  return JSON.stringify(sandbox.__RSC_MANIFEST ?? {});
+  const files = [...PAGES, ...[...named].sort().map((file) => `/_next/${file}`)];
+  if (files.length > MOST_FILES) {
+    throw new Error(`[offline] the saved trip needs ${files.length} files, more than ${MOST_FILES}: something heavy is imported by it`);
+  }
+  return files;
 }
 
 async function main() {
   const app = join(dirname(fileURLToPath(import.meta.url)), "..");
   const next = join(app, ".next");
-  const admin = [];
-  const others = chunksNamed(await readFile(join(next, "build-manifest.json"), "utf8"));
-  const routes = join(next, "server", "app");
-  for (const file of await filesUnder(routes)) {
-    if (!file.endsWith("client-reference-manifest.js")) continue;
-    const into = file.startsWith("admin/") ? admin : others;
-    into.push(...chunksNamed(manifestText(await readFile(join(routes, file), "utf8"))));
+  const pages = await Promise.all(PAGES.map((page) => readFile(join(next, "server", "app", `${page}.html`), "utf8")));
+  const sheets = new Map();
+  for (const file of pages.flatMap(filesNamed).filter((f) => f.endsWith(".css"))) {
+    sheets.set(file, await readFile(join(next, file), "utf8"));
   }
-  const publicRoot = join(app, "public");
-  const staticFiles = (await filesUnder(join(next, "static"))).map((file) => `static/${file}`);
-  const loads = new Map();
-  for (const file of staticFiles.filter((f) => f.endsWith(".js") || f.endsWith(".css"))) {
-    loads.set(file, chunksNamed(await readFile(join(next, file), "utf8")));
-  }
-  const files = offlineFiles({
-    staticFiles,
-    publicFiles: await filesUnder(publicRoot),
-    admin,
-    others,
-    named: (file) => loads.get(file) ?? [],
-  });
+  const files = offlineFiles({ pages, read: (file) => sheets.get(file) ?? "" });
   const build = (await readFile(join(next, "BUILD_ID"), "utf8")).trim();
-  await writeFile(join(publicRoot, "offline-files.json"), JSON.stringify({ build, files }));
+  await writeFile(join(app, "public", "offline-files.json"), JSON.stringify({ build, files }));
   let bytes = 0;
   for (const file of files) {
-    const path = file.startsWith("/_next/") ? join(next, file.slice("/_next/".length)) : join(publicRoot, file);
+    const path = file.startsWith("/_next/") ? join(next, file.slice("/_next/".length)) : join(next, "server", "app", `${file}.html`);
     if (existsSync(path)) bytes += (await stat(path)).size;
   }
   console.log(`[offline] ${files.length} files, ${(bytes / 1024 / 1024).toFixed(1)} MB, build ${build}`);

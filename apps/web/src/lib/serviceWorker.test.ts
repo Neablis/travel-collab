@@ -74,15 +74,15 @@ const cacheOfBuild = (build: string): Record<string, Record<string, string>> => 
 });
 
 const BUILD_FILE = "/_next/static/chunks/a1.js";
-const SAVED = { "caesura-code-b1": { "/offline-shell": "shell b1", "/offline-complete": "b1", [BUILD_FILE]: "a1 saved" } };
+const SAVED = { "caesura-code-b1": { "/offline-trip": "shell b1", "/offline-complete": "b1", [BUILD_FILE]: "a1 saved" } };
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
 const online = () => Promise.resolve("from the network");
 
 afterEach(() => void vi.useRealTimers());
 
 describe("what the service worker answers", () => {
-  it.each(["/home", "/plans", "/account", "/trips/t1", "/trips/t1?view=Map", "/trips/t1/pages/p1"])(
-    "a page load of %s: the saved shell, with no signal",
+  it.each(["/", "/home", "/plans", "/account", "/trips/t1", "/trips/t1?view=Map", "/trips/t1/pages/p1", "/offline-trip"])(
+    "a page load of %s: the saved trip's page, with no signal",
     async (path) => {
       expect(await answered(loadWorker(SAVED, offline), path, "navigate")).toBe("shell b1");
     },
@@ -104,12 +104,12 @@ describe("what the service worker answers", () => {
   });
 
   it("a page load with no complete set saved: the browser's own, with no time limit", async () => {
-    const half = { "caesura-code-b2": { "/offline-shell": "half saved" } };
+    const half = { "caesura-code-b2": { "/offline-trip": "half saved" } };
     await expect(answered(loadWorker(half, offline), "/home", "navigate")).rejects.toThrow("Failed to fetch");
   });
 
   it("a set being saved does not stand in for the complete one before it", async () => {
-    const sets = { ...SAVED, "caesura-code-b2": { "/offline-shell": "half saved" } };
+    const sets = { ...SAVED, "caesura-code-b2": { "/offline-trip": "half saved" } };
     expect(await answered(loadWorker(sets, offline), "/trips/t1", "navigate")).toBe("shell b1");
   });
 
@@ -121,31 +121,41 @@ describe("what the service worker answers", () => {
     expect(await answered(w, "/_next/static/chunks/new.js")).toBe("from the network");
   });
 
-  it.each(["/maplibre/w.mjs", "/icons/icon-192-v2.png", "/offline-covers/ridge.svg"])("%s is a build file", (path) => {
-    expect(answered(loadWorker(SAVED, online), path)).toBeDefined();
-  });
-
-  // An install made before Home moved starts at `/`, and nothing the server says changes that.
-  it("a page load of / with no signal: Home, which the shell can draw", async () => {
-    const answer = (await answered(loadWorker(SAVED, offline), "/", "navigate")) as Response;
-    expect(answer.headers.get("location")).toBe(`${ORIGIN}/home`);
+  // Its button is pressed with the app open: a weak signal must not make it wait.
+  it("a page load of /offline-trip: the saved copy first, and the network only with none saved", async () => {
+    const fetch = vi.fn(online);
+    expect(await answered(loadWorker(SAVED, fetch), "/offline-trip", "navigate")).toBe("shell b1");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await answered(loadWorker({}, fetch), "/offline-trip", "navigate")).toBe("from the network");
   });
 
   // An older install starts at `/`, on a signal that may neither answer nor fail.
-  it("a page load of / with no answer in 5 seconds: Home", async () => {
+  it.each(["/", "/trips/t1"])("a page load of %s with no answer in 5 seconds: the saved page, in place", async (path) => {
     vi.useFakeTimers();
     let got: unknown = "nothing yet";
-    void answered(loadWorker(SAVED, () => new Promise(() => undefined)), "/", "navigate")!.then((a) => (got = a));
+    void answered(loadWorker(SAVED, () => new Promise(() => undefined)), path, "navigate")!.then((a) => (got = a));
     await vi.advanceTimersByTimeAsync(4999);
     expect(got).toBe("nothing yet");
     await vi.advanceTimersByTimeAsync(1);
-    expect((got as Response).headers.get("location")).toBe(`${ORIGIN}/home`);
+    expect(got).toBe("shell b1");
   });
 
-  // Public pages: only a load that failed is answered, never a gateway's, and only `/` a slow one.
-  it.each(["/", "/playbooks", "/playbooks/day/d1"])("a page load of %s the server answers: that answer, whatever it is", async (path) => {
+  it.each(["/maplibre/w.mjs", "/icons/icon-192-v2.png", "/offline-covers/ridge.svg"])("leaves %s, which the saved trip does not draw, to the browser", (path) => {
+    expect(answered(loadWorker(SAVED, online), path)).toBeUndefined();
+  });
+
+  // Playbooks is public: only a load that failed is answered, never a gateway's or a slow one.
+  it.each(["/playbooks", "/playbooks/day/d1"])("a page load of %s the server answers: that answer, whatever it is", async (path) => {
     const gateway = { status: 502, headers: new Headers() };
     expect(await answered(loadWorker(SAVED, () => Promise.resolve(gateway)), path, "navigate")).toBe(gateway);
+  });
+
+  it("a page load of /playbooks still unanswered after 5 seconds: still waiting", async () => {
+    vi.useFakeTimers();
+    let got: unknown = "nothing yet";
+    void answered(loadWorker(SAVED, () => new Promise(() => undefined)), "/playbooks", "navigate")!.then((a) => (got = a));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(got).toBe("nothing yet");
   });
 
   it("a page load of /playbooks with no signal: the shell", async () => {
@@ -157,7 +167,7 @@ describe("what the service worker answers", () => {
     expect(await answered(loadWorker(sets, offline), "/offline-status", "navigate")).toBe("status b1");
   });
 
-  it.each(["/", "/playbooks", "/offline-status"])("a page load of %s with nothing saved: the browser's own", async (path) => {
+  it.each(["/", "/playbooks", "/offline-status", "/offline-trip"])("a page load of %s with nothing saved: the browser's own", async (path) => {
     await expect(answered(loadWorker({}, offline), path, "navigate")).rejects.toThrow("Failed to fetch");
   });
 
@@ -182,30 +192,6 @@ describe("what the service worker answers", () => {
   });
 });
 
-// MapLibre's worker, icons and covers keep their names across builds, so the saved copy of one is
-// whatever an earlier build shipped.
-describe("a public file whose name does not change with its content", () => {
-  const WORKER = "/maplibre/maplibre-gl-worker.mjs";
-  const old = { "caesura-code-b1": { ...SAVED["caesura-code-b1"], [WORKER]: "old build's worker" } };
-  const served = (body: string, status = 200) => () => Promise.resolve({ status, body, headers: new Headers() });
-
-  it("comes from the network while it answers, not from the saved set", async () => {
-    expect(await answered(loadWorker(old, served("new build's worker")), WORKER)).toMatchObject({ body: "new build's worker" });
-  });
-
-  it.each([
-    ["no signal", offline],
-    ["a gateway error", served("Bad Gateway", 502)],
-  ])("comes from the saved set with %s", async (_why, fetch) => {
-    expect(await answered(loadWorker(old, fetch), WORKER)).toBe("old build's worker");
-  });
-
-  // The save asks `no-store`: answered from the old set it would copy old bytes into the new one.
-  it("is left to the browser when the save asks past every cache", () => {
-    expect(answered(loadWorker(old, offline), WORKER, "cors", "GET", "no-store")).toBeUndefined();
-  });
-});
-
 describe("when the worker's storage or the server is broken", () => {
   it("a page load answered by maintenance mode: its notice, not the shell", async () => {
     const notice = { status: 503, headers: new Headers({ "x-caesura-maintenance": "1" }) };
@@ -213,13 +199,14 @@ describe("when the worker's storage or the server is broken", () => {
   });
 
   it.each([502, 503, 504])("a page load answered %s: the shell", async (status) => {
-    expect(await answered(loadWorker(SAVED, () => Promise.resolve({ status, headers: new Headers() })), "/home", "navigate")).toBe("shell b1");
+    for (const path of ["/", "/home"]) {
+      expect(await answered(loadWorker(SAVED, () => Promise.resolve({ status, headers: new Headers() })), path, "navigate")).toBe("shell b1");
+    }
   });
 
   it.each([
     ["/home", "navigate"],
     [BUILD_FILE, "cors"],
-    ["/maplibre/w.mjs", "cors"],
   ])("Cache Storage failing leaves %s to the network", async (path, mode) => {
     const w = loadWorker(SAVED, online);
     w.caches.keys = () => Promise.reject(new DOMException("corrupt", "UnknownError"));

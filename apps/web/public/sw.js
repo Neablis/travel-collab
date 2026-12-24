@@ -3,27 +3,22 @@
 // served as a plain public file. It makes the app installable and opens it with
 // no signal.
 //
-// **It answers three kinds of request, and nothing else** (`src/lib/serviceWorker.test.ts`
+// **It answers two kinds of request, and nothing else** (`src/lib/serviceWorker.test.ts`
 // runs THIS file and pins them):
 //
-// - A page load of an app address: the network first. If that fails, or gives no
-//   answer in 5 seconds, the saved offline shell (`app/offline-shell`), which
-//   draws the address from the device copy. Sign-in, invites, shared pages,
-//   `/admin`, `/api` and `/monitoring` are left to the browser. The server's
-//   answer is never saved, so a redirect to sign-in never is. A 502, 503 or 504
-//   (a deploy, a gateway) is no answer: the shell beats it. Maintenance mode's 503
-//   says what it is in a header, and its notice is shown.
-// - A page load the installed app itself leads to, only once it has failed: `/`,
-//   which is where an older install starts and nothing the server says can move
-//   (it goes on to Home), and Playbooks, which the tab bar links to. Left alone,
-//   each ends on the browser's own "You're offline", with no way to a saved trip.
-//   `/offline-status` answers with its own saved page. `/` also waits only 5 seconds, so a weak signal
-//   does not hold an older install on it.
-// - Build files. The page saves them as one set (`lib/offline/codeSet.ts`); this
-//   file only reads a set that is complete. `/_next/static/` names change with
-//   their content, so the saved copy comes first. MapLibre's worker, the icons
-//   and the covers keep their names, so the network comes first, and a
-//   `no-store` request (the save's own) is left to the browser.
+// - A page load of an app address, `/` or Playbooks: the network first. If that
+//   fails, or gives no answer in 5 seconds, the saved trip's page
+//   (`app/offline-trip`), in place: the address stays. Playbooks, which is public
+//   and only linked from the tab bar, waits for a real failure. `/offline-trip`
+//   itself is the saved copy first, so a weak signal does not hold its button.
+//   `/offline-status` answers with its own saved page. Sign-in, invites, shared
+//   pages, `/admin`, `/api` and `/monitoring` are left to the browser. The
+//   server's answer is never saved, so a redirect to sign-in never is. A 502, 503
+//   or 504 (a deploy, a gateway) is no answer. Maintenance mode's 503 says what it
+//   is in a header, and its notice is shown.
+// - Build files under `/_next/static/`, the saved copy first: their names change
+//   with their content. The page saves them as one set
+//   (`lib/offline/codeSet.ts`); this file only reads a set that is complete.
 //
 // **A listener is in the path of every request**, even one it declines
 // (KI-2026-10-09-e: the `pagehide` flush was lost on 13 of 20 reloads). Where the
@@ -46,14 +41,12 @@
 const CODE_PREFIX = "caesura-code-";
 // Written last into a set: without it the set is half saved and is not read.
 const COMPLETE = "/offline-complete";
-const SHELL = "/offline-shell";
+const SHELL = "/offline-trip";
 const NETWORK_WAIT_MS = 5000;
-const APP_ADDRESS = /^\/(?:home|plans|account|trips\/[^/]+)(?:\/|$)/;
-const HOME = "/home";
+const APP_ADDRESS = /^\/(?:$|(?:home|plans|account|trips\/[^/]+)(?:\/|$))/;
 const STATUS = "/offline-status";
 const PLAYBOOKS = /^\/playbooks(?:\/|$)/;
 const HASHED_FILE = /^\/_next\/static\//;
-const NAMED_FILE = /^\/(?:maplibre|icons|offline-covers)\//;
 const NO_ANSWER = [502, 503, 504];
 // Shared with `lib/offline/lastFailure.ts`.
 const LOG = "caesura-offline-log";
@@ -61,7 +54,7 @@ const LAST_PAGE = "/last-page";
 // Apart, so that a load that worked from the copy never replaces the one that showed nothing.
 const LAST_SAVED_PAGE = "/last-saved-page";
 const LAST_REQUEST = "/last-request";
-// Set by `lib/maintenance.ts`. A shell drawn over it would hide the notice and reload against it.
+// Set by `lib/maintenance.ts`. The saved trip drawn over it would hide the notice.
 const MAINTENANCE = "x-caesura-maintenance";
 
 self.addEventListener("install", (event) => {
@@ -102,7 +95,7 @@ async function savedSet() {
 async function savedFile(address) {
   try {
     const set = await savedSet();
-    // Vary is ignored: the shell answers for every address, and a build file is one file.
+    // Vary is ignored: the saved page answers for every address, and a build file is one file.
     return set ? await set.match(address, { ignoreVary: true }) : undefined;
   } catch {
     return undefined;
@@ -157,16 +150,10 @@ async function fromNetwork(request, failed) {
   }
 }
 
-async function pageLoad(request, address, copied, missed) {
+async function pageLoad(request, address, copied, missed, options) {
   const saved = await savedFile(address);
   // Nothing saved: the browser does what it always did, with no time limit of ours.
-  return saved ? networkFirst(request, saved, copied) : fromNetwork(request, missed);
-}
-
-/** A public page: `instead` stands in only for a load that failed (or, `timed`, got no answer), never a refused one. */
-async function publicPage(request, instead, copied, missed, timed) {
-  const shell = await savedFile(SHELL);
-  return shell ? networkFirst(request, instead(shell), copied, { timed, gateways: false }) : fromNetwork(request, missed);
+  return saved ? networkFirst(request, saved, copied, options) : fromNetwork(request, missed);
 }
 
 self.addEventListener("fetch", (event) => {
@@ -181,21 +168,15 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     const page = failed(LAST_PAGE);
     const copied = failed(LAST_SAVED_PAGE);
-    if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, copied, page));
+    if (url.pathname === SHELL) event.respondWith(savedFile(SHELL).then((saved) => saved ?? fromNetwork(request, page)));
+    else if (APP_ADDRESS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, copied, page));
     // Not noted: the page that shows the note would replace it with itself.
     else if (url.pathname === STATUS) event.respondWith(pageLoad(request, STATUS, () => undefined, () => undefined));
-    else if (url.pathname === "/") event.respondWith(publicPage(request, () => Response.redirect(new URL(HOME, self.location.href), 302), copied, page, true));
-    else if (PLAYBOOKS.test(url.pathname)) event.respondWith(publicPage(request, (shell) => shell, copied, page, false));
+    else if (PLAYBOOKS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, copied, page, { timed: false, gateways: false }));
     else if (self.navigator.onLine === false) page("left to the browser: the app does not open this address with no signal");
     return;
   }
-  if (HASHED_FILE.test(url.pathname)) {
-    event.respondWith(savedFile(request.url).then((saved) => saved ?? fromNetwork(request, failed(LAST_REQUEST))));
-  } else if (NAMED_FILE.test(url.pathname) && request.cache !== "no-store") {
-    event.respondWith(
-      savedFile(request.url).then((saved) => (saved ? networkFirst(request, saved, failed(LAST_REQUEST)) : fromNetwork(request, failed(LAST_REQUEST)))),
-    );
-  }
+  if (HASHED_FILE.test(url.pathname)) event.respondWith(savedFile(request.url).then((saved) => saved ?? fromNetwork(request, failed(LAST_REQUEST))));
 });
 
 // `/offline-status` asks which build this worker would open with. A worker from before this says nothing.

@@ -31,7 +31,17 @@ export function SavedNotebook({
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const page = trip.views.get(pageId);
-  if (page === undefined) return <Text variant="secondary">This notebook is not saved on this phone.</Text>;
+  if (page === undefined) {
+    // Listed, but its page was not kept. The heading is still what focus moves to.
+    return (
+      <>
+        <Heading level={2} ref={headingRef} tabIndex={-1}>
+          {trip.pages.find((listed) => listed.id === pageId)?.title ?? "Notebook"}
+        </Heading>
+        <Text variant="secondary">This notebook is not saved on this phone.</Text>
+      </>
+    );
+  }
   return (
     <>
       <Heading level={2} ref={headingRef} tabIndex={-1}>

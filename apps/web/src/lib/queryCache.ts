@@ -717,61 +717,7 @@ export type CachedReadOptions<T = unknown> = {
 export function cachedRead<T>(
   key: CacheKey,
   read: () => Promise<ApiResult<T>>,
-  options: CachedReadOptions<T> = {},
-): Promise<ApiResult<T>> {
-  const network = networkRead(key, read, options);
-  if (!shellReads || options.authoritative || options.keepWith !== undefined) return network;
-  return shellRead(key, network);
-}
-
-/**
- * **Reads in the offline shell** (M70): the server may neither answer nor fail, which is a weak
- * signal's usual shape, and a read that waits for it draws placeholders over a trip the phone holds.
- * So the device's copy answers at once, and a read with no copy fails after a few seconds, as it
- * would with no signal. The network read still runs and keeps what it brings.
- *
- * It stays on for as long as the shell is on screen: leaving it is a whole page load, and the server
- * answering is no promise that its other reads will. The session is read from a cookie, so it can
- * answer over a database that does not. Once it has, a read waits those few seconds for the network
- * before the copy stands in, since the shell may be held on screen over a good signal.
- */
-let shellReads = false;
-let shellServerAnswers = false;
-const SHELL_READ_WAIT_MS = 3_000;
-
-/** Turns the offline shell's reads on or off. */
-export function setShellReads(on: boolean): void {
-  shellReads = on;
-  shellServerAnswers = false;
-}
-
-/** Whether the server last answered the shell: the network is then asked before the copy. */
-export function setShellServerAnswers(answers: boolean): void {
-  shellServerAnswers = answers;
-}
-
-async function shellRead<T>(key: CacheKey, network: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
-  const none: ApiResult<T> = { ok: false, error: { status: 0, message: "No answer yet" } };
-  // A write's refill goes first, or a read straight after it answers from before it. Not for ever:
-  // a write whose body stalls holds the queue.
-  let queueTimer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([deviceWork, new Promise<void>((resolve) => (queueTimer = setTimeout(resolve, SHELL_READ_WAIT_MS)))]);
-  clearTimeout(queueTimer);
-  if (!shellServerAnswers) {
-    const kept = await answerFromDevice<T>(key);
-    if (kept !== null) return kept;
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), SHELL_READ_WAIT_MS)));
-  const result = await Promise.race([network, late]);
-  clearTimeout(timer);
-  return result ?? (await answerFromDevice<T>(key)) ?? notSaved(none);
-}
-
-function networkRead<T>(
-  key: CacheKey,
-  read: () => Promise<ApiResult<T>>,
-  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true, stored: unlayered }: CachedReadOptions<T>,
+  { dedupeMs = DEDUPE.NAVIGATION, authoritative = false, keepWith, inMemory = true, stored: unlayered }: CachedReadOptions<T> = {},
 ): Promise<ApiResult<T>> {
   const hit = entries.get(key);
   if (hit !== undefined && Date.now() - hit.storedAt < dedupeMs) {

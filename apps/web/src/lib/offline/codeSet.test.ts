@@ -45,7 +45,7 @@ function server(build: string, files: string[], override: Record<string, () => R
   return asked;
 }
 
-const FILES = ["/offline-shell", "/_next/static/chunks/a.js"];
+const FILES = ["/offline-trip", "/_next/static/chunks/a.js"];
 
 afterEach(() => void vi.unstubAllGlobals());
 
@@ -58,7 +58,7 @@ describe("saveCodeSet", () => {
     expect(await saveCodeSet(store)).toBe("saved");
     expect([...sets.keys()]).toEqual(["caesura-code-b2"]);
     expect(sets.get("caesura-code-b2")!.has(COMPLETE_URL)).toBe(true);
-    expect(sets.get("caesura-code-b2")!.get("/offline-shell")).toBe("b2 /offline-shell");
+    expect(sets.get("caesura-code-b2")!.get("/offline-trip")).toBe("b2 /offline-trip");
     // The chunk both builds have was copied, not fetched again.
     expect(asked).not.toContain("/_next/static/chunks/a.js");
   });
@@ -82,20 +82,20 @@ describe("saveCodeSet", () => {
     const { sets, store } = storage();
     server("b1", FILES);
     await saveCodeSet(store);
-    server("b2", FILES, { "/offline-shell": answer });
+    server("b2", FILES, { "/offline-trip": answer });
     expect(await saveCodeSet(store)).toBe("failed");
     expect(sets.get("caesura-code-b1")!.has(COMPLETE_URL)).toBe(true);
     expect(sets.get("caesura-code-b2")!.has(COMPLETE_URL)).toBe(false);
-    expect(sets.get("caesura-code-b2")!.has("/offline-shell")).toBe(false);
+    expect(sets.get("caesura-code-b2")!.has("/offline-trip")).toBe(false);
   });
 
   it("drops another build's half-saved set before saving, and keeps the whole one", async () => {
     const { sets, store } = storage();
     server("b1", FILES);
     await saveCodeSet(store);
-    server("b2", FILES, { "/offline-shell": () => new Response("", { status: 500 }) });
+    server("b2", FILES, { "/offline-trip": () => new Response("", { status: 500 }) });
     await saveCodeSet(store);
-    server("b3", FILES, { "/offline-shell": () => new Response("", { status: 500 }) });
+    server("b3", FILES, { "/offline-trip": () => new Response("", { status: 500 }) });
     await saveCodeSet(store);
     expect([...sets.keys()]).toEqual(["caesura-code-b1", "caesura-code-b3"]);
   });
@@ -103,10 +103,10 @@ describe("saveCodeSet", () => {
   // A rolling deploy: the new list from one container, the old page from the other.
   it("does not keep a shell that names another build", async () => {
     const { sets, store } = storage();
-    server("b2", FILES, { "/offline-shell": () => new Response("<html>b1</html>") });
+    server("b2", FILES, { "/offline-trip": () => new Response("<html>b1</html>") });
     expect(await saveCodeSet(store)).toBe("failed");
     expect(sets.get("caesura-code-b2")!.has(COMPLETE_URL)).toBe(false);
-    expect(sets.get("caesura-code-b2")!.has("/offline-shell")).toBe(false);
+    expect(sets.get("caesura-code-b2")!.has("/offline-trip")).toBe(false);
   });
 
   it("says how far the save has got, and when it is whole", async () => {
