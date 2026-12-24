@@ -4,6 +4,7 @@ import {
   aiStepQuotas,
   AI_MAX_STEPS_PER_REQUEST,
   consumeQuota,
+  coverLinkQuota,
   dailyPolicy,
   geocodeQuota,
   linkPreviewQuota,
@@ -420,6 +421,18 @@ describe("policy configuration", () => {
     expect([freePolicy?.perUser, paidPolicy?.perUser]).toEqual([free, paid]);
     expect([freePolicy?.global, paidPolicy?.global]).toEqual([global, global]);
     expect(paidPolicy?.name).toBe(freePolicy?.name);
+  });
+
+  // M69 D10: a person's covers from links, so the image proxy is not free hosting.
+  it("lets a person set 30 covers from links an hour, on any plan, and another person their own 30", async () => {
+    expect(coverLinkQuota()[0]?.perUser).toBe(30);
+    const counters = fakeCounters();
+    const now = new Date("2026-12-21T12:00:00.000Z");
+    const link = (user: string, at = now) => consumeQuota(coverLinkQuota(), user, counters, at);
+    for (let i = 0; i < 30; i += 1) expect((await link("a")).allowed).toBe(true);
+    expect(await link("a")).toEqual(expect.objectContaining({ allowed: false, reason: "user" }));
+    expect((await link("b")).allowed).toBe(true);
+    expect((await link("a", new Date("2026-12-21T13:00:00.000Z"))).allowed).toBe(true);
   });
 
   it("sizes the Unsplash globals under production's 5,000 an hour, both windows filled", () => {

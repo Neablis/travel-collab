@@ -48,7 +48,7 @@ function serve() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL, init?: RequestInit) => {
-      const href = String(url);
+      const href = new URL(String(url), "http://localhost").pathname;
       if (href === "/api/account/mfa/factors") return new Response(JSON.stringify(status), { status: 200 });
       if (init?.method === "PATCH") {
         const body = JSON.parse(String(init.body)) as { name: string };

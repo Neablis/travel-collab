@@ -94,9 +94,15 @@ function TripStatusProbe() {
   return <span data-testid="tripStatus">{trip?.status ?? "none"}</span>;
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
+  // Session, plan and referral reads on the side go through `send()` to the page's own origin,
+  // which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   pushMock.mockReset();
   sendTripCommandMock.mockReset();
   sendTripCommandBatchMock.mockReset();
@@ -878,5 +884,21 @@ describe("TripHeader — a change in People re-reads the trip", () => {
 
     await waitFor(() => expect(setTravellingMock).toHaveBeenCalledWith("x", "dev-bob", false));
     await waitFor(() => expect(vi.mocked(fetchTripDetail).mock.calls.length).toBe(detailReads + 1));
+  });
+});
+
+// M69 part 10 (D4): with no signal the board is read-only, and the header says why.
+describe("TripHeader with no signal", () => {
+  const setOnLine = (value: boolean) => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+    act(() => void window.dispatchEvent(new Event(value ? "online" : "offline")));
+  };
+  afterEach(() => setOnLine(true));
+
+  it("says Reconnect to edit to an editor, not that they are a viewer", async () => {
+    await renderHeader();
+    setOnLine(false);
+    expect(screen.getByText("Reconnect to edit")).toBeTruthy();
+    expect(screen.queryByText("Viewer")).toBeNull();
   });
 });

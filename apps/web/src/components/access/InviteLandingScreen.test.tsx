@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: pushMock }) }));
 const signInMock = vi.fn();
 vi.mock("next-auth/react", () => ({ signIn: (...args: unknown[]) => signInMock(...args) }));
 
+const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 const fetchInviteLandingMock = vi.fn();
 const fetchInvitePreviewMock = vi.fn();
 const acceptInviteMock = vi.fn();
@@ -111,7 +112,8 @@ beforeEach(() => {
   fetchInvitePreviewMock.mockReset().mockResolvedValue({ ok: true, value: preview });
   acceptInviteMock.mockReset().mockResolvedValue({ ok: true, value: { tripId } });
   // The signed-out Join re-banks the admission cookie with a HEAD of the page.
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(null)));
+  fetchMock.mockReset().mockImplementation(async () => new Response(null));
+  vi.stubGlobal("fetch", fetchMock);
 });
 
 describe("InviteLandingScreen — a pending invite", () => {
@@ -204,6 +206,10 @@ describe("InviteLandingScreen — a pending invite", () => {
     await waitFor(() => expect(signInMock).toHaveBeenCalledWith("google", { callbackUrl: "/invite/tok" }));
     expect(acceptInviteMock).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("pending_invite_join")).toContain('"token":"tok"');
+    // The admission cookie is re-banked by a HEAD of this landing, not a GET or a POST.
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toMatch(/\/invite\/tok$/);
+    expect(init?.method).toBe("HEAD");
   });
 
   it("signed out with no Google provider, Join goes through the sign-in screen instead", async () => {

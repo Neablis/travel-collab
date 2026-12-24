@@ -2,6 +2,7 @@
 
 import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
 import { setSignedInHint } from "@/lib/sessionHint";
+import { send } from "@/lib/net";
 
 export type SessionUser = { id?: string | null; name?: string | null; email?: string | null };
 
@@ -159,8 +160,7 @@ function useResolvedSession(
     let cancelled = false;
     void (async () => {
       try {
-        // eslint-disable-next-line no-restricted-globals -- Auth.js's own session endpoint, not an app route; it answers in Auth.js's shape, not ApiResult's
-        const response = await fetch("/api/auth/session", { credentials: "same-origin" });
+        const response = await send({ path: "/api/auth/session", credentials: "same-origin" });
         if (!response.ok) throw new Error(`Session request failed: ${response.status}`);
         const session = (await response.json()) as { user?: SessionUser | null } | null;
         if (!cancelled) setUser(session?.user ?? null);

@@ -23,7 +23,9 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
+import { subscribeRetriedWrites } from "@/lib/net";
 import { cachedRead, invalidate, writesOpen, writesSettled } from "@/lib/queryCache";
+import { useWarmTrip } from "@/lib/offline/warm";
 import { tripKeys } from "@/lib/queryKeys";
 import {
   activeDetail,
@@ -42,6 +44,9 @@ import { firstDataSpent, primeTripSeed, seedFrom, spendFirstData, type TripFirst
 import { placeGhosts } from "@/lib/suggestionOverlay";
 import { ProposalPreviewProvider } from "./ProposalPreview";
 import { boardMode } from "@/lib/tripRole";
+import { RECONNECT_TO_EDIT } from "@/lib/net";
+import { writeModeFor } from "@/lib/offline/policy";
+import { useOnline } from "@/lib/useOnline";
 import { headSeqOf, useTripBroadcast } from "./broadcast";
 import { draftStops, enqueueDraft } from "./draftQueue";
 import { drainAfter, sendUnit } from "./queueDrain";
@@ -114,6 +119,8 @@ export function TripProvider({
     seed === null ? null : { confirmed: { detail: seed.detail, history: seed.history }, pending: [] },
   );
   const [status, setStatus] = useState<Status>(seed === null ? "loading" : "ready");
+  // The device keeps a trip in the window, filled from here once it has loaded (ADR-098). The window is the policy's.
+  useWarmTrip(tripId, status === "ready");
   const [error, setError] = useState<string | null>(null);
   // From here to `inviteOut`, a seed starts the state `adoptAccess` below would
   // set from the same read — on the first render, so a viewer's first HTML is
@@ -358,8 +365,13 @@ export function TripProvider({
   // for a suggester and every consumer keeps hiding its control until it opts
   // in to suggest mode through `canEditBoard`.
   const mode = myRole === null ? "write" : boardMode(myRole);
-  const readOnly = mode !== "write";
-  const canEditBoard = mode !== "read";
+  // With no signal the board reads and does not edit (D4): whether it may is the policy table's say, the
+  // same row `send()` consults, so this folds into `readOnly` rather than adding a second rule.
+  const hasSignal = useOnline();
+  // A viewer is read-only either way, and is told that rather than to reconnect.
+  const offline = !hasSignal && mode !== "read" && writeModeFor("units", [])?.mode === "refuse";
+  const readOnly = mode !== "write" || offline;
+  const canEditBoard = mode !== "read" && !offline;
   // Read by the unload paths below, which are registered once and must see the
   // mode as it is when the page goes, not as it was when they were made.
   const suggesting = useRef(false);
@@ -476,6 +488,10 @@ export function TripProvider({
 
   // Suggest mode enqueues exactly as write mode does; only the sender differs.
   const runDispatch = useCallback((commands: BatchableCommand[]): DispatchResult => {
+    if (offline) {
+      setError(RECONNECT_TO_EDIT);
+      return { ok: false, message: RECONNECT_TO_EDIT };
+    }
     if (mode === "read") {
       setError(refusal);
       return { ok: false, message: refusal };
@@ -534,7 +550,7 @@ export function TripProvider({
     setError(null);
     setOptimistic(result.state);
     return { ok: true };
-  }, [mode, refusal]);
+  }, [mode, refusal, offline]);
 
   // ---- M13 link 2: a co-traveller's edits arrive ------------------------
   //
@@ -607,6 +623,8 @@ export function TripProvider({
     return result.ok ? result.value : null;
   }, [tripId, onRemoteChange, adoptAccess]);
   const refreshAccess = useCallback(() => void reloadAccess(), [reloadAccess]);
+  // A write the save light's Retry landed has no screen waiting on it to ask for this.
+  useEffect(() => subscribeRetriedWrites(tripKeys.all(tripId), refreshAccess), [tripId, refreshAccess]);
 
   // The poll's `accessRev`, against the baseline `adoptAccess` seeded from the
   // access read itself (W22).
@@ -650,6 +668,10 @@ export function TripProvider({
     async (command: BoardCommand): Promise<DispatchResult> => {
       // History commands need "editor" (W13), so a suggester is refused them
       // as a viewer is; anything else is runDispatch's to decide.
+      if (offline) {
+        setError(RECONNECT_TO_EDIT);
+        return { ok: false, message: RECONNECT_TO_EDIT };
+      }
       if (readOnly && (mode === "read" || HISTORY_TYPES.has(command.type))) {
         setError(refusal);
         return { ok: false, message: refusal };
@@ -713,7 +735,7 @@ export function TripProvider({
     // this callback no longer has to be rebuilt on every queue change — and
     // one fewer render-time value closed over is one fewer way to read a
     // stale one.
-    [runDispatch, exit, readOnly, mode, refusal, onRemoteChange],
+    [runDispatch, exit, readOnly, mode, refusal, offline, onRemoteChange],
   );
 
   // ---- KI-5: the queue outlives the page ---------------------------------
@@ -1040,6 +1062,7 @@ export function TripProvider({
         readOnly,
         boardMode: mode,
         canEditBoard,
+        offlineReason: offline ? RECONNECT_TO_EDIT : null,
         draft,
         noteInvites,
         access,

@@ -11,6 +11,7 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Text } from "@/components/ui/text";
 import { relativeDays } from "./TokensSection";
 import { ScopeSummary, ShowAllToggle, useActiveOnly } from "./securityList";
+import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // **Account → Security → Connected apps** (M55 D10, moved by part 6): every
 // app a person let act as them through OAuth, such as Claude, and Disconnect.
@@ -70,8 +71,7 @@ export function ConnectedAppsSection() {
 
   useEffect(() => {
     let live = true;
-    // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-    fetch("/api/account/connected-apps")
+    send({ path: "/api/account/connected-apps" })
       .then((res) => (res.ok ? (res.json() as Promise<{ apps: ConnectedApp[] }>) : null))
       .then((body) => {
         if (!live) return;
@@ -88,8 +88,7 @@ export function ConnectedAppsSection() {
     setBusy(true);
     setError(null);
     try {
-      // eslint-disable-next-line no-restricted-globals -- an app API call with no client helper yet; moves onto the client with the collapse still open in KI-2026-09-05-q
-      const res = await fetch(`/api/account/connected-apps/${app.grantId}`, { method: "DELETE" });
+      const res = await send({ path: `/api/account/connected-apps/${app.grantId}`, method: "DELETE" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT });
       if (!res.ok) throw new Error(String(res.status));
       // The route answers no body: the revoke is the fact, recorded here as the server did.
       const revokedAt = new Date().toISOString();

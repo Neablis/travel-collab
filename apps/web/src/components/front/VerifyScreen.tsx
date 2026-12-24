@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { signOut } from "next-auth/react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -12,7 +11,7 @@ import { CodeEntryForm, type CodeKind } from "@/components/account/CodeEntryForm
 import { FrontDoorHeader } from "@/components/front/FrontDoorHeader";
 import { checkWithCode, checkWithPasskey, type CodeCheck, type PasskeyCheck } from "@/lib/mfaClient";
 import { recordActivity } from "@/lib/pwaLock";
-import { clearSignedInHint } from "@/lib/sessionHint";
+import { signOutHere } from "@/lib/signOutHere";
 
 // The second step after Google (M62 D3a). It opens with the passkey prompt already
 // up, so on a phone the whole step is one Face ID; if the prompt is closed, the
@@ -178,8 +177,7 @@ export function VerifyScreen({ callbackUrl }: { callbackUrl: string }) {
             size="sm"
             className="self-center"
             onClick={() => {
-              clearSignedInHint();
-              void signOut({ callbackUrl: "/" });
+              signOutHere(null);
             }}
           >
             Sign out

@@ -31,7 +31,7 @@ import { SettingsSheet } from "./SettingsSheet";
 import { TripMetaPill, tripCounts, tripDateRange } from "./TripMetaPill";
 import { BudgetChip } from "./BudgetChip";
 import { AddCoverLine } from "@/components/cover/CoverMenu";
-import { COVER_BAND, TripCoverBanner } from "./cover/TripCoverBanner";
+import { COVER_BAND, coverIdentity, TripCoverBanner } from "./cover/TripCoverBanner";
 import { useTripCover } from "./cover/useTripCover";
 import { useTripSeed } from "./context/tripSeed";
 import { HOME_PATH } from "@/lib/homePath";
@@ -115,6 +115,7 @@ export function TripHeader({
     preview,
     readOnly,
     canEditBoard,
+    offlineReason,
     boardMode,
     accessUnknown,
     draft,
@@ -137,6 +138,9 @@ export function TripHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   // *Add cover*, where focus goes once the band's *Remove* has taken the band away.
   const addCover = useRef<HTMLButtonElement>(null);
+  // The cover whose removal the server refused, by what makes it that cover (`coverIdentity`): the
+  // band that sent it is gone with the cover, and a re-read hands back an equal cover as a new object.
+  const [removalRefused, setRemovalRefused] = useState<string | null>(null);
   // The phone's overflow menu opens what an item names only once it has
   // closed. Radix hands focus back to the menu's trigger as it closes, and a
   // popover or sheet opened in the same tick reads that focus as a click
@@ -290,7 +294,8 @@ export function TripHeader({
           the invite flow already uses. */}
       {/* A suggester is `readOnly` too (W8) but not a viewer: their
           badge is their role word (W24). */}
-      {readOnly && <Badge variant="info">{boardMode === "suggest" ? "Suggester" : "Viewer"}</Badge>}
+      {/* With no signal an editor is read-only too, and it is the signal they lack, not the role. */}
+      {readOnly && <Badge variant="info">{offlineReason ?? (boardMode === "suggest" ? "Suggester" : "Viewer")}</Badge>}
       {/* A suggester's unsent draft, said where it is seen from anywhere
           on the board (W70; Mitchell's production test, 2026-10-04). The
           save light cannot say it: it counts a draft as nothing (W38),
@@ -366,8 +371,14 @@ export function TripHeader({
           tripId={tripId}
           cover={cover}
           onChangeCover={coverEditable ? openCoverPicker : undefined}
-          // The band is gone with the cover; its stand-in takes focus.
-          onRemoved={() => requestAnimationFrame(() => addCover.current?.focus())}
+          // The band is gone with the cover; its stand-in takes focus. A refusal brings the band back,
+          // as a new one, which is told why.
+          onRemoved={() => {
+            setRemovalRefused(null);
+            requestAnimationFrame(() => addCover.current?.focus());
+          }}
+          onRemoveRefused={(refused) => setRemovalRefused(coverIdentity(refused))}
+          removalRefused={removalRefused !== null && cover != null && removalRefused === coverIdentity(cover)}
           sentinelRef={setCoverSentinel}
         />
       )}

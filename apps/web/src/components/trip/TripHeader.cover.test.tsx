@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CoverCandidate } from "@tc/contracts";
+import type { CoverCandidate, TripCover } from "@tc/contracts";
 import { historyFixture, tripCoverFactory, tripDetailFixture } from "@tc/factories";
 import { makeCoverHandlers } from "@/mocks/handlers";
 
@@ -27,7 +27,9 @@ vi.mock("@/lib/apiClient", async (orig) => {
 import { TripProvider } from "@/components/trip/context/TripProvider";
 import { EditorHost } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
-import { cachedRead, peekCached } from "@/lib/queryCache";
+import { cachedRead, peekCached, primeCached } from "@/lib/queryCache";
+import { clearSendFailures } from "@/lib/net";
+import { SaveLightMark, SaveLightProvider } from "@/components/SaveLight";
 import { coverKeys } from "@/lib/queryKeys";
 import { setViewportMatches } from "../../../vitest.setup";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
@@ -151,30 +153,138 @@ describe("TripHeader — the cover band", () => {
     await waitFor(() => expect(band()!.matches(":focus")).toBe(true));
   });
 
-  it("removes the cover from the menu, leaving Add cover in its place with focus on it", async () => {
-    let cleared = 0;
-    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs" }), onClear: () => cleared++ }));
+  /** A DELETE that stays unanswered until `release`, then answers `status`. */
+  function heldDelete(status: number) {
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.delete(`/api/trips/${TRIP}/cover`, async () => {
+        await open;
+        return status === 200 ? HttpResponse.json({}) : HttpResponse.json({ error: "internal error" }, { status });
+      }),
+    );
+    return release;
+  }
+
+  it("removes the cover from the menu at once, with focus on Add cover before the server has answered", async () => {
+    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs" }) }));
+    const release = heldDelete(200);
     await renderHeader();
     await choose("Remove");
     await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
-    expect(cleared).toBe(1);
+    // Not on <body>: the band's own controls went with it, and the answer is still out.
+    await waitFor(() => expect(addCover()!.matches(":focus")).toBe(true));
+    release();
     await waitFor(() => expect(addCover()!.matches(":focus")).toBe(true));
   });
 
-  // Review of PR 585: a failed Remove's alert outlived the cover it was about,
-  // and still showed over a reframed or a new photo.
-  it("drops a failed Remove's alert once a later save succeeds", async () => {
+  // Exit gate "covers are optimistic": a write the server could not take comes
+  // back off, and the save light offers it again.
+  it.each([
+    ["a new position", "patch" as const],
+    ["a removal", "delete" as const],
+  ])("offers Retry on the save light for %s that failed, and Retry sends it again", async (_, method) => {
     server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
-    server.use(http.delete(`/api/trips/${TRIP}/cover`, () => HttpResponse.json({ error: "internal error" }, { status: 500 })));
+    let failing = true;
+    let sent = 0;
+    server.use(
+      http[method](`/api/trips/${TRIP}/cover`, () => {
+        sent++;
+        if (failing) return HttpResponse.json({ error: "no" }, { status: 500 });
+        return method === "delete"
+          ? HttpResponse.json({})
+          : HttpResponse.json({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 31 }) });
+      }),
+    );
+    render(
+      <SaveLightProvider>
+        <SaveLightMark />
+        <TripProvider tripId={TRIP}>
+          <EditorHost>
+            <TripHeader tripId={TRIP} />
+          </EditorHost>
+        </TripProvider>
+      </SaveLightProvider>,
+    );
+    if (method === "delete") await choose("Remove");
+    else {
+      await choose("Reposition");
+      await userEvent.keyboard("{ArrowUp}{Enter}");
+    }
+    const retry = await screen.findByRole("button", { name: "Retry saving 1 change" });
+    // Rolled back while it waits.
+    expect((await screen.findByRole("img", { name: "Lake roofs" })).style.objectPosition).toBe("center 30%");
+
+    failing = false;
+    await userEvent.click(retry);
+    await waitFor(() => expect(sent).toBe(2));
+    if (method === "delete") await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
+    else await waitFor(() => expect(screen.getByRole("img", { name: "Lake roofs" }).style.objectPosition).toBe("center 31%"));
+    expect(screen.queryByRole("button", { name: /Retry saving/ })).toBeNull();
+    clearSendFailures();
+  });
+
+  // Review of PR 585: a failed Remove's alert outlived the cover it was about, and still showed over
+  // a reframed or a new photo. Since M69 a Remove is optimistic: the band goes the moment it is sent,
+  // and a refusal brings the same cover back, says so on it, and puts focus back on it.
+  it("brings the cover back when a Remove is refused, says so, and a later save clears it", async () => {
+    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
+    const release = heldDelete(500);
     await renderHeader();
     await choose("Remove");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn’t remove/);
+    await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
+    expect(addCover()).not.toBeNull();
+
+    release();
+    expect(await screen.findByRole("img", { name: "Lake roofs" })).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t remove the cover.");
+    await waitFor(() => expect(band()!.matches(":focus")).toBe(true));
 
     await choose("Reposition");
     await userEvent.keyboard("{ArrowUp}{Enter}");
     await waitFor(() => expect(screen.queryByRole("slider", { name: "Cover position" })).toBeNull());
     expect(screen.getByRole("img", { name: "Lake roofs" }).style.objectPosition).toBe("center 31%");
-    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  // PR 897 re-review: the notice was tied to the very cover object the click held, so a refusal that
+  // landed alongside a fresh read of the same cover (a new object, equal content) showed nothing.
+  it("still says a refused Remove failed when the cover is read again meanwhile", async () => {
+    server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 30 }) }));
+    const release = heldDelete(500);
+    await renderHeader();
+    await choose("Remove");
+    await waitFor(() => expect(screen.queryByRole("img", { name: "Lake roofs" })).toBeNull());
+
+    release();
+    await screen.findByRole("alert");
+    const current = peekCached<TripCover>(coverKeys.trip(TRIP))!;
+    act(() => primeCached(coverKeys.trip(TRIP), structuredClone(current)));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t remove the cover.");
+  });
+
+  // PR 897 review: the same, for a refused position.
+  it("still says a refused position failed when the cover is read again meanwhile", async () => {
+    const cover = tripCoverFactory.build({ alt: "Lake roofs", position: 30 });
+    server.use(...makeCoverHandlers({ cover }));
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.patch(`/api/trips/${TRIP}/cover`, async () => {
+        await open;
+        return HttpResponse.json({ error: "no" }, { status: 500 });
+      }),
+    );
+    await renderHeader();
+    await choose("Reposition");
+    await userEvent.keyboard("{ArrowUp}{Enter}");
+    act(() => primeCached(coverKeys.trip(TRIP), structuredClone(cover)));
+
+    release();
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t save the position.");
+    clearSendFailures();
   });
 
   // Decision 10 amended: hovering the top of the header shows *+ Add cover*,
@@ -246,6 +356,31 @@ describe("TripHeader — the cover band", () => {
       expect(sent).toEqual([{ position: 39 }]);
       expect(photo("Lake roofs").style.objectPosition).toBe("center 39%");
       expect(band()).not.toBeNull();
+    });
+
+    // M69 part 6: `send()` has moved the cached cover, so the mode closes on Enter and the band
+    // sits at the new position while the server is still thinking.
+    it("closes on Enter at the new position before the server has answered", async () => {
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      server.use(...makeCoverHandlers({ cover: tripCoverFactory.build({ alt: "Lake roofs", position: 50 }) }));
+      server.use(
+        http.patch(`/api/trips/${TRIP}/cover`, async () => {
+          await gate;
+          return HttpResponse.json({ error: "no" }, { status: 500 });
+        }),
+      );
+      await renderHeader();
+      await choose("Reposition");
+      await userEvent.keyboard("{ArrowDown}{Enter}");
+
+      await waitFor(() => expect(screen.queryByRole("slider", { name: "Cover position" })).toBeNull());
+      expect(photo("Lake roofs").style.objectPosition).toBe("center 49%");
+      answer();
+      // Refused: the band goes back to where it was.
+      await waitFor(() => expect(photo("Lake roofs").style.objectPosition).toBe("center 50%"));
     });
 
     it("puts the photo back on Esc, sending nothing", async () => {

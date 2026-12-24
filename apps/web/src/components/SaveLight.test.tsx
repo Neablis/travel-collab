@@ -1,6 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearSendFailures, send } from "@/lib/net";
+import { conflicts } from "@/lib/offline/conflicts";
+import { outbox } from "@/lib/offline/outbox";
+import { memoryAdapter } from "@/lib/offline/store";
+import * as device from "@/lib/offline/device";
+import { clearQueryCache, peekCached, primeCached } from "@/lib/queryCache";
 import { SaveLightMark, SaveLightProvider, usePublishSaveState, type SaveState } from "./SaveLight";
 
 afterEach(cleanup);
@@ -28,6 +35,28 @@ function renderLight(sync: SaveState | null, opts: { publisherMounted?: boolean 
 }
 
 describe("SaveLightMark", () => {
+  // M69 part 10: a write waiting in the outbox is not saved, and the light must not say it is.
+  it("says Saved on this device while a write waits in the outbox", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct");
+    vi.spyOn(device, "deviceStore").mockResolvedValue({ adapter } as never);
+    renderLight(null);
+    await act(async () => void (await outbox.enqueue("trip:t:page:p", { path: "/p", method: "PATCH", headers: {}, body: "{}" }, {})));
+    expect(screen.getByRole("status").textContent).toBe("Saved on this device");
+    await act(async () => {
+      await outbox.replay(async () => ({ kind: "sent", body: null }), async () => true);
+    });
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  });
+
+  // A refused write leaves the outbox for a record only its own page shows.
+  it("counts writes waiting for a choice, rather than saying all is saved", async () => {
+    renderLight(null);
+    await act(async () => void (await conflicts.record({ key: "trip:t:page:p", kind: "refused", mine: {}, base: null, message: "no", at: "2026-12-21T00:00:00.000Z", adopted: false })));
+    expect(screen.getByRole("status").textContent).toBe("1 change needs your choice");
+    conflicts.forget();
+  });
+
   it("rests as a link home, with nothing to announce but 'All changes saved'", () => {
     renderLight(null);
 
@@ -224,5 +253,145 @@ describe("SaveLightMark", () => {
     // should lose the light, not the header.
     render(<SaveLightMark />);
     expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  });
+});
+
+// ADR-099 decision 3: an optimistic write `send()` could not confirm has left the screen,
+// and what the person did is still unsent, so the one light says so and Retry sends it again.
+describe("a write send() could not confirm", () => {
+  const key = "cover:trip:t1";
+  const COVER = { source: "url", url: "https://x.test/a.jpg", position: 50 };
+  const WRITE = {
+    request: { path: "/api/trips/t1/cover", method: "PATCH", body: JSON.stringify({ position: 80 }) },
+    options: { family: "cover", affects: [{ key }] },
+  } as const;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearSendFailures();
+    clearQueryCache();
+  });
+
+  it("reports Couldn't save, with Retry, and Retry sends the write again", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    renderLight(null);
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+
+    await act(async () => {
+      await send(WRITE.request, WRITE.options);
+    });
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change not sent");
+    // The screen already lost the change: the light is what says it was not saved.
+    expect(peekCached(key)).toEqual(COVER);
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 1 change" }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("link", { name: "Caesura" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  });
+
+  it("adds to what the screen itself reports, and Retry sends both", async () => {
+    const screenRetry = vi.fn();
+    primeCached(key, COVER);
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    renderLight({ unsent: 2, failure: null, retry: screenRetry });
+
+    await act(async () => {
+      await send(WRITE.request, WRITE.options).catch(() => {});
+    });
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 3 changes not sent");
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 3 changes" }));
+    expect(screenRetry).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // PR 897 review: a slow optimistic write (a cover, a member) read "All changes saved" while unconfirmed.
+  it("is saving while an optimistic write has no answer", async () => {
+    let answer!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    renderLight(null);
+    let sending!: Promise<unknown>;
+    act(() => {
+      sending = send({ path: "/api/x", method: "PATCH" }, { family: "cover", affects: [{ key: "k" }] });
+    });
+    expect(screen.getByRole("status").textContent).toBe("Saving…");
+    await act(async () => {
+      answer(new Response("{}", { status: 200 }));
+      await sending;
+    });
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+    vi.unstubAllGlobals();
+  });
+
+  it("says why a retried write was refused, and lets it be dismissed", async () => {
+    const answers = [new Response("{}", { status: 500 }), new Response(JSON.stringify({ error: "no access" }), { status: 403 })];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+    renderLight(null);
+    await act(async () => {
+      await send({ path: "/api/x", method: "PATCH" }, { family: "cover", affects: [{ key: "k" }] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 1 change" }));
+    const dismiss = await screen.findByRole("button", { name: "Dismiss 1 refused change" });
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change refused: no access");
+    await userEvent.click(dismiss);
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+    vi.unstubAllGlobals();
+    clearSendFailures();
+  });
+
+  // PR 897 review: Retry over one refused and one retryable write let the refused one go unread.
+  it("keeps a refused write, and its reason, through a Retry of the others", async () => {
+    const refused = new Response(JSON.stringify({ error: "no access" }), { status: 403 });
+    const down = () => new Response("{}", { status: 500 });
+    const answers = [down(), down(), refused, down(), new Response("{}", { status: 200 })];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+    renderLight(null);
+    await act(async () => {
+      await send({ path: "/api/a", method: "PATCH" }, { family: "cover", affects: [{ key: "a" }] });
+      await send({ path: "/api/b", method: "PATCH" }, { family: "cover", affects: [{ key: "b" }] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 2 changes" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Retry saving 2 changes" }));
+    expect(await screen.findByRole("button", { name: "Dismiss 1 refused change" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change refused: no access");
+    vi.unstubAllGlobals();
+    clearSendFailures();
+  });
+
+  it("does not dismiss a refused write on a Retry that is for the screen's own failure", async () => {
+    const answers = [new Response("{}", { status: 500 }), new Response(JSON.stringify({ error: "no access" }), { status: 403 })];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+    const screenRetry = vi.fn();
+    const view = renderLight(null);
+    await act(async () => {
+      await send({ path: "/api/x", method: "PATCH" }, { family: "cover", affects: [{ key: "k" }] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 1 change" }));
+    await screen.findByRole("button", { name: "Dismiss 1 refused change" });
+    view.rerender(
+      <SaveLightProvider>
+        <SaveLightMark />
+        <Publisher sync={{ unsent: 1, failure, retry: screenRetry }} />
+      </SaveLightProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry saving 2 changes" }));
+    expect(screenRetry).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <SaveLightProvider>
+        <SaveLightMark />
+      </SaveLightProvider>,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Couldn't save — 1 change refused: no access");
+    vi.unstubAllGlobals();
+    clearSendFailures();
   });
 });

@@ -13,6 +13,7 @@ import { addActivityCommand } from "@/components/board/activityCommands";
 import { editActivityCommands } from "@/components/board/editActivityCommands";
 import { ActivityConflicts } from "@/components/trip/editor/ActivityConflicts";
 import { useEditor } from "@/components/trip/context/EditorHost";
+import { RECONNECT_TO_EDIT } from "@/lib/net";
 import { useTrip, type DispatchResult } from "@/components/trip/context/TripProvider";
 import { peopleNamesOf, personasOf } from "@/components/pages/people";
 import { dayLabel } from "@/lib/dates";
@@ -42,15 +43,21 @@ import { cn } from "@/lib/cn";
 export function ActivityEditorSheet() {
   const { state, close, returnFocus } = useEditor();
   const { activeTrip, dispatch, dispatchBatch, canEditBoard, boardMode, access, myRole } = useTrip();
+  const open = state.mode !== null;
+  // A form already open stays, with Save held, when the board stops being editable for a reason
+  // other than the role (the signal dropped): swapping it for the read-only view would unmount it
+  // and lose what was typed. A role that now only reads does swap it.
+  const [hadForm, setHadForm] = useState(false);
+  if (hadForm !== (open && (hadForm || canEditBoard))) setHadForm(!hadForm);
+  const held = hadForm && !canEditBoard && boardMode !== "read";
   // Opted in to suggest mode (W8): a suggester's save joins their draft, so
   // only a reader gets the read-only sheet.
-  const readOnly = !canEditBoard;
+  const readOnly = !canEditBoard && !held;
   // From the provider's live access (W18), which is re-read on every access
   // change, so someone who joins while the page is open is named here as in
   // People. `usePeople()` read it once, and named them "Traveler 2".
   const people = access === null ? null : peopleNamesOf(access.members);
 
-  const open = state.mode !== null;
   // A viewer never gets the form. This is the backstop for every caller of
   // `openEdit` the board surface does not own — MapLens, TimelineLens and
   // CalendarLens all raise the sheet, and all three are outside this change's
@@ -314,8 +321,14 @@ export function ActivityEditorSheet() {
           {refusal} Nothing was saved.
         </Banner>
       )}
+      {held && (
+        <Banner variant="info" className="mb-3">
+          {RECONNECT_TO_EDIT}
+        </Banner>
+      )}
       {open && !readOnly && (
         <ActivityEditor
+          submitDisabled={held}
           // Edit mode's key includes whether the real activity has loaded
           // yet, not just its id — activeTrip is null only during a trip's
           // very first fetch (TripProvider never nulls it out again once

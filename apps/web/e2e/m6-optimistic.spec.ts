@@ -1,6 +1,10 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
 import { openPlan, createEmptyTripViaWizard } from "./helpers";
 import { e2eTripName } from "./tripNames";
+
+/** The save light, by the name it carries: the offline bar's status region (always mounted in the shell) has none. */
+const saveLight = (page: Page) => page.getByRole("status", { name: /^(Saving…|All changes saved|Couldn't save)/ });
 
 test("optimistic add renders instantly and persists", async ({ page }) => {
   // Distinct prefix from other specs' trip names — parallel workers share the
@@ -79,7 +83,7 @@ test("a rejected change stays visible, shows an error, and can be retried", asyn
   await expect(days).toHaveCount(before + 1);
   await expect(page.getByText("boom")).toBeVisible();
   // The failure is visible in the sync indicator, with a way out of it.
-  await expect(page.getByRole("status")).toHaveAttribute("aria-label", /Couldn't save/);
+  await expect(saveLight(page)).toHaveAttribute("aria-label", /Couldn't save/);
   const retry = page.getByRole("button", { name: /^Retry saving/ });
   await expect(retry).toBeVisible();
 
@@ -95,7 +99,7 @@ test("a rejected change stays visible, shows an error, and can be retried", asyn
   );
   await retry.click();
   await retried;
-  await expect(page.getByRole("status")).toHaveAttribute("aria-label", "All changes saved");
+  await expect(saveLight(page)).toHaveAttribute("aria-label", "All changes saved");
 
   // The strong check: reload discards all in-memory optimistic state, so a day
   // still here came from the server's event log, not the client's prediction.

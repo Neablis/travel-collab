@@ -91,8 +91,14 @@ function menuItems(): string[] {
   return screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
+  // Plan and referral reads a screen makes on the side (`useAiEntitled`, `useReferralLink`) go through
+  // `send()` to the page's own origin, which the unit lane refuses; answer them with a refusal.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   meId = "dev-alice";
   chosenColor = null;
   tripOnline = null;
@@ -614,6 +620,131 @@ describe("PeopleSection", () => {
     });
   });
 
+  // M69: these dialogs close on confirm, so another can be opened while the first write is still out.
+  describe("a write still out", () => {
+    const refusedRemove = { ok: false as const, error: { status: 403, message: "not yours to remove" } };
+
+    async function removeBobHeld() {
+      let answer!: (value: unknown) => void;
+      removeMemberMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      openMenu("bob@example.com");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove from trip…" }));
+      await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+      return (value: unknown) => act(async () => answer(value));
+    }
+
+    it("leaves a second dialog usable, and open when the first write answers", async () => {
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Alice");
+      const answer = await removeBobHeld();
+
+      openMenu("cara@example.com");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Revoke invite…" }));
+      const revoke = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Revoke" });
+      expect(revoke().hasAttribute("disabled")).toBe(false);
+
+      await answer({ ok: true, value: access({ members: [alice] }) });
+      await userEvent.click(revoke());
+      expect(revokeTripInviteMock).toHaveBeenCalledWith(tripId, invite.inviteId);
+    });
+
+    it("keeps a refusal on screen when a write started before it succeeds after it", async () => {
+      let travelled!: (value: unknown) => void;
+      setTravellingMock.mockReturnValue(new Promise((resolve) => (travelled = resolve)));
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Alice");
+      const answer = await removeBobHeld();
+      openMenu("Alice");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+
+      await answer(refusedRemove);
+      await act(async () => travelled({ ok: true, value: access() }));
+
+      expect(screen.getByText("not yours to remove")).toBeTruthy();
+    });
+
+    it("keeps a guest refusal on screen when a write started before it succeeds after it", async () => {
+      const guests: Guest[] = ["Grandma", "Uncle"].map((name, at) => ({
+        guestId: `guest_${at}`,
+        tripId,
+        name,
+        travelling: true,
+        linkedUserId: null,
+        createdBy: "dev-alice",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }));
+      fetchTripAccessMock.mockResolvedValue({ ok: true, value: access({ guests }) });
+      const answers: ((value: unknown) => void)[] = [];
+      updateGuestMock.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Grandma");
+      for (const name of ["Grandma", "Uncle"]) {
+        openMenu(name);
+        fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+      }
+
+      await act(async () => answers[0]!({ ok: false, error: { status: 403, message: "not yours to change" } }));
+      await act(async () => answers[1]!({ ok: true, value: { ...guests[1], travelling: false } }));
+
+      expect(screen.getByText("not yours to change")).toBeTruthy();
+    });
+
+    // PR 897 review: a guest added while a toggle was out folded the toggle's unanswered value into
+    // what the section held, so the refusal did not take it back.
+    it("takes a refused guest toggle back after another guest was added meanwhile", async () => {
+      const real = await vi.importActual<typeof import("@/lib/apiClient")>("@/lib/apiClient");
+      const uncle: Guest = {
+        guestId: "guest_uncle",
+        tripId,
+        name: "Uncle",
+        travelling: true,
+        linkedUserId: null,
+        createdBy: "dev-alice",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      fetchTripAccessMock.mockResolvedValue({ ok: true, value: access({ guests: [uncle] }) });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (!String(url).includes("guest_uncle")) return new Response("{}", { status: 500 });
+          await gate;
+          return new Response(JSON.stringify({ error: { message: "nope" } }), { status: 403 });
+        }),
+      );
+      updateGuestMock.mockImplementation((...args: Parameters<typeof real.updateGuest>) => real.updateGuest(...args));
+      createGuestMock.mockResolvedValue({ ok: true, value: { ...uncle, guestId: "guest_aunt", name: "Aunt" } });
+      render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Uncle");
+      openMenu("Uncle");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Mark as not travelling" }));
+      await waitFor(() => expect(within(rowBy("guest-row", "data-guest-id", "guest_uncle")).getByText("Not travelling")).toBeTruthy());
+
+      fireEvent.click(screen.getByRole("button", { name: "Add guest" }));
+      fireEvent.change(screen.getByLabelText("Guest name"), { target: { value: "Aunt" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+      await waitFor(() => expect(createGuestMock).toHaveBeenCalled());
+
+      await act(async () => release());
+      expect(await screen.findByText("nope")).toBeTruthy();
+      expect(within(rowBy("guest-row", "data-guest-id", "guest_uncle")).getByText("Travelling")).toBeTruthy();
+    });
+
+    // Trip settings unmounts the section, and a refusal is not in the save light: it waits here.
+    it("says a refusal that arrived after the section closed, the next time it opens", async () => {
+      const first = render(<PeopleSection tripId={tripId} />);
+      await screen.findByText("Alice");
+      const answer = await removeBobHeld();
+      first.unmount();
+      await answer(refusedRemove);
+
+      render(<PeopleSection tripId={tripId} />);
+
+      expect(await screen.findByText("not yours to remove")).toBeTruthy();
+    });
+  });
+
   /** Revokes the one pending invite through its menu and the confirm. */
   async function revokeThroughConfirm() {
     openMenu("cara@example.com");
@@ -672,6 +803,8 @@ describe("PeopleSection", () => {
         openMenu("cara@example.com");
         fireEvent.click(screen.getByRole("menuitem", { name: "Copy invite link" }));
         expect(await within(inviteRow(invite.inviteId)).findByText("Copied")).toBeTruthy();
+        // The timer is started by an effect, which may not have run when the word appears.
+        await act(async () => vi.advanceTimersByTime(0));
 
         await act(async () => vi.advanceTimersByTime(5_000));
         expect(within(inviteRow(invite.inviteId)).queryByText("Copied")).toBeNull();

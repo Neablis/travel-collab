@@ -1,8 +1,11 @@
 "use client";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { PAGE_CHANGED_CODE, type Page, type PageDoc, type ResetPageResult, type TripDetail, type TripGlobals, type TripMemberProfile, type TripRole } from "@tc/contracts";
-import { fetchPage, fetchPageView, restorePageVersion, updatePage } from "@/lib/pagesClient";
+import { Page as PageShape, type Page, type PageDoc, type ResetPageResult, type TripDetail, type TripGlobals, type TripMemberProfile, type TripRole } from "@tc/contracts";
+import { readPageView, restorePageVersion, updatePage } from "@/lib/pagesClient";
+import { QUEUED_CODE } from "@/lib/net";
+import { ConflictBar } from "@/components/pages/ConflictBar";
+import { useKeptDocument } from "@/components/pages/useKeptDocument";
 import { fetchTripAccess, fetchTripDetail, fetchTripGlobals, fetchTripHistory } from "@/lib/apiClient";
 import { cachedRead, DEDUPE, invalidate } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
@@ -45,8 +48,7 @@ import { cn } from "@/lib/cn";
 import { Sheet } from "@/components/ui/sheet";
 import { useIsPhone } from "@/lib/useIsPhone";
 import { useAskThread } from "@/components/assistant/useAskThread";
-import { useEditSession } from "./useEditSession";
-import { forgetPageDraft, readPageDraft, rememberPageDraft, type PageDraft } from "./pageDraft";
+import { forgetPageDraft, pageDocText, readPageDraft, rememberPageDraft } from "./pageDraft";
 import type { ApiError } from "@/lib/apiClient";
 import { usePublishSaveState } from "@/components/SaveLight";
 import { boardMode, canEditNotebook } from "@/lib/tripRole";
@@ -569,25 +571,9 @@ export function PageScreen({
   // The same latch, readable before the re-render that shows it: the editor
   // can emit again in the gap, and that document must not reach the session.
   const unstorableRef = useRef(false);
-  // The server's `updatedAt` for the version this screen last knew, which a
-  // browser-local draft records as its base (`pageDraft.ts`) and every
-  // ordinary commit names as `expectedUpdatedAt`. `baseDocRef` is that
-  // version's document, which is how a refusal caused only by a rename is told
-  // apart from one caused by somebody else's words.
-  const baseRef = useRef<string | null>(null);
-  const baseDocRef = useRef<unknown>(null);
-  // The newest document handed to the session, so a refused save keeps what
-  // was typed while it was in flight as well as what it sent.
-  const latestDocRef = useRef<PageDoc | null>(null);
-  // A draft that cannot simply be applied, because the page has been written
-  // since it was typed: from an earlier visit, or `refused` by the server just
-  // now. Offered, never applied unasked.
-  const [offeredDraft, setOfferedDraft] = useState<(PageDraft & { refused?: boolean; demoted?: boolean }) | null>(null);
-  // A draft the load found, held until the role is known (Copilot, PR #280).
-  // See the effect after `restoreDraft`.
-  const heldDraft = useRef<PageDraft | null>(null);
-  // The edit session, for the load effect below, which is declared before it.
+  // The edit session and what it keeps (`useKeptDocument`), for the load effect below, which is declared before it.
   const sessionRef = useRef<{ change: (doc: PageDoc) => void; flush: (maxWaitMs?: number) => Promise<boolean> } | null>(null);
+  const keptRef = useRef<{ load: (version: Page, editable: boolean) => void } | null>(null);
 
   // The trip's head as far as this screen knows it — the cursor
   // `useTripBroadcast` polls from. See the subscription below.
@@ -611,7 +597,13 @@ export function PageScreen({
     void cachedRead(tripKeys.history(tripId), () => fetchTripHistory(tripId)).then((r) => {
       if (!cancelled && r.ok) headSeq.current = headSeqOf(r.value);
     });
-    void Promise.all([fetchPageView(tripId, pageId), fetchTripDetail(tripId)]).then(([viewResult, tripResult]) => {
+    // Both through the read cache, and at no window: this screen has always read
+    // them anew on open. Going through it is what lets the device copy hold them
+    // and answer when the network cannot (ADR-098); nothing here knows that.
+    void Promise.all([
+      readPageView(tripId, pageId, { dedupeMs: 0 }),
+      cachedRead(tripKeys.detail(tripId), () => fetchTripDetail(tripId), { dedupeMs: 0 }),
+    ]).then(([viewResult, tripResult]) => {
       if (cancelled) return;
       if (!viewResult.ok) {
         setError(viewResult.error.message);
@@ -625,20 +617,9 @@ export function PageScreen({
       }
       const loaded = viewResult.value.page;
       const inspected = inspectStoredPageDoc(loaded.content);
-      baseRef.current = loaded.updatedAt;
-      baseDocRef.current = loaded.content;
-      latestDocRef.current = null;
       // A draft only ever meets an editable page: a locked one is locked
       // precisely so nothing gets written over it.
-      let draft = inspected.status === "mountable" ? readPageDraft(pageId) : null;
-      if (draft !== null && sameDocument(draft.doc, toStoredPageDoc(loaded.content))) {
-        // The write it was kept against landed after all.
-        forgetPageDraft(pageId);
-        draft = null;
-      }
-      // What to DO with it waits for the role — see `heldDraft`. The page
-      // opens on what the server holds meanwhile.
-      heldDraft.current = draft;
+      keptRef.current?.load(loaded, inspected.status === "mountable");
       setPage(loaded);
       setPublicToken(viewResult.value.publicToken);
       setPublishable(viewResult.value.publishable);
@@ -701,109 +682,68 @@ export function PageScreen({
   // triggers and the reasons. What it costs is written down in ADR-036
   // decision 3: prose typed since the session last settled is lost on a crash.
   //
-  // What the server has not confirmed is also kept in this browser
-  // (`pageDraft.ts`): on a failure, and on EVERY `pagehide` commit, before it
-  // is sent. A request made while the page unloads may never complete, and no
-  // one is left to read its result, whatever its size (CodeRabbit, PR #222).
-  // When it did land, the next load finds the page already matching the draft
-  // and drops it unsent.
-  //
-  // A result is acted on only while its commit is the latest started. The
-  // session sends one ordinary commit at a time, but the unload one goes past
-  // it, so an older answer can arrive last; its draft or its `updatedAt` would
-  // be written over a newer state.
-  //
-  // **Every commit names the revision it was typed against** (`expectedUpdatedAt`),
-  // so of two saves racing from this screen the OLDER is refused rather than
-  // landing last and winning (CodeRabbit, PR #222). The exception is a
-  // keepalive `overtaking` an ordinary commit still in flight: the revision it
-  // would name is about to be moved by that commit, so it names none and wins
-  // by arriving, while the commit it passed still names its own and is refused
-  // if it arrives second. A keepalive behind another keepalive is held by the
-  // session instead, and its document kept here as a draft meanwhile (the last
-  // argument). The server answers a no-op before it looks at the revision, so
-  // a commit repeating what a keepalive already landed is not a conflict.
-  const commitSeq = useRef(0);
-  const session = useEditSession(editing, (content, { keepalive, overtaking }) => {
-    const seq = ++commitSeq.current;
-    const draft = { base: baseRef.current ?? "", doc: content };
-    if (keepalive) rememberPageDraft(pageId, draft);
-    const send = (attempt: number): Promise<boolean | "superseded"> => {
-      const expected = overtaking ? null : baseRef.current;
-      const patch = expected === null ? { content } : { content, expectedUpdatedAt: expected };
-      return updatePage(tripId, pageId, patch, { keepalive }).then(async (result) => {
-        if (seq !== commitSeq.current) return result.ok;
-        if (!result.ok && result.error.code === PAGE_CHANGED_CODE) {
-          const next = await pageChanged(seq, draft);
-          return next === "rebased" ? (attempt < 3 ? send(attempt + 1) : false) : next;
-        }
-        if (!result.ok) {
-          if (editRoleRef.current !== "reader") {
-            rememberPageDraft(pageId, draft);
-            return false;
-          }
-          // Refused to someone who is now a viewer: no retry can land, so the
-          // session stops here and the draft waits, offered if the role comes
-          // back (round 14). Read now, as `pageChanged` does: anything typed
-          // while this was in flight is pending behind it, and `superseded`
-          // drops it from the session (round 15).
-          const mine: PageDraft = { base: draft.base, doc: latestDocRef.current ?? draft.doc };
-          rememberPageDraft(pageId, mine);
-          setOfferedDraft({ ...mine, demoted: true });
-          return "superseded";
-        }
-        baseRef.current = result.value.updatedAt;
-        baseDocRef.current = result.value.content;
-        forgetPageDraft(pageId);
-        return true;
-      });
-    };
-    return send(1);
-  }, (content) => rememberPageDraft(pageId, { base: baseRef.current ?? "", doc: content }));
+  // What the server has not confirmed is kept, and every save names the
+  // revision it was typed against: `useKeptDocument`, which also owns the
+  // browser draft, the outbox's deliveries and the conflict record. This screen
+  // says how to read, send and show a page, and draws what comes back.
+  const pageKey = tripKeys.page(tripId, pageId);
+  // Puts a document in the editor, over what is there. `setContent` directly as
+  // well as the prop, because the editor ignores a new `value` while it is editable.
+  const setContent = (content: unknown) => editorRef.current?.commands.setContent(content as never, { emitUpdate: false });
+  const sameStored = (a: unknown, b: unknown) => sameDocument(toStoredPageDoc(a) ?? a, toStoredPageDoc(b) ?? b);
+  const kept = useKeptDocument<Page>({
+    editing,
+    docKey: pageKey,
+    ready: status === "ready",
+    access: editRole === "pending" ? "pending" : editRole === "reader" ? "reader" : "writer",
+    same: sameStored,
+    asDoc: toStoredPageDoc,
+    parse: (answer) => PageShape.safeParse((answer as { page?: unknown } | null)?.page).data ?? null,
+    send: (patch, options) => updatePage(tripId, pageId, patch, options),
+    // Authoritative: it asks whether the page moved, so only the server's own answer will do.
+    read: async () => {
+      const read = await readPageView(tripId, pageId, { dedupeMs: 0, authoritative: true });
+      return read.ok ? { ok: true, value: read.value.page } : read;
+    },
+    show: (theirs) => {
+      const inspected = inspectStoredPageDoc(theirs.content);
+      setStored(inspected);
+      setPage(theirs);
+      setContent(theirs.content);
+      return inspected.status === "mountable";
+    },
+    put: (doc) => {
+      setStored(inspectStoredPageDoc(doc));
+      setPage((prev) => (prev === null ? prev : { ...prev, content: doc }));
+      setContent(doc);
+    },
+    moved: (fresh) => setPage((prev) => (prev === null ? prev : { ...prev, title: fresh.title, updatedAt: fresh.updatedAt })),
+    keepTitle: (title) => handleRename(title),
+    draft: {
+      read: () => readPageDraft(pageId),
+      remember: (draft) => rememberPageDraft(pageId, draft),
+      forget: () => forgetPageDraft(pageId),
+    },
+  });
+  const { session, conflict, offer } = kept;
   sessionRef.current = session;
-
-  // A save refused as typed against an older page. What the page says NOW
-  // decides what that means:
-  //
-  // - **the same document as the base**: only the title moved (a rename, ours
-  //   or anyone's, landed between send and arrival). Nothing to choose between,
-  //   so the save is `rebased` and sent again against the new revision;
-  // - **a different document**: someone else's words. They are data, not
-  //   something to overwrite unasked (invariant 3), so the page shows them and
-  //   the author's are kept and offered, the offer a reload makes. `superseded`
-  //   tells the session not to retry them as they stand: the same send would be
-  //   refused again, and it would be the older document.
-  //
-  // A page that cannot be re-read says nothing either way, so it is an ordinary
-  // failure: kept, reported, and tried again on the next idle.
-  const pageChanged = async (seq: number, draft: PageDraft): Promise<"rebased" | "superseded" | false> => {
-    const fresh = await fetchPage(tripId, pageId);
-    if (seq !== commitSeq.current) return false;
-    // Read after the refetch, not before: the commit is still in flight until
-    // this returns, so anything typed meanwhile is pending behind it, and
-    // `superseded` is about to drop it from the session.
-    const mine: PageDraft = { base: draft.base, doc: latestDocRef.current ?? draft.doc };
-    if (!fresh.ok) {
-      rememberPageDraft(pageId, mine);
-      return false;
-    }
-    const was = baseDocRef.current;
-    baseRef.current = fresh.value.updatedAt;
-    baseDocRef.current = fresh.value.content;
-    if (sameDocument(toStoredPageDoc(fresh.value.content), toStoredPageDoc(was))) {
-      setPage((prev) => (prev === null ? prev : { ...prev, title: fresh.value.title, updatedAt: fresh.value.updatedAt }));
-      return "rebased";
-    }
-    rememberPageDraft(pageId, mine);
-    const inspected = inspectStoredPageDoc(fresh.value.content);
-    setStored(inspected);
-    setPage(fresh.value);
-    editorRef.current?.commands.setContent(fresh.value.content as never, { emitUpdate: false });
-    latestDocRef.current = null;
-    // As on load: a draft only ever meets an editable page.
-    if (inspected.status === "mountable") setOfferedDraft({ ...mine, refused: true });
-    return "superseded";
-  };
+  keptRef.current = kept;
+  const sideText = (title: string | null | undefined, content: unknown) =>
+    [kept.conflictTitle === null ? "" : (title ?? ""), pageDocText(content)].filter((line) => line !== "").join("\n");
+  // Drawn wherever a record can be met, the page or not: without `onKeepMine` it only shows,
+  // copies and discards, for a page that is gone or that this person may no longer edit.
+  const conflictBar = (canChoose: boolean) =>
+    conflict === null ? null : (
+      <ConflictBar
+        // A choice pending on one record is never acted on against another.
+        key={conflict.id}
+        conflict={conflict}
+        mineText={sideText(kept.conflictTitle, kept.conflictContent)}
+        theirsText={sideText(page?.title, page?.content)}
+        onKeepMine={canChoose ? kept.keepMine : undefined}
+        onKeepTheirs={kept.keepTheirs}
+      />
+    );
 
   // The preview is the stored page, so an edit still being saved (leaving
   // Editing settles it, but does not wait) would be left out of it, and the link
@@ -820,53 +760,11 @@ export function PageScreen({
     setPublishing(true);
   };
 
-  // Puts an earlier visit's draft back, over what the page now says: only ever
-  // from the reader pressing Restore. `setContent` directly as well as the
-  // prop, because the editor ignores a new `value` while it is editable.
-  const restoreDraft = (draft: PageDraft) => {
-    setOfferedDraft(null);
-    setStored(inspectStoredPageDoc(draft.doc));
-    setPage((prev) => (prev === null ? prev : { ...prev, content: draft.doc }));
-    editorRef.current?.commands.setContent(draft.doc as never, { emitUpdate: false });
-    latestDocRef.current = draft.doc;
-    session.change(draft.doc);
-    void session.flush();
-  };
-  // **A draft is replayed only for someone who may still edit** (Copilot,
-  // PR #280). It used to be applied the moment the page loaded, role unasked —
-  // so a reader made a viewer since they typed it sent a PATCH (refused) and
-  // was shown words the page does not hold.
-  //
-  // Held until `editRole` lands, then:
-  // - `reader`: neither applied nor offered, and LEFT in storage. A draft is
-  //   left by an editing session, so its holder was an editor when they typed
-  //   it; the role can be given back, and deleting unsaved words on a role
-  //   read is the one step here that cannot be undone.
-  // - anyone else, `unknown` included (the Edit toggle's rule, so an editor's
-  //   draft is not lost to a failed read): nobody has written since it was
-  //   typed, so it IS the newest version — open on it and send it, as the
-  //   session it came from would have; otherwise offer it, never apply it.
-  // - `pending`: nothing yet, so a read that never answers writes nothing.
-  useEffect(() => {
-    if (status !== "ready" || editRole === "pending" || heldDraft.current === null) return;
-    const draft = heldDraft.current;
-    heldDraft.current = null;
-    if (editRole === "reader") return;
-    if (draft.base === baseRef.current) restoreDraft(draft);
-    else setOfferedDraft(draft);
-    // `restoreDraft` is recreated every render and reads only refs and setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, editRole]);
-  const discardDraft = () => {
-    setOfferedDraft(null);
-    forgetPageDraft(pageId);
-  };
-
   // **Reset to default, and its Undo** (Mitchell, 2026-09-27; owner only). Both
   // are one more edit in the trip's log, and both answer with the page as the
   // server now has it — so the screen adopts that page whole, as a load would:
   // the revision the next save names, the document, and the editor's content
-  // (set directly as well as through the prop, which `restoreDraft` explains).
+  // (set directly as well as through the prop, which `setContent` explains).
   //
   // The Undo is offered right here because it is the only place a notebook
   // edit can be undone at all: board ⌘Z never touches prose (ADR-036
@@ -876,12 +774,10 @@ export function PageScreen({
   const [undoResetTo, setUndoResetTo] = useState<{ toSeq: number; revision: string } | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
   const adoptPage = (next: Page) => {
-    baseRef.current = next.updatedAt;
-    baseDocRef.current = next.content;
-    latestDocRef.current = null;
+    kept.adopt(next);
     setStored(inspectStoredPageDoc(next.content));
     setPage(next);
-    editorRef.current?.commands.setContent(next.content as never, { emitUpdate: false });
+    setContent(next.content);
   };
   const handleReset = (result: ResetPageResult) => {
     adoptPage(result.page);
@@ -1202,7 +1098,8 @@ export function PageScreen({
   //
   // Written at once rather than held for the edit session: a title is already
   // committed once, on blur or Enter, rather than on every keystroke.
-  const handleRename = (title: string) => {
+  // Resolves whether the name is taken: by the server, or by the outbox.
+  const handleRename = (title: string): Promise<boolean> => {
     const previousTitle = page?.title ?? null;
     // A rename says nothing about the title once a later one has been sent.
     // Two edits in quick succession finish in whatever order the network gives
@@ -1214,8 +1111,10 @@ export function PageScreen({
     const seq = ++renameSeq.current;
     setRenameRefusal(null);
     setPage((prev) => (prev === null ? prev : { ...prev, title }));
-    void updatePage(tripId, pageId, { title }).then((result) => {
-      if (seq !== renameSeq.current) return;
+    return updatePage(tripId, pageId, { title }).then((result) => {
+      if (seq !== renameSeq.current) return true;
+      // No signal, and the outbox has it: the new name stands, and is sent when the signal returns.
+      if (!result.ok && result.error.code === QUEUED_CODE) return true;
       if (!result.ok) {
         // Put the old name back rather than leaving the screen showing a name
         // the server never took — what a save refused as stale does too: the
@@ -1234,11 +1133,12 @@ export function PageScreen({
         // published to the light for as long as it is held.
         setPage((prev) => (prev === null || previousTitle === null ? prev : { ...prev, title: previousTitle }));
         setRenameRefusal({ title, message: result.error.message, at: new Date().toISOString() });
-        return;
+        return false;
       }
-      baseRef.current = result.value.updatedAt;
-      baseDocRef.current = result.value.content;
+      // Its answer can hold somebody else's words, which the next save must not be named against.
+      kept.note(result.value);
       setPage((prev) => (prev === null ? prev : { ...prev, title: result.value.title, updatedAt: result.value.updatedAt }));
+      return true;
     });
   };
 
@@ -1250,7 +1150,7 @@ export function PageScreen({
   renameRefusalRef.current = renameRefusal;
   const retryRename = useCallback(() => {
     const refused = renameRefusalRef.current;
-    if (refused !== null) handleRenameRef.current(refused.title);
+    if (refused !== null) void handleRenameRef.current(refused.title);
   }, []);
 
   // Guarded as well as hidden, so nothing that reaches this can open the
@@ -1285,6 +1185,8 @@ export function PageScreen({
     return (
       <PageContainer as="main">
         <p role="alert">{error ?? "Something went wrong"}</p>
+        {/* A page deleted while words waited for it: they are still reachable here. */}
+        {conflictBar(false)}
         <PageBreadcrumb tripId={tripId} tripName={trip?.name ?? null} from={from} title={page?.title ?? null} />
       </PageContainer>
     );
@@ -1308,8 +1210,7 @@ export function PageScreen({
       return;
     }
     setPage((prev) => (prev === null ? prev : { ...prev, content: storable }));
-    latestDocRef.current = storable;
-    session.change(storable);
+    kept.change(storable);
   };
 
   // Click-to-insert. `insertContent` puts the node at the current selection,
@@ -1449,6 +1350,8 @@ export function PageScreen({
             here can write to a document the app cannot safely read, and a
             rename is a write. It is still the page's `h1`. */}
         <Heading level={1}>{page.title}</Heading>
+        {/* Nothing here can be written, so the words are only shown, to copy or discard. */}
+        <div className="mt-3">{conflictBar(false)}</div>
         <div className="mb-3 mt-3">
           {stored.status === "unsupported" ? (
             <LockedNotice>
@@ -1533,7 +1436,7 @@ export function PageScreen({
               tripId={tripId}
               page={page}
               onReset={handleReset}
-              revision={() => baseRef.current ?? page.updatedAt}
+              revision={() => kept.revision() ?? page.updatedAt}
               // Editors and the owner, on a notebook the server will make public.
               onMakePublic={editRole === "writer" && publishable ? () => void openMakePublic() : undefined}
             />
@@ -1613,6 +1516,12 @@ export function PageScreen({
         </Banner>
       ) : null}
       <PublishRenameRefusal refusal={renameRefusal} retry={retryRename} />
+      {/* Where the last save is: on this device (no signal; the outbox sends it) or, once it has gone, saved. */}
+      {kept.saveState !== null ? (
+        <p role="status" data-testid="page-save-state" className="mb-3 text-sm">
+          {kept.saveState === "device" ? "Saved on this device" : "Saved"}
+        </p>
+      ) : null}
       {session.failed ? (
         <Banner
           variant="warning"
@@ -1632,32 +1541,31 @@ export function PageScreen({
           viewer holds is one left from when they could edit. The load effect
           already declines to offer a viewer one; this covers the moment
           before `editRole` lands and any offer made later (a refused save). */}
-      {offeredDraft !== null && mayToggleEditing ? (
+      {offer !== null && mayToggleEditing ? (
         <Banner
           variant="info"
           className="mb-3"
           data-testid="page-draft-offer"
           actions={
             <>
-              <Button variant="secondary" size="sm" onClick={() => restoreDraft(offeredDraft)}>
+              <Button variant="secondary" size="sm" onClick={() => kept.restore(offer)}>
                 Restore mine
               </Button>
-              <Button variant="ghost" size="sm" onClick={discardDraft}>
+              <Button variant="ghost" size="sm" onClick={kept.discardOffer}>
                 Discard
               </Button>
             </>
           }
         >
-          {offeredDraft.demoted
+          {offer.demoted
             ? "Your latest changes weren't saved while you couldn't edit this page."
-            : offeredDraft.refused
-              ? "Your latest changes weren't saved: this page changed since you opened it. It now shows the saved version."
-              : "Changes you made here last time didn't reach the server, and the page has changed since."}
+            : "Changes you made here last time didn't reach the server, and the page has changed since."}
         </Banner>
       ) : null}
+      {mayToggleEditing ? conflictBar(true) : editRole === "reader" ? conflictBar(false) : null}
       {/* The same draft while its holder is a viewer: nothing to restore yet,
           so only why Editing closed and where their words are. */}
-      {offeredDraft?.demoted && editRole === "reader" ? (
+      {offer?.demoted && editRole === "reader" ? (
         <Banner variant="warning" className="mb-3" data-testid="page-save-role-changed">
           You can no longer edit this page. Your changes are kept in this browser.
         </Banner>

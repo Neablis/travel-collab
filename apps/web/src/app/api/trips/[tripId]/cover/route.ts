@@ -3,7 +3,7 @@ import { requireTripAccess } from "@/server/access/trip-access";
 import { coverPick, tripDeleted } from "@/server/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
 import { readBody } from "@/server/readBody";
-import { clearTripCover, setTripCover, setTripCoverPosition } from "@/server/tripCovers";
+import { clearTripCover, setTripCover, setTripCoverFromUrl, setTripCoverPosition } from "@/server/tripCovers";
 import { tripCoverView } from "@/server/tripViews";
 
 // A trip's cover photo (M37). Not a planning command: a cover is a decoration
@@ -24,8 +24,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tri
 }
 
 /**
- * Makes the picked candidate the trip's cover and answers `{ cover }`, with
- * one download ping per pick, after the response (`coverPick`).
+ * Makes the picked candidate, or the image at a link, the trip's cover and
+ * answers `{ cover }`, with one download ping per pick, after the response
+ * (`coverPick`).
  */
 export async function PUT(request: Request, { params }: { params: Promise<{ tripId: string }> }) {
   const { tripId } = await params;
@@ -34,6 +35,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ trip
   if (access.detail.status === "deleted") return tripDeleted();
   return coverPick(request, access.userId, getCoverPhotos(), (candidate) =>
     setTripCover(tripId, candidate, access.userId),
+  (link) => setTripCoverFromUrl(tripId, link, access.userId),
   );
 }
 

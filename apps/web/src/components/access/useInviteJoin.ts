@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { acceptInvite } from "@/lib/apiClient";
+import { send } from "@/lib/net";
 import { rememberInviteJoin, rememberJoinedToast } from "@/lib/pendingInviteJoin";
 
 /**
@@ -51,8 +52,7 @@ export function useInviteJoin({
       // that would arrive at the gate with nothing, and a brand-new account
       // would be refused. One same-origin request refreshes it; failing it
       // costs nothing a returning account needs.
-      // eslint-disable-next-line no-restricted-globals -- a HEAD on the invite landing PAGE to re-bank its cookie, not an API call; its failure is deliberately ignored
-      await fetch(landing, { method: "HEAD", cache: "no-store" }).catch(() => undefined);
+      await send({ path: landing, method: "HEAD", cache: "no-store" }).catch(() => undefined);
       if (googleAvailable) {
         void signIn("google", { callbackUrl: landing });
       } else {

@@ -15,11 +15,13 @@ import {
   snapshotPath,
 } from "./landing-demo";
 import { bundleFiles, CONTENT_DIR, contentDays } from "./lib/content-bundles";
+import { CALENDAR_DATE, LIVE_DAYS, LIVE_NEW_COUNTRIES, LIVE_PER_COUNTRY, pickLiveDays } from "./lib/landing-live";
 import { personasOf } from "@/components/pages/people";
 import { ratingLine } from "@/components/playbooks/DiscoverCard";
 import { demoTripBySlug } from "@/lib/demoTrip";
 import { LANDING_SEA, SEA_ACCENTS, SEA_DAYS, type SeaDayCell } from "@/lib/landingSea";
 import { LANDING_FEATURES } from "@/lib/landingDemo";
+import { DiscoverDay } from "@/lib/playbooks";
 import { countrySlug, dayPath, MIN_INDEXED_PLACE_DAYS, slugify } from "@/lib/playbookUrls";
 import { savedDayCities } from "@/server/savedDayCities";
 import { savedDayCountries } from "@/server/savedDayCountries";
@@ -43,16 +45,11 @@ const SLUGS = [
     .map((trip) => trip.key),
 ];
 
-// A month only with a day or a year beside it: the sea's stop titles name
-// places like "Sierra Mar", which a bare month word would call a date.
-const MONTH = "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)";
-const CALENDAR_DATE = new RegExp(`\\d{4}-\\d{2}-\\d{2}|\\b${MONTH}\\.? (\\d{1,2}|\\d{4})\\b|\\b\\d{1,2} ${MONTH}\\b`);
-
 // The sea (M51) is held the same way: the generator's output, byte for byte,
 // with no calendar date in it.
 const SNAPSHOTS = [
   ...SLUGS.map((slug) => ({ name: slug, path: snapshotPath(slug), fresh: () => buildLandingDemo(slug) })),
-  { name: "sea", path: SEA_PATH, fresh: buildLandingSea },
+  { name: "sea", path: SEA_PATH, fresh: () => buildLandingSea() },
 ];
 
 describe.each(SNAPSHOTS)("the landing's $name snapshot", ({ path, fresh: build }) => {
@@ -139,7 +136,7 @@ const BUNDLES = readdirSync(PLAYBOOKS_DIR)
 const SIZES = ["1x1", "2x1", "1x2", "2x2", "3x1", "1x3"];
 
 describe("the landing's sea", () => {
-  const sea = buildLandingSea();
+  const sea = buildLandingSea({ days: [], countries: [] });
   const days = sea.cells.filter((cell): cell is SeaDayCell => "day" in cell);
 
   it("holds every public library day, once", () => {
@@ -178,6 +175,73 @@ describe("the landing's sea", () => {
   });
 });
 
+// The weekly refresh (`landing-refresh.yml`): production's newest days join the
+// sea's background. Mitchell, 2026-12-22: the cards tied to the hero panels
+// light up on hover, and the refresh may not break that.
+describe("the live days on the sea", () => {
+  const found = (country: string, n: number, over: object = {}) => ({
+    country,
+    day: DiscoverDay.parse({
+      ...LANDING_FEATURES.shelf,
+      savedDayId: `aa000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      name: `Day ${n}`,
+      visibility: "public",
+      publishedAt: `2026-12-${String(n).padStart(2, "0")}T00:00:00.000Z`,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      sourceTripName: "Trip",
+      ...over,
+    }),
+  });
+  const nothing = { shown: new Set<string>(), countries: new Set<string>() };
+  const names = (picked: ReturnType<typeof pickLiveDays>) => picked.map(({ day }) => day.name);
+
+  it("leave every day and accent of content/ exactly as it was", () => {
+    const live = { days: pickLiveDays([found("PT", 1), found("GR", 2)], nothing), countries: ["PT", "GR"] };
+    const sea = buildLandingSea(live);
+    const added = sea.cells.filter((cell) => cell.live !== undefined);
+    // Portugal's page is new; Greece already has its accent.
+    expect(added.map((cell) => ("day" in cell ? cell.day.name : cell.name)).sort()).toEqual(["Day 1", "Day 2", "Portugal"]);
+    // Never a bundle's group, which is how a hero finds the cards it lights.
+    expect(added.every((cell) => cell.group.startsWith("live-"))).toBe(true);
+    expect(sea.cells.filter((cell) => cell.live === undefined)).toEqual(buildLandingSea({ days: [], countries: [] }).cells);
+  });
+
+  // Codes stand in for countries: the pick only tells them apart.
+  const codes = (letter: string, n: number) => Array.from({ length: n }, (_, i) => letter + String.fromCharCode(65 + (i % 26)));
+
+  it("show an old day of a new country over a newer one of a country the sea has plenty from", () => {
+    const old = found("AL", 1);
+    const newer = codes("X", 26).flatMap((country, i) => [0, 1, 2, 3].map((k) => found(country, 100 + i * 4 + k, { publishedAt: "2026-12-20T00:00:00.000Z" })));
+    const picked = pickLiveDays([...newer, old], { shown: new Set(), countries: new Set(codes("X", 26)) });
+    expect(picked).toHaveLength(LIVE_DAYS);
+    expect(names(picked)).toContain("Day 1");
+    expect(picked.filter(({ country }) => country === "XA").length).toBeLessThanOrEqual(LIVE_PER_COUNTRY);
+  });
+
+  it("keep room for the newest days of a known country when new countries could fill every place", () => {
+    const opened = [...codes("Y", 26), ...codes("Z", 26), ...codes("W", 26)].map((country, i) => found(country, 100 + i, { publishedAt: "2026-12-01T00:00:00.000Z" }));
+    const italian = [found("IT", 20), found("IT", 21)];
+    const picked = pickLiveDays([...opened, ...italian], { shown: new Set(), countries: new Set(["IT"]) });
+    expect(picked).toHaveLength(LIVE_DAYS);
+    expect(names(picked)).toEqual(expect.arrayContaining(["Day 20", "Day 21"]));
+    expect(LIVE_NEW_COUNTRIES).toBeLessThan(LIVE_DAYS);
+  });
+
+  it("leave out a day already shown, a day found in two countries, a private one and one that names a date", () => {
+    const picked = pickLiveDays(
+      [found("PT", 1), found("PT", 2), found("ES", 2), found("PT", 3, { visibility: "private" }), found("PT", 4, { name: "New Year, Dec 31" })],
+      { shown: new Set([found("PT", 1).day.savedDayId]), countries: new Set() },
+    );
+    expect(names(picked)).toEqual(["Day 2"]);
+  });
+
+  it("carry no price, photo or account id", () => {
+    const [picked] = pickLiveDays([found("PT", 1, { ownerId: "google-123" })], nothing);
+    expect(picked!.day).toMatchObject({ ownerId: "library", totalCost: null, cover: null, namedTags: [] });
+    expect(picked!.day).not.toHaveProperty("publishedAt");
+  });
+});
+
 // The links stay real (M51 gate), and Mitchell, 2026-10-20: whatever links
 // somewhere links to a real day in the database of the deployment that serves
 // it. Every href the landing draws from its snapshot must open a public day the
@@ -194,7 +258,8 @@ describe("the sea's links, as the landing draws them", () => {
 
   it("each open a public day the content import writes, at its canonical path", () => {
     expect(SEA_DAYS.length).toBeGreaterThan(0);
-    const broken = SEA_DAYS.filter((cell) => {
+    // A live day is production's own, which no import writes: `landing-sea-links-production.yml` opens those daily.
+    const broken = SEA_DAYS.filter((cell) => cell.live === undefined).filter((cell) => {
       const day = written.get(cell.day.savedDayId);
       return day === undefined || day.visibility !== "public" || cell.href !== dayPath(day);
     });
@@ -226,7 +291,7 @@ describe("the sea's links, as the landing draws them", () => {
       for (const tag of describeByTags(day.stops)?.named ?? []) add(`/playbooks/tag/${tag}`, day.savedDayId);
     }
     expect(SEA_ACCENTS.length).toBeGreaterThan(0);
-    const thin = SEA_ACCENTS.filter(
+    const thin = SEA_ACCENTS.filter((accent) => accent.live === undefined).filter(
       (accent) => !accent.href.startsWith(`/playbooks/${accent.kind}/`) || (pages.get(accent.href)?.size ?? 0) < MIN_INDEXED_PLACE_DAYS,
     );
     expect(thin.map((accent) => accent.href)).toEqual([]);

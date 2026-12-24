@@ -73,6 +73,7 @@ import { displayNameFor } from "@/lib/displayName";
 import type { LandingCrew, LandingDemo, LandingFeatures } from "@/lib/landingDemo";
 import type { LandingSea, SeaAccent, SeaCell, SeaCellSize, SeaDay, SeaDayCell } from "@/lib/landingSea";
 import { countryName } from "@/lib/place";
+import { LandingLive, LIVE_PATH } from "./lib/landing-live";
 import { cityPath, countrySlug, dayPath, placeIndexable, placePath, tagPath } from "@/lib/playbookUrls";
 import { suggestionOverlay } from "@/lib/suggestionOverlay";
 import { overlayMembers } from "@/server/access/overlay";
@@ -524,6 +525,13 @@ function libraryBundles(): ContentBundleV1[] {
     .map((file) => parseBundle(JSON.parse(readFileSync(new URL(file, PLAYBOOKS_DIR), "utf8"))));
 }
 
+/** Every public library day `content/` holds. */
+export function libraryDays(): ResolvedPlaybook[] {
+  return libraryBundles().flatMap((bundle) =>
+    bundle.playbooks.filter((p) => p.visibility === "public").map((p) => resolvePlaybook(bundle.bundle.id, p, bundle.bundle.origin)),
+  );
+}
+
 /**
  * FNV-1a over `text`: the sea's one source of variety. A day's size, rating
  * and place come from its own id, so regenerating moves nothing, and a day
@@ -631,6 +639,9 @@ function japanCluster(): LandingSea["japan"] {
   });
 }
 
+/** Mostly single, one in four wide (the prototype stamps single cells only). */
+const accentSize = (href: string): SeaAccent["size"] => (hashOf(`accent:${href}`) % 4 === 0 ? "2x1" : "1x1");
+
 /** The value used most, the first in code-point order on a tie, so two builds name a page alike. */
 function mostUsed(uses: ReadonlyMap<string, number>): string | undefined {
   return [...uses].sort(([a, aUses], [b, bUses]) => bUses - aUses || (a < b ? -1 : a > b ? 1 : 0))[0]?.[0];
@@ -684,8 +695,7 @@ function libraryAccents(): SeaAccent[] {
         kind: page.kind,
         label: page.kind === "country" ? "Country" : page.kind === "tag" ? "Activity" : ((country && countryName(country)) ?? "City"),
         name: page.kind === "country" ? countryName(spelling)! : page.kind === "tag" ? TAG_LABEL[spelling as ActivityTagDescribed] : spelling,
-        // Mostly single, one in four wide (the prototype stamps single cells only).
-        size: hashOf(`accent:${href}`) % 4 === 0 ? "2x1" : "1x1",
+        size: accentSize(href),
         group: mostUsed(page.bundles)!,
         href,
       };
@@ -696,9 +706,39 @@ function libraryAccents(): SeaAccent[] {
 /** Where the sea is committed. */
 export const SEA_PATH = fileURLToPath(new URL("../src/lib/landingSea.generated.json", import.meta.url));
 
-/** The sea: every public library day, then the accents, and the Japan cluster. */
-export function buildLandingSea(): LandingSea {
-  return { cells: [...librarySea(), ...libraryAccents()], japan: japanCluster() };
+/** The live days the weekly refresh committed; read, never fetched, so the check stays offline. */
+function committedLive(): LandingLive {
+  return LandingLive.parse(JSON.parse(readFileSync(LIVE_PATH, "utf8")));
+}
+
+const byOrder = (a: string, b: string) => hashOf(`order:${a}`) - hashOf(`order:${b}`);
+
+/**
+ * The sea: every public day of `content/` and the live days, then the accents,
+ * and the Japan cluster. The live cells are added beside the others and change
+ * none of them: the moments raise and light days of `content/` by bundle.
+ */
+export function buildLandingSea(live: LandingLive = committedLive()): LandingSea {
+  const content = librarySea();
+  const known = new Set(content.map((cell) => cell.day.savedDayId));
+  const liveDays = live.days
+    .filter(({ day }) => !known.has(day.savedDayId))
+    .map(({ country, day }): SeaDayCell => ({ ...seaCell(day as DiscoverDay, `live-${country}`), href: dayPath(day), live: countryName(country)! }));
+  const accents = libraryAccents();
+  const doors = new Set(accents.map((accent) => accent.href));
+  const liveAccents = live.countries.flatMap((code): SeaAccent[] => {
+    const href = placePath({ kind: "country", slug: countrySlug(code)! });
+    if (doors.has(href)) return [];
+    const name = countryName(code)!;
+    return [{ kind: "country", label: "Country", name, size: accentSize(href), group: `live-${code}`, href, live: name }];
+  });
+  return {
+    cells: [
+      ...[...content, ...liveDays].sort((a, b) => byOrder(a.day.savedDayId, b.day.savedDayId)),
+      ...[...accents, ...liveAccents].sort((a, b) => byOrder(a.href, b.href)),
+    ],
+    japan: japanCluster(),
+  };
 }
 
 // ---------------------------------------------------------------------------

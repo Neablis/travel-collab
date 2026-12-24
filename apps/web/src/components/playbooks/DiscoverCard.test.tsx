@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { unsplashCreditHref } from "@tc/contracts";
 import { tripCoverFactory } from "@tc/factories";
 import type { DiscoverDay } from "@/lib/playbooks";
-import { DiscoverCard, discoverSizes, FEATURE_EVERY, FEATURE_FLOOR, popularity } from "./DiscoverCard";
+import { DiscoverCard, discoverSizes, FEATURE_EVERY, popularity } from "./DiscoverCard";
 
 /** Every set of props a `next/link` was rendered with; the real link still renders. */
 const linkProps = vi.hoisted(() => [] as { href?: unknown; prefetch?: unknown }[]);
@@ -324,39 +324,57 @@ describe("a Discover card's size", () => {
     expect(discoverSizes([{ ...plain, adds: 50, reviewCount: 9, rating: 5 }, plain])).toEqual(["standard", "standard"]);
   });
 
-  it("makes a popular day with a photo the row's feature", () => {
-    expect(discoverSizes([popular, plain, plain])).toEqual(["feature", "standard", "standard"]);
+  // Mitchell, 2026-12-22: the 3x1 never showed, since nearly every day has no
+  // adds yet, and every row came out tall, small, small, tall. A page of photos
+  // has to show each size, whatever its days' popularity.
+  it("gives a page of photo days every size, in rows that differ, popular or not", () => {
+    expect(discoverSizes(Array.from({ length: 24 }, () => photo))).toEqual([
+      "feature",
+      ...["tall", "standard", "standard", "standard", "standard"],
+      ...["standard", "wide"],
+      ...["standard", "standard", "tall", "standard", "standard"],
+      ...["wide", "standard"],
+      ...["standard", "standard", "standard"],
+      "feature",
+      ...["tall", "standard", "standard", "standard", "standard"],
+    ]);
   });
 
-  // PR 880 review: the grid flows in order now, not dense, so a feature is only
-  // given where it would start an empty row on three columns; anywhere else it
-  // would leave a hole, and it is drawn as any other photo day.
-  it("features a popular day only where it would start an empty row", () => {
-    expect(discoverSizes([plain, popular, plain])).toEqual(["standard", "tall", "standard"]);
-    expect(discoverSizes([plain, plain, plain, popular])).toEqual(["standard", "standard", "standard", "feature"]);
-    // A tall card in the row above reaches into this one: no room for a row of three.
-    expect(discoverSizes([photo, plain, plain, popular])).toEqual(["tall", "standard", "standard", "standard"]);
-  });
-
-  it("alternates other photo days between tall and one cell", () => {
-    expect(discoverSizes([photo, photo, plain, photo, photo])).toEqual(["tall", "standard", "standard", "tall", "standard"]);
-  });
-
-  it("features only a day in the page's top fifth and over the floor", () => {
-    // Under the floor: nobody has taken it up enough, top of the page or not.
-    expect(discoverSizes([{ ...photo, adds: FEATURE_FLOOR - 1 }])).toEqual(["tall"]);
-    // Every day over the floor, but of ten only the best two are the top fifth;
-    // the first of them is featured, and the second is too close behind it.
-    const days = Array.from({ length: 10 }, (_, i) => ({ ...photo, adds: FEATURE_FLOOR + i }));
-    expect(discoverSizes(days).flatMap((s, i) => (s === "feature" ? [i] : []))).toEqual([8]);
+  it("features a popular day at the head of a row, ahead of the pattern", () => {
+    // After the opening feature and the tall card's two rows, the pattern's next row is one cell and a wide card.
+    const days = [...Array.from({ length: 6 }, () => photo), popular, photo, photo];
+    expect(discoverSizes(days)[6]).toBe("feature");
   });
 
   it("features at most one card in every six", () => {
-    const sizes = discoverSizes(Array.from({ length: 24 }, () => popular));
-    const at = sizes.flatMap((s, i) => (s === "feature" ? [i] : []));
+    const at = discoverSizes(Array.from({ length: 24 }, () => popular)).flatMap((s, i) => (s === "feature" ? [i] : []));
     expect(at[0]).toBe(0);
     expect(at.length).toBeGreaterThan(1);
     for (let k = 1; k < at.length; k += 1) expect(at[k]! - at[k - 1]!).toBeGreaterThanOrEqual(FEATURE_EVERY);
+  });
+
+  // PR 880 review: the grid flows in order, not dense, so a hole is never
+  // filled by a later card. Laid out as CSS grid's auto-placement does it.
+  it("leaves no hole on three columns, and gives a day with no photo one cell, whatever the mix", () => {
+    const SPAN = { feature: [3, 1], wide: [2, 1], tall: [1, 2], standard: [1, 1] } as const;
+    for (let mix = 0; mix < 2 ** 11; mix += 1) {
+      const days = Array.from({ length: 11 }, (_, i) => ((mix >> i) & 1 ? (i % 4 === 0 ? popular : photo) : plain));
+      const sizes = discoverSizes(days);
+      days.forEach((d, i) => d.cover === null && expect(sizes[i]).toBe("standard"));
+      const taken = new Set<number>();
+      let cell = 0;
+      let last = 0;
+      for (const size of sizes) {
+        const [w, h] = SPAN[size];
+        const fits = () => (cell % 3) + w <= 3 && Array.from({ length: w }, (_, x) => cell + x).every((c) => !taken.has(c));
+        while (!fits()) cell += 1;
+        for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) taken.add(cell + y * 3 + x);
+        last = Math.max(last, cell + (h - 1) * 3 + w - 1);
+      }
+      // Only the page's last row may run short.
+      const holes = Array.from({ length: last - (last % 3) }, (_, c) => c).filter((c) => !taken.has(c));
+      expect(holes, `mix ${mix}: ${sizes.join(" ")}`).toEqual([]);
+    }
   });
 
   it("counts reviews, and a high rating, as interest", () => {
@@ -378,10 +396,32 @@ describe("a Discover card's size", () => {
     expect(classes()).toContain("sm:row-span-2");
     expect(classes()).not.toContain("sm:col-span-2");
     cleanup();
+    render(<DiscoverCard day={day({ cover })} origin={{ from: "playbooks" }} size="wide" />);
+    // On `lg` only: on two columns a two-column card could leave a hole beside the one before it.
+    expect(classes()).toContain("lg:col-span-2");
+    expect(classes()).not.toContain("sm:col-span-2");
+    cleanup();
     render(<DiscoverCard day={day()} origin={{ from: "playbooks" }} />);
     expect(screen.getByTestId("discover-card").getAttribute("data-size")).toBe("standard");
     expect(classes()).not.toContain("sm:col-span-2");
     expect(classes()).not.toContain("sm:row-span-2");
+  });
+});
+
+// Mitchell, 2026-12-22: a tall card's photo looked stretched. The box crops, but
+// `sizes` named the card's width, and a landscape photo cropped to a box taller
+// than it is wide is drawn far wider than the card, so a small file was blown up.
+describe("a Discover card's photo", () => {
+  it("asks for a photo as wide as a tall or full-row card draws it, not as wide as the card", () => {
+    const cover = tripCoverFactory.build();
+    const sizesOf = (size: "tall" | "feature" | "standard") => {
+      cleanup();
+      render(<DiscoverCard day={day({ cover })} origin={{ from: "playbooks" }} size={size} />);
+      return screen.getByRole("img").getAttribute("sizes");
+    };
+    expect(sizesOf("tall")).toBe("(min-width: 640px) 720px, 100vw");
+    expect(sizesOf("feature")).toBe("(min-width: 640px) 720px, 100vw");
+    expect(sizesOf("standard")).toBe("(min-width: 1024px) 360px, (min-width: 640px) 50vw, 100vw");
   });
 });
 

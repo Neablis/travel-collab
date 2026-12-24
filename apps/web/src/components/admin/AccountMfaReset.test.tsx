@@ -53,7 +53,7 @@ describe("AccountMfaReset", () => {
 
     await user.click(confirm);
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/admin/accounts/dev-mei/mfa-reset",
+      expect.stringContaining("/api/admin/accounts/dev-mei/mfa-reset"),
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ reason: "Lost her phone and codes", confirmed: true }),

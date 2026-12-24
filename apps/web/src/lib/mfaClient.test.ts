@@ -51,8 +51,8 @@ describe("confirmAuthenticator", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        calls.push(url);
-        if (url === "/api/account/mfa/totp") {
+        calls.push(new URL(url, "http://localhost").pathname);
+        if (calls.at(-1) === "/api/account/mfa/totp") {
           return new Response(JSON.stringify({ recoveryCodes: ["a-b"], proof: { method: "otp" } }), { status: 200 });
         }
         return new Response("{}", { status: 500 });

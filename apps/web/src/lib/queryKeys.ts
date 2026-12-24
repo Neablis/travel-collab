@@ -32,6 +32,12 @@ export const tripKeys = {
   access: (tripId: string) => `trip:${tripId}:access`,
   globals: (tripId: string) => `trip:${tripId}:globals`,
   /**
+   * One invite or guest inside the access list. Nothing is cached under these: a delete names one in
+   * `removes`, and the access family's policy row takes it out of the list it keeps.
+   */
+  accessInvite: (tripId: string, inviteId: string) => `trip:${tripId}:access:invite:${inviteId}`,
+  accessGuest: (tripId: string, guestId: string) => `trip:${tripId}:access:guest:${guestId}`,
+  /**
    * A Today page's weather carries one point more than any other page's (the
    * route's `?today=1`, KI-2026-10-24-k), so it is its own entry: an
    * Overview's answer, without that point, must not be served to the Today
@@ -40,6 +46,21 @@ export const tripKeys = {
   weather: (tripId: string, { today = false }: { today?: boolean } = {}) => `trip:${tripId}:weather${today ? ":today" : ""}`,
   pages: (tripId: string) => `trip:${tripId}:pages`,
   page: (tripId: string, pageId: string) => `trip:${tripId}:page:${pageId}`,
+  /**
+   * A notebook page as the page screen reads it: the page plus its public token
+   * and the server's `publishable` verdict (`PageView`). Its own entry, not
+   * `page`'s, because the two hold different shapes; both sit under `all`, so
+   * a write to the trip drops both.
+   */
+  pageView: (tripId: string, pageId: string) => `trip:${tripId}:pageView:${pageId}`,
+} as const;
+
+/**
+ * What belongs to the signed-in person and to no one trip. `trips` is Home's list (`GET /api/trips`);
+ * outside `tripKeys`, so no write to one trip's prefix drops it from the device.
+ */
+export const accountKeys = {
+  trips: "trips:list",
 } as const;
 
 /**
@@ -52,4 +73,6 @@ export const tripKeys = {
  */
 export const coverKeys = {
   trip: (tripId: string) => `cover:trip:${tripId}`,
+  /** A playbook day's cover, which only its own writes move. */
+  savedDay: (savedDayId: string) => `cover:saved-day:${savedDayId}`,
 } as const;

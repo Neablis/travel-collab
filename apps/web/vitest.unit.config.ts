@@ -43,7 +43,14 @@ const ALWAYS_EXCLUDE = ["src/**/*.int.test.{ts,tsx}", "node_modules/**"];
 // `plugins`/`resolve`, so both of these are shared explicitly rather than
 // declared once at the top level.
 const plugins = [react()];
-const resolve = { alias: { "@": path.resolve(__dirname, "src") } };
+// `server-only` is a Next build-time marker, not an installed package, so vitest
+// gets an empty stand-in (src/test-support/serverOnlyStub.ts).
+const resolve = {
+  alias: {
+    "@": path.resolve(__dirname, "src"),
+    "server-only": path.resolve(__dirname, "src/test-support/serverOnlyStub.ts"),
+  },
+};
 
 // vitest.setup.ts's shims already guard with `typeof window !== "undefined"`,
 // so it's safe to load for both projects. The DATABASE_URL fallback at its

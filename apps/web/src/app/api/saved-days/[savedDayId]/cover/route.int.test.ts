@@ -7,6 +7,8 @@ import { executeTripCommand } from "@/server/commands";
 import { serverConfig } from "@/server/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, savedDayCovers, savedDays } from "@/server/db/schema";
+import { fetchRemoteImage } from "@/server/external/remoteImage/fetchImage";
+import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { offlineCoverPhotos } from "@/server/external/unsplash/offline";
 import { dayPageView, publishedDaysPage } from "@/server/publicLibrary";
 import { clearSavedDayCover, setSavedDayCover } from "@/server/savedDayCovers";
@@ -54,6 +56,9 @@ vi.mock("@/server/libraryCache", async (importOriginal) => {
   };
 });
 
+// The guarded fetcher is stubbed: no test here reaches the internet.
+vi.mock("@/server/external/remoteImage/fetchImage", () => ({ fetchRemoteImage: vi.fn() }));
+
 const portCalls = vi.fn();
 vi.mock("@/server/external/unsplash", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/server/external/unsplash")>();
@@ -66,7 +71,7 @@ vi.mock("@/server/external/unsplash", async (importOriginal) => {
   };
 });
 
-const { GET: COVER_GET, PUT, DELETE } = await import("./route");
+const { GET: COVER_GET, PUT, PATCH, DELETE } = await import("./route");
 const { GET: SEARCH } = await import("./search/route");
 const { GET: READ_DAY, DELETE: DELETE_DAY } = await import("../route");
 const { POST: PUBLISH, DELETE: UNPUBLISH } = await import("../publish/route");
@@ -151,6 +156,15 @@ const pick = (savedDayId: string, candidate: CoverCandidate) =>
   );
 const clear = (savedDayId: string) =>
   DELETE(new Request(`http://test/api/saved-days/${savedDayId}/cover`, { method: "DELETE" }), at(savedDayId));
+const move = (savedDayId: string, body: unknown = { position: 20 }) =>
+  PATCH(
+    new Request(`http://test/api/saved-days/${savedDayId}/cover`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    at(savedDayId),
+  );
 const coverRead = (savedDayId: string) =>
   COVER_GET(new Request("http://test/x", { headers: anonymous() }), at(savedDayId));
 
@@ -178,6 +192,65 @@ async function card(savedDayId: string) {
   expect(res.status).toBe(200);
   return DiscoverResponse.parse(await res.json()).days.find((d) => d.savedDayId === savedDayId);
 }
+
+const putLink = (savedDayId: string, body: unknown) =>
+  PUT(
+    new Request(`http://test/api/saved-days/${savedDayId}/cover`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    at(savedDayId),
+  );
+
+// M69 D9-D11: an image link, for the day's author.
+describe("PUT /api/saved-days/:id/cover with an image link", () => {
+  const LINK = "https://photos.example.com/market.jpg";
+
+  beforeEach(async () => {
+    vi.mocked(fetchRemoteImage).mockReset();
+    vi.mocked(fetchRemoteImage).mockResolvedValue(undefined as never);
+    vi.stubEnv("COVER_PROXY_SECRET", "test-proxy-secret");
+    await db.delete(rateLimitCounters).where(like(rateLimitCounters.bucket, "cover-link-%"));
+  });
+
+  it("stores a checked link with its credit for the author, centred", async () => {
+    const savedDayId = await saveDay();
+    const res = await putLink(savedDayId, { url: LINK, credit: { name: "Ana Reis" } });
+    expect(res.status).toBe(200);
+    expect(TripCoverResponse.parse(await res.json()).cover).toMatchObject({
+      source: "url",
+      url: LINK,
+      credit: { name: "Ana Reis", url: null },
+      position: 50,
+    });
+    expect(fetchRemoteImage).toHaveBeenCalledWith(LINK);
+    expect(await dayCover(savedDayId)).toMatchObject({ source: "url", url: LINK });
+  });
+
+  it("answers a refused link with 422 and its reason, storing nothing", async () => {
+    vi.mocked(fetchRemoteImage).mockRejectedValue(new RemoteImageRefused("private-address", "10.0.0.1"));
+    const savedDayId = await saveDay();
+    const res = await putLink(savedDayId, { url: "https://internal.example.com/a.jpg" });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "cover-url-rejected", reason: "private-address" });
+    expect(await dayCover(savedDayId)).toBeNull();
+  });
+
+  it("refuses the 31st link of the hour with a 429, and another person with a 403 before the fetch", async () => {
+    const savedDayId = await saveDay();
+    await publish(savedDayId);
+    for (let i = 0; i < 30; i += 1) expect((await putLink(savedDayId, { url: `${LINK}?n=${i}` })).status).toBe(200);
+    const refused = await putLink(savedDayId, { url: `${LINK}?n=30` });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ reason: "user" });
+    expect(fetchRemoteImage).toHaveBeenCalledTimes(30);
+
+    currentUserId = OTHER;
+    expect((await putLink(savedDayId, { url: LINK })).status).toBe(403);
+    expect(fetchRemoteImage).toHaveBeenCalledTimes(30);
+  });
+});
 
 describe("who may change a playbook day's cover", () => {
   it("is the author alone: another reader of a published day gets 403 on all three writes", async () => {
@@ -286,6 +359,45 @@ describe("picking and clearing", () => {
     await settle();
     expect(offlineCoverPhotos.pings).toEqual([first!.downloadLocation]);
     expect((await dayCover(savedDayId)) as TripCover).toMatchObject({ unsplashId: first!.id });
+  });
+});
+
+describe("moving a playbook day's cover", () => {
+  it("lets the author set the position, which every read of the day then shows", async () => {
+    const savedDayId = await saveDay();
+    await publish(savedDayId);
+    const [first] = await candidates(savedDayId);
+    expect((await pick(savedDayId, first!)).status).toBe(200);
+
+    const res = await move(savedDayId, { position: 20 });
+    expect(res.status).toBe(200);
+    expect(TripCoverResponse.parse(await res.json()).cover).toMatchObject({ unsplashId: first!.id, position: 20 });
+    currentUserId = OTHER;
+    expect(await dayCover(savedDayId)).toMatchObject({ position: 20 });
+    expect((await card(savedDayId))?.cover).toMatchObject({ position: 20 });
+  });
+
+  it("refuses another reader of a published day, and leaves the position alone", async () => {
+    const savedDayId = await saveDay();
+    await publish(savedDayId);
+    const [first] = await candidates(savedDayId);
+    expect((await pick(savedDayId, first!)).status).toBe(200);
+
+    currentUserId = OTHER;
+    const res = await move(savedDayId, { position: 5 });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "not-the-author" });
+    expect(await dayCover(savedDayId)).toMatchObject({ position: 50 });
+  });
+
+  it("404s no-cover for a day with none, and 400s a position out of range", async () => {
+    const savedDayId = await saveDay();
+    const none = await move(savedDayId);
+    expect(none.status).toBe(404);
+    expect(await none.json()).toEqual({ error: "no-cover" });
+    const [first] = await candidates(savedDayId);
+    expect((await pick(savedDayId, first!)).status).toBe(200);
+    expect((await move(savedDayId, { position: 101 })).status).toBe(400);
   });
 });
 
