@@ -19,6 +19,14 @@ describe("OfflineStatus", () => {
   });
 
   // Each ask fetches the file list and opens the caches: not for ever, once there is nothing left to see.
+  // The save runs only where somebody has signed in: "0 of 306" alone reads as a save that is stuck.
+  it("says to sign in where nothing is being saved for want of it", async () => {
+    progress.mockResolvedValue({ saved: 0, total: 306, complete: false });
+    render(<OfflineStatus />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("status").textContent).toContain("Sign in");
+  });
+
   it("asks until the files are saved, and no longer", async () => {
     progress.mockResolvedValueOnce({ saved: 1, total: 2, complete: false }).mockResolvedValue({ saved: 2, total: 2, complete: true });
     render(<OfflineStatus />);

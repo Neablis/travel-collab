@@ -559,18 +559,29 @@ function okValue<T>(key: CacheKey): T | undefined {
   return hit?.ok ? (hit.value as T) : undefined;
 }
 
-/** What a read that got no network answer returns instead: the device's copy, or the failure itself. */
-async function answerFromDevice<T>(key: CacheKey, failure: ApiResult<T>): Promise<ApiResult<T>> {
+const NOT_SAVED = "No connection, and this was not saved on this device.";
+
+/**
+ * A read that got no answer and has no copy. A screen shows the message as it is, and the browser's
+ * own ("Failed to fetch") reads as the app breaking. With no copy attached nothing was ever going to
+ * be saved, so the failure stands.
+ */
+function notSaved<T>(failure: ApiResult<T>): ApiResult<T> {
+  return device === null || failure.ok ? failure : { ok: false, error: { ...failure.error, message: NOT_SAVED } };
+}
+
+/** What stands in for a read that got no network answer: the device's copy, or `null` with none. */
+async function answerFromDevice<T>(key: CacheKey): Promise<ApiResult<T> | null> {
   const store = device;
   const tripId = tripIdOf(key);
   const refusedNow = () => device !== store || (tripId !== null && refusedTrips.has(tripId));
-  if (store === null || refusedNow()) return failure;
+  if (store === null || refusedNow()) return null;
   let kept: Awaited<ReturnType<DeviceStore["read"]>> = null;
   await quietly(async () => {
     kept = await store.read(key);
   });
   // Asked again: a sign-out or a refusal can overtake the read.
-  if (kept === null || refusedNow()) return failure;
+  if (kept === null || refusedNow()) return null;
   const { value, savedAt } = kept as { value: unknown; savedAt: number };
   offlineStatus.noteServed(tripId ?? NO_TRIP, savedAt, key);
   return { ok: true, value: value as T };
@@ -744,14 +755,14 @@ async function shellRead<T>(key: CacheKey, network: Promise<ApiResult<T>>): Prom
   // A write's refill goes first, or a read straight after it answers from before it.
   await deviceWork;
   if (!shellServerAnswers) {
-    const kept = await answerFromDevice<T>(key, none);
-    if (kept !== none) return kept;
+    const kept = await answerFromDevice<T>(key);
+    if (kept !== null) return kept;
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), SHELL_READ_WAIT_MS)));
   const result = await Promise.race([network, late]);
   clearTimeout(timer);
-  return result ?? answerFromDevice<T>(key, none);
+  return result ?? (await answerFromDevice<T>(key)) ?? notSaved(none);
 }
 
 function networkRead<T>(
@@ -833,7 +844,8 @@ async function answer<T>(
 async function settle<T>(key: CacheKey, result: ApiResult<T>, authoritative: boolean): Promise<ApiResult<T>> {
   // `unreadable` is an answer that came and did not parse: old data must not stand in for it.
   const unanswered = !result.ok && result.error.status === 0 && result.error.code !== "unreadable";
-  return unanswered && !authoritative ? answerFromDevice(key, result) : result;
+  if (!unanswered || authoritative) return result;
+  return (await answerFromDevice<T>(key)) ?? notSaved(result);
 }
 
 /**

@@ -4,11 +4,14 @@ import { useEffect, useState } from "react";
 import { PageContainer } from "@/components/ui/page-container";
 import { Text } from "@/components/ui/text";
 import { codeSetProgress, type CodeSetProgress } from "@/lib/offline/codeSet";
+import { hasSignedInHint } from "@/lib/sessionHint";
 
 const ASK_EVERY_MS = 2_000;
 
 function words({ saved, total, complete }: CodeSetProgress): string {
   if (complete) return "Offline files saved";
+  // `ServiceWorkerRegistration` saves nothing until somebody has signed in here.
+  if (!hasSignedInHint(document.cookie)) return "Nothing is being saved. Sign in on this device, then come back.";
   return total === 0 ? "Offline files not saved. Connect to see how far they are." : `${saved} of ${total} so far`;
 }
 

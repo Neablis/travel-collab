@@ -656,9 +656,10 @@ describe("the device copy", () => {
     expect(answer.ok).toBe(false);
   });
 
-  it("answers a failure as a failure when the device holds nothing", async () => {
+  // A trip outside the window (D3) has no copy, and the screen shows the message as it is.
+  it("says the trip was not saved, not the browser's fetch error, when the device holds nothing", async () => {
     const answer = await cachedRead(tripKeys.detail(TRIP), offline);
-    expect(answer).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
+    expect(answer).toEqual({ ok: false, error: { status: 0, message: "No connection, and this was not saved on this device." } });
   });
 
   it("a read the network answered later clears that a trip was being shown from the device", async () => {
