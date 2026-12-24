@@ -9,6 +9,7 @@ import { attachAccount, deviceStore, detachAccount } from "@/lib/offline/device"
 import { outbox } from "@/lib/offline/outbox";
 import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
 import { clearQueryCache } from "@/lib/queryCache";
+import { tripKeys } from "@/lib/queryKeys";
 import { resetQueueDrains } from "./queueDrain";
 import { TripProvider, useTrip } from "./TripProvider";
 
@@ -23,6 +24,8 @@ const outcome = { detail, history: historyFixture(tripId) };
 
 /** Every write that reached the server: which route, and the unit keys it carried. */
 let writes: { route: "one" | "batch"; keys: string[] }[] = [];
+/** Set while the batch route is to fail. */
+let batchDown = false;
 /** What the next single-command send gets. */
 let single: () => Response | Promise<Response>;
 
@@ -31,10 +34,20 @@ beforeAll(() => server.listen({ onUnhandledRequest: "bypass" }));
 afterAll(() => server.close());
 
 let adapter = memoryAdapter();
+/** The days the kept units add, in the order the outbox would send them. */
+const keptOrder = async () => {
+  const rows = await Promise.all((await keptUnits()).map((key) => adapter.get(key)));
+  return rows
+    .map((row) => row!.value as { seq: number; request: { body: string } })
+    .sort((a, b) => a.seq - b.seq)
+    .map((e) => (JSON.parse(e.request.body) as { units: { commands: { dayId: string }[] }[] }).units[0]!.commands[0]!.dayId);
+};
 const keptUnits = async () => (await adapter.keys()).filter((key) => key.startsWith("outbox:unit:"));
 
 beforeEach(async () => {
   writes = [];
+  days = [];
+  batchDown = false;
   single = () => HttpResponse.json(outcome as unknown as JsonBodyType);
   server.use(
     http.get("/api/auth/session", () => HttpResponse.json({ user: { id: "acct" } })),
@@ -47,6 +60,7 @@ beforeEach(async () => {
     http.post("/api/trips/:tripId/commands/batch", async ({ request }) => {
       const body = (await request.json()) as { units: { key: string }[] };
       writes.push({ route: "batch", keys: body.units.map((u) => u.key) });
+      if (batchDown) return HttpResponse.json({ error: "down" }, { status: 500 });
       return HttpResponse.json(outcome as unknown as JsonBodyType);
     }),
     ...makeTripHandlers(detail),
@@ -67,13 +81,25 @@ afterEach(async () => {
   server.resetHandlers();
 });
 
+/** The days added, in the order they were asked for. */
+let days: string[] = [];
+
 function Probe() {
-  const { trip, dispatch, draft, boardMode } = useTrip();
+  const { trip, dispatch, draft, boardMode, sync } = useTrip();
   if (!trip) return null;
   return (
     <>
       <output>{`${boardMode} ${draft?.count ?? 0}`}</output>
-      <button onClick={() => void dispatch({ type: "AddDay", tripId, dayId: crypto.randomUUID() } as never)}>add</button>
+      <button onClick={sync.retry}>retry</button>
+      <button
+        onClick={() => {
+          const dayId = crypto.randomUUID();
+          days.push(dayId);
+          void dispatch({ type: "AddDay", tripId, dayId } as never);
+        }}
+      >
+        add
+      </button>
     </>
   );
 }
@@ -159,4 +185,119 @@ describe("a board edit on its way", () => {
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[0]).toEqual({ route: "batch", keys: ["old"] });
   });
+
+  const leftBehind = () =>
+    outbox.enqueue(
+      `unit:${tripId}:old`,
+      { path: `/api/trips/${tripId}/commands/batch`, method: "POST", headers: {}, body: JSON.stringify({ units: [{ key: "old", commands: [] }] }) },
+      { account: "acct", family: "units", group: `unit:${tripId}:` },
+    );
+  /** The sender has had its chance to send. */
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+
+  it("sends nothing past one left behind that the server has not answered, even as the page goes", async () => {
+    batchDown = true;
+    await leftBehind();
+    await board();
+    await add();
+    await waitFor(() => expect(writes).not.toEqual([]));
+    await settle();
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    await settle();
+    expect(writes.filter((w) => w.route === "one" || !w.keys.includes("old"))).toEqual([]);
+    // The server is back: the old one first, then the new one.
+    batchDown = false;
+    writes = [];
+    act(() => void window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[0]).toEqual({ route: "batch", keys: ["old"] });
+  });
+
+  it("is not sent past one left behind when the board is left while it waits", async () => {
+    batchDown = true;
+    await leftBehind();
+    const view = await board();
+    await add();
+    await waitFor(() => expect(writes).not.toEqual([]));
+    await settle();
+    view.unmount();
+    await settle();
+    expect(writes.filter((w) => w.route === "one" || !w.keys.includes("old"))).toEqual([]);
+  });
+
+  it("takes the ones behind it off the device when the server refuses it, and a retry keeps them in order", async () => {
+    const answer = held();
+    await board();
+    await add();
+    await add();
+    await add();
+    await waitFor(async () => expect(await keptUnits()).toHaveLength(3));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await answer(HttpResponse.json({ error: "Not a member of this trip.", code: "forbidden" }, { status: 403 }));
+    await waitFor(async () => expect(await keptUnits()).toEqual([]));
+    // A further edit on the stuck board is not kept either: it sits behind the refused one.
+    await add();
+    await settle();
+    expect(await keptUnits()).toEqual([]);
+    held();
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+    await waitFor(async () => expect(await keptUnits()).toHaveLength(4));
+    expect(await keptOrder()).toEqual(days);
+  });
+
+  it("keeps an edit made before the copy attached, ahead of the ones made after", async () => {
+    detachAccount();
+    held();
+    await board();
+    await add();
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await act(async () => attachAccount("acct", async (key) => (await gate, openDeviceStore(key, adapter))));
+    await add();
+    await act(async () => open());
+    await waitFor(async () => expect(await keptUnits()).toHaveLength(2));
+    await settle();
+    expect(await keptOrder()).toEqual(days);
+  });
+
+  it("keeps an edit made before the copy attached once it has", async () => {
+    detachAccount();
+    held();
+    await board();
+    await add();
+    await settle();
+    expect(await keptUnits()).toEqual([]);
+    await act(async () => attachAccount("acct", (key) => openDeviceStore(key, adapter)));
+    await waitFor(async () => expect(await keptUnits()).toHaveLength(1));
+  });
+
+  it("never keeps one account's edit under another's", async () => {
+    held();
+    await board();
+    await act(async () => detachAccount());
+    await add();
+    await act(async () => attachAccount("other", (key) => openDeviceStore(key, adapter)));
+    await settle();
+    expect(await keptUnits()).toEqual([]);
+  });
+
+  it("drops what was kept when the role turns out to be a suggester's", async () => {
+    // Unreadable at first, so the board is live (W21); read again when a replayed unit lands. Only the
+    // access read is the suggester's: the command routes stay this file's.
+    const access = makeTripHandlers(detail, { myRole: "suggester" }).filter((h) => String(h.info.header).endsWith("/access"));
+    server.use(...access);
+    server.use(http.get("/api/trips/:tripId/access", () => HttpResponse.error(), { once: true }));
+    held();
+    await board();
+    await add();
+    await waitFor(async () => expect(await keptUnits()).toHaveLength(1));
+    await outbox.enqueue(
+      `unit:${tripId}:other`,
+      { path: `/api/trips/${tripId}/commands/batch`, method: "POST", headers: {}, body: JSON.stringify({ units: [{ key: "other", commands: [] }] }) },
+      { account: "acct", family: "units", scope: tripKeys.all(tripId) },
+    );
+    act(() => void window.dispatchEvent(new Event("online")));
+    await waitFor(async () => expect(await keptUnits()).toEqual([]));
+  });
 });
+

@@ -723,6 +723,22 @@ describe("send with no signal", () => {
       expect(getSendFailures()).toMatchObject([{ refused: true, message: "“Added Day 2” was not saved: Not a member of this trip." }]);
       expect(conflicts.getSnapshot()).toEqual([]);
     });
+
+    // The page that heard it may be gone before anyone read it (a phone discards a background tab).
+    it("keeps what was lost on the device until it is dismissed", async () => {
+      await keep();
+      setOnline(true);
+      answer(() => new Response(JSON.stringify({ error: "Not a member of this trip.", code: "forbidden" }), { status: 403 }));
+      await replayOutbox();
+      clearSendFailures();
+      await replayOutbox();
+      expect(getSendFailures()).toMatchObject([{ refused: true, message: "“Added Day 2” was not saved: Not a member of this trip." }]);
+      retryFailedSends();
+      await vi.waitFor(async () => expect(await outbox.losses()).toEqual([]));
+      clearSendFailures();
+      await replayOutbox();
+      expect(getSendFailures()).toEqual([]);
+    });
   });
 
   it("leaves a write the table says nothing of to fail as it always did", async () => {

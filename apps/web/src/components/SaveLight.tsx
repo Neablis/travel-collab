@@ -125,11 +125,12 @@ function useSaveLight(): SaveState {
 export function SaveLightMark() {
   const { unsent, failure, retry, refusal } = useSaveLight();
   // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
-  // A board unit is kept while it is simply on its way (ADR-100), which is not worth saying; with no signal it is.
+  // A board unit is kept while this page sends it (ADR-100), which is not worth saying; with no signal, or with no
+  // sender here, it is.
   const online = useOnline();
   const onDevice = useSyncExternalStore(
     outbox.subscribe,
-    () => outbox.getSnapshot().pending.some((key) => !online || !isUnitKey(key)),
+    () => outbox.getSnapshot().pending.some((key) => !online || !isUnitKey(key) || !outbox.claims(key)),
     noneQueued,
   );
   // A refused one has left the outbox for a record only its own page shows, so the light says so anywhere.

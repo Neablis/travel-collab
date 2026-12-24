@@ -300,7 +300,7 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
  */
 export type SentFailure = { id: number; at: string; message: string; refused?: true };
 
-type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number };
+type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number; lost?: string };
 
 let failed: readonly Failed[] = [];
 let nextFailureId = 0;
@@ -375,6 +375,10 @@ export function retryFailedSends(): void {
     entry.refused ? retrying : isOffline() && heldBy(entry.options)?.mode === "refuse",
   );
   const batch = failed.filter((entry) => !entry.refused && !kept.includes(entry)).sort((a, b) => a.order - b.order);
+  for (const entry of failed) {
+    // Dismissed, so the device stops saying it too.
+    if (entry.lost !== undefined && !kept.includes(entry)) void outbox.forgetLost(entry.lost).catch(() => undefined);
+  }
   setFailed(kept);
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
@@ -730,22 +734,33 @@ function unitLanded(scope: string | undefined): void {
   for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
 }
 
-/** A replayed board unit the server refused: the save light says what was lost, and its press lets it go. */
-function sayLost(entry: OutboxEntry, message: string): void {
-  const { path, method, headers, body } = entry.request;
-  const lost = `“${entry.label ?? "An edit"}” was not saved: ${message}`;
+/** Lists the board units the device says were refused: the save light says what was lost, and its press lets it go. */
+async function sayLost(): Promise<void> {
+  const unsaid = (await outbox.losses()).filter((loss) => !failed.some((f) => f.lost === loss.id));
+  if (unsaid.length === 0) return;
   setFailed([
     ...failed,
-    { id: ++nextFailureId, at: new Date().toISOString(), message: lost, request: { path, method, headers, body }, options: {}, order: ++nextOrder, refused: true },
+    ...unsaid.map(({ id, at, message, request }): Failed => ({
+      id: ++nextFailureId,
+      at,
+      message,
+      request,
+      options: {},
+      order: ++nextOrder,
+      refused: true,
+      lost: id,
+    })),
   ]);
 }
 
 /** A permanent refusal becomes a conflict record, which is what the person sees and chooses from (invariant 3). */
-async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>): Promise<boolean> {
+async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>, behind: number): Promise<boolean> {
   // A board edit is not words to choose between, so it is no conflict record (ADR-100).
   if (isUnitKey(entry.key)) {
     if (entry.account !== attachedAccount()) return false;
-    sayLost(entry, refused.message);
+    const after = behind === 0 ? "" : ` (nor ${behind === 1 ? "the edit" : `the ${behind} edits`} made after it)`;
+    if (!(await outbox.keepLost(entry, `“${entry.label ?? "An edit"}” was not saved${after}: ${refused.message}`))) return false;
+    await sayLost();
     return true;
   }
   let mine: unknown = null;
@@ -777,6 +792,7 @@ export async function replayOutbox(): Promise<void> {
     // Read even with no signal: a reload offline still shows what waits.
     await outbox.hydrate();
     await conflicts.hydrate();
+    await sayLost();
     if (isOffline()) return;
     await outbox.replay((entry) => deliver(entry), keepRefusal, rebaseBody);
   } catch {

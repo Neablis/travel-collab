@@ -250,8 +250,8 @@ async function forget(adapter: StoreAdapter, key: string): Promise<null> {
   return null;
 }
 
-/** The rows that hold what a person typed and the server has not taken: the outbox and the conflict records. */
-const UNSENT = /^(outbox|conflict):/;
+/** The rows that hold what a person typed and the server has not taken: the outbox, conflict and lost records. */
+const UNSENT = /^(outbox|conflict|lost):/;
 
 /**
  * Empties the copy of what was read, keeping what was typed and not yet sent, and

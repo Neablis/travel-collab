@@ -29,12 +29,13 @@ export function sendUnit(tripId: string, unit: PendingUnit): Promise<ApiResult<C
 
 /**
  * Keeps a unit on the device until the server answers it (ADR-100 decision 1), as the request the
- * outbox will send if this page never gets that answer. With no device copy it does nothing.
+ * outbox will send if this page never gets that answer. With no device copy it does nothing, nor
+ * under an account other than `madeBy`, whose board the edit was made on.
  */
-export function keepUnit(tripId: string, unit: PendingUnit): void {
+export function keepUnit(tripId: string, unit: PendingUnit, madeBy: string | null): void {
   const account = attachedAccount();
   const key = unitKey(tripId, unit.id);
-  if (account === null || !keepsUnsent("units") || outbox.holds(key)) return;
+  if (account === null || account !== madeBy || !keepsUnsent("units") || outbox.holds(key)) return;
   void outbox.keep(
     key,
     {
@@ -45,6 +46,24 @@ export function keepUnit(tripId: string, unit: PendingUnit): void {
     },
     { account, family: "units", scope: tripKeys.all(tripId), group: unitKey(tripId, ""), label: unit.description },
   );
+}
+
+/**
+ * Keeps whatever of a queue is not on the device. From the first one missing, the later ones are
+ * kept again, so the device's order stays the queue's.
+ */
+export function keepUnits(tripId: string, units: readonly PendingUnit[], madeBy: string | null): void {
+  if (attachedAccount() === null || attachedAccount() !== madeBy) return;
+  const first = units.findIndex((unit) => !outbox.holds(unitKey(tripId, unit.id)));
+  if (first === -1) return;
+  const rest = units.slice(first);
+  dropKeptUnits(tripId, rest);
+  for (const unit of rest) keepUnit(tripId, unit, madeBy);
+}
+
+/** Whether a unit must not be sent from here: an earlier one of its trip waits with no sender. */
+export function behindStranded(tripId: string, unit: PendingUnit): boolean {
+  return outbox.strandedAhead(tripId, unitKey(tripId, unit.id));
 }
 
 /** Takes units' kept copies away: the server answered them, or they were undone. */
@@ -125,6 +144,8 @@ function release(tripId: string, unit: PendingUnit): void {
 // window 4's loss, as on the provider's path.
 function flushHeld(tripId: string): void {
   const units = held.get(tripId) ?? [];
+  // Nothing goes past one with no sender: what is kept is left to the replay, in order.
+  if (units[0] !== undefined && behindStranded(tripId, units[0])) return;
   const flush = unloadFlushAfterHead(units, { headSent: true });
   if (!flush) return;
   const answer = sendTripUnits(tripId, flush.body, { keepalive: flush.keepalive }).then(
@@ -187,8 +208,16 @@ export function drainAfter(
       const left: PendingUnit[] = stranded ? [onWire!] : [];
       for (const unit of units) {
         const taken = flushed.get(tripId)?.get(unit.id);
-        if (stranded && outbox.holds(unitKey(tripId, unit.id))) left.push(unit);
+        const key = unitKey(tripId, unit.id);
+        if (stranded && outbox.holds(key)) left.push(unit);
         else if (taken === undefined || !(await taken)) {
+          // Asked of the device: an earlier drain, or an earlier page, may have left one ahead.
+          if (outbox.holds(key) && (await outbox.stranded(tripId, key))) {
+            stranded = true;
+            left.push(unit);
+            release(tripId, unit);
+            continue;
+          }
           // `sendUnit` resolves rather than rejects (apiClient's invariant); the
           // catch keeps one bad unit from ending the drain if that ever breaks.
           const result = await sendUnit(tripId, unit).catch(() => null);

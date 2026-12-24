@@ -21,13 +21,14 @@ import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offli
  *   fault that is one key's own (a 5xx) passes that key over and sends the rest.
  * - **A board unit is kept while it is on its way** (ADR-100 decision 1): an entry of its own (`keep`),
  *   never merged, dropped when the server answers. While the page that made it can still send it, the
- *   replay leaves it and everything behind it in its trip.
+ *   replay leaves it and everything behind it in its trip. No sender sends past an earlier one that has
+ *   none (`stranded`), and one refused takes what its page queued behind it.
  * - **One tab replays.** Web Locks, where the browser has them; every tab hears
  *   `online`, one holds the lock.
  * - **Never drops silently.** An entry leaves the outbox only when the server
  *   took it, or when the server refused it for good AND the refusal is kept
- *   (`onRefused`, which is a conflict record). If keeping the refusal fails the
- *   entry stays.
+ *   (`onRefused`: a conflict record, or for a board unit a lost record, `keepLost`). If keeping the
+ *   refusal fails the entry stays.
  *
  * It knows nothing of pages or of `fetch`: what is sent, and what a refusal
  * means, are `deliver` and `onRefused`, given by `net.ts`, the one place a
@@ -76,9 +77,16 @@ export type Delivery =
   | { kind: "retry"; only?: "key" }
   | { kind: "refused"; status: number; code?: string; message: string };
 
+/** A refused board unit, kept until the person dismisses it. */
+export type Lost = { id: string; message: string; at: string; request: QueuedRequest };
 export type Deliver = (entry: OutboxEntry) => Promise<Delivery>;
 /** Keeps a permanent refusal where the person will find it. Resolves `false`, or rejects, when it could not, and the entry stays. */
-export type OnRefused = (entry: OutboxEntry, refusal: Extract<Delivery, { kind: "refused" }>) => Promise<boolean>;
+export type OnRefused = (
+  entry: OutboxEntry,
+  refusal: Extract<Delivery, { kind: "refused" }>,
+  /** How many entries made behind it are taken with it. */
+  behind: number,
+) => Promise<boolean>;
 /** Combines the entry already queued under a key with a newer request for it. */
 export type Merge = (older: QueuedRequest, newer: QueuedRequest) => QueuedRequest;
 /** Moves a request that was merged in while the one before it was in flight on to what that one left behind (`answer`). */
@@ -89,6 +97,7 @@ export type Delivered = { body: string; lineage?: string };
 export type DeliveredListener = (answer: unknown, sent: Delivered) => void;
 
 const PREFIX = "outbox:";
+const LOST = "lost:";
 const UNIT = "unit:";
 /** A page's lock, held for as long as the page lives, so another tab can tell its sender is still there. */
 const PAGE_LOCK = "tc-page:";
@@ -119,6 +128,9 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
   // The entries this page's sender holds, and those of them the device took.
   const claimed = new Set<string>();
   const stored = new Set<string>();
+  // Those being removed: their sender's until the removal is done.
+  const dropping = new Set<string>();
+  const claims = (key: string) => claimed.has(key) || dropping.has(key);
   let announced = false;
   let again = false;
   let writing: Promise<unknown> = Promise.resolve();
@@ -131,6 +143,15 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
     snapshot = pending.length === 0 ? NONE : { pending };
     listeners.forEach((listener) => listener());
   };
+
+  /** Whether a unit of `tripId` with no sender here waits ahead of `key` (of anything, when `key` is not queued). */
+  function strandedAhead(tripId: string, key: string): boolean {
+    for (const queued of snapshot.pending) {
+      if (queued === key) return false;
+      if (queued.startsWith(unitKey(tripId, "")) && !claims(queued)) return true;
+    }
+    return false;
+  }
 
   async function load(adapter: StoreAdapter): Promise<OutboxEntry[]> {
     const keys = (await adapter.keys()).filter((key) => key.startsWith(PREFIX));
@@ -226,11 +247,15 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
     release(key: string): void {
       claimed.delete(key);
       stored.delete(key);
+      listeners.forEach((listener) => listener());
     },
+    /** Whether this page's sender holds `key`: it is on its way. */
+    claims,
     /** The write under `key` is done with (answered, or taken back): nothing of it is kept. */
     async drop(key: string): Promise<void> {
       claimed.delete(key);
       stored.delete(key);
+      dropping.add(key);
       try {
         await exclusive(async () => {
           const adapter = await source();
@@ -244,11 +269,35 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
         });
       } catch {
         // It is sent again at the next open, and the server applies its key once.
+      } finally {
+        dropping.delete(key);
       }
     },
-    /** Whether a unit of `tripId` waits that this page's sender does not hold. */
-    hasStranded: (tripId: string): boolean =>
-      snapshot.pending.some((key) => key.startsWith(unitKey(tripId, "")) && !claimed.has(key)),
+    /** `stranded` by what was last read, for a page that is going and cannot wait. */
+    strandedAhead,
+    /** `strandedAhead`, read from the device, after whatever is being written to it. */
+    async stranded(tripId: string, key: string): Promise<boolean> {
+      await exclusive(hydrate).catch(() => undefined);
+      return strandedAhead(tripId, key);
+    },
+
+    /** Keeps what a refused unit said, so a page that goes before it is read still says it. */
+    async keepLost(entry: OutboxEntry, message: string, at: string = new Date().toISOString()): Promise<boolean> {
+      const adapter = await source();
+      if (adapter === null) return false;
+      const value: Lost = { id: entry.id, message, at, request: entry.request };
+      return adapter.put({ key: LOST + entry.id, value, savedAt: entry.queuedAt, schemaVersion: SCHEMA_VERSION }, entry.account);
+    },
+    async losses(): Promise<Lost[]> {
+      const adapter = await source();
+      if (adapter === null) return [];
+      const keys = (await adapter.keys()).filter((key) => key.startsWith(LOST));
+      const rows = await Promise.all(keys.map((key) => adapter.get(key)));
+      return rows.filter((row): row is StoredEntry => row?.schemaVersion === SCHEMA_VERSION).map((row) => row.value as Lost);
+    },
+    async forgetLost(id: string): Promise<void> {
+      await (await source())?.remove([LOST + id]);
+    },
 
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
@@ -389,9 +438,16 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
             continue;
           }
           if (outcome.kind === "refused") {
+            // A board's edits are made on top of each other: none behind a refused one goes without it.
+            const behind = !isUnitKey(entry.key)
+              ? []
+              : (await load(adapter)).filter(
+                  (e) => e.seq > entry.seq && group(e) === group(entry) && e.owner === entry.owner && !claims(e.key),
+                );
             // Kept before it is removed: a refusal that could not be kept leaves the entry where it is.
-            const kept = await onRefused(entry, outcome).catch(() => false);
+            const kept = await onRefused(entry, outcome, behind.length).catch(() => false);
             if (!kept) break;
+            if (behind.length > 0) await exclusive(() => adapter.remove(behind.map((e) => PREFIX + e.id)));
           }
           await exclusive(async () => {
             const now = (await adapter.get(PREFIX + entry.id))?.value as OutboxEntry | undefined;
