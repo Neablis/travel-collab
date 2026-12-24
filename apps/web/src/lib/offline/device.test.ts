@@ -71,6 +71,17 @@ describe("attachAccount: the start-up wrong-account wipe", () => {
     expect(await deviceStore()).toBeNull();
   });
 
+  it("tries again after an open that failed, so one slow wake does not cost the page its copy", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    const open = vi.fn(async (key: string) => openDeviceStore(key, memoryAdapter()));
+    open.mockRejectedValueOnce(new DOMException("tc-device did not answer", "TimeoutError"));
+    attachAccount("acct-a", open);
+    expect(await deviceStore()).toBeNull();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await deviceStore()).not.toBeNull();
+  });
+
   it("is not overtaken by an open for a previous account that finishes late", async () => {
     let finishA: (() => void) | undefined;
     const slowA = new Promise<void>((resolve) => (finishA = resolve));

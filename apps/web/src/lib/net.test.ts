@@ -14,6 +14,7 @@ import {
   refusal,
   retryFailedSends,
   send,
+  unitsAhead,
 } from "@/lib/net";
 import { pageFixture } from "@tc/factories";
 import { fetchTripDetail, setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
@@ -35,16 +36,46 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   clearQueryCache();
   clearSendFailures();
 });
 
 describe("send", () => {
-  it("resolves the path against the page origin and makes the one-argument call a bare read always made", async () => {
+  it("resolves the path against the page origin, giving a bare read a signal and nothing else", async () => {
     await send({ path: "/api/trips" });
-    expect(fetchMock.mock.calls).toEqual([[apiUrl("/api/trips")]]);
+    expect(fetchMock.mock.calls).toEqual([[apiUrl("/api/trips"), { signal: expect.any(AbortSignal) }]]);
     expect(new URL(apiUrl("/api/trips")).pathname).toBe("/api/trips");
+  });
+
+  it("ends a read that is never answered with a stated error", async () => {
+    const late = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(late.signal);
+    fetchMock.mockImplementation(
+      (_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(late.signal.reason as Error))),
+    );
+    let outcome = "still waiting";
+    void send({ path: "/api/trips" }).catch((err: unknown) => (outcome = networkError(err).error.message));
+    // Named as the browser's is; jsdom's own `DOMException` is no `Error`, which a browser's is.
+    late.abort(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(outcome).toBe("No connection. Try again once you are back online.");
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    timeout.mockRestore();
+  });
+
+  it("makes a unit wait when the browser's copy cannot say what is ahead of it", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        throw new DOMException("unreadable", "SecurityError");
+      },
+    });
+    const ahead = unitsAhead(TRIP, "unit-1");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await ahead).toBe(true);
+    vi.useRealTimers();
   });
 
   it("passes the rest of the request through to fetch untouched", async () => {
@@ -580,7 +611,7 @@ describe("the idempotency key", () => {
 
   it("is not sent on a read", async () => {
     await send({ path: "/api/a" });
-    expect(fetchMock.mock.calls[0]).toEqual([apiUrl("/api/a")]);
+    expect(fetchMock.mock.calls[0]).toEqual([apiUrl("/api/a"), { signal: expect.any(AbortSignal) }]);
   });
 });
 

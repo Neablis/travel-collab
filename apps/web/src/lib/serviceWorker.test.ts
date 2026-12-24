@@ -15,6 +15,9 @@ type Event = {
   addRoutes?: (rules: Routes) => Promise<void>;
   respondWith?: (answer: Promise<unknown>) => void;
   waitUntil?: (work: Promise<unknown>) => void;
+  origin?: string;
+  data?: unknown;
+  ports?: { postMessage: (message: unknown) => void }[];
 };
 
 /** Named caches in creation order, as `CacheStorage` keeps them. */
@@ -64,6 +67,11 @@ async function dispatchLifecycle(w: ReturnType<typeof loadWorker>, type: "instal
   w.listeners.get(type)?.({ ...event, waitUntil: (p) => work.push(p) });
   await Promise.all(work);
 }
+
+/** A finished install of `build`: the marker is what the worker reads its name from. */
+const cacheOfBuild = (build: string): Record<string, Record<string, string>> => ({
+  [`caesura-code-${build}`]: { "/offline-complete": new Response(build) as unknown as string },
+});
 
 const BUILD_FILE = "/_next/static/chunks/a1.js";
 const SAVED = { "caesura-code-b1": { "/offline-shell": "shell b1", "/offline-complete": "b1", [BUILD_FILE]: "a1 saved" } };
@@ -283,6 +291,18 @@ describe("the service worker's lifecycle", () => {
       ["/api/*", "network"],
       ["/monitoring*", "network"],
     ]);
+  });
+
+  it.each([
+    ["its own origin", ORIGIN, [{ build: "b1" }]],
+    ["another origin", "https://elsewhere.test", []],
+  ])("says which build it holds only to %s", async (_name, origin, answers) => {
+    const w = loadWorker(cacheOfBuild("b1"));
+    const got: unknown[] = [];
+    const work: Promise<unknown>[] = [];
+    w.listeners.get("message")?.({ origin, data: "which-build", ports: [{ postMessage: (m: unknown) => got.push(m) }], waitUntil: (p) => work.push(p) });
+    await Promise.all(work);
+    expect(got).toEqual(answers);
   });
 
   it("installs by skipping the wait, even where static routes are refused", async () => {

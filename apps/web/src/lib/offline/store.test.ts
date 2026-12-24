@@ -171,6 +171,41 @@ describe("a database that does not answer as it should", () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
+  it("does not try again for a call it has already reported as timed out", async () => {
+    vi.useFakeTimers();
+    let fail: ((error: Error) => void) | undefined;
+    const transaction = vi.fn(() => {
+      const tx = {} as Record<string, unknown>;
+      const request = {} as Record<string, unknown>;
+      fail = (error) => (Object.assign(request, { error }), (request.onerror as () => void)());
+      tx.objectStore = () => ({ get: () => request });
+      return tx;
+    });
+    const { factory, open, requests } = stuck();
+    const call = openIndexedDbAdapter(factory).account();
+    requests[0]!.result = { transaction, close: vi.fn() };
+    (requests[0]!.onsuccess as () => void)();
+    expect(await after(10_000, call)).toMatch(/^TimeoutError: /);
+    fail!(new DOMException("lost", "UnknownError"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  // One caller's timeout drops the connection the others are still waiting on.
+  it("opens afresh for a caller whose connection another gave up on", async () => {
+    vi.useFakeTimers();
+    const { factory, open, requests } = stuck();
+    const adapter = openIndexedDbAdapter(factory);
+    void adapter.account().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(3_000);
+    void adapter.keys().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(2_000);
+    requests[0]!.result = { close: vi.fn() };
+    (requests[0]!.onsuccess as () => void)();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
   it("holds one connection however many adapters the app makes", async () => {
     const factory = new IDBFactory();
     const open = vi.spyOn(factory, "open");

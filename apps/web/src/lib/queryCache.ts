@@ -752,8 +752,11 @@ export function setShellServerAnswers(answers: boolean): void {
 
 async function shellRead<T>(key: CacheKey, network: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
   const none: ApiResult<T> = { ok: false, error: { status: 0, message: "No answer yet" } };
-  // A write's refill goes first, or a read straight after it answers from before it.
-  await deviceWork;
+  // A write's refill goes first, or a read straight after it answers from before it. Not for ever:
+  // a write whose body stalls holds the queue.
+  let queueTimer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([deviceWork, new Promise<void>((resolve) => (queueTimer = setTimeout(resolve, SHELL_READ_WAIT_MS)))]);
+  clearTimeout(queueTimer);
   if (!shellServerAnswers) {
     const kept = await answerFromDevice<T>(key);
     if (kept !== null) return kept;

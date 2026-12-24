@@ -220,11 +220,17 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
     return (await locks.query()).held?.some((lock) => lock.name === PAGE_LOCK + entry.owner) ?? false;
   }
 
-  /** Re-reads the queue from the device, for the in-memory view the screens read. */
-  async function hydrate(): Promise<void> {
+  /**
+   * Re-reads the queue from the device, for the in-memory view the screens read. `false` when it could
+   * not be read, which leaves the view as it was: unreadable is not empty.
+   */
+  async function hydrate(): Promise<boolean> {
     const adapter = await source();
-    set(adapter === null ? [] : (await load(adapter).catch(() => [])).map((entry) => entry.key));
+    const entries = adapter === null ? [] : await load(adapter).catch(() => null);
+    if (entries === null) return false;
+    set(entries.map((entry) => entry.key));
     hydrated = adapter !== null;
+    return true;
   }
 
   const delivered = (key: string, answer: unknown, sent: Delivered) =>
@@ -287,7 +293,7 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
     strandedAhead,
     /** `strandedAhead`, read from the device, after whatever is being written to it. */
     async stranded(tripId: string, key: string): Promise<boolean> {
-      await exclusive(hydrate).catch(() => undefined);
+      if (!(await exclusive(hydrate).catch(() => false))) return true;
       return strandedAhead(tripId, key);
     },
 

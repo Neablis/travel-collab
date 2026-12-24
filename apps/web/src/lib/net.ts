@@ -205,6 +205,13 @@ export type SendOptions = {
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
 
+/**
+ * The longest a read waits, body included. A weak signal can leave a request with no answer for
+ * minutes, and a screen waiting on it draws placeholders all that time. Writes are not bounded: the
+ * assistant streams and uploads are legitimately slow.
+ */
+const READ_WAIT_MS = 30_000;
+
 // Browsers resolve relative URLs against the page; Node's fetch (jsdom tests)
 // rejects them. Resolve explicitly against the window origin, falling back to
 // the dev config (Task 0) when no DOM is present.
@@ -546,6 +553,8 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     );
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
+  // Missing before iOS 16, where a read waits as long as the browser does.
+  if (!isWrite && init.signal === undefined && typeof AbortSignal.timeout === "function") init.signal = AbortSignal.timeout(READ_WAIT_MS);
   // The board's units carry the queue's own key (ADR-066), or none by design.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
@@ -806,6 +815,8 @@ function forgetStuck(): void {
   setFailed(failed.filter((f) => !gone.includes(f)));
 }
 
+const UNREADABLE_WAIT_MS = 2_000;
+
 // The trips this browser's copy holds units for while nobody is attached yet.
 const unseen = new Set<string>();
 
@@ -822,8 +833,11 @@ export function unitsUnseen(tripId: string): boolean {
 export async function unitsAhead(tripId: string, unitId: string): Promise<boolean> {
   if (attachedAccount() === null) {
     const adapter = browserCopy();
-    const keys = (await adapter?.keys().catch(() => [])) ?? [];
-    if (adapter === null || !keys.some((key) => key.startsWith(`outbox:${unitKey(tripId, "")}`))) return false;
+    if (adapter === null) return false;
+    const keys = await adapter.keys().catch(() => null);
+    // Unreadable is not empty, so the unit waits. Not answered at once, or a fast failure would be asked in a loop.
+    if (keys === null) return new Promise((resolve) => setTimeout(() => resolve(true), UNREADABLE_WAIT_MS));
+    if (!keys.some((key) => key.startsWith(`outbox:${unitKey(tripId, "")}`))) return false;
     unseen.add(tripId);
     const account = await sessionAccount().catch(() => null);
     if (account === null) return true;

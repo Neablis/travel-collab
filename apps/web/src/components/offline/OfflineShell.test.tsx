@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryAdapter, type StoreAdapter } from "@/lib/offline/store";
 
@@ -54,6 +54,23 @@ describe("OfflineShell", () => {
     render(<OfflineShell />);
     expect(await screen.findByText(/^No trip is saved on this phone/)).toBeTruthy();
     expect(screen.queryByText(/^drawn for/)).toBeNull();
+  });
+
+  it("says the copy could not be read, not that there is none, and reads it again when asked", async () => {
+    await kept("trips:list");
+    const good = device.adapter!;
+    device.adapter = {
+      ...good,
+      account: async () => {
+        throw new DOMException("tc-device did not answer", "TimeoutError");
+      },
+    };
+    render(<OfflineShell />);
+    expect(await screen.findByText(/could not be read/)).toBeTruthy();
+    expect(screen.queryByText(/^No trip is saved/)).toBeNull();
+    device.adapter = good;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("drawn for acct-a")).toBeTruthy();
   });
 
   // The lock is not skipped because there is no server: it stays shut here until part 7.

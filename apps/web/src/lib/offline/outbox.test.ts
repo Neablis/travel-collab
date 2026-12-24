@@ -43,6 +43,36 @@ describe("enqueue: one entry a key", () => {
   });
 });
 
+describe("a queue that cannot be read", () => {
+  it("is not taken for an empty one", async () => {
+    const adapter = memoryAdapter();
+    let broken = false;
+    const box = createOutbox(async () => ({
+      ...adapter,
+      keys: async () => {
+        if (broken) throw new DOMException("tc-device did not answer", "TimeoutError");
+        return adapter.keys();
+      },
+    }));
+    await box.enqueue("page:a", request("a1"), extra);
+    await box.hydrate();
+    broken = true;
+    await box.hydrate();
+    expect(box.getSnapshot().pending).toEqual(["page:a"]);
+  });
+
+  it("makes a unit wait, since an older one may be in it", async () => {
+    const box = createOutbox(async () => ({
+      ...memoryAdapter(),
+      keys: async () => {
+        throw new DOMException("tc-device did not answer", "TimeoutError");
+      },
+    }));
+    expect(await box.stranded("t1", unitKey("t1", "u1"))).toBe(true);
+    expect(box.isHydrated()).toBe(false);
+  });
+});
+
 describe("replay", () => {
   it("sends oldest first, one at a time, and empties the queue", async () => {
     const { box } = outboxOver();
