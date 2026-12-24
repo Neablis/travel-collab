@@ -192,3 +192,8 @@ here two days later.
   server refuses (a 4xx such as 403 or 422) rolls back and shows *Couldn't save* with no Retry;
   Retry stays for a lost connection, 5xx, 408 and 429 (M69, ADR-099). The idea, to build later:
   offer Retry after a refusal too, for the case where what caused it has since changed.
+
+- **Remind someone the day before a trip that isn't saved offline (2026-12-24).** A web app cannot
+  rely on updating while it is closed, so a trip can start with nothing saved on the phone. The idea:
+  a message the day before that says so, once M70's status exists. Left out of M70 by Mitchell's
+  accepted proposal (2026-12-24). It needs a way to know, on the server, what a phone has saved.
