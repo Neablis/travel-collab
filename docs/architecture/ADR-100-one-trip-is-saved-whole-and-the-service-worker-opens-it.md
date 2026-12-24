@@ -27,6 +27,12 @@ in memory.
    - **A page load of an app address:** the network first. If that fails, or gives no answer in 5
      seconds, the saved offline shell. Sign-in, invites, public pages, `/admin`, `/api` and
      `/monitoring` are left alone.
+   - **Amended 2026-12-24.** The installed app opened to Chrome's offline page on a phone. So, only
+     after a page load has **failed** (no network; a slow or refused one does not count), and only
+     if the shell is saved, the worker also answers `/` (an app installed before 2026-10-18 starts
+     there), by redirecting to Home, and Home's Playbooks tab (`/playbooks`), with the shell. Public
+     pages are otherwise left alone. `/offline-status` is answered like an app address, with its own
+     saved page.
    - **Build files** (`/_next/static/**`, the map worker, icons, `offline-covers`): the saved copy
      first, because their names change with their content.
    - API calls never reach the listener where the browser supports static routes (`addRoutes`).

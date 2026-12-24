@@ -91,6 +91,7 @@ A refused replay says what was lost, through `SaveLight`. If the device has no s
 | `components/AppShell.tsx` | beside `OfflineBar` :75 | starts it, on any screen | its test |
 | `components/pages/blocks/PollBlock.tsx` :44, `components/trip/NotebooksMenu.tsx` :79, recent chat | reads | through `cachedRead` | their tests |
 
+Trip settings' people list must be read through the cached read (`PeopleSection`, deferred from PR 912).
 Bounded: at most 4 requests at once, and it yields to what the person is doing.
 **Red first:** `e2e/m70-active-trip.spec.ts` **New**: open only Home, go offline, open a page never visited.
 **Preview walk:** open Home, wait, airplane mode, open any page of the trip.
