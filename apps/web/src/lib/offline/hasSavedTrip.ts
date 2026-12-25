@@ -1,4 +1,4 @@
-import { tripIdOf } from "@/lib/offline/rules";
+import { readSavedRecord } from "@/lib/offline/status";
 import { defaultAdapter } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { hasSignedInHint } from "@/lib/sessionHint";
@@ -16,10 +16,9 @@ export async function hasSavedTrip(): Promise<boolean> {
   try {
     const adapter = defaultAdapter();
     if ((await adapter.account()) === null) return false;
-    return (await adapter.keys()).some((key) => {
-      const id = tripIdOf(key);
-      return id !== null && key === tripKeys.detail(id);
-    });
+    const record = await readSavedRecord(adapter);
+    const tripId = record?.tripId ?? record?.target;
+    return tripId != null && (await adapter.get(tripKeys.detail(tripId))) !== undefined;
   } catch {
     // A copy that cannot be read keeps the button: the saved page says why.
     return true;

@@ -13,6 +13,7 @@ vi.mock("@/lib/offline/store", async (original) => ({
 }));
 vi.mock("@/lib/offline/codeSet", () => ({ codeSets: async () => [{ build: "b1", files: 50, complete: true }] }));
 
+import { writeSavedRecord } from "@/lib/offline/status";
 import { memoryAdapter, SCHEMA_VERSION } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import GlobalError from "./global-error";
@@ -23,6 +24,7 @@ async function keep(tripId: string | null) {
   const adapter = memoryAdapter();
   await adapter.setAccount("dev-alice");
   if (tripId !== null) {
+    await writeSavedRecord(adapter, { target: tripId, tripId, confirmedAt: 1, missing: null }, "dev-alice");
     await adapter.put({ key: tripKeys.detail(tripId), value: {}, savedAt: 1, schemaVersion: SCHEMA_VERSION });
   }
   device.adapter = adapter;
