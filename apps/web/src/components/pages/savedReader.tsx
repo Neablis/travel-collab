@@ -19,4 +19,5 @@ export type SavedReaderValue = {
 
 export const SavedReader = createContext<SavedReaderValue | null>(null);
 
+/** The saved trip's stand-ins when drawing inside it, or `null` in the live app. */
 export const useSavedReader = () => useContext(SavedReader);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { atRiskSentence, countAtRisk, type AtRisk } from "@/components/offline/useSignOut";
+import { atRiskSentence, countAtRisk, type AtRisk } from "@/components/account/useSignOut";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Heading } from "@/components/ui/heading";
