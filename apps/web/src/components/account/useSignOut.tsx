@@ -9,6 +9,7 @@ import { signOutHere } from "@/lib/signOutHere";
 /** What a wipe of this device would lose: a count, `"unknown"` when the device cannot say, or `null`. */
 export type AtRisk = number | "unknown" | null;
 
+/** What this device holds that the server does not, as {@link AtRisk}. It never rejects. */
 export function countAtRisk(): Promise<AtRisk> {
   return countUnsentChanges(defaultAdapter()).then(
     (count) => (count > 0 ? count : null),
