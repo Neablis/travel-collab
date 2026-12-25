@@ -165,7 +165,7 @@ Every box is ticked only with evidence. CI on the top part's head is the e2e evi
   not true of four board commands sent outside the unit queue: undo, redo, and Home's delete and
   restore of a trip send none (`TripProvider.tsx:704`, `HomeScreen.tsx:458,522`; `net.test.ts`,
   *is not minted for the board's units*). Every other write does. Filed as
-  `KI-2026-12-24-d-board-commands-without-idempotency-key`. Merging PR 889 accepts this amendment.
+  `KI-2026-12-24-e-board-commands-without-idempotency-key`. Merging PR 889 accepts this amendment.
 - [x] **Contracts and docs:** `docs/contracts/CHANGELOG.md` records the app cover routes' url body, and ADR-098 and ADR-099 are accepted.
       *Evidence:* `docs/contracts/CHANGELOG.md`, the 2026-12-21 entry *`SetUrlCoverBody` moves into contracts*; both ADRs read **Accepted 2026-12-20** (they land with PR 889).
 - [x] **CI green** on the top part's PR, retargeted to `main`.
@@ -216,7 +216,7 @@ Every box is ticked only with evidence. CI on the top part's head is the e2e evi
   `docs/known-issues/open/`.
 - `KI-2026-12-22-a` to `-e`, `-g`, `-h` (Back to an earlier document stays open) and `-i` (an m42
   e2e timeout seen once).
-- `KI-2026-12-24-d-board-commands-without-idempotency-key`, new at the close.
+- `KI-2026-12-24-e-board-commands-without-idempotency-key`, new at the close.
 - The online walk items (cover reposition, no *Reposition* on a phone, pasted links): unconfirmed,
   Mitchell's call whether to walk them.
 
