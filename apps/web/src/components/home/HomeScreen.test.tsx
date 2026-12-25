@@ -99,7 +99,8 @@ describe("Home and the trip kept offline", () => {
   const inDays = (n: number) => localTodayIso(new Date(Date.now() + n * 86_400_000));
 
   beforeEach(() => {
-    chooseTripMock.mockReset();
+    // Unsettled, like a save still running; the choice is moved by hand.
+    chooseTripMock.mockReset().mockReturnValue(new Promise(() => {}));
     const trips = [
       tripSummaryFixture({ startDate: inDays(2), endDate: inDays(4) }),
       tripSummaryFixture({ tripId: OTHER_ID, name: "Portugal", startDate: inDays(30), endDate: inDays(33) }),
@@ -152,6 +153,15 @@ describe("Home and the trip kept offline", () => {
     expect(screen.queryByRole("button", { name: "Save it instead" })).toBeNull();
     // The line is gone with its button: focus stays where it was, and says what happened.
     expect(document.activeElement?.textContent).toBe("Keeping Japan offline.");
+  });
+
+  it("forgets a press the device refused, so a later choice leaves focus alone", async () => {
+    chooseTripMock.mockResolvedValue(undefined);
+    offlineStatus.setChosen(OTHER_ID);
+    render(<HomeScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Save it instead" }));
+    act(() => offlineStatus.setChosen(tripId));
+    expect(screen.queryByText("Keeping Japan offline.")).toBeNull();
   });
 });
 

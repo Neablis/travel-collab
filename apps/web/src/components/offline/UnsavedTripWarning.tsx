@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { chooseTrip, useChosenTrip } from "@/lib/offline/chosenTrip";
 import { unsavedTripDue } from "@/lib/offline/nextTrip";
+import { offlineStatus } from "@/lib/offline/status";
 
 /**
  * Home's line for a trip under way or about to start that is not the one kept
@@ -41,7 +42,12 @@ export function UnsavedTripWarning({ trips, today }: { trips: readonly TripSumma
       : `${trip.name} ${startsIn > 0 || trip.endDate === null ? starts : "is under way"} and isn't saved for offline.`;
   const save = () => {
     setPressed({ tripId: trip.tripId, name: trip.name });
-    void chooseTrip(trip.tripId);
+    // A press the device refused is forgotten, or choosing this trip from its
+    // card later would pull focus up here.
+    void chooseTrip(trip.tripId).then(() => {
+      if (offlineStatus.getSnapshot().chosen === trip.tripId) return;
+      setPressed((last) => (last?.tripId === trip.tripId ? null : last));
+    });
   };
   return (
     <>
