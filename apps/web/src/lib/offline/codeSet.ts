@@ -1,4 +1,5 @@
 import { send } from "@/lib/net";
+import { readsSettled } from "@/lib/queryCache";
 
 /**
  * **The code the app opens with when there is no signal** (ADR-100 decision 6):
@@ -17,13 +18,16 @@ export const COMPLETE_URL = "/offline-complete";
 
 const LIST_URL = "/offline-files.json";
 const SHELL_URL = "/offline-trip";
-const AT_ONCE = 4;
+/** Four at once in all, and the warm that runs beside this has one read out. */
+const AT_ONCE = 3;
 const HASHED = "/_next/static/";
 
 export type CodeSetResult = "saved" | "current" | "failed";
 
 /** The answer for `path`, only if it is the file itself: never an error page, never a redirect to sign-in. */
 async function fetched(path: string): Promise<Response> {
+  // Behind whatever the screen is waiting for.
+  await readsSettled();
   // A build file's name changes with its content, so the HTTP cache may answer it; nothing else may.
   const response = await send(path.startsWith(HASHED) ? { path } : { path, cache: "no-store" });
   if (!response.ok || response.redirected) throw new Error(`${path}: ${response.status}`);
@@ -36,8 +40,22 @@ async function listed(): Promise<{ build: string; files: string[] }> {
   return { build: list.build, files: list.files as string[] };
 }
 
-/** Saves this build's code, unless it is saved already. */
+const saving = new WeakMap<CacheStorage, Promise<CodeSetResult>>();
+
+/**
+ * Saves this build's code, unless it is saved already. A caller while it is being saved gets that
+ * save: the keeper and the registration both ask at an app's start.
+ */
 export async function saveCodeSet(store: CacheStorage = caches): Promise<CodeSetResult> {
+  let running = saving.get(store);
+  if (running === undefined) {
+    running = save(store).finally(() => saving.delete(store));
+    saving.set(store, running);
+  }
+  return running;
+}
+
+async function save(store: CacheStorage): Promise<CodeSetResult> {
   try {
     const { build, files } = await listed();
     const name = `${CODE_CACHE_PREFIX}${build}`;
@@ -110,7 +128,8 @@ export async function codeSets(store: CacheStorage = caches): Promise<{ build: s
 
 /** How many files the whole set on this device has lost, or `"all"` with no whole set. It asks no server. */
 export async function missingCodeFiles(store: CacheStorage = caches): Promise<number | "all"> {
-  for (const name of await store.keys()) {
+  // Newest first, as `sw.js` picks the set it serves.
+  for (const name of (await store.keys()).reverse()) {
     if (!name.startsWith(CODE_CACHE_PREFIX)) continue;
     const cache = await store.open(name);
     if (!(await cache.match(COMPLETE_URL))) continue;

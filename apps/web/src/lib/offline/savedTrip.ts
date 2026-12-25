@@ -20,6 +20,8 @@ export type SavedTrip = {
   views: Map<string, Page>;
   /** When the server last confirmed the copy; for one not yet whole, when its plan was written. */
   savedAt: number;
+  /** Never read back whole, or since found short: what is shown is not a saved trip. */
+  incomplete: boolean;
 };
 
 /** `userId` is who the copy belongs to, for the lock; `null` when nothing is read out. */
@@ -69,6 +71,8 @@ async function read(adapter: StoreAdapter, userId: string): Promise<SavedTripRea
     return (await adapter.get(tripKeys.detail(tripId))) === undefined ? { status: "none", userId } : { status: "unreadable", userId };
   }
   if (detail.value.status === "deleted") return { status: "none", userId };
+  // `missing` is the target's. The app's files are not part of what this view shows.
+  const short = record?.target === tripId ? record.missing : null;
 
   const value = async <T,>(key: string) => (await kept<T>(key))?.value ?? null;
   const list = await value<NotebookList>(tripKeys.pages(tripId));
@@ -88,6 +92,7 @@ async function read(adapter: StoreAdapter, userId: string): Promise<SavedTripRea
       pages,
       pagesKept: list !== null,
       views: new Map(views.flatMap((view) => (view === null ? [] : [[view.page.id, view.page] as const]))),
+      incomplete: record?.tripId !== tripId || (short !== null && (short.trip || short.pages > 0)),
       savedAt: (record?.tripId === tripId ? record.confirmedAt : null) ?? detail.savedAt,
     },
   };

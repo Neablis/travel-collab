@@ -123,6 +123,11 @@ describe("OfflineTrip", () => {
     expect(screen.queryByText("No notebooks are saved.")).toBeNull();
   });
 
+  it("does not head a partly saved copy as saved", async () => {
+    await draw({ status: "trip", userId: "dev-alice", trip: savedTripFixture([], { incomplete: true }) });
+    expect(screen.getByText("Offline · Not fully saved. Some of it may be missing or out of date.")).toBeTruthy();
+  });
+
   it("moves to the notebook opened, and back to the list", async () => {
     await draw(saved());
     await go("#notebooks");
