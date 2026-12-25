@@ -27,6 +27,23 @@ async function expectAlignedLabel(page: Page): Promise<void> {
   expect(Math.abs(keep - settings)).toBeLessThan(1);
 }
 
+/** The desktop button's words start at its padding, ticked or not: the same fault beside the saved status. */
+async function expectNoSlotOnButton(context: BrowserContext, tripId: string, pressed: boolean): Promise<void> {
+  const page = await context.newPage();
+  await page.goto(`/trips/${tripId}`);
+  const button = page.getByRole("button", { name: "Keep offline", pressed });
+  const indent = await button.evaluate((el) => {
+    const words = [...el.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!;
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    const style = getComputedStyle(el);
+    const start = el.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+    return range.getBoundingClientRect().left - start;
+  });
+  expect(Math.abs(indent)).toBeLessThan(1);
+  await page.close();
+}
+
 async function goOffline(context: BrowserContext, app: App): Promise<void> {
   await Promise.all(context.pages().map((page) => page.close()));
   await context.setOffline(true);
@@ -89,9 +106,11 @@ test("a trip a month off is kept offline by hand, and a nearer one is warned abo
     await keepOffline(farId, true, FROM);
     await home.reload();
     await expect(fromLine).toBeVisible({ timeout: 60_000 });
+    await expectNoSlotOnButton(context, farId, false);
     await keepOffline(farId, false, SAVED);
     await home.reload();
     await expect(savedLine).toBeVisible({ timeout: 60_000 });
+    await expectNoSlotOnButton(context, farId, true);
     await expect.poll(() => home.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 
     // A second far trip is chosen, and nothing of it arrives: the earlier one must still open.

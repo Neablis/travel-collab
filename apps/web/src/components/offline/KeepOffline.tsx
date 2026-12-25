@@ -3,7 +3,6 @@
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MenuItem } from "@/components/ui/menu";
-import { cn } from "@/lib/cn";
 import { tripHasEnded } from "@/lib/homeTripOrder";
 import { chooseTrip, useChosenTrip } from "@/lib/offline/chosenTrip";
 
@@ -37,8 +36,9 @@ export function KeepOffline({
   }
   return (
     <Button variant="ghost" size="sm" aria-pressed={ticked} className="gap-2" onClick={toggle}>
-      <Check aria-hidden className={cn("size-4", !ticked && "invisible")} />
       Keep offline
+      {/* After the words, as in the menu: ticking it must not move them, and unticked holds no slot. */}
+      {ticked && <Check aria-hidden className="size-4" />}
     </Button>
   );
 }
