@@ -403,8 +403,8 @@
 }
 
 /* **No pull-to-refresh while the offline bar is up** (M69). The gesture reloads
-   the page, the service worker answers no fetch, and the trip is replaced by the
-   browser's own offline page. `contain` on the root turns the gesture off and
+   the page, the service worker answers it with the saved trip, and nobody asked
+   for that (M70 D14). `contain` on the root turns the gesture off and
    keeps the scroll's own stretch. Only while the bar is up, which is offline or
    while a read is answered from the device copy: otherwise a reload is how a
    person refreshes. */

@@ -1,3 +1,5 @@
+import { pageIsLeaving } from "./leaving";
+
 /**
  * What the offline bar (part 8) reads: when each trip's device copy was saved,
  * and, while the network is failing, how old the copy being shown is.
@@ -12,12 +14,14 @@ export type OfflineSnapshot = {
   readonly savedAt: Readonly<Record<string, number>>;
   /** Per trip: the OLDEST saved time among the entries answered from the device since the network last answered for it. */
   readonly served: Readonly<Record<string, number>>;
+  /** A link was tapped with no signal and held, on the page still on screen. */
+  readonly held: boolean;
 };
 
 /** The id `served` notes a key under when it is no trip's own: Home's list of trips. */
 export const NO_TRIP = "";
 
-const EMPTY: OfflineSnapshot = { savedAt: {}, served: {} };
+const EMPTY: OfflineSnapshot = { savedAt: {}, served: {}, held: false };
 
 let snapshot: OfflineSnapshot = EMPTY;
 /** Per trip, the keys being shown from the device and when each was saved: `served` is the oldest. */
@@ -42,6 +46,8 @@ export const offlineStatus = {
     set({ ...snapshot, savedAt: { ...snapshot.savedAt, [tripId]: at } });
   },
   noteServed(tripId: string, savedAt: number, key = ""): void {
+    // A read cut off by leaving the page says nothing about the signal.
+    if (pageIsLeaving()) return;
     const keys = servedKeys.get(tripId) ?? new Map<string, number>();
     servedKeys.set(tripId, keys.set(key, savedAt));
     const known = snapshot.served[tripId];
@@ -64,6 +70,9 @@ export const offlineStatus = {
     servedKeys.clear();
     if (Object.keys(snapshot.served).length > 0) set({ ...snapshot, served: {} });
   },
+  setHeld(held: boolean): void {
+    if (snapshot.held !== held) set({ ...snapshot, held });
+  },
   /** The trip's copy is gone (a refusal, a sweep, a detach): what it said about itself goes too. */
   forget(tripId: string): void {
     servedKeys.delete(tripId);
@@ -72,7 +81,7 @@ export const offlineStatus = {
     const served = { ...snapshot.served };
     delete savedAt[tripId];
     delete served[tripId];
-    set({ savedAt, served });
+    set({ ...snapshot, savedAt, served });
   },
   /** Forget everything: sign-out, and a test's start. */
   reset(): void {
@@ -84,4 +93,7 @@ export const offlineStatus = {
 // A copy answered while there was no signal says nothing once there is one. Without this a screen
 // that does not read again keeps the bar up. A browser wrong about being online is noted afresh by
 // the next read the device answers.
-if (typeof window !== "undefined") window.addEventListener("online", () => offlineStatus.clearAllServed());
+if (typeof window !== "undefined") window.addEventListener("online", () => {
+  offlineStatus.clearAllServed();
+  offlineStatus.setHeld(false);
+});

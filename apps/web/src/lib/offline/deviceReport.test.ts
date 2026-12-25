@@ -97,4 +97,14 @@ describe("the last request that got no answer", () => {
     noteFailure("/offline-files.json", new TypeError("Failed to fetch"));
     await vi.waitFor(async () => expect(await lastFailure("request")).toMatchObject({ address: "/api/trips" }));
   });
+
+  // A request the page cut off by leaving rejects like a lost signal, and is not one.
+  it("is not one cut off by leaving the page", async () => {
+    log();
+    noteFailure("/api/trips", new TypeError("Failed to fetch"));
+    window.dispatchEvent(new Event("pagehide"));
+    noteFailure("/api/trips/t/events", new TypeError("Failed to fetch"));
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.waitFor(async () => expect(await lastFailure("request")).toMatchObject({ address: "/api/trips" }));
+  });
 });

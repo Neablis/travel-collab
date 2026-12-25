@@ -34,7 +34,7 @@ describe("offlineStatus", () => {
     offlineStatus.noteServed(TRIP, 100);
     offlineStatus.noteSaved(OTHER, 50);
     offlineStatus.forget(TRIP);
-    expect(offlineStatus.getSnapshot()).toEqual({ savedAt: { [OTHER]: 50 }, served: {} });
+    expect(offlineStatus.getSnapshot()).toEqual({ savedAt: { [OTHER]: 50 }, served: {}, held: false });
   });
 
   it("hands a subscriber a new snapshot only when something changed", () => {

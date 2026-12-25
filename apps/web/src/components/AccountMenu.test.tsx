@@ -1,3 +1,5 @@
+import "fake-indexeddb/auto";
+import { openIndexedDbAdapter } from "@/lib/offline/store";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -319,6 +321,22 @@ describe("HeaderSessionChrome's account menu", () => {
     expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
   });
 
+  it("asks before signing out while something on this device has not been sent", async () => {
+    const { getSession, signOut } = await import("next-auth/react");
+    vi.mocked(signOut).mockClear();
+    vi.mocked(getSession).mockResolvedValueOnce({ user: { id: "user-a", name: "Sam K", email: "sam@example.com" }, expires: "" });
+    const device = openIndexedDbAdapter();
+    await device.put({ key: "outbox:one" } as never);
+    render(<HeaderSessionChrome />);
+
+    await userEvent.click(await screen.findByRole("button", { name: /^Account menu/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByText(/^1 change hasn't been sent\./)).toBeTruthy();
+    expect(signOut).not.toHaveBeenCalled();
+    await device.clear();
+  });
+
   it("resolves the session client-side and dispatches the real signOut on click", async () => {
     const { getSession, signOut } = await import("next-auth/react");
     vi.mocked(getSession).mockResolvedValueOnce({
@@ -337,9 +355,10 @@ describe("HeaderSessionChrome's account menu", () => {
     await userEvent.click(await screen.findByRole("button", { name: /^Account menu/ }));
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
+    // It asks the device for unsent changes first, so the leaving is a moment later.
+    await waitFor(() => expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/" }));
     // To the static landing, with the signed-in hint gone first so its script
     // does not send the visitor back to Home (ADR-078).
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/" });
     expect(document.cookie).not.toContain("tc_signed_in");
     expect(loadAskThread(ownedAskName("user-a", "account"))).toEqual([]);
     expect(loadAskDraft(ownedAskName("user-a", "account"))).toBeNull();

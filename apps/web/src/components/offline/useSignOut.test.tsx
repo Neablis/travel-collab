@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const unsent = vi.hoisted(() => vi.fn());
 const signOutHere = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/offline/outbox", () => ({ hasUnsentChanges: unsent }));
+vi.mock("@/lib/offline/outbox", () => ({ countUnsentChanges: unsent }));
 vi.mock("@/lib/offline/store", () => ({ defaultAdapter: () => ({}) }));
 vi.mock("@/lib/signOutHere", () => ({ signOutHere }));
 
@@ -34,5 +34,14 @@ describe("useSignOut", () => {
     expect(signOutHere).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(signOutHere).toHaveBeenCalledWith("acct-a");
+  });
+
+  it("says how many changes would be lost, and Stay keeps the person signed in", async () => {
+    unsent.mockResolvedValue(2);
+    render(<Button />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    expect(await screen.findByText(/^2 changes haven't been sent\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+    expect(signOutHere).not.toHaveBeenCalled();
   });
 });

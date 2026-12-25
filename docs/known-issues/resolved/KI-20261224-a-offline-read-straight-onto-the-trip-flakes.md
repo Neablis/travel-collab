@@ -1,4 +1,5 @@
-### KI-2026-12-24-a — the offline "straight onto the trip" e2e fails about 1 run in 15
+### KI-2026-12-24-a — the offline "straight onto the trip" e2e fails about 1 run in 15 — RESOLVED
+- **Resolved (M70 part 5):** The offline router and the spec that flaked are deleted.
 - **Severity:** test reliability.
 - **Area:** `apps/web/e2e/m69-offline-read.spec.ts`, *offline, Home and the trip read and swap without loading a document, entered straight onto the trip, Home never loaded*.
 - **Symptom / What happens:** fails intermittently, about 1 in 15 runs on M70 part 2 (PR 912) and 2 of 30 on its base, so the service worker's fetch listener is not the cause.

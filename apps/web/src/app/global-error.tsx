@@ -3,24 +3,38 @@
 import * as Sentry from "@sentry/nextjs";
 import NextError from "next/error";
 import { useEffect } from "react";
+import { OpenSavedTripButton } from "@/components/offline/OfflineBar";
+import { Heading } from "@/components/ui/heading";
+import { useOnline } from "@/lib/useOnline";
+// This page replaces the root layout, which is what imports the styles.
+import "./globals.css";
 
 export default function GlobalError({
   error,
 }: {
   error: Error & { digest?: string };
 }) {
+  const online = useOnline();
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
 
   return (
-    <html lang="en">
+    <html lang="en" data-look="ledger">
       <body>
-        {/* `NextError` is the default Next.js error page component. Its type
-        definition requires a `statusCode` prop. However, since the App Router
-        does not expose status codes for errors, we simply pass 0 to render a
-        generic error message. */}
-        <NextError statusCode={0} />
+        {online ? (
+          // `NextError` is the default Next.js error page component. Its type
+          // definition requires a `statusCode` prop. However, since the App Router
+          // does not expose status codes for errors, we simply pass 0 to render a
+          // generic error message.
+          <NextError statusCode={0} />
+        ) : (
+          // With no signal the likeliest error is a screen whose code never loaded.
+          <main className="flex flex-col items-start gap-3 p-6">
+            <Heading level={1}>This needs a connection</Heading>
+            <OpenSavedTripButton />
+          </main>
+        )}
       </body>
     </html>
   );

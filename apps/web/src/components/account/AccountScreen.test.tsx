@@ -257,6 +257,17 @@ describe("AccountScreen", () => {
     expect(screen.getAllByRole("button", { name: /sign out/i })).toHaveLength(1);
   });
 
+  it("asks before signing out while something on this device has not been sent", async () => {
+    signOutMock.mockClear();
+    const device = openIndexedDbAdapter();
+    await device.put({ key: "outbox:one" } as never);
+    mount();
+    fireEvent.click(screen.getByTestId("account-sign-out"));
+    expect(await screen.findByText(/^1 change hasn't been sent\./)).toBeTruthy();
+    expect(signOutMock).not.toHaveBeenCalled();
+    await device.clear();
+  });
+
   it("signs out to the landing, clearing the signed-in hint first", async () => {
     document.cookie = "tc_signed_in=1; Path=/";
     mount();
@@ -280,13 +291,13 @@ describe("AccountScreen", () => {
 
   // PR 426 review, finding 1: a shared browser keeps nothing this account
   // asked once it signs out, and nothing of another account goes with it.
-  it("forgets this account's conversations and drafts on sign-out, and only this account's", () => {
+  it("forgets this account's conversations and drafts on sign-out, and only this account's", async () => {
     saveAskThread(ownedAskName("user-a", "account"), [{ id: "u1", role: "user", text: "what did I spend?" }]);
     saveAskDraft(ownedAskName("user-a", "trip:t1"), "and dinner?");
     saveAskDraft(ownedAskName("user-b", "account"), "where next?");
     mount();
     fireEvent.click(screen.getByTestId("account-sign-out"));
-    expect(loadAskThread(ownedAskName("user-a", "account"))).toEqual([]);
+    await waitFor(() => expect(loadAskThread(ownedAskName("user-a", "account"))).toEqual([]));
     expect(loadAskDraft(ownedAskName("user-a", "trip:t1"))).toBeNull();
     expect(loadAskDraft(ownedAskName("user-b", "account"))).toBe("where next?");
     window.localStorage.clear();

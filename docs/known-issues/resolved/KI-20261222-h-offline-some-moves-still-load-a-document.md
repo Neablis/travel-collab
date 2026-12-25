@@ -1,4 +1,5 @@
-### KI-2026-12-22-h — offline, Back to an earlier document still loads the browser's offline page
+### KI-2026-12-22-h — offline, Back to an earlier document still loads the browser's offline page — RESOLVED
+- **Resolved (M70 part 5):** The worker now answers a page load with the saved trip, and the offline router is deleted (M70 part 4 and part 5).
 - **Severity:** reliability (offline read, M69 D2).
 - **Area:** the installed app's history; `apps/web/public/sw.js` answers no fetch.
 - **Symptom / What happens:** reproduced on the built app with the browser offline (2026-12-22). Back onto a history entry made by another document (a sign-in, a return from checkout, any full load Next fell back to) ends on the offline page.

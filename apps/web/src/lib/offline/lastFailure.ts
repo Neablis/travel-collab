@@ -1,3 +1,5 @@
+import { pageIsLeaving } from "./leaving";
+
 /**
  * **The last page load and the last request that got no answer**, kept on the
  * device for `/offline-status`: a phone has no console to look in. In Cache
@@ -11,8 +13,8 @@ export type Failure = { address: string; reason: string; at: number };
 
 /** Notes a request of the page's own that was never answered. Never throws, and waits for nothing. */
 export function noteFailure(path: string, error: unknown): void {
-  // Called off by the page itself, so nothing failed.
-  if (typeof caches === "undefined" || (error as { name?: unknown } | null)?.name === "AbortError") return;
+  // Called off by the page itself, or cut off by leaving it, so nothing failed.
+  if (typeof caches === "undefined" || pageIsLeaving() || (error as { name?: unknown } | null)?.name === "AbortError") return;
   // The page that shows the note asks the server things too, and would replace it with its own.
   if (window.location.pathname === "/offline-status") return;
   // As `sw.js` does: no query, and no share or invite token.

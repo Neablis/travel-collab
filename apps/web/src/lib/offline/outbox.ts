@@ -121,11 +121,11 @@ export const unitKey = (tripId: string, unitId: string): string => `${UNIT}${tri
 export const isUnitKey = (key: string): boolean => key.startsWith(UNIT);
 
 /**
- * Whether the device still holds something typed and not sent. Read off the device's own keys, not
+ * How many things typed are still on the device and not sent. Read off the device's own keys, not
  * the outbox's list, which is empty until it has been read.
  */
-export async function hasUnsentChanges(adapter: Pick<StoreAdapter, "keys">): Promise<boolean> {
-  return (await adapter.keys()).some((key) => key.startsWith(PREFIX));
+export async function countUnsentChanges(adapter: Pick<StoreAdapter, "keys">): Promise<number> {
+  return (await adapter.keys()).filter((key) => key.startsWith(PREFIX)).length;
 }
 
 /** The outbox kept in `source`'s copy: queueing, replaying, and the list of keys waiting. */
