@@ -3,11 +3,14 @@
 import * as Sentry from "@sentry/nextjs";
 import NextError from "next/error";
 import { useEffect } from "react";
-import { OpenSavedTripButton, useSavedTripOpens } from "@/components/offline/OfflineBar";
+import { OpenSavedTripButton, useSavedTripOpens } from "@/components/offline/savedTripOpens";
 import { Heading } from "@/components/ui/heading";
 import { useOnline } from "@/lib/useOnline";
 // This page replaces the root layout, which is what imports the styles.
 import "./globals.css";
+
+// Loaded only once asked: see `savedTripOpens.tsx`. A screen of the app has it loaded already.
+const readSaved = () => import("@/lib/offline/savedTrip").then((m) => m.readSavedTrip());
 
 export default function GlobalError({
   error,
@@ -15,7 +18,7 @@ export default function GlobalError({
   error: Error & { digest?: string };
 }) {
   const online = useOnline();
-  const opens = useSavedTripOpens(!online);
+  const opens = useSavedTripOpens(!online, readSaved);
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);

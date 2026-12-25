@@ -1,45 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { Banner } from "@/components/ui/banner";
-import { Button } from "@/components/ui/button";
-import { codeSets } from "@/lib/offline/codeSet";
+import { OpenSavedTripButton, useSavedTripOpens } from "@/components/offline/savedTripOpens";
 import { readSavedTrip } from "@/lib/offline/savedTrip";
 import { NO_TRIP, OFFLINE_BAR_RESIZED, offlineStatus } from "@/lib/offline/status";
 import { useOnline } from "@/lib/useOnline";
-
-/** A page load, so the service worker answers with the saved page: a client navigation would ask the server. */
-export function OpenSavedTripButton() {
-  return (
-    <Button variant="secondary" size="sm" onClick={() => window.location.assign("/offline-trip")}>
-      Open saved trip
-    </Button>
-  );
-}
-
-/**
- * Whether *Open saved trip* would open one: a trip on the device, and a whole set of the files that
- * draw it, without which the load ends on the browser's offline page. Asked only while `wanted`, and
- * `undefined` until the device has answered.
- */
-export function useSavedTripOpens(wanted: boolean): boolean | undefined {
-  const [opens, setOpens] = useState<boolean>();
-  useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    const whole = codeSets().then(
-      (sets) => sets.some((set) => set.complete),
-      () => false,
-    );
-    // A copy that cannot be read keeps the button: the saved page says why.
-    void Promise.all([readSavedTrip(), whole]).then(([read, set]) => live && setOpens(read.status !== "none" && set));
-    return () => {
-      live = false;
-    };
-  }, [wanted]);
-  return opens;
-}
 
 /**
  * Publishes the bar's height as `--offline-bar-height`, which everything pinned under the app header
@@ -91,7 +58,7 @@ export function OfflineBar() {
   // The browser says it has signal on a captive portal or weak data while every read still fails. A
   // read answered from the device copy is a copy shown, however `onLine` reads, and says so.
   const showing = !online || (subject !== null && status.served[subject] !== undefined);
-  const kept = useSavedTripOpens(showing);
+  const kept = useSavedTripOpens(showing, readSavedTrip);
   const barRef = usePublishedHeight();
   // What was held belongs to the page it was tapped on.
   useEffect(() => offlineStatus.setHeld(false), [pathname]);
