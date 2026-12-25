@@ -53,6 +53,8 @@ describe("unsavedTripDue", () => {
     ["a due trip against a chosen one", [trip("far", 30), trip("near", 2)], "far", ["near", 2, null]],
     ["under way against a chosen one", [trip("far", 30), trip("now", -1, 2)], "far", ["now", -1, null]],
     ["next after the one under way, kept by itself", [trip("now", -1, 2), trip("next", 3)], null, ["next", 3, "now"]],
+    ["next, but before the one under way ends", [trip("now", -1, 10), trip("next", 2, 5)], null, ["next", 2, null]],
+    ["next, starting on its last day", [trip("now", -1, 3), trip("next", 3)], null, ["next", 3, null]],
     ["two under way", [trip("older", -5, 2), trip("newer", -1, 2)], null, ["older", -5, null]],
     ["the due one is the one kept", [trip("near", 2), trip("far", 30)], null, null],
     ["another more than 7 days away", [trip("near", 2), trip("far", 8)], "near", null],

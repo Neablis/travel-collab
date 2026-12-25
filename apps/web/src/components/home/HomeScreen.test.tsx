@@ -99,7 +99,8 @@ describe("Home and the trip kept offline", () => {
   const inDays = (n: number) => localTodayIso(new Date(Date.now() + n * 86_400_000));
 
   beforeEach(() => {
-    chooseTripMock.mockReset();
+    // Unsettled, like a save still running; the choice is moved by hand.
+    chooseTripMock.mockReset().mockReturnValue(new Promise(() => {}));
     const trips = [
       tripSummaryFixture({ startDate: inDays(2), endDate: inDays(4) }),
       tripSummaryFixture({ tripId: OTHER_ID, name: "Portugal", startDate: inDays(30), endDate: inDays(33) }),
@@ -112,6 +113,20 @@ describe("Home and the trip kept offline", () => {
     );
   });
   afterEach(() => act(() => offlineStatus.reset()));
+
+  it.each([
+    ["the next one, saved after the one under way", [-1, 1], [3, 5], "! Portugal starts in 3 days. It saves after Japan ends, when Caesura is opened."],
+    ["one under way that is not the one kept", [-3, 2], [-1, 2], "! Japan is under way and isn't saved for offline."],
+  ])("words the warning about %s", async (_which, [from, to], [otherFrom, otherTo], words) => {
+    const trips = [
+      tripSummaryFixture({ startDate: inDays(from!), endDate: inDays(to!) }),
+      tripSummaryFixture({ tripId: OTHER_ID, name: "Portugal", startDate: inDays(otherFrom!), endDate: inDays(otherTo!) }),
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ trips })));
+    offlineStatus.setChosen(null);
+    render(<HomeScreen />);
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
 
   it("chooses a trip from its menu, and hands it back from the ticked item", async () => {
     offlineStatus.setChosen(null);
@@ -136,6 +151,17 @@ describe("Home and the trip kept offline", () => {
     expect(chooseTripMock).toHaveBeenCalledWith(tripId);
     act(() => offlineStatus.setChosen(tripId));
     expect(screen.queryByRole("button", { name: "Save it instead" })).toBeNull();
+    // The line is gone with its button: focus stays where it was, and says what happened.
+    expect(document.activeElement?.textContent).toBe("Keeping Japan offline.");
+  });
+
+  it("forgets a press the device refused, so a later choice leaves focus alone", async () => {
+    chooseTripMock.mockResolvedValue(undefined);
+    offlineStatus.setChosen(OTHER_ID);
+    render(<HomeScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Save it instead" }));
+    act(() => offlineStatus.setChosen(tripId));
+    expect(screen.queryByText("Keeping Japan offline.")).toBeNull();
   });
 });
 

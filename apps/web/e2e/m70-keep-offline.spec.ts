@@ -49,15 +49,46 @@ test("a trip a month off is kept offline by hand, and a nearer one is warned abo
     const home = await context.newPage();
     await home.goto("/home");
     const hero = home.getByTestId("next-trip-hero");
-    await expect(hero.getByText(/^Saves for offline when Caesura is opened from /)).toBeVisible({ timeout: 60_000 });
-    await hero.getByRole("button", { name: `Trip actions for ${farName}` }).click();
-    await home.getByRole("menuitemcheckbox", { name: "Keep offline" }).click();
-    await expect(hero.getByText(/^✓ Saved for offline · /)).toBeVisible({ timeout: 60_000 });
+    const fromLine = hero.getByText(/^Saves for offline when Caesura is opened from /);
+    const savedLine = hero.getByText(/^✓ Saved for offline · /);
+    const keepOffline = async () => {
+      await hero.getByRole("button", { name: `Trip actions for ${farName}` }).click();
+      await home.getByRole("menuitemcheckbox", { name: "Keep offline" }).click();
+    };
+    await expect(fromLine).toBeVisible({ timeout: 60_000 });
+    await keepOffline();
+    await expect(savedLine).toBeVisible({ timeout: 60_000 });
+    // The ticked item hands back to the automatic choice, which saves nothing this far off.
+    await keepOffline();
+    await expect(fromLine).toBeVisible({ timeout: 60_000 });
+    await keepOffline();
+    await expect(savedLine).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => home.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+
+    // A second far trip is chosen, and nothing of it arrives: the earlier one must still open.
+    const otherName = e2eTripName("Other");
+    const otherId = await createMappedTrip(await context.newPage(), otherName, 3, { startDate: dateOnly(Date.now() + 40 * DAY) });
+    let held = false;
+    app.goSilent((path) => {
+      const mine = path.startsWith(`/api/trips/${otherId}`);
+      held ||= mine;
+      return mine;
+    });
+    await home.reload();
+    const otherActions = home.getByRole("button", { name: `Trip actions for ${otherName}` });
+    await expect(otherActions).toBeVisible();
+    await expect(savedLine).toBeVisible();
+    // Another trip on the list and nothing due: no warning.
+    await expect(home.getByText(/isn't saved for offline/)).toHaveCount(0);
+    await otherActions.click();
+    await home.getByRole("menuitemcheckbox", { name: "Keep offline" }).click();
+    // A read of it is out, so the save has begun and cannot finish.
+    await expect.poll(() => held).toBe(true);
 
     await goOffline(context, app);
     await opensTo(context, farName);
 
+    app.goSilent(() => false);
     await app.reopen();
     await context.setOffline(false);
     const nearName = e2eTripName("Near");
