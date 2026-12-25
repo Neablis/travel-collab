@@ -599,6 +599,10 @@ describe("TripHeader — saved for offline", () => {
     expect(within(menu).getByText(/^✓ Saved for offline · /)).toBeTruthy();
     await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Keep offline", checked: false }));
     expect(chooseTripMock).toHaveBeenLastCalledWith("x");
+    act(() => offlineStatus.setChosen("x"));
+    await userEvent.click(screen.getByRole("button", { name: "Trip actions" }));
+    await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitemcheckbox", { name: "Keep offline", checked: true }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith(null);
   });
 
   it("offers no Keep offline on a trip that has ended", async () => {

@@ -5,11 +5,27 @@ import { forwarder, type App } from "./forwarder";
 import { createMappedTrip, signInAsDevUser } from "./helpers";
 import { e2eTripName } from "./tripNames";
 
-// M70 part 7 (D11, D15): *Keep offline* saves a trip the app would not yet save
+// M70 part 7 (D11, D15): *Keep offline*, in the trip's menu, saves a trip the app would not yet save
 // by itself, and Home warns about one that is due and is not the one kept.
 
 const DAY = 24 * 60 * 60 * 1000;
 const dateOnly = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const PHONE = { width: 390, height: 844 };
+const SAVED = /^✓ Saved for offline · /;
+const FROM = /^Saves for offline when Caesura is opened from /;
+
+/** *Keep offline*'s words start where the other items' do, ticked or not: no slot is held for the tick. */
+async function expectAlignedLabel(page: Page): Promise<void> {
+  const textLeft = (item: Element) => {
+    const words = [...item.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!;
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    return range.getBoundingClientRect().left;
+  };
+  const settings = await page.getByRole("menuitem", { name: "Trip settings" }).evaluate(textLeft);
+  const keep = await page.getByRole("menuitemcheckbox", { name: "Keep offline" }).evaluate(textLeft);
+  expect(Math.abs(keep - settings)).toBeLessThan(1);
+}
 
 async function goOffline(context: BrowserContext, app: App): Promise<void> {
   await Promise.all(context.pages().map((page) => page.close()));
@@ -43,31 +59,48 @@ test("a trip a month off is kept offline by hand, and a nearer one is warned abo
     const setup = await context.newPage();
     await signInAsDevUser(setup, `keep${randomUUID().replace(/-/g, "").slice(0, 12)}`);
     const farName = e2eTripName("Far");
-    await createMappedTrip(setup, farName, 3, { startDate: dateOnly(Date.now() + 30 * DAY) });
+    const farId = await createMappedTrip(setup, farName, 3, { startDate: dateOnly(Date.now() + 30 * DAY) });
     await setup.close();
 
     const home = await context.newPage();
     await home.goto("/home");
     const hero = home.getByTestId("next-trip-hero");
-    const fromLine = hero.getByText(/^Saves for offline when Caesura is opened from /);
-    const savedLine = hero.getByText(/^✓ Saved for offline · /);
-    const keepOffline = async () => {
-      await hero.getByRole("button", { name: `Trip actions for ${farName}` }).click();
-      await home.getByRole("menuitemcheckbox", { name: "Keep offline" }).click();
-    };
+    const fromLine = hero.getByText(FROM);
+    const savedLine = hero.getByText(SAVED);
+    const inTrip = await context.newPage();
+    await inTrip.setViewportSize(PHONE);
     await expect(fromLine).toBeVisible({ timeout: 60_000 });
-    await keepOffline();
+    // Chosen inside the trip: Home's card menu has no such item.
+    const keepOffline = async (tripId: string, checked: boolean, then: RegExp) => {
+      await inTrip.goto(`/trips/${tripId}`);
+      await inTrip.getByRole("button", { name: "Trip actions" }).click();
+      await expectAlignedLabel(inTrip);
+      await inTrip.getByRole("menuitemcheckbox", { name: "Keep offline", checked }).click();
+      // The page that chose is the one saving, so it is waited on here.
+      await inTrip.getByRole("button", { name: "Trip actions" }).click();
+      await expect(inTrip.getByRole("menu").getByText(then)).toBeVisible({ timeout: 60_000 });
+      await expectAlignedLabel(inTrip);
+      await inTrip.keyboard.press("Escape");
+    };
+    await keepOffline(farId, false, SAVED);
+    await home.reload();
     await expect(savedLine).toBeVisible({ timeout: 60_000 });
     // The ticked item hands back to the automatic choice, which saves nothing this far off.
-    await keepOffline();
+    await keepOffline(farId, true, FROM);
+    await home.reload();
     await expect(fromLine).toBeVisible({ timeout: 60_000 });
-    await keepOffline();
+    await keepOffline(farId, false, SAVED);
+    await home.reload();
     await expect(savedLine).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => home.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 
     // A second far trip is chosen, and nothing of it arrives: the earlier one must still open.
     const otherName = e2eTripName("Other");
     const otherId = await createMappedTrip(await context.newPage(), otherName, 3, { startDate: dateOnly(Date.now() + 40 * DAY) });
+    await inTrip.goto(`/trips/${otherId}`);
+    await inTrip.getByRole("button", { name: "Trip actions" }).click();
+    const keepOther = inTrip.getByRole("menuitemcheckbox", { name: "Keep offline" });
+    await expect(keepOther).toBeVisible();
     let held = false;
     app.goSilent((path) => {
       const mine = path.startsWith(`/api/trips/${otherId}`);
@@ -75,13 +108,11 @@ test("a trip a month off is kept offline by hand, and a nearer one is warned abo
       return mine;
     });
     await home.reload();
-    const otherActions = home.getByRole("button", { name: `Trip actions for ${otherName}` });
-    await expect(otherActions).toBeVisible();
+    await expect(home.getByRole("button", { name: `Trip actions for ${otherName}` })).toBeVisible();
     await expect(savedLine).toBeVisible();
     // Another trip on the list and nothing due: no warning.
     await expect(home.getByText(/isn't saved for offline/)).toHaveCount(0);
-    await otherActions.click();
-    await home.getByRole("menuitemcheckbox", { name: "Keep offline" }).click();
+    await keepOther.click();
     // A read of it is out, so the save has begun and cannot finish.
     await expect.poll(() => held).toBe(true);
 
