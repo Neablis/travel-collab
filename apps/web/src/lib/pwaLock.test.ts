@@ -256,6 +256,24 @@ describe("unlockWithPasskey on the device", () => {
     expect(await unlockWithPasskey(kept(mine))).toBe("unlocked-on-device");
   });
 
+  // The server's no must not be got round by pressing again.
+  it.each<[number, unknown]>([
+    [200, { unlocked: false }],
+    [400, { error: "bad-request" }],
+    [403, { error: "forbidden" }],
+  ])("asks the server again after it refuses a signature with %s", async (status, body) => {
+    const options = json(200, { options: { challenge: "c2VydmVy" }, ticket: "t" });
+    const server = vi.fn(async (_: unknown, init?: RequestInit) =>
+      String(init?.body).includes('"step":"options"') ? options() : json(status, body)(),
+    );
+    vi.stubGlobal("fetch", server);
+    const mine = softAuthenticator();
+    answerAs(mine);
+    expect(await unlockWithPasskey(kept(mine))).toBe("refused");
+    expect(await unlockWithPasskey(kept(mine))).toBe("refused");
+    expect(server).toHaveBeenCalledTimes(4);
+  });
+
   // A passkey with no kept key (ES384, or added elsewhere) is not offered by the device check.
   it("waits longer for the server on the press after a device check that did not unlock", async () => {
     const limits = shortLimit();
