@@ -64,9 +64,9 @@ function lacks({ trip, pages, files, full }: Missing): string {
  * age, or not saved with what is missing and *Retry*. A trip still too far off to
  * be saved says from which day it is, and one chosen by hand with no signal that
  * it waits for one. Nothing for any other trip. `inMenu` draws
- * *Retry* as an item of the menu it is in.
+ * *Retry* as an item of the menu it is in. `id` is for that menu to be described by.
  */
-export function SavedStatus({ tripId, startDate, inMenu = false }: { tripId: string; startDate: string | null; inMenu?: boolean }) {
+export function SavedStatus({ tripId, startDate, inMenu = false, id }: { tripId: string; startDate: string | null; inMenu?: boolean; id?: string }) {
   const { saved, chosen, saving } = useSyncExternalStore(offlineStatus.subscribe, offlineStatus.getSnapshot, offlineStatus.getSnapshot);
   const clock = useMinuteClock();
   const mine = chosen === tripId;
@@ -82,12 +82,14 @@ export function SavedStatus({ tripId, startDate, inMenu = false }: { tripId: str
   } else if (whole) {
     const since = Math.max(0, clock.at - saved.confirmedAt!);
     const days = Math.floor(since / DAY_MS);
-    words = days >= 1 ? `! Saved ${count(days, "day", "days")} ago. Updating…` : `✓ Saved for offline · ${age(since)}`;
-  } else if (mine) {
-    // A save that is not running and has not got it whole is waiting to reach the server.
-    words = saving ? "Saving for offline…" : "Not saved yet. Open Caesura with a signal.";
+    words = days >= 1 ? `! Saved ${count(days, "day", "days")} ago${saving ? ". Updating…" : ""}` : `✓ Saved for offline · ${age(since)}`;
   } else if (saved?.target === tripId) {
-    words = saving ? "Saving for offline…" : null;
+    // A save can stop with everything counted present: a read failed in every pass.
+    words = saving ? "Saving for offline…" : "! Not saved for offline";
+    retry = !saving;
+  } else if (mine) {
+    // Chosen, and no save has got as far as this trip: it is waiting to reach the server.
+    words = saving ? "Saving for offline…" : "Not saved yet. Open Caesura with a signal.";
   } else {
     const from = savesFrom(startDate, localTodayIso(new Date(clock.at)));
     if (from !== null) words = `Saves for offline when Caesura is opened from ${formatTripDate(from)}`;
@@ -95,7 +97,7 @@ export function SavedStatus({ tripId, startDate, inMenu = false }: { tripId: str
   if (words === null) return null;
 
   return (
-    <div className={inMenu ? "flex max-w-64 flex-col px-2 py-1" : "flex flex-wrap items-center gap-x-2"}>
+    <div id={id} className={inMenu ? "flex max-w-64 flex-col px-2 py-1" : "flex flex-wrap items-center gap-x-2"}>
       <Text variant="muted">{words}</Text>
       {retry &&
         (inMenu ? (

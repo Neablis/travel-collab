@@ -71,4 +71,15 @@ describe("readSavedTrip", () => {
     await adapter.put({ key: tripKeys.detail(SOON), value: { nonsense: true }, savedAt: 0, schemaVersion: SCHEMA_VERSION });
     expect((await readSavedTrip(adapter)).status).toBe("unreadable");
   });
+
+  // PR 916 review: with nothing whole yet the copy being saved is shown, which is not a saved trip.
+  it.each([
+    ["no trip was ever whole", null, null, true],
+    ["the whole one has since lost pages", SOON, { trip: false, pages: 2, files: 0 }, true],
+    ["only the app's files are short", SOON, { trip: false, pages: 0, files: 1 }, false],
+  ] as const)("says whether the copy is incomplete when %s", async (_name, tripId, missing, incomplete) => {
+    const adapter = await copy({ id: SOON, start: "2027-06-03" });
+    await writeSavedRecord(adapter, { target: SOON, tripId, confirmedAt: tripId && 9, missing }, "dev-alice");
+    expect(await readSavedTrip(adapter)).toMatchObject({ status: "trip", trip: { incomplete } });
+  });
 });

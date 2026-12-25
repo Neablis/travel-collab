@@ -32,7 +32,7 @@ const show = (record: Partial<SavedRecord>, startDate: string | null = inDays(1)
 describe("SavedStatus", () => {
   it.each([
     ["saved, with its age", { confirmedAt: ago(8 * 60_000) }, "✓ Saved for offline · 8 min ago"],
-    ["a day old", { confirmedAt: ago(2 * 86_400_000) }, "! Saved 2 days ago. Updating…"],
+    ["a day old, with no save running", { confirmedAt: ago(2 * 86_400_000) }, "! Saved 2 days ago"],
     ["not saved, with what is missing", { confirmedAt: ago(1), missing: { trip: false, pages: 3, files: 0 } }, "! Not saved for offline: 3 pages missing"],
     ["the app's files gone", { missing: { trip: false, pages: 0, files: "all" as const } }, "! Not saved for offline: the app's files missing"],
   ])("says %s", (_name, record, words) => {
@@ -43,6 +43,23 @@ describe("SavedStatus", () => {
   it("says it is saving a trip that was never whole", () => {
     show({ tripId: null }, inDays(1), true);
     expect(screen.getByText("Saving for offline…")).toBeTruthy();
+  });
+
+  it("says it is updating a day-old copy only while a save runs", () => {
+    show({ confirmedAt: ago(2 * 86_400_000) }, inDays(1), true);
+    expect(screen.getByText("! Saved 2 days ago. Updating…")).toBeTruthy();
+  });
+
+  it("says not saved, with Retry, when a save stopped with nothing counted missing", () => {
+    show({ tripId: null });
+    expect(screen.getByText("! Not saved for offline")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("offers Retry on a trip chosen by hand whose save stopped", () => {
+    offlineStatus.setChosen(TRIP);
+    show({ tripId: null });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("says from which day a trip further off is saved", () => {

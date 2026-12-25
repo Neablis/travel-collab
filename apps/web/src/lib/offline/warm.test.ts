@@ -154,6 +154,18 @@ describe("warmTrip", () => {
     expect(fetchTripAccessMock).not.toHaveBeenCalled();
   });
 
+  it("waits for a screen's read before each of its own", async () => {
+    today("2027-06-11");
+    let release: () => void = () => undefined;
+    const screenRead = cachedRead(tripKeys.history(TRIP), () => new Promise<ApiResult<null>>((resolve) => (release = () => resolve(ok(null)))));
+    const warming = warmTrip(TRIP, { store });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(fetchPagesMock).not.toHaveBeenCalled();
+    release();
+    await screenRead;
+    expect(await warming).toBe("warmed");
+  });
+
   it("does nothing with no signal, so old data is never kept as new", async () => {
     today("2027-06-11");
     vi.stubGlobal("navigator", { onLine: false, storage: { persist } });
@@ -416,5 +428,63 @@ describe("keepSavedTrip", () => {
     await keep();
     expect(await record()).toMatchObject({ tripId: TRIP, missing: { pages: 1 } });
     expect(fetchTripsMock).not.toHaveBeenCalled();
+  });
+
+  // PR 916 review: the trip being refreshed is the one recorded as whole, and a refusal removes it.
+  it("claims nothing of a saved trip the server now refuses", async () => {
+    await keep();
+    clearQueryCache();
+    fetchTripAccessMock.mockResolvedValue({ ok: false, error: { status: 403, message: "not yours" } });
+    await keep();
+    expect(await record()).toMatchObject({ target: null, tripId: null, confirmedAt: null });
+    expect(offlineStatus.getSnapshot().saved).toMatchObject({ tripId: null, confirmedAt: null });
+  });
+
+  // `onLine` is true on a weak signal and behind a captive portal.
+  it("checks what is there again when the trip list cannot be read", async () => {
+    await keep();
+    clearQueryCache();
+    await adapter.remove([tripKeys.pageView(TRIP, FIRST_DATA_OVERVIEW_ID)]);
+    fetchTripsMock.mockResolvedValue(lost());
+    offlineStatus.reset();
+    await keep();
+    expect(offlineStatus.getSnapshot().saved).toMatchObject({ tripId: TRIP, missing: { pages: 1 } });
+  });
+
+  it("still says the device would not store it when checked again", async () => {
+    await writeSavedRecord(adapter, { target: TRIP, tripId: TRIP, confirmedAt: 1, missing: { trip: false, pages: 0, files: 0, full: true } }, "acct-a");
+    fetchTripsMock.mockResolvedValue(lost());
+    await keep();
+    expect(await record()).toMatchObject({ missing: { full: true } });
+  });
+
+  it("does not call a copy saved that will not outlive the page", async () => {
+    store = await openDeviceStore("acct-a", { ...memoryAdapter(), volatile: true }, () => Date.now());
+    await keep();
+    expect(offlineStatus.getSnapshot().saved).toMatchObject({ target: TRIP, tripId: null, missing: { full: true } });
+  });
+
+  // Between the two the status would say the trip is not saved, with a Retry, as the save starts.
+  it("says it is saving by the time it names a trip that is not whole", async () => {
+    const seen: boolean[] = [];
+    const stop = offlineStatus.subscribe(() => {
+      const { saved, saving } = offlineStatus.getSnapshot();
+      if (saved?.target === TRIP && saved.tripId !== TRIP) seen.push(saving);
+    });
+    await keep();
+    stop();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain(false);
+  });
+
+  it("reads nothing while a screen's read is out", async () => {
+    let release: () => void = () => undefined;
+    const screenRead = cachedRead(tripKeys.history(TRIP), () => new Promise<ApiResult<null>>((resolve) => (release = () => resolve(ok(null)))));
+    const saving = keep();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(fetchTripsMock).not.toHaveBeenCalled();
+    release();
+    await Promise.all([screenRead, saving]);
+    expect(fetchTripDetailMock).toHaveBeenCalled();
   });
 });

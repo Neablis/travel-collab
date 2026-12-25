@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Clock, MoreHorizontal } from "lucide-react";
 import { travellerIds, type TripAccess } from "@tc/contracts";
@@ -139,6 +139,7 @@ export function TripHeader({
   const overflowAnchor = useRef<HTMLSpanElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const savedStatusId = useId();
   // *Add cover*, where focus goes once the band's *Remove* has taken the band away.
   const addCover = useRef<HTMLButtonElement>(null);
   // The cover whose removal the server refused, by what makes it that cover (`coverIdentity`): the
@@ -348,6 +349,8 @@ export function TripHeader({
           </Button>
         </MenuTrigger>
         <MenuContent
+          // Arrow keys reach items only: the saved status is plain text, so it is the menu's description.
+          aria-describedby={savedStatusId}
           onCloseAutoFocus={(event) => {
             const next = afterMenu.current;
             afterMenu.current = null;
@@ -365,7 +368,7 @@ export function TripHeader({
           {isDemoTripId(tripId) ? null : (
             <>
               <KeepOffline tripId={tripId} endDate={lastDate} as="menuItem" />
-              <SavedStatus tripId={tripId} startDate={firstDate} inMenu />
+              <SavedStatus id={savedStatusId} tripId={tripId} startDate={firstDate} inMenu />
             </>
           )}
         </MenuContent>

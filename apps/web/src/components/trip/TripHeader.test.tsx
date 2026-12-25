@@ -88,8 +88,8 @@ import { TripProvider, useTrip } from "@/components/trip/context/TripProvider";
 import { EditorHost, useEditor } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
 import { tripCounts } from "./TripMetaPill";
-import { clearQueryCache } from "@/lib/queryCache";
 import { offlineStatus } from "@/lib/offline/status";
+import { clearQueryCache } from "@/lib/queryCache";
 import { setViewportMatches } from "../../../vitest.setup";
 
 // A15-fix regression probe: mounted alongside TripHeader under the same
@@ -626,6 +626,14 @@ describe("TripHeader — the phone's overflow menu (M39 D6)", () => {
     return screen.findByRole("menu");
   };
   const itemNames = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((item) => item.textContent);
+
+  // Arrow keys reach items only, so plain text in a menu is read only as its description (PR 916 review).
+  it("describes the menu with whether the trip is saved", async () => {
+    offlineStatus.setSaved({ target: "x", tripId: "x", confirmedAt: Date.now(), missing: null });
+    await renderHeader();
+    await openMenu();
+    expect(screen.getByRole("menu", { description: /^✓ Saved for offline/ })).toBeTruthy();
+  });
 
   it("holds Add stop, History and Trip settings, and each opens what it names", async () => {
     const { getEditorState } = await renderHeader();

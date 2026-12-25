@@ -199,7 +199,7 @@ function Saved({ trip, openedAt }: { trip: SavedTrip; openedAt: number }) {
     <div className="flex flex-col gap-4">
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <Text variant="muted">{saved}</Text>
+          <Text variant="muted">{trip.incomplete ? "Offline · Not fully saved. Some of it may be missing or out of date." : saved}</Text>
           <WayBack tripId={trip.tripId} />
         </div>
         <Heading level={1}>{trip.detail.name}</Heading>

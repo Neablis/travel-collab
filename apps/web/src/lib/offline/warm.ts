@@ -229,20 +229,26 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
   let chosen = await adapter.chosen();
   if (attached()) offlineStatus.setChosen(chosen);
 
-  // With no signal nothing is read, and what is there is checked again.
-  if (navigator.onLine === false) {
-    if (prior?.tripId != null && prior.tripId === prior.target) await say({ ...prior, missing: await checkSaved(adapter, prior.tripId) });
-    return;
-  }
+  // With the server out of reach nothing is read, and what is there is checked again. A refusal to
+  // store still stands: the older copy being all there is not the newer one saved.
+  const recheck = async () => {
+    if (prior === null) return;
+    const whole = prior.tripId != null && prior.tripId === prior.target && !prior.missing?.full;
+    await say(whole ? { ...prior, missing: await checkSaved(adapter, prior.tripId!) } : prior);
+  };
+  if (navigator.onLine === false) return recheck();
 
-  // Said from here, so a choice just made reads as saving and not as waiting for a signal.
+  // Said from here, so a choice just made reads as saving and not as waiting for a signal, and a
+  // trip not yet whole does not read as not saved while the list is out.
   offlineStatus.setSaving(true);
   await readsSettled();
   const list = await cachedRead(accountKeys.trips, () => fetchTrips(), {
     authoritative: true,
     keepWith: async (value) => void (await device.write(accountKeys.trips, value).catch(() => false)),
   });
-  if (!list.ok || !attached()) return;
+  // `onLine` is true on a weak signal and behind a captive portal.
+  if (!list.ok) return recheck();
+  if (!attached()) return;
   const today = localTodayIso(new Date(now()));
   // Ended, deleted or left, as the server's own list says: the choice is forgotten.
   if (chosen !== null && !list.value.some((trip) => trip.tripId === chosen && choiceHolds(trip, today))) {
@@ -284,9 +290,14 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
     if (pass < PASSES) await new Promise((resolve) => setTimeout(resolve, options.pauseMs ?? PASS_AGAIN_MS));
   }
   if (outcome === "skipped") return;
-  if (outcome === "dropped") return say({ ...before, target: null, missing: null });
-  // What the device would not store is not saved, though an older copy of it is all there.
-  if (outcome === "full") return say({ ...before, missing: { trip: false, pages: 0, files: 0, ...missing, full: true } });
+  // The refused copy is gone, so nothing is claimed of it; another trip recorded as whole stays.
+  if (outcome === "dropped") {
+    const gone = before.tripId === target ? { tripId: null, confirmedAt: null } : {};
+    return say({ ...before, ...gone, target: null, missing: null });
+  }
+  // What the device would not store is not saved, though an older copy of it is all there. A
+  // volatile copy (no IndexedDB) is gone with the page.
+  if (outcome === "full" || adapter.volatile) return say({ ...before, missing: { trip: false, pages: 0, files: 0, ...missing, full: true } });
   if (missing !== null) return say({ ...before, missing });
   // Everything is there, and a read failed: the age stays the last time the server confirmed it all.
   if (outcome !== "warmed") return say({ ...before, missing: null });

@@ -13,15 +13,28 @@ import { e2eTripName } from "./tripNames";
 const DAY = 24 * 60 * 60 * 1000;
 const dateOnly = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** Whether the device holds `text` anywhere in what it keeps of the trip. */
-function deviceHolds([tripId, text]: [string, string]): Promise<boolean> {
+/** Whether the device holds each of `texts` somewhere in what it keeps of the trip. */
+function deviceHolds([tripId, texts]: [string, string[]]): Promise<boolean> {
   return new Promise((resolve) => {
     const open = indexedDB.open("tc-device");
     open.onsuccess = () => {
       if (!open.result.objectStoreNames.contains("entries")) return resolve(false);
       const all = open.result.transaction("entries").objectStore("entries").getAll();
-      all.onsuccess = () =>
-        resolve((all.result as { key: string; value: unknown }[]).some((e) => e.key === `trip:${tripId}:detail` && JSON.stringify(e.value).includes(text)));
+      all.onsuccess = () => {
+        const kept = JSON.stringify((all.result as { key: string; value: unknown }[]).filter((e) => e.key.startsWith(`trip:${tripId}:`)));
+        resolve(texts.every((text) => kept.includes(text)));
+      };
+    };
+  });
+}
+
+/** When the server last confirmed the whole copy, or 0. */
+function confirmedAt(): Promise<number> {
+  return new Promise((resolve) => {
+    const open = indexedDB.open("tc-device");
+    open.onsuccess = () => {
+      const record = open.result.transaction("entries").objectStore("entries").get("kept:trip");
+      record.onsuccess = () => resolve((record.result as { value: { confirmedAt: number | null } } | undefined)?.value.confirmedAt ?? 0);
     };
   });
 }
@@ -61,6 +74,7 @@ test("opening only Home saves the trip, and a change made by someone else arrive
       data: { title: "Packing", context: { tripId }, content: newPageDoc([{ type: "paragraph", content: [{ type: "text", text: "Bring a coat." }] }]) },
     });
     expect(created.ok()).toBe(true);
+    const { page: packing } = (await created.json()) as { page: { id: string } };
     await setup.close();
 
     const home = await context.newPage();
@@ -69,6 +83,7 @@ test("opening only Home saves the trip, and a change made by someone else arrive
     const hero = home.getByTestId("next-trip-hero");
     await expect(hero.getByText(/^✓ Saved for offline · /)).toBeVisible({ timeout: 60_000 });
 
+    const before = await home.evaluate(confirmedAt);
     await goOffline(context, app);
     const cold = await savedView(context, tripName);
     await cold.getByRole("tab", { name: "Notebooks" }).click();
@@ -78,6 +93,8 @@ test("opening only Home saves the trip, and a change made by someone else arrive
 
     await app.reopen();
     await context.setOffline(false);
+    // The return of the signal saves too. Let that save finish, so only a later one can bring the change.
+    await expect.poll(() => home.evaluate(confirmedAt), { timeout: 30_000 }).toBeGreaterThan(before);
     // Somebody else's change: it reaches the server, not this page.
     const added = await context.request.post(`/api/trips/${tripId}/commands`, {
       data: {
@@ -89,12 +106,16 @@ test("opening only Home saves the trip, and a change made by someone else arrive
       },
     });
     expect(added.ok()).toBe(true);
-    // Each poll is another five minutes: one that lands while the reconnect's save is still running joins it.
+    const edited = await context.request.patch(`/api/trips/${tripId}/pages/${packing.id}`, {
+      data: { content: newPageDoc([{ type: "paragraph", content: [{ type: "text", text: "Bring boots." }] }]) },
+    });
+    expect(edited.ok()).toBe(true);
+    // Each poll is another five minutes: one that lands while a save is still running joins it.
     await expect
       .poll(
         async () => {
           await home.clock.fastForward("05:01");
-          return home.evaluate(deviceHolds, [tripId, "Glacier walk"] as [string, string]);
+          return home.evaluate(deviceHolds, [tripId, ["Glacier walk", "Bring boots."]] as [string, string[]]);
         },
         { timeout: 30_000, intervals: [3_000] },
       )
