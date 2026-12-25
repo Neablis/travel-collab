@@ -1,8 +1,7 @@
 import { ListedTripSummary, PAGE_CHANGED_CODE, Page, PageListEntry, PageSummary, TripAccess, TripDetail, TripGlobals, TripWeather } from "@tc/contracts";
-import { tripNow, type TripNowClock } from "@tc/pages";
 import { z } from "zod";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
-import { offlinePolicy, setTripWindow, type AppliedWrite, type PolicyRow, type WriteMode } from "@/lib/offline/rules";
+import { offlinePolicy, type AppliedWrite, type PolicyRow, type WriteMode } from "@/lib/offline/rules";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 
 export * from "@/lib/offline/rules";
@@ -192,30 +191,3 @@ offlinePolicy.push(
   // The last weather read, for the saved trip (M70 D7). Not fetched for it, and a 404 on it is no refusal of the trip.
   keep("weather", "weather", TripWeather, "refuse", { warm: false, refusal: "key" }),
 );
-
-/** Days after its last day that a trip's copy is still kept (D3). Dropping it is `warm.ts`'s (part 8). */
-export const KEEP_DAYS_AFTER_END = 3;
-
-/**
- * Whether a trip is in the window the device keeps: under way, starting within
- * `SOON_DAYS`, or ended no more than `KEEP_DAYS_AFTER_END` days ago. The phase is
- * `tripNow`'s, the one answer every reader of "now" asks (ADR-080); only the
- * days since the end are worked out here, on the first day's clock as `tripNow`
- * counts its own days. A deleted trip is never kept, whatever its dates.
- */
-export function keepsTrip(trip: TripDetail, globals: TripGlobals | null, clock: TripNowClock): boolean {
-  if (trip.status === "deleted") return false;
-  const now = tripNow(trip, globals, clock);
-  if (now.phase === "underway" || now.phase === "soon") return true;
-  if (now.phase !== "ended") return false;
-  const last = trip.days.map((day) => day.date).filter((date) => date !== null).at(-1) ?? null;
-  if (last === null || now.firstDayToday === null) return false;
-  return daysBetween(last, now.firstDayToday) <= KEEP_DAYS_AFTER_END;
-}
-
-setTripWindow(keepsTrip);
-
-function daysBetween(from: string, to: string): number {
-  const ms = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
-  return Math.round((ms(to) - ms(from)) / 86_400_000);
-}

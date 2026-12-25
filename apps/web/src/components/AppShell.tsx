@@ -7,6 +7,7 @@ import { PhoneTabBar, PhoneTabBarFallback } from "@/components/nav/PhoneTabBar";
 import { DeviceCopy } from "@/components/offline/DeviceCopy";
 import { OfflineBar } from "@/components/offline/OfflineBar";
 import { OfflineLinks } from "@/components/offline/OfflineLinks";
+import { KeepSavedTrip } from "@/components/offline/SavedStatus";
 import { PreferencesProvider } from "@/components/account/PreferencesProvider";
 import { type SessionUser, SessionUserProvider } from "@/components/account/useSessionUser";
 import type { AccountPreferencesRead } from "@/lib/apiClient";
@@ -73,6 +74,8 @@ export function AppShell({
               are the shell's, so no screen carries offline code of its own (ADR-098). The
               notebook index draws no trip header, which is why the bar is not the header's. */}
           <DeviceCopy />
+          {/* Saves the one trip the device keeps, from any screen (ADR-100 decision 7). */}
+          <KeepSavedTrip />
           <OfflineBar />
           {/* With no signal a link to another screen is held, on every screen that draws the bar. */}
           <OfflineLinks />

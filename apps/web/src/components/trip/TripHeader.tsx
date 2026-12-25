@@ -35,6 +35,7 @@ import { AddCoverLine } from "@/components/cover/CoverMenu";
 import { COVER_BAND, coverIdentity, TripCoverBanner } from "./cover/TripCoverBanner";
 import { useTripCover } from "./cover/useTripCover";
 import { useTripSeed } from "./context/tripSeed";
+import { SavedStatus } from "@/components/offline/SavedStatus";
 import { HOME_PATH } from "@/lib/homePath";
 import { memberRoleLabel } from "@/lib/tripRole";
 
@@ -324,6 +325,8 @@ export function TripHeader({
     </>
   );
 
+  const firstDate = activeTrip.days.find((day) => day.date !== null)?.date ?? null;
+
   // The phone row's `⋯` (M39 D6): what the desktop header lays out beside the
   // title. Undo and redo stay inside History (Mitchell, 2026-10-09), and the
   // post-change toast still offers an undo. The `span` is what History's
@@ -357,6 +360,7 @@ export function TripHeader({
           {canEditBoard && <MenuItem onSelect={() => (afterMenu.current = "add")}>Add stop</MenuItem>}
           <MenuItem onSelect={() => (afterMenu.current = "history")}>History</MenuItem>
           <MenuItem onSelect={() => (afterMenu.current = "settings")}>Trip settings</MenuItem>
+          {isDemoTripId(tripId) ? null : <SavedStatus tripId={tripId} startDate={firstDate} inMenu />}
         </MenuContent>
       </Menu>
     </span>
@@ -533,6 +537,12 @@ export function TripHeader({
                   one frame before `useIsPhone` has answered. */}
               {!isPhone && <span className="contents max-md:hidden">{identity}</span>}
             </div>
+            {/* On a phone it is in the `⋯` menu. */}
+            {!isPhone && !isDemoTripId(tripId) && (
+              <div className="max-md:hidden">
+                <SavedStatus tripId={tripId} startDate={firstDate} />
+              </div>
+            )}
           </div>
 
           {/* Right side: the handoff action cluster (ghost Trip settings · ghost

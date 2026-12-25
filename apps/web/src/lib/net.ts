@@ -3,7 +3,6 @@ import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey }
 import { conflicts } from "@/lib/offline/conflicts";
 import { attachAccount, attachedAccount, browserCopy, deviceCopy, deviceStore } from "@/lib/offline/device";
 import { openDeviceStore } from "@/lib/offline/store";
-import { noteFailure } from "@/lib/offline/lastFailure";
 import { isUnitKey, outbox, unitKey, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { policyFor, writeModeFor } from "@/lib/offline/rules";
 
@@ -620,7 +619,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     else write?.rollback();
     if (landed && replaced.length > 0) dropSuperseded(replaced, order);
   } catch (err) {
-    noteFailure(path, err);
     write?.rollback();
     if (write) {
       recordFailure({ path, ...init }, options, networkError(err).error.message, order, null);

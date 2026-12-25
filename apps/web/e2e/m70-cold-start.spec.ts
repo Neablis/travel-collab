@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { createServer, request as forward, type Server } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
 import { newPageDoc } from "@tc/contracts";
+import { EARLIER_WORKER, forwarder, PLAIN_WORKER, type App } from "./forwarder";
 import { boardHydrated, createMappedTrip, signInAsDevUser } from "./helpers";
 import { e2eTripName } from "./tripNames";
 
@@ -11,86 +10,12 @@ import { e2eTripName } from "./tripNames";
 // with no signal, to the saved trip. "From scratch" is every page closed, the
 // network off for the worker too, and a new page opening the address.
 //
-// `context.setOffline` does not cover a service worker's own requests, so the app
-// is reached through a small forwarder this file owns, and going offline closes
-// it. It is a second origin (another port), so its worker, caches and device copy
+// The app is reached through a forwarder (`forwarder.ts`), and going offline
+// closes it. It is a second origin (another port), so its worker, caches and device copy
 // are this test's alone.
 
 const DAY = 24 * 60 * 60 * 1000;
 const dateOnly = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-
-const LIFECYCLE =
-  'self.addEventListener("install", () => self.skipWaiting());\nself.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));\n';
-/** A worker with no listener. */
-const PLAIN_WORKER = LIFECYCLE;
-/** A stand-in for part 2's (PR 912): a page load that fails is answered with `/offline-shell`. */
-const EARLIER_WORKER = `${LIFECYCLE}self.addEventListener("fetch", (e) => {
-  if (e.request.mode === "navigate") e.respondWith(fetch(e.request).catch(() => caches.match("/offline-shell")));
-});\n`;
-
-/** The app behind a port that can be shut, and whose `sw.js` can be swapped. */
-async function forwarder(target: string) {
-  const to = new URL(target);
-  const sockets = new Set<Socket>();
-  // Served in place of `sw.js`, with the file list unreadable, so a page saves no set of its own.
-  let worker: string | null = null;
-  let silent: ((path: string) => boolean) | null = null;
-  let unlisted = false;
-  let pageDelay = 0;
-  const server: Server = createServer((incoming, answer) => {
-    if (worker !== null && incoming.url === "/sw.js") {
-      answer.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
-      answer.end(worker);
-      return;
-    }
-    if ((unlisted || worker === EARLIER_WORKER) && incoming.url === "/offline-files.json") {
-      answer.writeHead(404);
-      answer.end();
-      return;
-    }
-    // A weak signal: the request leaves and nothing ever comes back.
-    if (silent?.(incoming.url ?? "")) return;
-    const pass = () => {
-      const outgoing = forward(
-        { host: to.hostname, port: to.port, path: incoming.url, method: incoming.method, headers: incoming.headers },
-        (response) => {
-          answer.writeHead(response.statusCode ?? 502, response.headers);
-          response.pipe(answer);
-        },
-      );
-      outgoing.on("error", () => answer.destroy());
-      incoming.pipe(outgoing);
-    };
-    // A slow signal: pages arrive late, and the small requests in time.
-    const page = incoming.headers.accept?.includes("text/html");
-    if (page && pageDelay > 0) setTimeout(pass, pageDelay);
-    else pass();
-  });
-  server.on("connection", (socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-  });
-  const listen = (port: number) => new Promise<void>((resolve) => server.listen(port, to.hostname, resolve));
-  await listen(0);
-  const port = (server.address() as AddressInfo).port;
-  const shut = () =>
-    new Promise<void>((resolve) => {
-      if (!server.listening) return resolve();
-      server.close(() => resolve());
-      sockets.forEach((socket) => socket.destroy());
-    });
-  return {
-    origin: `http://${to.hostname}:${port}`,
-    shut,
-    reopen: () => listen(port),
-    serveWorker: (script: string | null) => void (worker = script),
-    goSilent: (path: (path: string) => boolean = () => true) => void (silent = path),
-    hideFileList: () => void (unlisted = true),
-    slowPages: (ms: number) => void (pageDelay = ms),
-  };
-}
-
-type App = Awaited<ReturnType<typeof forwarder>>;
 
 /** A dev user nobody else has: which trip is saved depends on every trip the account has. */
 async function signInAsNewUser(context: BrowserContext): Promise<void> {
@@ -264,8 +189,6 @@ test("from scratch with no signal: /, Home, the trip and a notebook page are the
     await expect(trip.getByText("Still no connection.")).toBeVisible();
     const button = await open(context, "/offline-trip");
     await expectSavedTrip(button, "/offline-trip", tripName);
-    const status = await open(context, "/offline-status");
-    await expect(status.getByRole("status")).toHaveText("Offline files saved");
 
     // The signal returns: nothing moves until asked.
     await app.reopen();
@@ -467,7 +390,7 @@ test("a phone holding the earlier worker and set moves to this one by itself", a
 
 // The browser looks for a newer worker only once a page has been quiet for a while, and the files were
 // saved well before that: "saved" was said while a worker that answers nothing was still in charge.
-test("once the status page says the files are saved, the app opens, though the phone had an older worker", async ({ browser, baseURL }) => {
+test("once Home says the trip is saved, the app opens, though the phone had an older worker", async ({ browser, baseURL }) => {
   await onPhone(browser, baseURL!, async (context, app) => {
     const { tripName, tripId } = await tripUnderWay(context, "ColdOldWorker");
     app.serveWorker(PLAIN_WORKER);
@@ -475,8 +398,8 @@ test("once the status page says the files are saved, the app opens, though the p
     await Promise.all(context.pages().map((page) => page.close()));
 
     app.serveWorker(null);
-    const status = await open(context, "/offline-status");
-    await expect(status.getByRole("status")).toHaveText("Offline files saved", { timeout: 20_000 });
+    const home = await open(context, "/home");
+    await expect(home.getByTestId("next-trip-hero").getByText(/^✓ Saved for offline/)).toBeVisible({ timeout: 60_000 });
     await goOffline(context, app);
     await expectSavedTrip(await open(context, "/home"), "/home", tripName);
   });

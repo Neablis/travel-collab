@@ -27,7 +27,6 @@ import { subscribeRetriedWrites, unitsAhead } from "@/lib/net";
 import { attachedAccount, browserCopy, deviceCopy } from "@/lib/offline/device";
 import { outbox, unitKey } from "@/lib/offline/outbox";
 import { cachedRead, invalidate, writesOpen, writesSettled } from "@/lib/queryCache";
-import { useWarmTrip } from "@/lib/offline/warm";
 import { tripKeys } from "@/lib/queryKeys";
 import {
   activeDetail,
@@ -121,8 +120,6 @@ export function TripProvider({
     seed === null ? null : { confirmed: { detail: seed.detail, history: seed.history }, pending: [] },
   );
   const [status, setStatus] = useState<Status>(seed === null ? "loading" : "ready");
-  // The device keeps a trip in the window, filled from here once it has loaded (ADR-098). The window is the policy's.
-  useWarmTrip(tripId, status === "ready");
   const [error, setError] = useState<string | null>(null);
   // From here to `inviteOut`, a seed starts the state `adoptAccess` below would
   // set from the same read — on the first render, so a viewer's first HTML is

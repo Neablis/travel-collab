@@ -13,7 +13,7 @@
 //   no time limit: the person asked for it, and the server had just answered.
 //   Playbooks, which is public and only linked from the tab bar, waits for a real
 //   failure. `/offline-trip` itself is the saved copy first, so a weak signal does
-//   not hold its button. `/offline-status` answers with its own saved page.
+//   not hold its button.
 //   Sign-in, invites, shared pages, `/admin`, `/api` and `/monitoring` are left to
 //   the browser. The server's answer is never saved, so a redirect to sign-in never
 //   is. A 502, 503 or 504 (a deploy, a gateway) is no answer. Maintenance mode's 503
@@ -36,11 +36,8 @@
 // That does not stop pages saving the file set, which is turned off apart
 // (`ServiceWorkerRegistration`).
 //
-// A page load or build file that got no answer (and was not called off) is noted (`lib/offline/lastFailure.ts`
-// reads it for `/offline-status`): a phone has no console to look in.
-//
 // Activation deletes every `caesura-static-*` cache, which M39's first worker
-// filled and nothing reads.
+// filled, and the failure notes an earlier one kept; nothing reads either.
 
 const CODE_PREFIX = "caesura-code-";
 // Written last into a set: without it the set is half saved and is not read.
@@ -54,16 +51,9 @@ const NETWORK_WAIT_MS = 5000;
 const ASKED_MS = 10_000;
 let askedAt = 0;
 const APP_ADDRESS = /^\/(?:$|(?:home|plans|account|trips\/[^/]+)(?:\/|$))/;
-const STATUS = "/offline-status";
 const PLAYBOOKS = /^\/playbooks(?:\/|$)/;
 const HASHED_FILE = /^\/_next\/static\//;
 const NO_ANSWER = [502, 503, 504];
-// Shared with `lib/offline/lastFailure.ts`.
-const LOG = "caesura-offline-log";
-const LAST_PAGE = "/last-page";
-// Apart, so that a load that worked from the copy never replaces the one that showed nothing.
-const LAST_SAVED_PAGE = "/last-saved-page";
-const LAST_REQUEST = "/last-request";
 // Set by `lib/maintenance.ts`. The saved trip drawn over it would hide the notice.
 const MAINTENANCE = "x-caesura-maintenance";
 
@@ -84,7 +74,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (key.startsWith("caesura-static-")) await caches.delete(key);
+        if (key.startsWith("caesura-static-") || key === "caesura-offline-log") await caches.delete(key);
       }
       await self.clients.claim();
     })(),
@@ -114,58 +104,29 @@ async function savedFile(address) {
   }
 }
 
-/** Keeps the last thing that got no answer. Best effort: it must never cost the answer. */
-async function note(slot, request, reason) {
-  try {
-    // No query, and no share or invite token (43 characters; an id is 36): the note is shown on screen.
-    const address = new URL(request.url).pathname.replace(/[^/]{40,}/g, "…");
-    await (await caches.open(LOG)).put(slot, new Response(JSON.stringify({ address, reason, at: Date.now() })));
-  } catch {}
-}
-
-const why = (error) => `no answer (${error?.message ?? "unknown"})`;
-
 /**
  * The network's answer, or `saved` when there is none: in time (with `timed`), and, with `gateways`,
  * when the answer is a gateway's.
  */
-function networkFirst(request, saved, failed, { timed = true, gateways = true } = {}) {
+function networkFirst(request, saved, { timed = true, gateways = true } = {}) {
   return new Promise((resolve) => {
-    let shown = false;
-    const useSaved = (reason, error) => {
-      // The wait ran out first: the event is over, and takes no more work.
-      if (shown) return;
-      shown = true;
+    const useSaved = () => {
       clearTimeout(timer);
-      failed(`${reason}; showed the saved copy`, error);
       resolve(saved);
     };
-    const timer = timed ? setTimeout(() => useSaved("no answer in 5 seconds"), NETWORK_WAIT_MS) : undefined;
-    fetch(request).then(
-      (response) => {
-        if (gateways && NO_ANSWER.includes(response.status) && !response.headers.has(MAINTENANCE)) return useSaved(`the server answered ${response.status}`);
-        clearTimeout(timer);
-        resolve(response);
-      },
-      (error) => useSaved(why(error), error),
-    );
+    const timer = timed ? setTimeout(useSaved, NETWORK_WAIT_MS) : undefined;
+    fetch(request).then((response) => {
+      if (gateways && NO_ANSWER.includes(response.status) && !response.headers.has(MAINTENANCE)) return useSaved();
+      clearTimeout(timer);
+      resolve(response);
+    }, useSaved);
   });
 }
 
-/** The network's answer, whatever and whenever it is; a failure is noted and stays a failure. */
-async function fromNetwork(request, failed) {
-  try {
-    return await fetch(request);
-  } catch (error) {
-    failed(`${why(error)}; nothing was saved to show`, error);
-    throw error;
-  }
-}
-
-async function pageLoad(request, address, copied, missed, options) {
+async function pageLoad(request, address, options) {
   const saved = await savedFile(address);
   // Nothing saved: the browser does what it always did, with no time limit of ours.
-  return saved ? networkFirst(request, saved, copied, options) : fromNetwork(request, missed);
+  return saved ? networkFirst(request, saved, options) : fetch(request);
 }
 
 self.addEventListener("fetch", (event) => {
@@ -173,43 +134,23 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Called off (the person stopped the load, or left): nothing failed.
-  const failed = (slot) => (reason, error) => {
-    if (error?.name !== "AbortError") event.waitUntil(note(slot, request, reason));
-  };
   if (request.mode === "navigate") {
-    const page = failed(LAST_PAGE);
-    const copied = failed(LAST_SAVED_PAGE);
-    if (url.pathname === SHELL) event.respondWith(savedFile(SHELL).then((saved) => saved ?? fromNetwork(request, page)));
+    if (url.pathname === SHELL) event.respondWith(savedFile(SHELL).then((saved) => saved ?? fetch(request)));
     else if (APP_ADDRESS.test(url.pathname)) {
       const asked = Date.now() - askedAt < ASKED_MS;
       askedAt = 0;
-      event.respondWith(pageLoad(request, SHELL, copied, page, { timed: !asked }));
-    }
-    // Not noted: the page that shows the note would replace it with itself.
-    else if (url.pathname === STATUS) event.respondWith(pageLoad(request, STATUS, () => undefined, () => undefined));
-    else if (PLAYBOOKS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, copied, page, { timed: false, gateways: false }));
-    else if (self.navigator.onLine === false) page("left to the browser: the app does not open this address with no signal");
+      event.respondWith(pageLoad(request, SHELL, { timed: !asked }));
+    } else if (PLAYBOOKS.test(url.pathname)) event.respondWith(pageLoad(request, SHELL, { timed: false, gateways: false }));
     return;
   }
-  if (HASHED_FILE.test(url.pathname)) event.respondWith(savedFile(request.url).then((saved) => saved ?? fromNetwork(request, failed(LAST_REQUEST))));
+  if (HASHED_FILE.test(url.pathname)) event.respondWith(savedFile(request.url).then((saved) => saved ?? fetch(request)));
 });
 
-// `/offline-status` asks which build this worker would open with, and the saved page asks it to
-// wait for the next page. A worker from before either says nothing.
+// The saved page asks this worker to wait for the next page. One from before the question says nothing.
 self.addEventListener("message", (event) => {
   // Only our own pages can reach a worker; checked anyway, tolerating a browser that leaves `origin` empty.
   if (event.origin && event.origin !== self.location.origin) return;
-  if (event.data === "wait-for-page") {
-    askedAt = Date.now();
-    event.ports[0]?.postMessage(null);
-    return;
-  }
-  if (event.data !== "which-build") return;
-  event.waitUntil(
-    (async () => {
-      const marker = await savedFile(COMPLETE);
-      event.ports[0]?.postMessage({ build: marker ? await marker.text() : null });
-    })(),
-  );
+  if (event.data !== "wait-for-page") return;
+  askedAt = Date.now();
+  event.ports[0]?.postMessage(null);
 });

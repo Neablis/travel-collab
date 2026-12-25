@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tripDetailFixture, uuidFrom } from "@tc/factories";
+import { tripDetailFixture, tripSummaryFactory, uuidFrom } from "@tc/factories";
 import { seedFrom } from "@/lib/tripFirstData";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { memoryAdapter, openDeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import type { ApiResult } from "@/lib/net";
-import { offlineStatus } from "@/lib/offline/status";
+import { offlineStatus, writeSavedRecord } from "@/lib/offline/status";
 import { cachedRead, clearQueryCache } from "@/lib/queryCache";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const GLOBALS = seedFrom(tripFirstDataFixture()).globals;
@@ -113,34 +113,41 @@ describe("detachAccount", () => {
 
 describe("attachAccount: the retention sweep (D3)", () => {
   const OTHER = "22222222-2222-4222-8222-222222222222";
-  it("drops a trip past its window that was never opened again, and keeps one inside it", async () => {
+  /** Both trips kept whole, with Home's list naming them. */
+  async function twoKept(record?: { target: string; tripId: string }): Promise<StoreAdapter> {
     vi.setSystemTime(new Date("2027-06-16T12:00:00Z"));
     const adapter = memoryAdapter();
     const mine = await openDeviceStore("acct-a", adapter);
     // Ended 4 days ago, and 2 days ago.
-    for (const [id, last] of [[TRIP, "2027-06-12"], [OTHER, "2027-06-14"]] as const) {
+    const trips = [[TRIP, "2027-06-12"], [OTHER, "2027-06-14"]] as const;
+    await mine.write(
+      accountKeys.trips,
+      trips.map(([tripId, endDate]) => tripSummaryFactory.build({ tripId, startDate: "2027-06-10", endDate })),
+    );
+    for (const [id, last] of trips) {
       await mine.write(tripKeys.detail(id), endingOn(id, last));
-      await mine.write(tripKeys.globals(id), GLOBALS);
       await mine.write(tripKeys.pages(id), { pages: [], viewerId: null });
     }
+    if (record) await writeSavedRecord(adapter, { ...record, confirmedAt: 1, missing: null }, "acct-a");
+    return adapter;
+  }
+  const kept = async (adapter: StoreAdapter) => (await adapter.keys()).filter((key) => key.startsWith("trip:")).sort();
+
+  it("drops every trip but the saved one, never opened again or not", async () => {
+    const adapter = await twoKept();
     attachAccount("acct-a", (key) => openDeviceStore(key, adapter));
     await deviceStore();
-    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(OTHER), tripKeys.globals(OTHER), tripKeys.pages(OTHER)].sort());
+    expect(await kept(adapter)).toEqual([tripKeys.detail(OTHER), tripKeys.pages(OTHER)].sort());
   });
 
-  it("forgets when a swept trip was saved, and everything on a detach", async () => {
-    vi.setSystemTime(new Date("2027-06-16T12:00:00Z"));
-    const adapter = memoryAdapter();
-    const mine = await openDeviceStore("acct-a", adapter);
-    await mine.write(tripKeys.detail(TRIP), endingOn(TRIP, "2027-06-12"));
-    await mine.write(tripKeys.globals(TRIP), GLOBALS);
-    offlineStatus.noteSaved(TRIP, 1);
-    offlineStatus.noteSaved(OTHER, 1);
+  it("keeps the whole trip while the one to save is not, and says nothing after a detach", async () => {
+    const adapter = await twoKept({ target: TRIP, tripId: TRIP });
     attachAccount("acct-a", (key) => openDeviceStore(key, adapter));
     await deviceStore();
-    expect(offlineStatus.getSnapshot().savedAt).toEqual({ [OTHER]: 1 });
+    expect(await kept(adapter)).toEqual([TRIP, OTHER].flatMap((id) => [tripKeys.detail(id), tripKeys.pages(id)]).sort());
+    expect(offlineStatus.getSnapshot().saved).toMatchObject({ target: OTHER, tripId: TRIP });
     detachAccount();
-    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
+    expect(offlineStatus.getSnapshot().saved).toBeNull();
   });
 
   // Edit the board online, lose signal before the re-read lands, close the app: a board write drops

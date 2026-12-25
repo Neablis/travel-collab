@@ -16,6 +16,7 @@ import { SparklineSkeleton } from "./HomeSkeletons";
 import { ChatUnreadBadge } from "./TripCard";
 import { CoverCredit } from "@/components/cover/CoverCredit";
 import { CoverImage } from "@/components/cover/CoverImage";
+import { SavedStatus } from "@/components/offline/SavedStatus";
 import {
   addFirstDayHref,
   coverHref,
@@ -416,6 +417,10 @@ export function NextTripHero({ trip, menuSlot, viewerId, unreadChat = 0 }: NextT
                   {plannedOfBudget && <DataText size="sm">{plannedOfBudget}</DataText>}
                 </div>
               )}
+              {/* M70 D5. Held open like the slot above (KI-28): the answer comes after the first paint. */}
+              <div className="mt-1.5 min-h-5">
+                <SavedStatus tripId={trip.tripId} startDate={shownStartDate} />
+              </div>
             </div>
 
             {/* M50 decision 7: the hero is a trip that is over when every trip is. */}

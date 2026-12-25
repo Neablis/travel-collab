@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { codeSetProgress, COMPLETE_URL, saveCodeSet } from "./codeSet";
+import { COMPLETE_URL, missingCodeFiles, saveCodeSet } from "./codeSet";
 
 // A half-saved set, or one with a sign-in page saved in the shell's place, would open with no
 // signal as a broken app. So a set is marked complete only when every file is the file.
@@ -109,16 +109,16 @@ describe("saveCodeSet", () => {
     expect(sets.get("caesura-code-b2")!.has("/offline-trip")).toBe(false);
   });
 
-  it("says how far the save has got, and when it is whole", async () => {
-    const { store } = storage();
-    server("b1", FILES, { "/_next/static/chunks/a.js": () => new Response("", { status: 500 }) });
-    await saveCodeSet(store);
-    expect(await codeSetProgress(store)).toEqual({ saved: 1, total: 2, complete: false, build: "b1" });
+  it("counts a file a whole set has lost, and fetches it again", async () => {
+    const { sets, store } = storage();
     server("b1", FILES);
+    expect(await missingCodeFiles(store)).toBe("all");
     await saveCodeSet(store);
-    expect(await codeSetProgress(store)).toEqual({ saved: 2, total: 2, complete: true, build: "b1" });
-    server("b1", FILES, { "/offline-files.json": () => new Response("", { status: 500 }) });
-    expect(await codeSetProgress(store)).toMatchObject({ complete: true });
+    expect(await missingCodeFiles(store)).toBe(0);
+    sets.get("caesura-code-b1")!.delete("/_next/static/chunks/a.js");
+    expect(await missingCodeFiles(store)).toBe(1);
+    expect(await saveCodeSet(store)).toBe("saved");
+    expect(await missingCodeFiles(store)).toBe(0);
   });
 
   it("does not mark complete a set a deploy landed in the middle of", async () => {

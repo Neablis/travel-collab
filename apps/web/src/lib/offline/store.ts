@@ -1,8 +1,9 @@
-import type { TripDetail, TripGlobals } from "@tc/contracts";
-import { forgetFailures } from "@/lib/offline/lastFailure";
-import { inTripWindow, policyFor, tripIdOf } from "@/lib/offline/rules";
-import { offlineStatus } from "@/lib/offline/status";
-import { tripKeys } from "@/lib/queryKeys";
+import type { ListedTripSummary } from "@tc/contracts";
+import { savedTripOf } from "@/lib/offline/nextTrip";
+import { policyFor, tripIdOf } from "@/lib/offline/rules";
+import { offlineStatus, readSavedRecord } from "@/lib/offline/status";
+import { accountKeys } from "@/lib/queryKeys";
+import { localTodayIso } from "@/lib/today";
 
 /**
  * **The device copy** (ADR-098 decision 1): what `cachedRead` keeps in
@@ -231,9 +232,9 @@ export interface DeviceStore {
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
   /** Keeps `value` if the policy table keeps `key`'s family and the copy is still this account's; resolves whether it did. */
   write(key: string, value: unknown): Promise<boolean>;
-  /** The trips that have anything kept, for the sweep of those past their window. */
+  /** The trips that have anything kept, for the sweep of those no longer saved. */
   tripIds(): Promise<string[]>;
-  /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
+  /** Everything kept for one trip (a 403, a 404, or a trip no longer saved). */
   dropTrip(tripId: string): Promise<void>;
   /** Everything kept under a key prefix: one entry the server no longer has, say. Never what waits to be sent (`UNSENT`). */
   dropUnder(prefix: string): Promise<void>;
@@ -258,7 +259,6 @@ export async function openDeviceStore(
   if (owner !== accountKey) {
     // Also when nobody has claimed it: entries with no owner are not ours to read.
     await adapter.clear();
-    await forgetFailures();
     await adapter.setAccount(accountKey);
   }
   return {
@@ -294,24 +294,30 @@ export async function openDeviceStore(
 }
 
 /**
- * Drops every trip whose stored detail and globals say its window (D3) has
- * closed. `warmTrip` drops a trip when it is opened online; this is for the one
- * that never is again, which would otherwise stay on the disk until sign-out.
+ * Drops every trip but the saved one, going by the list of trips kept here and
+ * the day, so a trip nobody opens again does not stay on the disk until
+ * sign-out. The one that is whole stays while the one to save is not. What was
+ * typed and not yet sent is under no trip's key, and stays.
  *
- * A trip with no stored detail or no stored globals is left: the window cannot
- * be judged without both, and the notebook beside them may be the copy someone
- * with no signal needs. An orphan costs a few KB, and the next warm or
- * sign-out removes it.
+ * With no list kept nothing can be judged, and everything is left.
  */
-export async function sweepExpired(store: DeviceStore, clock: { at: number; deviceZone: string }): Promise<void> {
+export async function sweepExpired(store: DeviceStore, clock: { at: number }): Promise<void> {
+  const record = store.adapter === undefined ? null : await readSavedRecord(store.adapter);
+  offlineStatus.setSaved(record);
+  const list = await store.read(accountKeys.trips);
+  if (list === null) return;
+  const trips = list.value as ListedTripSummary[];
+  const target = savedTripOf(trips, localTodayIso(new Date(clock.at)))?.tripId ?? null;
+  // `null` when there is nothing to save: then the earlier copy goes too.
+  const whole = target !== null && trips.some((trip) => trip.tripId === record?.tripId) ? (record?.tripId ?? null) : null;
+  offlineStatus.setSaved({
+    target,
+    tripId: whole,
+    confirmedAt: whole === null ? null : (record?.confirmedAt ?? null),
+    missing: record?.target === target ? (record?.missing ?? null) : null,
+  });
   for (const tripId of await store.tripIds()) {
-    const detail = await store.read(tripKeys.detail(tripId));
-    const globals = await store.read(tripKeys.globals(tripId));
-    if (detail === null || globals === null) continue;
-    if (!inTripWindow(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
-      await store.dropTrip(tripId);
-      offlineStatus.forget(tripId);
-    }
+    if (tripId !== target && tripId !== whole) await store.dropTrip(tripId);
   }
 }
 

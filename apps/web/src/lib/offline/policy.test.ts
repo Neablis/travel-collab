@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { pageFixture, tripDetailFixture, uuidFrom } from "@tc/factories";
-import { KEEP_DAYS_AFTER_END, keepsTrip, keepsUnsent, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
+import { keepsUnsent, offlinePolicy, policyFor, registerPolicyRow, tripIdOf, writeModeFor } from "@/lib/offline/policy";
 import { tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
@@ -107,37 +107,6 @@ describe("registerPolicyRow: one row is enough", () => {
     remove();
     remove = null;
     expect(policyFor(key)).toBeNull();
-  });
-});
-
-describe("keepsTrip: the window of D3", () => {
-  const clockOn = (date: string) => ({ at: Date.parse(`${date}T12:00:00Z`), deviceZone: "UTC" });
-  const dated = (first: string, last: string) =>
-    tripDetailFixture({
-      days: [
-        { dayId: uuidFrom(1), activityIds: [], date: first, costSubtotal: 0 },
-        { dayId: uuidFrom(2), activityIds: [], date: last, costSubtotal: 0 },
-      ],
-    });
-
-  it("keeps a trip starting within 3 days, one under way, and one that ended within 3 days", () => {
-    const trip = dated("2027-06-10", "2027-06-12");
-    expect(keepsTrip(trip, null, clockOn("2027-06-07"))).toBe(true); // 3 days to go
-    expect(keepsTrip(trip, null, clockOn("2027-06-11"))).toBe(true); // under way
-    expect(keepsTrip(trip, null, clockOn(`2027-06-${12 + KEEP_DAYS_AFTER_END}`))).toBe(true); // 3 days after
-  });
-
-  it("leaves a trip further off than that, one ended longer ago, and an undated one", () => {
-    const trip = dated("2027-06-10", "2027-06-12");
-    expect(keepsTrip(trip, null, clockOn("2027-06-06"))).toBe(false); // 4 days to go
-    expect(keepsTrip(trip, null, clockOn(`2027-06-${12 + KEEP_DAYS_AFTER_END + 1}`))).toBe(false);
-    expect(keepsTrip(tripDetailFixture(), null, clockOn("2027-06-11"))).toBe(false);
-  });
-
-  // The warm and the sweep ask this and nothing else, so a deleted trip opened again is not copied again.
-  it("leaves a deleted trip, though its dates are under way", () => {
-    const trip = { ...dated("2027-06-10", "2027-06-12"), status: "deleted" as const };
-    expect(keepsTrip(trip, null, clockOn("2027-06-11"))).toBe(false);
   });
 });
 

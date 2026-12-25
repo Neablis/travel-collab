@@ -10,8 +10,8 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** The saved trip first (`codeSet.ts` checks its build), and `/offline-status`, which says how the save went. */
-const PAGES = ["/offline-trip", "/offline-status"];
+/** The saved trip first: `codeSet.ts` checks its build. */
+const PAGES = ["/offline-trip"];
 /** Every file is one more that must arrive before anything opens. Measured at about 50. */
 export const MOST_FILES = 80;
 

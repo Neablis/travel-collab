@@ -1,17 +1,42 @@
 import { pageIsLeaving } from "./leaving";
+import type { StoreAdapter } from "./store";
 
 /**
  * What the offline bar reads (which copies are being shown from the device, and
- * whether a link was held), and when each trip's device copy was last written.
+ * whether a link was held), and which trip is saved on this device.
  *
  * A store of its own, beside `queryCache`, because it answers a different
  * question: the cache says what a read returns, this says what that answer was
  * worth. `getSnapshot` returns the same object until something changes, for
  * `useSyncExternalStore`.
  */
+/** What the saved trip is missing, read back from the device (ADR-100 decision 9). */
+export type Missing = {
+  readonly trip: boolean;
+  readonly pages: number;
+  /** Code files lost from the set, or `"all"` with no whole set. */
+  readonly files: number | "all";
+  /** The device would not store what was read. */
+  readonly full?: boolean;
+};
+
+/** What the device remembers about its saved trip, across restarts. */
+export type SavedRecord = {
+  /** The trip that should be saved (`savedTripOf`). */
+  readonly target: string | null;
+  /** The trip that is whole on the device, which the saved view opens. It stays until `target` is whole. */
+  readonly tripId: string | null;
+  /** When the server last confirmed `tripId`'s copy (ms since the epoch). */
+  readonly confirmedAt: number | null;
+  /** What `target` lacked at the last check, or `null`. */
+  readonly missing: Missing | null;
+};
+
 export type OfflineSnapshot = {
-  /** Per trip: when the device copy was last written (ms since the epoch). */
-  readonly savedAt: Readonly<Record<string, number>>;
+  /** `null` until it has been read from the device or decided. */
+  readonly saved: SavedRecord | null;
+  /** A save is running. */
+  readonly saving: boolean;
   /** Per trip: the OLDEST saved time among the entries answered from the device since the network last answered for it. */
   readonly served: Readonly<Record<string, number>>;
   /** A link was tapped with no signal and held, on the page still on screen. */
@@ -24,7 +49,7 @@ export const NO_TRIP = "";
 /** A window event: the offline bar moved the pinned stack under it, which the trip header measured. */
 export const OFFLINE_BAR_RESIZED = "tc:offline-bar-resized";
 
-const EMPTY: OfflineSnapshot = { savedAt: {}, served: {}, held: false };
+const EMPTY: OfflineSnapshot = { saved: null, saving: false, served: {}, held: false };
 
 let snapshot: OfflineSnapshot = EMPTY;
 /** Per trip, the keys being shown from the device and when each was saved: `served` is the oldest. */
@@ -44,10 +69,14 @@ export const offlineStatus = {
     };
   },
   getSnapshot: (): OfflineSnapshot => snapshot,
-  noteSaved(tripId: string, at: number): void {
-    if (snapshot.savedAt[tripId] === at) return;
-    set({ ...snapshot, savedAt: { ...snapshot.savedAt, [tripId]: at } });
+  setSaved(saved: SavedRecord | null): void {
+    set({ ...snapshot, saved });
   },
+  setSaving(saving: boolean): void {
+    if (snapshot.saving !== saving) set({ ...snapshot, saving });
+  },
+  /** Whether the device keeps this trip: the one to save, and until that is whole, the one before it. */
+  keeps: (tripId: string): boolean => snapshot.saved?.target === tripId || snapshot.saved?.tripId === tripId,
   noteServed(tripId: string, savedAt: number, key = ""): void {
     // A read cut off by leaving the page says nothing about the signal.
     if (pageIsLeaving()) return;
@@ -76,15 +105,18 @@ export const offlineStatus = {
   setHeld(held: boolean): void {
     if (snapshot.held !== held) set({ ...snapshot, held });
   },
-  /** The trip's copy is gone (a refusal, a sweep, a detach): what it said about itself goes too. */
+  /** The trip's copy is gone (a refusal, a sweep): what it said about itself goes too. */
   forget(tripId: string): void {
     servedKeys.delete(tripId);
-    if (snapshot.savedAt[tripId] === undefined && snapshot.served[tripId] === undefined) return;
-    const savedAt = { ...snapshot.savedAt };
+    const kept = offlineStatus.keeps(tripId);
+    if (!kept && snapshot.served[tripId] === undefined) return;
     const served = { ...snapshot.served };
-    delete savedAt[tripId];
     delete served[tripId];
-    set({ ...snapshot, savedAt, served });
+    // It stays the one to save, so what is read of it once the person reaches it again is kept; the
+    // keeper decides afresh from the list.
+    let { saved } = snapshot;
+    if (saved !== null && saved.tripId === tripId) saved = { ...saved, tripId: null, confirmedAt: null };
+    set({ ...snapshot, saved, served });
   },
   /** Forget everything: sign-out, and a test's start. */
   reset(): void {
@@ -100,3 +132,17 @@ if (typeof window !== "undefined") window.addEventListener("online", () => {
   offlineStatus.clearAllServed();
   offlineStatus.setHeld(false);
 });
+
+// The record is an entry of the device copy, so it is emptied with it (sign-out, another account). It is
+// no family of the policy table's: nothing reads or writes it but these two.
+const RECORD_KEY = "kept:trip";
+const RECORD_VERSION = 1;
+
+export async function readSavedRecord(adapter: StoreAdapter): Promise<SavedRecord | null> {
+  const entry = await adapter.get(RECORD_KEY);
+  return entry?.schemaVersion === RECORD_VERSION ? (entry.value as SavedRecord) : null;
+}
+
+export async function writeSavedRecord(adapter: StoreAdapter, record: SavedRecord, account: string): Promise<void> {
+  await adapter.put({ key: RECORD_KEY, value: record, savedAt: Date.now(), schemaVersion: RECORD_VERSION }, account);
+}

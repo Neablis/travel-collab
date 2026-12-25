@@ -1,11 +1,10 @@
 import type { Page, PageListEntry, TripAccess, TripDetail, TripGlobals, TripWeather } from "@tc/contracts";
-import { orderHomeTrips } from "@/lib/homeTripOrder";
 import type { NotebookList, PageView } from "@/lib/pagesClient";
-import { policyFor, tripIdOf } from "@/lib/offline/policy";
+import { policyFor } from "@/lib/offline/policy";
+import { readSavedRecord } from "@/lib/offline/status";
 import { defaultAdapter, SCHEMA_VERSION, type StoreAdapter } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { hasSignedInHint } from "@/lib/sessionHint";
-import { localTodayIso } from "@/lib/today";
 
 export type SavedTrip = {
   tripId: string;
@@ -19,7 +18,7 @@ export type SavedTrip = {
   /** False when the list of notebooks was never kept, which is not a trip with none. */
   pagesKept: boolean;
   views: Map<string, Page>;
-  /** When the plan was last written to this device. */
+  /** When the server last confirmed the copy; for one not yet whole, when its plan was written. */
   savedAt: number;
 };
 
@@ -35,22 +34,21 @@ export type SavedTripRead =
  * did not like. Each entry is parsed by its policy row; one that does not parse
  * is as good as absent.
  */
-export async function readSavedTrip(adapter: StoreAdapter = defaultAdapter(), now: number = Date.now()): Promise<SavedTripRead> {
+export async function readSavedTrip(adapter: StoreAdapter = defaultAdapter()): Promise<SavedTripRead> {
   // Sign-out clears the hint at once, and its wipe can fail or run out of time.
   if (!hasSignedInHint(document.cookie)) return { status: "none", userId: null };
   let userId: string | null = null;
   try {
     userId = await adapter.account();
     if (userId === null) return { status: "none", userId };
-    return await read(adapter, userId, now);
+    return await read(adapter, userId);
   } catch {
-    // No error text on screen (M70 D7); `/offline-status` says why.
+    // No error text on screen (M70 D7).
     return { status: "unreadable", userId };
   }
 }
 
-async function read(adapter: StoreAdapter, userId: string, now: number): Promise<SavedTripRead> {
-  const keys = await adapter.keys();
+async function read(adapter: StoreAdapter, userId: string): Promise<SavedTripRead> {
   async function kept<T>(key: string): Promise<{ value: T; savedAt: number } | null> {
     const entry = await adapter.get(key);
     if (entry === undefined || entry.schemaVersion !== SCHEMA_VERSION) return null;
@@ -61,20 +59,17 @@ async function read(adapter: StoreAdapter, userId: string, now: number): Promise
     }
   }
 
-  const ids = [...new Set(keys.map(tripIdOf).filter((id) => id !== null))].filter((id) => keys.includes(tripKeys.detail(id)));
-  const details = await Promise.all(ids.map((id) => kept<TripDetail>(tripKeys.detail(id))));
-  if (ids.length > 0 && details.every((entry) => entry === null)) {
-    return { status: "unreadable", userId };
+  // The trip recorded as whole: with no signal the clock may name one that is not on the phone. With
+  // none whole yet, what there is of the one being saved is better than nothing.
+  const record = await readSavedRecord(adapter);
+  const tripId = record?.tripId ?? record?.target;
+  if (tripId == null) return { status: "none", userId };
+  const detail = await kept<TripDetail>(tripKeys.detail(tripId));
+  if (detail === null) {
+    return (await adapter.get(tripKeys.detail(tripId))) === undefined ? { status: "none", userId } : { status: "unreadable", userId };
   }
-  const trips = details.flatMap((entry) => {
-    if (entry === null || entry.value.status === "deleted") return [];
-    const dates = entry.value.days.flatMap((day) => day.date ?? []);
-    return [{ ...entry, startDate: dates[0] ?? null, endDate: dates.at(-1) ?? null }];
-  });
-  const first = orderHomeTrips(trips, localTodayIso(new Date(now)))[0];
-  if (first === undefined) return { status: "none", userId };
+  if (detail.value.status === "deleted") return { status: "none", userId };
 
-  const tripId = first.value.tripId;
   const value = async <T,>(key: string) => (await kept<T>(key))?.value ?? null;
   const list = await value<NotebookList>(tripKeys.pages(tripId));
   const pages = list?.pages ?? [];
@@ -85,7 +80,7 @@ async function read(adapter: StoreAdapter, userId: string, now: number): Promise
     trip: {
       tripId,
       userId,
-      detail: first.value,
+      detail: detail.value,
       globals: await value<TripGlobals>(tripKeys.globals(tripId)),
       access: await value<TripAccess>(tripKeys.access(tripId)),
       weather: await value<TripWeather>(tripKeys.weather(tripId)),
@@ -93,7 +88,7 @@ async function read(adapter: StoreAdapter, userId: string, now: number): Promise
       pages,
       pagesKept: list !== null,
       views: new Map(views.flatMap((view) => (view === null ? [] : [[view.page.id, view.page] as const]))),
-      savedAt: first.savedAt,
+      savedAt: (record?.tripId === tripId ? record.confirmedAt : null) ?? detail.savedAt,
     },
   };
 }

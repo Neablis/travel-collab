@@ -14,7 +14,7 @@ import { attachDeviceStore } from "@/lib/queryCache";
  */
 type Open = (accountKey: string) => Promise<DeviceStore>;
 
-/** Bumped when a copy attaches or detaches, so what skipped for want of one can run again (`useWarmTrip`). */
+/** Bumped when a copy attaches or detaches, so what skipped for want of one can run again (`KeepSavedTrip`). */
 let version = 0;
 const listeners = new Set<() => void>();
 function changed(): void {
@@ -62,7 +62,7 @@ function attempt(accountKey: string, open: Open, mine: number, delay: number): v
       attachDeviceStore(store);
       changed();
       // A failed sweep costs a stale copy, not the open.
-      await sweepExpired(store, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined);
+      await sweepExpired(store, { at: Date.now() }).catch(() => undefined);
       return mine === generation ? store : null;
     },
     () => {

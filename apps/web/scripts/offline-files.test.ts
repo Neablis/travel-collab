@@ -20,7 +20,6 @@ describe("offlineFiles", () => {
     });
     expect(list).toEqual([
       "/offline-trip",
-      "/offline-status",
       "/_next/static/chunks/a.js",
       "/_next/static/chunks/app.css",
       "/_next/static/chunks/b.js",
@@ -33,8 +32,8 @@ describe("offlineFiles", () => {
 
   it(`refuses a list above ${MOST_FILES}`, () => {
     const page = (count: number) => Array.from({ length: count }, (_, i) => `"/_next/static/chunks/c${i}.js"`).join();
-    expect(offlineFiles({ pages: [page(MOST_FILES - 2), ""], read: () => "" })).toHaveLength(MOST_FILES);
-    expect(() => offlineFiles({ pages: [page(MOST_FILES - 1), ""], read: () => "" })).toThrow(`${MOST_FILES + 1} files`);
+    expect(offlineFiles({ pages: [page(MOST_FILES - 1), ""], read: () => "" })).toHaveLength(MOST_FILES);
+    expect(() => offlineFiles({ pages: [page(MOST_FILES), ""], read: () => "" })).toThrow(`${MOST_FILES + 1} files`);
   });
 
   it("names no file for a server chunk", () => {

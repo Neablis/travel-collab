@@ -1,5 +1,3 @@
-import type { TripDetail, TripGlobals } from "@tc/contracts";
-import type { TripNowClock } from "@tc/pages";
 
 /**
  * **The policy table itself, with no schema in it.** The shared request and
@@ -10,8 +8,6 @@ import type { TripNowClock } from "@tc/pages";
  * loads; the client modules (`apiClient`, `pagesClient`) load it, so it is there
  * wherever there is a read or a write it has a say in.
  */
-export type { TripDetail, TripGlobals };
-
 /** `queue`: the write waits on the device and is sent later (`outbox.ts`). `refuse`: the write is not sent, and the screen says *Reconnect to edit*. `send()` acts on it. */
 export type WriteMode = "queue" | "refuse";
 
@@ -24,7 +20,7 @@ export type PolicyRow = {
   matches: (key: string) => boolean;
   /** Whether the answer is written to the device copy. A `false` row records a decision to leave the family out. */
   persist: boolean;
-  /** Whether opening a trip online fills this family (part 8). */
+  /** Whether saving a trip fills this family. */
   warm: boolean;
   writes: WriteMode;
   /**
@@ -114,15 +110,3 @@ export function tripIdOf(key: string): string | null {
   const match = /^trip:([^:]+):/.exec(key);
   return match?.[1] ?? null;
 }
-
-type TripWindow = (trip: TripDetail, globals: TripGlobals | null, clock: TripNowClock) => boolean;
-
-let tripWindow: TripWindow = () => false;
-
-/** `policy.ts` gives its `keepsTrip`, which reads the trip's phase and so cannot be written here. */
-export function setTripWindow(window: TripWindow): void {
-  tripWindow = window;
-}
-
-/** Whether the device keeps this trip (`keepsTrip`). */
-export const inTripWindow: TripWindow = (...args) => tripWindow(...args);
