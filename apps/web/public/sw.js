@@ -9,7 +9,7 @@
 // - A page load of an app address, `/` or Playbooks: the network first. If that
 //   fails, or no response headers arrive in 5 seconds, the saved trip's page
 //   (`app/offline-trip`), in place: the address stays. A body that then stalls is
-//   waited for (KI-2026-12-24-c). The one load after a `wait-for-page` message has
+//   waited for (KI-2026-12-24-d). The one load after a `wait-for-page` message has
 //   no time limit: the person asked for it, and the server had just answered.
 //   Playbooks, which is public and only linked from the tab bar, waits for a real
 //   failure. `/offline-trip` itself is the saved copy first, so a weak signal does
