@@ -3,7 +3,7 @@
 import * as Sentry from "@sentry/nextjs";
 import NextError from "next/error";
 import { useEffect } from "react";
-import { OpenSavedTripButton } from "@/components/offline/OfflineBar";
+import { OpenSavedTripButton, useSavedTripOpens } from "@/components/offline/OfflineBar";
 import { Heading } from "@/components/ui/heading";
 import { useOnline } from "@/lib/useOnline";
 // This page replaces the root layout, which is what imports the styles.
@@ -15,6 +15,7 @@ export default function GlobalError({
   error: Error & { digest?: string };
 }) {
   const online = useOnline();
+  const opens = useSavedTripOpens(!online);
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
@@ -32,7 +33,7 @@ export default function GlobalError({
           // With no signal the likeliest error is a screen whose code never loaded.
           <main className="flex flex-col items-start gap-3 p-6">
             <Heading level={1}>This needs a connection</Heading>
-            <OpenSavedTripButton />
+            {opens ? <OpenSavedTripButton /> : null}
           </main>
         )}
       </body>

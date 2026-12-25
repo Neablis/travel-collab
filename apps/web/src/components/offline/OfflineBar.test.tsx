@@ -4,6 +4,8 @@ let pathname: string | null = null;
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
 const saved = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/offline/savedTrip", () => ({ readSavedTrip: saved }));
+const sets = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/offline/codeSet", () => ({ codeSets: sets }));
 
 import "@/lib/offline/policy";
 import { offlineStatus } from "@/lib/offline/status";
@@ -36,6 +38,7 @@ beforeEach(() => {
   pathname = `/trips/${TRIP}`;
   offlineStatus.reset();
   saved.mockResolvedValue({ status: "trip" });
+  sets.mockResolvedValue([{ build: "b1", files: 50, complete: true }]);
   setOnLine(true);
 });
 afterEach(() => {
@@ -74,6 +77,14 @@ describe("OfflineBar", () => {
     setOnLine(false);
     await act(async () => void render(<OfflineBar />));
     expect(bar().textContent).toBe("You're offline. No trip is saved on this phone.");
+    expect(button()).toBeNull();
+  });
+
+  // The trip is kept but the files that draw it are not all saved: the button would end on the browser's offline page.
+  it("offers no button until a whole set of the app's files is saved", async () => {
+    sets.mockResolvedValue([{ build: "b1", files: 7, complete: false }]);
+    setOnLine(false);
+    await act(async () => void render(<OfflineBar />));
     expect(button()).toBeNull();
   });
 

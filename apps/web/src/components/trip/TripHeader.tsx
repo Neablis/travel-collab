@@ -15,6 +15,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { useTrip } from "@/components/trip/context/TripProvider";
 import { useEditor } from "@/components/trip/context/EditorHost";
 import { tripSpend } from "@/lib/cost";
+import { OFFLINE_BAR_RESIZED } from "@/lib/offline/status";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { cn } from "@/lib/cn";
 import { useIsAbovePhone, useIsPhone } from "@/lib/useIsPhone";
@@ -994,8 +995,11 @@ function useStickyStackHeight() {
     // Feature-detected: jsdom ships no ResizeObserver (PhoneTabBar's guard).
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
     observer?.observe(el);
+    // The offline bar coming or going moves this header without resizing it.
+    window.addEventListener(OFFLINE_BAR_RESIZED, sync);
     return () => {
       observer?.disconnect();
+      window.removeEventListener(OFFLINE_BAR_RESIZED, sync);
       root.style.removeProperty("--sticky-stack-height");
     };
   }, []);

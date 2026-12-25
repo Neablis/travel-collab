@@ -263,7 +263,7 @@ describe("AccountScreen", () => {
     await device.put({ key: "outbox:one" } as never);
     mount();
     fireEvent.click(screen.getByTestId("account-sign-out"));
-    expect(await screen.findByText(/^1 change hasn't been sent\./)).toBeTruthy();
+    expect(await screen.findByText(/^1 change hasn't been saved/)).toBeTruthy();
     expect(signOutMock).not.toHaveBeenCalled();
     await device.clear();
   });

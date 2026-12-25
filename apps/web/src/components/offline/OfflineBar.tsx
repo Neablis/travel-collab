@@ -1,11 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { codeSets } from "@/lib/offline/codeSet";
 import { readSavedTrip } from "@/lib/offline/savedTrip";
-import { NO_TRIP, offlineStatus } from "@/lib/offline/status";
+import { NO_TRIP, OFFLINE_BAR_RESIZED, offlineStatus } from "@/lib/offline/status";
 import { useOnline } from "@/lib/useOnline";
 
 /** A page load, so the service worker answers with the saved page: a client navigation would ask the server. */
@@ -15,6 +16,53 @@ export function OpenSavedTripButton() {
       Open saved trip
     </Button>
   );
+}
+
+/**
+ * Whether *Open saved trip* would open one: a trip on the device, and a whole set of the files that
+ * draw it, without which the load ends on the browser's offline page. Asked only while `wanted`, and
+ * `undefined` until the device has answered.
+ */
+export function useSavedTripOpens(wanted: boolean): boolean | undefined {
+  const [opens, setOpens] = useState<boolean>();
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    const whole = codeSets().then(
+      (sets) => sets.some((set) => set.complete),
+      () => false,
+    );
+    // A copy that cannot be read keeps the button: the saved page says why.
+    void Promise.all([readSavedTrip(), whole]).then(([read, set]) => live && setOpens(read.status !== "none" && set));
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return opens;
+}
+
+/**
+ * Publishes the bar's height as `--offline-bar-height`, which everything pinned under the app header
+ * adds to its offset (`.below-app-header`, globals.css), so the bar stacks above it and covers nothing.
+ */
+function usePublishedHeight() {
+  return useCallback((el: HTMLElement | null) => {
+    if (el === null) return;
+    const root = document.documentElement;
+    const publish = () => {
+      root.style.setProperty("--offline-bar-height", `${el.getBoundingClientRect().height}px`);
+      window.dispatchEvent(new Event(OFFLINE_BAR_RESIZED));
+    };
+    publish();
+    // Feature-detected: jsdom ships no ResizeObserver.
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(publish) : null;
+    observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty("--offline-bar-height");
+      window.dispatchEvent(new Event(OFFLINE_BAR_RESIZED));
+    };
+  }, []);
 }
 
 /**
@@ -43,33 +91,28 @@ export function OfflineBar() {
   // The browser says it has signal on a captive portal or weak data while every read still fails. A
   // read answered from the device copy is a copy shown, however `onLine` reads, and says so.
   const showing = !online || (subject !== null && status.served[subject] !== undefined);
-  // `undefined` until the device has been asked, and then no button is offered yet.
-  const [kept, setKept] = useState<boolean>();
-  useEffect(() => {
-    if (!showing) return;
-    let live = true;
-    // A copy that cannot be read keeps the button: the saved page says why.
-    void readSavedTrip().then((read) => live && setKept(read.status !== "none"));
-    return () => {
-      live = false;
-    };
-  }, [showing]);
+  const kept = useSavedTripOpens(showing);
+  const barRef = usePublishedHeight();
   // What was held belongs to the page it was tapped on.
   useEffect(() => offlineStatus.setHeld(false), [pathname]);
   return (
     // `data-offline-showing` turns pull-to-refresh off for the page (globals.css).
     <div role="status" data-offline-showing={showing || undefined} className={showing ? "sticky top-(--app-header-height) z-30" : undefined}>
       {!showing ? null : (
-        // `role="none"`: the region above is the status, and a screen reader should not meet two.
-        <Banner variant="warning" role="none" className="mx-3 mt-2 items-center" actions={kept ? <OpenSavedTripButton /> : null}>
-          {[
-            "You're offline.",
-            status.held && !online ? "That needs a connection." : null,
-            kept === false ? "No trip is saved on this phone." : null,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        </Banner>
+        // What is measured, padded rather than margined so the height holds the gap round the banner,
+        // and filled so scrolled content does not show through it.
+        <div ref={barRef} className="bg-paper px-3 py-2">
+          {/* `role="none"`: the region above is the status, and a screen reader should not meet two. */}
+          <Banner variant="warning" role="none" className="items-center" actions={kept ? <OpenSavedTripButton /> : null}>
+            {[
+              "You're offline.",
+              status.held && !online ? "That needs a connection." : null,
+              kept === false ? "No trip is saved on this phone." : null,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          </Banner>
+        </div>
       )}
     </div>
   );

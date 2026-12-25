@@ -332,7 +332,7 @@ describe("HeaderSessionChrome's account menu", () => {
     await userEvent.click(await screen.findByRole("button", { name: /^Account menu/ }));
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
-    expect(await screen.findByText(/^1 change hasn't been sent\./)).toBeTruthy();
+    expect(await screen.findByText(/^1 change hasn't been saved/)).toBeTruthy();
     expect(signOut).not.toHaveBeenCalled();
     await device.clear();
   });

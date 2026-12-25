@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { CONFLICT_PREFIX } from "@/lib/offline/conflicts";
 import { deviceStore } from "@/lib/offline/device";
 import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offline/store";
 
@@ -121,11 +122,13 @@ export const unitKey = (tripId: string, unitId: string): string => `${UNIT}${tri
 export const isUnitKey = (key: string): boolean => key.startsWith(UNIT);
 
 /**
- * How many things typed are still on the device and not sent. Read off the device's own keys, not
- * the outbox's list, which is empty until it has been read.
+ * How many things typed are on this device and nowhere else: queued, refused and waiting on a choice
+ * (`conflicts.ts`), or refused and not yet dismissed (`keepLost`). A wipe takes all three. Read off
+ * the device's own keys, not the outbox's list, which is empty until it has been read.
  */
 export async function countUnsentChanges(adapter: Pick<StoreAdapter, "keys">): Promise<number> {
-  return (await adapter.keys()).filter((key) => key.startsWith(PREFIX)).length;
+  const unsaved = [PREFIX, CONFLICT_PREFIX, LOST];
+  return (await adapter.keys()).filter((key) => unsaved.some((prefix) => key.startsWith(prefix))).length;
 }
 
 /** The outbox kept in `source`'s copy: queueing, replaying, and the list of keys waiting. */

@@ -40,7 +40,7 @@ describe("useSignOut", () => {
     unsent.mockResolvedValue(2);
     render(<Button />);
     fireEvent.click(screen.getByRole("button", { name: "Leave" }));
-    expect(await screen.findByText(/^2 changes haven't been sent\./)).toBeTruthy();
+    expect(await screen.findByText(/^2 changes haven't been saved/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stay" }));
     expect(signOutHere).not.toHaveBeenCalled();
   });

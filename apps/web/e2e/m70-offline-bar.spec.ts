@@ -68,6 +68,23 @@ test("with no signal the page stays through a wait and a tap, and the button ope
   await expect(board).toBeVisible();
   expect(page.url()).toBe(address);
 
+  // Scrolled, the bar and the trip's pinned header stack: neither covers the other, on a phone or a desktop.
+  const phone = page.viewportSize()!;
+  for (const viewport of [phone, { width: 1280, height: 500 }]) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => window.scrollTo(0, 400));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    await expect
+      .poll(async () => {
+        const above = (await bar.boundingBox())!;
+        const pinned = (await page.locator('header[aria-label="Trip"]').boundingBox())!;
+        return pinned.y - (above.y + above.height);
+      })
+      .toBeGreaterThanOrEqual(-1);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
+  await page.setViewportSize(phone);
+
   await page.getByRole("navigation", { name: "Trip", exact: true }).getByRole("link", { name: "Your trips" }).click();
   await expect(bar).toContainText("That needs a connection.");
   await expect(board).toBeVisible();
@@ -86,4 +103,17 @@ test("with no signal the page stays through a wait and a tap, and the button ope
   await context.setOffline(false);
   await expect(page.getByText("You're back online.")).toBeVisible();
   await expect(page).toHaveURL(/\/offline-trip/);
+});
+
+// Playbooks draws the same shell, so it holds links too: unheld, Next's fallback page load opens the saved trip.
+test("with no signal a link tapped on Playbooks is held", async ({ page, context }) => {
+  await page.goto("/playbooks");
+  const address = page.url();
+  const bar = page.getByRole("status").filter({ hasText: "You're offline." });
+  await context.setOffline(true);
+  await expect(bar).toBeVisible();
+  await page.locator('a[href="/home"]').filter({ visible: true }).first().click();
+  await expect(bar).toContainText("That needs a connection.");
+  expect(page.url()).toBe(address);
+  await context.setOffline(false);
 });

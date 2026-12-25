@@ -863,7 +863,8 @@ html[data-look="ledger"] .shadow-raised {
      elements, so no layer order decides between the two.
 
      `.app-header` — AppHeader's 56px row, under the inset rather than in it.
-     `.below-app-header` — sticky directly under AppHeader (TripHeader).
+     `.below-app-header` — sticky directly under AppHeader (TripHeader), and
+     under the offline bar while that shows (`--offline-bar-height`).
      `.pinned-at-top` — sticky with nothing above it (TripHeader on `/demo`,
      whose front-door header scrolls away). It pins under the inset rather
      than padding itself by it, so at rest it does not grow a gap mid-page.
@@ -883,7 +884,7 @@ html[data-look="ledger"] .shadow-raised {
     padding-top: var(--safe-area-top);
   }
   .below-app-header {
-    top: var(--app-header-height);
+    top: calc(var(--app-header-height) + var(--offline-bar-height, 0px));
   }
   .pinned-at-top {
     top: var(--safe-area-top);
@@ -892,7 +893,7 @@ html[data-look="ledger"] .shadow-raised {
     padding-top: calc(1rem + var(--safe-area-top));
   }
   .below-notebook-toolbar {
-    top: calc(var(--app-header-height) + 3.75rem);
+    top: calc(var(--app-header-height) + var(--offline-bar-height, 0px) + 3.75rem);
   }
   .phone-front-door-header {
     padding-top: calc(1.5rem + var(--safe-area-top));
@@ -1337,9 +1338,9 @@ html[data-look="ledger"] .shadow-raised {
      the element used to carry). */
   .assistant-rail {
     position: sticky;
-    top: var(--app-header-height);
+    top: calc(var(--app-header-height) + var(--offline-bar-height, 0px));
     width: 356px;
-    height: calc(100vh - var(--app-header-height));
+    height: calc(100vh - var(--app-header-height) - var(--offline-bar-height, 0px));
     /* Docked, it runs to the bottom of the screen, so its composer stops
        above an iPad's home indicator (M39 Part 7). Not the right inset: the
        rail is in flow, and `body`'s padding has already moved it in. */

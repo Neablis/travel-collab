@@ -4,8 +4,12 @@ import { offlineStatus } from "@/lib/offline/status";
 import { OfflineLinks } from "./OfflineLinks";
 
 const followed = vi.fn();
+const closed = vi.fn();
 
-/** A link with its own click handler, standing for Next's `<Link>`; it keeps jsdom from navigating. */
+/**
+ * A link standing for Next's `<Link>`: its own `onClick` (a popover closing) runs first, then it follows
+ * only if nothing prevented the click. It keeps jsdom from navigating.
+ */
 function click(href: string) {
   render(
     <>
@@ -13,6 +17,8 @@ function click(href: string) {
       <a
         href={href}
         onClick={(event) => {
+          closed();
+          if (event.defaultPrevented) return;
           followed();
           event.preventDefault();
         }}
@@ -31,6 +37,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/trips/abc");
   offlineStatus.reset();
   followed.mockClear();
+  closed.mockClear();
   onLine(false);
 });
 afterEach(() => {
@@ -44,6 +51,18 @@ describe("OfflineLinks", () => {
     expect(followed).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe("/trips/abc");
     expect(held()).toBe(true);
+  });
+
+  // The account and notebook popovers close in their link's `onClick`; left open they cover the bar.
+  it("still runs a held link's own click handler", () => {
+    click("/account");
+    expect(closed).toHaveBeenCalled();
+    expect(followed).not.toHaveBeenCalled();
+  });
+
+  it("keeps the fragment of a view it pushes", () => {
+    click("/trips/abc?view=Plan#day-2");
+    expect(window.location.hash).toBe("#day-2");
   });
 
   it("switches to another view of the screen shown, without Next fetching it", () => {

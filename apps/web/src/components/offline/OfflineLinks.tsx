@@ -12,7 +12,7 @@ import { offlineStatus } from "@/lib/offline/status";
  *
  * A link that changes only the query of the screen shown (`?view=`, `?day=`) is
  * pushed, which Next reads without fetching. Back and moves made in code are not
- * held. Mounted once, over every app screen (`(app)/layout.tsx`).
+ * held. Mounted once, in the app shell, beside the bar.
  */
 export function OfflineLinks() {
   useEffect(() => {
@@ -28,11 +28,11 @@ export function OfflineLinks() {
       const samePath = url.origin === window.location.origin && url.pathname === window.location.pathname;
       // A fragment link scrolls the screen already shown.
       if (samePath && url.search === window.location.search && url.hash !== "") return;
+      // Next's `<Link>` follows nothing already prevented. The event still reaches it, so the link's own
+      // `onClick` runs: a popover closes rather than cover the bar.
       event.preventDefault();
-      // Next's Link handler sits below this on the way down; it would push and fetch.
-      event.stopPropagation();
       if (!samePath) return offlineStatus.setHeld(true);
-      if (url.search !== window.location.search) window.history.pushState(null, "", url.pathname + url.search);
+      if (url.search !== window.location.search) window.history.pushState(null, "", url.pathname + url.search + url.hash);
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);

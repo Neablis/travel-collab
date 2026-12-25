@@ -6,6 +6,7 @@ import { RouteViewTransition } from "@/components/RouteViewTransition";
 import { PhoneTabBar, PhoneTabBarFallback } from "@/components/nav/PhoneTabBar";
 import { DeviceCopy } from "@/components/offline/DeviceCopy";
 import { OfflineBar } from "@/components/offline/OfflineBar";
+import { OfflineLinks } from "@/components/offline/OfflineLinks";
 import { PreferencesProvider } from "@/components/account/PreferencesProvider";
 import { type SessionUser, SessionUserProvider } from "@/components/account/useSessionUser";
 import type { AccountPreferencesRead } from "@/lib/apiClient";
@@ -73,6 +74,8 @@ export function AppShell({
               notebook index draws no trip header, which is why the bar is not the header's. */}
           <DeviceCopy />
           <OfflineBar />
+          {/* With no signal a link to another screen is held, on every screen that draws the bar. */}
+          <OfflineLinks />
           {/* ⌘K, from every app page (M41 D9). The page below registers what it offers. */}
           <CommandPalette />
           {/* `.phone-tab-bar-inset` (globals.css) keeps the page's last row clear

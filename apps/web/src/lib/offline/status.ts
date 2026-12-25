@@ -1,8 +1,8 @@
 import { pageIsLeaving } from "./leaving";
 
 /**
- * What the offline bar (part 8) reads: when each trip's device copy was saved,
- * and, while the network is failing, how old the copy being shown is.
+ * What the offline bar reads (which copies are being shown from the device, and
+ * whether a link was held), and when each trip's device copy was last written.
  *
  * A store of its own, beside `queryCache`, because it answers a different
  * question: the cache says what a read returns, this says what that answer was
@@ -20,6 +20,9 @@ export type OfflineSnapshot = {
 
 /** The id `served` notes a key under when it is no trip's own: Home's list of trips. */
 export const NO_TRIP = "";
+
+/** A window event: the offline bar moved the pinned stack under it, which the trip header measured. */
+export const OFFLINE_BAR_RESIZED = "tc:offline-bar-resized";
 
 const EMPTY: OfflineSnapshot = { savedAt: {}, served: {}, held: false };
 

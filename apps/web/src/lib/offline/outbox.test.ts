@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createOutbox, unitKey, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { countUnsentChanges, createOutbox, unitKey, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { memoryAdapter } from "@/lib/offline/store";
 
 const request = (body: string, path = "/api/p"): QueuedRequest => ({ path, method: "PATCH", headers: {}, body });
@@ -12,6 +12,14 @@ function outboxOver(adapter = memoryAdapter()) {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, "locks");
+});
+
+describe("countUnsentChanges", () => {
+  // Sign-out wipes refused words waiting on a choice, and refused changes not yet read, as it does the queue.
+  it("counts what was refused and kept, beside what is queued", async () => {
+    const keys = async () => ["outbox:a", "conflict:b", "lost:c", "trip:1:detail"];
+    expect(await countUnsentChanges({ keys })).toBe(3);
+  });
 });
 
 describe("enqueue: one entry a key", () => {
