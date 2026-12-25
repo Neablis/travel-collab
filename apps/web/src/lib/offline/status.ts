@@ -138,11 +138,13 @@ if (typeof window !== "undefined") window.addEventListener("online", () => {
 const RECORD_KEY = "kept:trip";
 const RECORD_VERSION = 1;
 
+/** What this device last recorded about the trip it keeps, or `null`, as for a record of another version. */
 export async function readSavedRecord(adapter: StoreAdapter): Promise<SavedRecord | null> {
   const entry = await adapter.get(RECORD_KEY);
   return entry?.schemaVersion === RECORD_VERSION ? (entry.value as SavedRecord) : null;
 }
 
+/** Replaces that record, in `account`'s copy. */
 export async function writeSavedRecord(adapter: StoreAdapter, record: SavedRecord, account: string): Promise<void> {
   await adapter.put({ key: RECORD_KEY, value: record, savedAt: Date.now(), schemaVersion: RECORD_VERSION }, account);
 }
