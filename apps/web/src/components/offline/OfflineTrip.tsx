@@ -147,7 +147,7 @@ export function OfflineTrip() {
   if (opened === undefined) return null;
   const { read, at } = opened;
   return (
-    <PwaLockGate signedIn={read.userId !== null} userId={read.userId}>
+    <PwaLockGate signedIn={read.userId !== null} userId={read.userId} opensOnDevice>
       <PageContainer as="main">
         {read.status === "trip" ? (
           <Saved trip={read.trip} openedAt={at} />

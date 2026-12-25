@@ -32,3 +32,17 @@ export interface SecondFactorProofBody {
   expiresAt: number;
   proof: string;
 }
+
+/** A passkey's public half, as the browser's own WebCrypto takes it, for the lock with no signal (M70 part 8). */
+export interface DevicePasskey {
+  credentialId: string;
+  /** The COSE algorithm: ES256, EdDSA or RS256, the three a registration asks for. */
+  alg: -7 | -8 | -257;
+  jwk: JsonWebKey;
+  transports?: string[];
+}
+
+/** `GET /api/account/mfa/passkeys`. */
+export interface DevicePasskeysResponse {
+  passkeys: DevicePasskey[];
+}

@@ -52,7 +52,7 @@ vi.mock("@/server/mfa/recoveryCodes", async (original) => {
 const { GET: FACTORS } = await import("./factors/route");
 const { PATCH: RENAME, DELETE: REMOVE } = await import("./factors/[factorId]/route");
 const { DELETE: TURN_OFF, POST: REVOKE_ALL } = await import("./route");
-const { POST: ADD } = await import("./passkeys/route");
+const { POST: ADD, GET: PUBLIC_KEYS } = await import("./passkeys/route");
 const { POST: ADD_TOTP } = await import("./totp/route");
 const { POST: REGENERATE } = await import("./recovery-codes/route");
 const { POST: VERIFY } = await import("../../mfa/verify/route");
@@ -279,6 +279,40 @@ describe("unlocking the installed app with a passkey", () => {
     const res = await unlock(theirs.device);
     expect(res.status).toBe(401);
     expect(await json(res)).toEqual({ error: "passkey-not-verified" });
+  });
+});
+
+describe("the passkey public keys, for the lock with no signal", () => {
+  it("gives the owner their own public keys and nothing else", async () => {
+    const theirs = await accountWithPasskey();
+    const mine = await accountWithPasskey();
+    const res = await PUBLIC_KEYS();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      passkeys: [
+        {
+          credentialId: mine.device.credentialId,
+          alg: -7,
+          jwk: { kty: "EC", crv: "P-256", x: expect.any(String), y: expect.any(String) },
+          transports: ["internal", "hybrid"],
+        },
+      ],
+    });
+    expect(theirs.device.credentialId).not.toBe(mine.device.credentialId);
+  });
+
+  it("registers only the kinds of key a browser can check with no server", async () => {
+    signedInAs(await account());
+    const { options } = (await (await ADD(post({ step: "options" }))).json()) as { options: { pubKeyCredParams: { alg: number }[] } };
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-8, -7, -257]);
+  });
+
+  it("answers nobody signed out, nor a session that has passed only Google", async () => {
+    const { id } = await accountWithPasskey();
+    signedInAs(id, { mfaPending: true });
+    expect((await PUBLIC_KEYS()).status).toBe(401);
+    current.session = null;
+    expect((await PUBLIC_KEYS()).status).toBe(401);
   });
 });
 

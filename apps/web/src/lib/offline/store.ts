@@ -1,4 +1,5 @@
 import type { ListedTripSummary } from "@tc/contracts";
+import type { DevicePasskey } from "@/lib/mfaWire";
 import { savedTripOf } from "@/lib/offline/nextTrip";
 import { policyFor, tripIdOf } from "@/lib/offline/rules";
 import { offlineStatus, readSavedRecord } from "@/lib/offline/status";
@@ -36,7 +37,11 @@ export interface StoreAdapter {
   chosen(): Promise<string | null>;
   /** Keeps the choice, or with `null` forgets it, only if the copy is still `account`'s. */
   setChosen(tripId: string | null, account: string): Promise<void>;
-  /** Every entry, the account marker and the choice. */
+  /** The account's passkey public keys, for the lock with no signal. */
+  passkeys(): Promise<DevicePasskey[]>;
+  /** Keeps them, only if the copy is still `account`'s. */
+  setPasskeys(passkeys: DevicePasskey[], account: string): Promise<void>;
+  /** Every entry, the account marker, the choice and the passkeys. */
   clear(): Promise<void>;
 }
 
@@ -45,6 +50,7 @@ export function memoryAdapter(): StoreAdapter {
   const entries = new Map<string, StoredEntry>();
   let owner: string | null = null;
   let chosen: string | null = null;
+  let passkeys: DevicePasskey[] = [];
   return {
     get: async (key) => entries.get(key),
     put: async (entry, account) => {
@@ -60,10 +66,15 @@ export function memoryAdapter(): StoreAdapter {
     setChosen: async (tripId, account) => {
       if (account === owner) chosen = tripId;
     },
+    passkeys: async () => passkeys,
+    setPasskeys: async (next, account) => {
+      if (account === owner) passkeys = next;
+    },
     clear: async () => {
       entries.clear();
       owner = null;
       chosen = null;
+      passkeys = [];
     },
   };
 }
@@ -73,6 +84,7 @@ const ENTRIES = "entries";
 const META = "meta";
 const ACCOUNT = "account";
 const CHOSEN = "chosen";
+const PASSKEYS = "passkeys";
 
 /** An IndexedDB failure as an `Error`: the browser's `DOMException` is one, but it is typed `DOMException | null`. */
 function failure(error: DOMException | null): Error {
@@ -185,6 +197,17 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
       if (mode === "readwrite") await finished(tx);
       return result;
     });
+  /** A write to `META` that happens only if the copy is still `account`'s, checked in the same transaction. */
+  const writeAsOwner = (account: string, work: (meta: IDBObjectStore) => void) =>
+    withDb(factory, async (db) => {
+      const tx = db.transaction(META, "readwrite");
+      const meta = tx.objectStore(META);
+      const owner = meta.get(ACCOUNT);
+      owner.onsuccess = () => {
+        if (owner.result === account) work(meta);
+      };
+      await finished(tx);
+    });
   return {
     get: (key) => run<StoredEntry | undefined>(ENTRIES, "readonly", (s) => s.get(key)),
     put: (entry, account) =>
@@ -211,17 +234,12 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
     setAccount: (account) => run(META, "readwrite", (s) => s.put(account, ACCOUNT)).then(() => undefined),
     chosen: () => run<string | undefined>(META, "readonly", (s) => s.get(CHOSEN)).then((id) => id ?? null),
     setChosen: (tripId, account) =>
-      withDb(factory, async (db) => {
-        const tx = db.transaction(META, "readwrite");
-        const meta = tx.objectStore(META);
-        const owner = meta.get(ACCOUNT);
-        owner.onsuccess = () => {
-          if (owner.result !== account) return;
-          if (tripId === null) meta.delete(CHOSEN);
-          else meta.put(tripId, CHOSEN);
-        };
-        await finished(tx);
+      writeAsOwner(account, (meta) => {
+        if (tripId === null) meta.delete(CHOSEN);
+        else meta.put(tripId, CHOSEN);
       }),
+    passkeys: () => run<DevicePasskey[] | undefined>(META, "readonly", (s) => s.get(PASSKEYS)).then((kept) => kept ?? []),
+    setPasskeys: (passkeys, account) => writeAsOwner(account, (meta) => void meta.put(passkeys, PASSKEYS)),
     clear: () =>
       withDb(factory, async (db) => {
         const tx = db.transaction([ENTRIES, META], "readwrite");
@@ -363,6 +381,8 @@ const UNSENT = /^(outbox|conflict|lost):/;
  */
 export async function shedDeviceCopy(adapter: StoreAdapter = defaultAdapter()): Promise<void> {
   await adapter.remove((await adapter.keys()).filter((key) => !UNSENT.test(key)));
+  const account = await adapter.account();
+  if (account !== null) await adapter.setPasskeys([], account);
 }
 
 /** Empties the copy and its owner's mark: sign-out. Works on whichever store this browser holds, open here or not. */

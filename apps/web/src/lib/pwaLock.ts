@@ -1,5 +1,13 @@
-import { startAuthentication } from "@simplewebauthn/browser";
+import {
+  base64URLStringToBuffer,
+  bufferToBase64URLString,
+  startAuthentication,
+  type AuthenticationResponseJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
+import type { DevicePasskey, DevicePasskeysResponse } from "@/lib/mfaWire";
 import { send, OPT_OUT_REASON } from "@/lib/net";
+import type { StoreAdapter } from "@/lib/offline/store";
 
 // The installed app's lock (M62 D3b, D16): after a chosen idle time, the app is
 // covered until a passkey says the person is back. It is a client gate over a
@@ -151,35 +159,59 @@ export function isPastIdle(setting: LockAfter, lastActive: number | null, now: n
  * `unavailable`: the account has no passkey (or no second step) any more, so
  * there is nothing the lock can ask for. `signed-out`: no session behind the cookie.
  * `offline`: the request never reached the server, so no passkey was judged.
+ * `unlocked-on-device`: judged here with no server, which opens the saved trip and
+ * nothing else, so the caller must not count it as activity.
  */
-export type UnlockResult = "unlocked" | "cancelled" | "refused" | "unavailable" | "signed-out" | "offline";
+export type UnlockResult = "unlocked" | "unlocked-on-device" | "cancelled" | "refused" | "unavailable" | "signed-out" | "offline";
 
-async function post(body: unknown): Promise<{ status: number; body: Record<string, unknown> | null }> {
+/** The keys kept with the device copy (`StoreAdapter.passkeys`). */
+export type KeptPasskeys = () => Promise<DevicePasskey[]>;
+
+/** With a kept key to fall back on, how long the server has to answer before a weak signal is no signal. */
+const SERVER_WAIT_MS = 4_000;
+
+async function post(body: unknown, signal?: AbortSignal): Promise<{ status: number; body: Record<string, unknown> | null }> {
   const res = await send(
-    { path: "/api/mfa/verify", method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    { path: "/api/mfa/verify", method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal },
     { family: "account", optimistic: false, reason: OPT_OUT_REASON.AUTH },
   );
   return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+}
+
+/** The browser's passkey prompt, with a closed one told apart from a failed one. Never throws. */
+async function passkeyPrompt(options: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON | "cancelled" | "refused"> {
+  try {
+    return await startAuthentication({ optionsJSON: options });
+  } catch (error) {
+    const closed = error instanceof Error && (error.name === "NotAllowedError" || error.name === "AbortError");
+    return closed ? "cancelled" : "refused";
+  }
 }
 
 /**
  * Asks for a passkey with the verify route's `unlock` purpose, which answers
  * without a proof: unlocking leaves the session as it was, where
  * `mfaClient.checkWithPasskey` would restart its second-factor clock. Never throws.
+ *
+ * The server is always asked first. `kept` is given by the saved trip only
+ * (ADR-100 decision 10): when the server cannot be reached, the passkey is
+ * checked here against those keys instead.
  */
-export async function unlockWithPasskey(): Promise<UnlockResult> {
+export async function unlockWithPasskey(kept?: KeptPasskeys): Promise<UnlockResult> {
   try {
-    const asked = await post({ kind: "passkey", step: "options" });
+    let asked: Awaited<ReturnType<typeof post>>;
+    try {
+      asked = await post({ kind: "passkey", step: "options" }, kept && AbortSignal.timeout(SERVER_WAIT_MS));
+    } catch {
+      return kept ? unlockOnDevice(kept) : "offline";
+    }
+    // A gateway with nothing behind it, which the worker covers with the saved trip too.
+    if (kept && asked.status >= 502 && asked.status <= 504) return unlockOnDevice(kept);
     if (asked.status === 401) return "signed-out";
     if (asked.status === 409) return "unavailable";
     if (asked.status !== 200 || asked.body === null) return "refused";
-    let response;
-    try {
-      response = await startAuthentication({ optionsJSON: asked.body.options as never });
-    } catch (error) {
-      const closed = error instanceof Error && (error.name === "NotAllowedError" || error.name === "AbortError");
-      return closed ? "cancelled" : "refused";
-    }
+    const response = await passkeyPrompt(asked.body.options as PublicKeyCredentialRequestOptionsJSON);
+    if (typeof response === "string") return response;
     const verified = await post({ kind: "passkey", step: "verify", purpose: "unlock", ticket: asked.body.ticket, response });
     if (verified.status === 401 && verified.body?.error === "unauthenticated") return "signed-out";
     return verified.status === 200 && verified.body?.unlocked === true ? "unlocked" : "refused";
@@ -187,5 +219,84 @@ export async function unlockWithPasskey(): Promise<UnlockResult> {
     // A rejected request is the only throw here: the prompt's own errors are caught
     // above, and the opt-out `send()` insists on is a literal.
     return "offline";
+  }
+}
+
+/** A WebAuthn ceremony with no server: a challenge made here, and the signature checked here. Never throws. */
+async function unlockOnDevice(kept: KeptPasskeys): Promise<UnlockResult> {
+  const passkeys = await kept().catch(() => []);
+  if (passkeys.length === 0) return "offline";
+  // Fresh for every press, so a signature seen before answers nothing.
+  const challenge = bufferToBase64URLString(crypto.getRandomValues(new Uint8Array(32)).buffer);
+  const response = await passkeyPrompt({
+    challenge,
+    rpId: location.hostname,
+    allowCredentials: passkeys.map((p) => ({
+      id: p.credentialId,
+      type: "public-key",
+      transports: p.transports as AuthenticatorTransport[] | undefined,
+    })),
+    userVerification: "required",
+  });
+  if (typeof response === "string") return response;
+  return (await signedHere(passkeys, response, challenge).catch(() => false)) ? "unlocked-on-device" : "refused";
+}
+
+const bytes = (base64url: string) => new Uint8Array(base64URLStringToBuffer(base64url));
+const sha256 = async (data: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+
+const ALGORITHMS: Record<DevicePasskey["alg"], { key: AlgorithmIdentifier | RsaHashedImportParams | EcKeyImportParams; verify: AlgorithmIdentifier | EcdsaParams }> = {
+  [-7]: { key: { name: "ECDSA", namedCurve: "P-256" }, verify: { name: "ECDSA", hash: "SHA-256" } },
+  [-8]: { key: { name: "Ed25519" }, verify: { name: "Ed25519" } },
+  [-257]: { key: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, verify: { name: "RSASSA-PKCS1-v1_5" } },
+};
+
+/** An ES256 signature as WebAuthn sends it (DER) as WebCrypto reads it: the two numbers, 32 bytes each. */
+function rawEcdsa(der: Uint8Array): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(64);
+  // Past the sequence's tag and its one-byte length: a P-256 pair is under 128.
+  let at = 2;
+  for (const end of [32, 64]) {
+    const length = der[at + 1]!;
+    const number = der.subarray(at + 2, at + 2 + length);
+    const trimmed = number.subarray(Math.max(0, number.length - 32));
+    out.set(trimmed, end - trimmed.length);
+    at += 2 + length;
+  }
+  return out;
+}
+
+/** What the server's `verifyAuthentication` checks, less the counter, which there is nowhere here to keep. */
+async function signedHere(passkeys: DevicePasskey[], response: AuthenticationResponseJSON, challenge: string): Promise<boolean> {
+  const passkey = passkeys.find((p) => p.credentialId === response.id);
+  if (passkey === undefined) return false;
+  const clientData = bytes(response.response.clientDataJSON);
+  const said = JSON.parse(new TextDecoder().decode(clientData)) as { type?: string; challenge?: string; origin?: string };
+  if (said.type !== "webauthn.get" || said.challenge !== challenge || said.origin !== location.origin) return false;
+  const authData = bytes(response.response.authenticatorData);
+  const site = await sha256(new TextEncoder().encode(location.hostname));
+  if (!site.every((byte, i) => authData[i] === byte)) return false;
+  // Flags: the person was there (1) and was verified (4).
+  if ((authData[32]! & 0x05) !== 0x05) return false;
+  const signed = new Uint8Array([...authData, ...(await sha256(clientData))]);
+  const algorithm = ALGORITHMS[passkey.alg];
+  const key = await crypto.subtle.importKey("jwk", passkey.jwk, algorithm.key, false, ["verify"]);
+  const signature = bytes(response.response.signature);
+  return crypto.subtle.verify(algorithm.verify, key, passkey.alg === -7 ? rawEcdsa(signature) : signature, signed);
+}
+
+/**
+ * Keeps the account's passkey public keys with the device copy, for the lock with
+ * no signal. With no answer what was kept stands, so a passkey removed elsewhere
+ * opens the saved trip until this next runs online. Never throws.
+ */
+export async function keepDevicePasskeys(account: string, adapter: Pick<StoreAdapter, "setPasskeys">): Promise<void> {
+  try {
+    const res = await send({ path: "/api/account/mfa/passkeys" });
+    if (!res.ok) return;
+    const { passkeys } = (await res.json()) as DevicePasskeysResponse;
+    await adapter.setPasskeys(passkeys, account);
+  } catch {
+    // Offline, or storage refused it.
   }
 }

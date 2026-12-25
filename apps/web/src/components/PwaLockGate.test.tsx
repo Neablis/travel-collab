@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
@@ -363,6 +363,39 @@ describe("before the app hydrates", () => {
     app();
     expect(lockScreen()).toBeNull();
     expect(hidden()).toBe(false);
+  });
+
+  // M70 part 8: the device's own check opens the saved trip, and nothing else.
+  it("does not count an unlock checked on the device as activity for the app", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setInterval", "clearInterval"] });
+    installed(true, { reducedMotion: true });
+    idleFor(20 * MIN);
+    const before = window.localStorage.getItem("caesura_last_active");
+    unlock.mockResolvedValue("unlocked-on-device");
+    app();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock with passkey" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(lockScreen()).toBeNull();
+    // Using what was opened keeps it open, without moving the app's idle clock.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+    });
+    fireEvent.pointerDown(window);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+    });
+    expect(lockScreen()).toBeNull();
+    expect(window.localStorage.getItem("caesura_last_active")).toBe(before);
+    // Left alone past the setting, it locks again.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+    });
+    expect(lockScreen()).toBeTruthy();
   });
 
   // PR 912 re-review: offline, this is the one button that works, and signing out wipes what was not sent.

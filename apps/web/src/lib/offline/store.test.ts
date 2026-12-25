@@ -75,6 +75,20 @@ describe.each(adapters)("the device store on %s", (_name, make) => {
     expect(await adapter.chosen()).toBeNull();
   });
 
+  it("keeps the passkey public keys for their account, and empties them with the copy", async () => {
+    const mine = [{ credentialId: "c1", alg: -7 as const, jwk: { kty: "EC" } }];
+    await openDeviceStore("acct-a", adapter);
+    await adapter.setPasskeys(mine, "acct-a");
+    await adapter.setPasskeys([], "acct-b");
+    expect(await adapter.passkeys()).toEqual(mine);
+    // A session that ended without a sign-out empties what was read, these with it.
+    await shedDeviceCopy(adapter);
+    expect(await adapter.passkeys()).toEqual([]);
+    await adapter.setPasskeys(mine, "acct-a");
+    await openDeviceStore("acct-b", adapter);
+    expect(await adapter.passkeys()).toEqual([]);
+  });
+
   it("forgets the choice when it is handed back", async () => {
     await openDeviceStore("acct-a", adapter);
     await adapter.setChosen(TRIP, "acct-a");
