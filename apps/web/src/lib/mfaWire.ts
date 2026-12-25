@@ -44,5 +44,7 @@ export interface DevicePasskey {
 
 /** `GET /api/account/mfa/passkeys`. */
 export interface DevicePasskeysResponse {
+  /** Whose keys these are: the session's account, which the caller checks against the copy's. */
+  account: string;
   passkeys: DevicePasskey[];
 }

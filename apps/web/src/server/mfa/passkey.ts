@@ -21,10 +21,11 @@ import { digestsMatch, keyedDigest } from "@/server/secrets/keyedDigest";
 
 const RP_NAME = "Caesura";
 
-// EdDSA, ES256 and RS256: what a browser can check by itself, which the app lock
+// ES256, EdDSA and RS256: what a browser can check by itself, which the app lock
 // does with no server (`lib/pwaLock.ts`). The library's own list puts ML-DSA
-// first, which no browser's WebCrypto here reads.
-const PASSKEY_ALGORITHMS = [cose.COSEALG.EdDSA, cose.COSEALG.ES256, cose.COSEALG.RS256];
+// first, which no browser's WebCrypto here reads. ES256 leads: older browsers'
+// WebCrypto has no Ed25519, and a key that can do both should make this one.
+const PASSKEY_ALGORITHMS = [cose.COSEALG.ES256, cose.COSEALG.EdDSA, cose.COSEALG.RS256];
 
 /**
  * The deployment's own host, so a passkey made on production never unlocks a
@@ -162,6 +163,8 @@ export async function verifyRegistration(
       expectedOrigin: publicOrigin(),
       expectedRPID: rpId(),
       requireUserVerification: true,
+      // Offered is not enforced: without the list the library takes its own.
+      supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
     });
     if (!result.verified) return null;
     const { credential } = result.registrationInfo;

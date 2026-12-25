@@ -26,7 +26,7 @@ export async function GET() {
   const session = await auth();
   const userId = session?.user?.id;
   if (userId === undefined || userId === "") return Response.json({ error: "unauthenticated" }, { status: 401 });
-  const body: DevicePasskeysResponse = { passkeys: (await passkeysOf(userId)).flatMap((p) => devicePasskeyOf(p) ?? []) };
+  const body: DevicePasskeysResponse = { account: userId, passkeys: (await passkeysOf(userId)).flatMap((p) => devicePasskeyOf(p) ?? []) };
   return Response.json(body);
 }
 

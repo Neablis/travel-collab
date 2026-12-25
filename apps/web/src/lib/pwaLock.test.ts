@@ -8,6 +8,7 @@ import { devicePasskeyOf } from "@/server/mfa/passkey";
 import { softAuthenticator, type SoftAuthenticator } from "@/server/test-support/softAuthenticator";
 import {
   isPastIdle,
+  keepDevicePasskeys,
   lastActiveAt,
   lockSetting,
   recordActivity,
@@ -93,6 +94,20 @@ describe("unlockWithPasskey", () => {
   });
 });
 
+describe("keepDevicePasskeys", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The route answers for the cookie, which another tab may have moved to another account.
+  it("keeps nothing when the answer is for another account", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ account: "u2", passkeys: [] }), { status: 200 })));
+    const setPasskeys = vi.fn(async () => undefined);
+    await keepDevicePasskeys("u1", { setPasskeys });
+    expect(setPasskeys).not.toHaveBeenCalled();
+    await keepDevicePasskeys("u2", { setPasskeys });
+    expect(setPasskeys).toHaveBeenCalledWith([], "u2");
+  });
+});
+
 // M70 part 8 (ADR-100 decision 10): with no server, the passkey is checked here.
 describe("unlockWithPasskey on the device", () => {
   const ORIGIN = "https://caesura.example";
@@ -109,8 +124,28 @@ describe("unlockWithPasskey on the device", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     prompt.mockReset();
   });
+
+  /** The server's time limit, run down in milliseconds instead of seconds; records what was asked for. */
+  const shortLimit = () => {
+    const asked: number[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      asked.push(ms);
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("slow", "TimeoutError")), 5);
+      return controller.signal;
+    });
+    return asked;
+  };
+  /** A request that is answered after `ms`, or never, and dies with its signal. */
+  const answeredIn = (ms: number | null, response: () => Response, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("slow", "TimeoutError")));
+      if (ms !== null) setTimeout(() => resolve(response()), ms);
+    });
+  const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
 
   it("opens for a kept passkey, asking for the person to be verified", async () => {
     const mine = softAuthenticator();
@@ -154,5 +189,68 @@ describe("unlockWithPasskey on the device", () => {
   it("is offline when no key was kept", async () => {
     expect(await unlockWithPasskey(async () => [])).toBe("offline");
     expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["without the person verified", { flags: 0x01 }],
+    ["without the person present", { flags: 0x04 }],
+    ["for another site", { rpId: "elsewhere.example" }],
+    ["by a registration rather than a sign-in", { type: "webauthn.create" }],
+  ])("stays locked for a signature made %s", async (_, wrong) => {
+    const mine = softAuthenticator();
+    prompt.mockImplementation(async ({ optionsJSON }) => mine.assert(optionsJSON, { origin: ORIGIN, rpId: "caesura.example", ...wrong }) as never);
+    expect(await unlockWithPasskey(kept(mine))).toBe("refused");
+  });
+
+  it.each(["RS256", "EdDSA"] as const)("opens for a kept %s passkey", async (alg) => {
+    const mine = softAuthenticator({ alg });
+    answerAs(mine);
+    expect(await unlockWithPasskey(kept(mine))).toBe("unlocked-on-device");
+  });
+
+  it("checks here when a gateway answers with nothing behind it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bad gateway", { status: 503 })));
+    const mine = softAuthenticator();
+    answerAs(mine);
+    expect(await unlockWithPasskey(kept(mine))).toBe("unlocked-on-device");
+  });
+
+  it("checks here when the server says nothing for four seconds", async () => {
+    const limits = shortLimit();
+    vi.stubGlobal("fetch", vi.fn((_: unknown, init?: RequestInit) => answeredIn(null, json(200, {}), init)));
+    const mine = softAuthenticator();
+    answerAs(mine);
+    expect(await unlockWithPasskey(kept(mine))).toBe("unlocked-on-device");
+    expect(limits).toEqual([4_000]);
+  });
+
+  it("waits out a slow server when no key was kept to check against", async () => {
+    shortLimit();
+    vi.stubGlobal("fetch", vi.fn((_: unknown, init?: RequestInit) => answeredIn(30, json(409, { error: "no-passkey" }), init)));
+    expect(await unlockWithPasskey(async () => [])).toBe("unavailable");
+  });
+
+  it("checks here when the server's answer stops after its headers", async () => {
+    const stalled = new Response(new ReadableStream({ start: (c) => c.error(new DOMException("slow", "TimeoutError")) }), { status: 200 });
+    vi.stubGlobal("fetch", vi.fn(async () => stalled));
+    const mine = softAuthenticator();
+    answerAs(mine);
+    expect(await unlockWithPasskey(kept(mine))).toBe("unlocked-on-device");
+  });
+
+  // A signature over the server's challenge is the server's to judge: no local answer to it.
+  it("gives up as offline when the server never answers the signature", async () => {
+    shortLimit();
+    const mine = softAuthenticator();
+    answerAs(mine);
+    const options = json(200, { options: { challenge: "c2VydmVy" }, ticket: "t" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_: unknown, init?: RequestInit) =>
+        String(init?.body).includes('"step":"options"') ? Promise.resolve(options()) : answeredIn(null, options, init),
+      ),
+    );
+    expect(await unlockWithPasskey(kept(mine))).toBe("offline");
+    expect(prompt).toHaveBeenCalledTimes(1);
   });
 });

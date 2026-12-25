@@ -289,6 +289,7 @@ describe("the passkey public keys, for the lock with no signal", () => {
     const res = await PUBLIC_KEYS();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
+      account: mine.id,
       passkeys: [
         {
           credentialId: mine.device.credentialId,
@@ -304,7 +305,7 @@ describe("the passkey public keys, for the lock with no signal", () => {
   it("registers only the kinds of key a browser can check with no server", async () => {
     signedInAs(await account());
     const { options } = (await (await ADD(post({ step: "options" }))).json()) as { options: { pubKeyCredParams: { alg: number }[] } };
-    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-8, -7, -257]);
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -8, -257]);
   });
 
   it("answers nobody signed out, nor a session that has passed only Google", async () => {

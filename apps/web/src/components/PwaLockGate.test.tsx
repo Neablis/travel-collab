@@ -14,15 +14,23 @@ vi.mock("@/lib/pwaLock", async (original) => ({
   unlockWithPasskey: () => unlock(),
 }));
 const signOutMock = vi.fn();
-vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
+vi.mock("next-auth/react", () => ({
+  signOut: (...args: unknown[]) => signOutMock(...args),
+  getCsrfToken: async () => "csrf",
+}));
+vi.mock("@simplewebauthn/browser", async (original) => ({
+  ...(await original<typeof import("@simplewebauthn/browser")>()),
+  startRegistration: async () => ({ id: "new" }),
+}));
 
 const kept = vi.hoisted(() => ({ keys: [] as string[] }));
 vi.mock("@/lib/offline/store", async (original) => ({
   ...(await original<typeof import("@/lib/offline/store")>()),
-  defaultAdapter: () => ({ keys: async () => kept.keys }),
+  defaultAdapter: () => ({ keys: async () => kept.keys, setPasskeys: async () => undefined }),
   wipeDeviceStore: async () => undefined,
 }));
 
+import { addPasskey, removeFactor, turnOffTwoStep } from "@/lib/mfaClient";
 import { PwaLockGate } from "./PwaLockGate";
 
 const MIN = 60_000;
@@ -193,6 +201,35 @@ describe("PwaLockGate", () => {
     });
     await waitFor(() => expect(lockScreen()).toBeNull(), { timeout: 2000 });
     expect(planATrip.matches(":focus")).toBe(true);
+  });
+
+  const keyReads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/api/account/mfa/passkeys") && (init?.method ?? "GET") === "GET").length;
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a passkey is added", addPasskey],
+    ["a factor is removed", () => removeFactor("f1")],
+    ["two-step sign-in is turned off", turnOffTwoStep],
+  ])("reads the kept keys again when %s", async (_, change) => {
+    installed(true);
+    idleFor(0);
+    app();
+    await vi.waitFor(() => expect(keyReads()).toBe(1));
+    await act(async () => {
+      await change();
+    });
+    await vi.waitFor(() => expect(keyReads()).toBe(2));
+  });
+
+  // An installed app is resumed far more often than it is reloaded.
+  it("reads the kept keys again when the app comes back to the front, and when the signal does", async () => {
+    installed(true);
+    idleFor(0);
+    app();
+    await vi.waitFor(() => expect(keyReads()).toBe(1));
+    fireEvent(document, new Event("visibilitychange"));
+    await vi.waitFor(() => expect(keyReads()).toBe(2));
+    fireEvent(window, new Event("online"));
+    await vi.waitFor(() => expect(keyReads()).toBe(3));
   });
 
   it("does not lock in a browser tab", async () => {
@@ -396,6 +433,20 @@ describe("before the app hydrates", () => {
       await vi.advanceTimersByTimeAsync(10 * MIN);
     });
     expect(lockScreen()).toBeTruthy();
+  });
+
+  it("stays open after a device unlock when the lock setting changes in another window", async () => {
+    installed(true, { reducedMotion: true });
+    idleFor(20 * MIN);
+    unlock.mockResolvedValue("unlocked-on-device");
+    app();
+    fireEvent.click(await screen.findByRole("button", { name: "Unlock with passkey" }));
+    await waitFor(() => expect(lockScreen()).toBeNull());
+    // Another window's change arrives as a storage event and leaves the idle time as it was.
+    window.localStorage.setItem("caesura_lock_after", "1h");
+    window.localStorage.setItem("caesura_last_active", String(Date.now() - 90 * MIN));
+    fireEvent(window, new StorageEvent("storage", { key: "caesura_lock_after" }));
+    expect(lockScreen()).toBeNull();
   });
 
   // PR 912 re-review: offline, this is the one button that works, and signing out wipes what was not sent.

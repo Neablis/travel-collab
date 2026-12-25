@@ -83,6 +83,19 @@ export function onLockSettingChange(listener: () => void): () => void {
   };
 }
 
+const PASSKEYS_CHANGED = "caesura:passkeys";
+
+/** Said once a passkey was added or a factor removed here, so the keys kept on this device are read again. */
+export function notePasskeysChanged(): void {
+  window.dispatchEvent(new Event(PASSKEYS_CHANGED));
+}
+
+/** Calls `listener` on `notePasskeysChanged`. Returns the unsubscribe. */
+export function onPasskeysChanged(listener: () => void): () => void {
+  window.addEventListener(PASSKEYS_CHANGED, listener);
+  return () => window.removeEventListener(PASSKEYS_CHANGED, listener);
+}
+
 /** When this device last saw the person use the app, or `null` if never or unreadable. */
 export function lastActiveAt(storage: StorageAccess = local): number | null {
   try {
@@ -167,7 +180,7 @@ export type UnlockResult = "unlocked" | "unlocked-on-device" | "cancelled" | "re
 /** The keys kept with the device copy (`StoreAdapter.passkeys`). */
 export type KeptPasskeys = () => Promise<DevicePasskey[]>;
 
-/** With a kept key to fall back on, how long the server has to answer before a weak signal is no signal. */
+/** With a kept key to fall back on, how long the server has to answer each request before a weak signal is no signal. */
 const SERVER_WAIT_MS = 4_000;
 
 async function post(body: unknown, signal?: AbortSignal): Promise<{ status: number; body: Record<string, unknown> | null }> {
@@ -177,6 +190,10 @@ async function post(body: unknown, signal?: AbortSignal): Promise<{ status: numb
   );
   return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
 }
+
+/** Nothing that judged the request: a gateway with nothing behind it, or an answer that never arrived whole. */
+const noAnswer = ({ status, body }: Awaited<ReturnType<typeof post>>) =>
+  (status >= 502 && status <= 504) || (status === 200 && body === null);
 
 /** The browser's passkey prompt, with a closed one told apart from a failed one. Never throws. */
 async function passkeyPrompt(options: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON | "cancelled" | "refused"> {
@@ -199,20 +216,26 @@ async function passkeyPrompt(options: PublicKeyCredentialRequestOptionsJSON): Pr
  */
 export async function unlockWithPasskey(kept?: KeptPasskeys): Promise<UnlockResult> {
   try {
+    // Read first: with no key to fall back on, a slow server is waited for.
+    const passkeys = kept ? await kept().catch(() => []) : [];
+    const limit = () => (passkeys.length > 0 ? AbortSignal.timeout(SERVER_WAIT_MS) : undefined);
     let asked: Awaited<ReturnType<typeof post>>;
     try {
-      asked = await post({ kind: "passkey", step: "options" }, kept && AbortSignal.timeout(SERVER_WAIT_MS));
+      asked = await post({ kind: "passkey", step: "options" }, limit());
     } catch {
-      return kept ? unlockOnDevice(kept) : "offline";
+      return kept ? unlockOnDevice(passkeys) : "offline";
     }
-    // A gateway with nothing behind it, which the worker covers with the saved trip too.
-    if (kept && asked.status >= 502 && asked.status <= 504) return unlockOnDevice(kept);
+    // The worker covers a gateway with nothing behind it with the saved trip too.
+    if (kept && noAnswer(asked)) return unlockOnDevice(passkeys);
     if (asked.status === 401) return "signed-out";
     if (asked.status === 409) return "unavailable";
     if (asked.status !== 200 || asked.body === null) return "refused";
     const response = await passkeyPrompt(asked.body.options as PublicKeyCredentialRequestOptionsJSON);
     if (typeof response === "string") return response;
-    const verified = await post({ kind: "passkey", step: "verify", purpose: "unlock", ticket: asked.body.ticket, response });
+    // This signature is over the server's challenge, so it is not judged here: with no
+    // answer the next press asks again, and falls back from there.
+    const verified = await post({ kind: "passkey", step: "verify", purpose: "unlock", ticket: asked.body.ticket, response }, limit());
+    if (kept && noAnswer(verified)) return "offline";
     if (verified.status === 401 && verified.body?.error === "unauthenticated") return "signed-out";
     return verified.status === 200 && verified.body?.unlocked === true ? "unlocked" : "refused";
   } catch {
@@ -223,8 +246,7 @@ export async function unlockWithPasskey(kept?: KeptPasskeys): Promise<UnlockResu
 }
 
 /** A WebAuthn ceremony with no server: a challenge made here, and the signature checked here. Never throws. */
-async function unlockOnDevice(kept: KeptPasskeys): Promise<UnlockResult> {
-  const passkeys = await kept().catch(() => []);
+async function unlockOnDevice(passkeys: DevicePasskey[]): Promise<UnlockResult> {
   if (passkeys.length === 0) return "offline";
   // Fresh for every press, so a signature seen before answers nothing.
   const challenge = bufferToBase64URLString(crypto.getRandomValues(new Uint8Array(32)).buffer);
@@ -288,13 +310,15 @@ async function signedHere(passkeys: DevicePasskey[], response: AuthenticationRes
 /**
  * Keeps the account's passkey public keys with the device copy, for the lock with
  * no signal. With no answer what was kept stands, so a passkey removed elsewhere
- * opens the saved trip until this next runs online. Never throws.
+ * opens the saved trip until this next runs online. An answer for another account
+ * (the cookie moved in another tab) is not kept. Never throws.
  */
 export async function keepDevicePasskeys(account: string, adapter: Pick<StoreAdapter, "setPasskeys">): Promise<void> {
   try {
     const res = await send({ path: "/api/account/mfa/passkeys" });
     if (!res.ok) return;
-    const { passkeys } = (await res.json()) as DevicePasskeysResponse;
+    const { account: answeredFor, passkeys } = (await res.json()) as DevicePasskeysResponse;
+    if (answeredFor !== account) return;
     await adapter.setPasskeys(passkeys, account);
   } catch {
     // Offline, or storage refused it.

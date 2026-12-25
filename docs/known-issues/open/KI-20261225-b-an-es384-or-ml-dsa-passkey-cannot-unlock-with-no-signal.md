@@ -1,0 +1,7 @@
+### KI-2026-12-25-b — An ES384 or ML-DSA passkey cannot unlock with no signal
+- **Severity:** minor (it still signs in and unlocks with a signal).
+- **Area:** `apps/web/src/server/mfa/passkey.ts` (`PASSKEY_ALGORITHMS`, `devicePasskeyOf`).
+- **Symptom / What happens:** passkeys registered before M70 part 8 could be ES384, or ML-DSA-44 where the runtime has it. No key is kept on the device for one, so the saved trip's lock says it is offline. No screen says why.
+- **Why not fixed here:** the app lock checks ES256, EdDSA and RS256 only; new registrations are limited to those.
+- **Suggested fix:** remove the passkey in Account and add it again (adding a second one on the same authenticator is refused while the first is there), or have the Security tab say which passkeys cannot unlock offline.
+- **First noted:** 2026-12-25.

@@ -14,6 +14,7 @@ import {
   lastActiveAt,
   lockSetting,
   onLockSettingChange,
+  onPasskeysChanged,
   recordActivity,
   releaseEarlyLock,
   setLockSetting,
@@ -66,6 +67,9 @@ async function accountHasPasskey(): Promise<boolean | null> {
   }
 }
 
+/** When this device last saw use: in storage, or, for what the device's own check opened, the later of that and `onDevice`. */
+const lastSeen = (onDevice: number | null) => (onDevice === null ? lastActiveAt() : Math.max(lastActiveAt() ?? 0, onDevice));
+
 /**
  * Covers the app with a lock screen once the installed app has sat idle past this
  * device's setting. With a setting chosen it asks the server on mount whether the
@@ -104,11 +108,27 @@ export function PwaLockGate({
   useEffect(() => onLockSettingChange(() => setSettingChanges((n) => n + 1)), []);
 
   // While there is a lock here, the keys that open it with no signal are kept fresh.
-  // Again when the copy attaches: before that there is nobody to keep them for.
+  // Again when the copy attaches (before that there is nobody to keep them for), when a
+  // passkey changes here, and when the app comes back to the front or to a signal:
+  // an installed app is resumed for days without a reload.
   const copy = useSyncExternalStore(deviceCopy.subscribe, deviceCopy.getVersion, deviceCopy.getVersion);
   useEffect(() => {
-    if (!signedIn || userId === null || !isStandalone(window) || lockSetting() === "off") return;
-    void keepDevicePasskeys(userId, defaultAdapter());
+    if (!signedIn || userId === null || !isStandalone(window)) return;
+    const refresh = () => {
+      if (lockSetting() !== "off") void keepDevicePasskeys(userId, defaultAdapter());
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    refresh();
+    const unsubscribe = onPasskeysChanged(refresh);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [signedIn, userId, settingChanges, copy]);
 
   // A layout effect, so a cold start past the idle time locks before the first
@@ -123,7 +143,7 @@ export function PwaLockGate({
     }
     // Locked at once if it was closed past its time, before the check below
     // answers: the app must not show for the length of a request.
-    const pastIdle = isPastIdle(lockSetting(), lastActiveAt(), Date.now());
+    const pastIdle = isPastIdle(lockSetting(), lastSeen(openedOnDevice.current), Date.now());
     setLocked(pastIdle);
     if (!pastIdle) releaseEarlyLock();
     setWatching(true);
@@ -146,15 +166,14 @@ export function PwaLockGate({
       focusBeforeLock.current = document.activeElement;
       setLocked(true);
     };
-    const lastSeen = () => (openedOnDevice.current === null ? lastActiveAt() : Math.max(lastActiveAt() ?? 0, openedOnDevice.current));
     const check = () => {
-      if (isPastIdle(lockSetting(), lastSeen(), Date.now())) lock();
+      if (isPastIdle(lockSetting(), lastSeen(openedOnDevice.current), Date.now())) lock();
     };
     const activity = () => {
       const now = Date.now();
       if (now - lastRecorded.current < RECORD_EVERY_MS) return;
       // Looked at first: a tap that wakes an app already past its time is not activity that resets it.
-      if (isPastIdle(lockSetting(), lastSeen(), now)) return lock();
+      if (isPastIdle(lockSetting(), lastSeen(openedOnDevice.current), now)) return lock();
       lastRecorded.current = now;
       if (openedOnDevice.current === null) recordActivity(now);
       else openedOnDevice.current = now;
@@ -227,7 +246,7 @@ export function PwaLockGate({
         setPhase("locked");
         // Looked at again when the pause ends: an app suspended during it and
         // woken past its time stays locked (PR 880 review).
-        if (isPastIdle(lockSetting(), Math.max(lastActiveAt() ?? 0, unlockedAt), Date.now())) return;
+        if (isPastIdle(lockSetting(), lastSeen(unlockedAt), Date.now())) return;
         setLocked(false);
       };
       if (prefersReducedMotion()) open();
