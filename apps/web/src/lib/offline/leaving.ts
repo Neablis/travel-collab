@@ -10,4 +10,5 @@ if (typeof window !== "undefined") {
   window.addEventListener("pageshow", () => (leaving = false));
 }
 
+/** Whether the page is being left, so a request that fails now says nothing about the signal. */
 export const pageIsLeaving = (): boolean => leaving;

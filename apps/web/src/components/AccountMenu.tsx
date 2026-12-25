@@ -19,7 +19,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { useInstallApp } from "@/components/install/InstallApp";
 import { GetTheAppButton } from "@/components/install/GetTheAppButton";
 import { HOME_PATH } from "@/lib/homePath";
-import { useSignOut } from "@/components/offline/useSignOut";
+import { useSignOut } from "@/components/account/useSignOut";
 
 // Handoff `…dc.html:97`: the 30px round avatar sits between Tailwind's h-7
 // (28px) and h-8 (32px) steps — same computed-geometry escape hatch as

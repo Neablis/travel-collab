@@ -20,7 +20,7 @@ import { CloseAccountSection } from "./CloseAccountSection";
 import { Text } from "@/components/ui/text";
 import type { AccountPlanChoice, AccountPlanState } from "@/lib/accountPlan";
 import { HOME_PATH } from "@/lib/homePath";
-import { useSignOut } from "@/components/offline/useSignOut";
+import { useSignOut } from "@/components/account/useSignOut";
 import { send } from "@/lib/net";
 
 // SPEC §34.4 — Account is a page with tabs, not a Sheet.
