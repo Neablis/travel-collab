@@ -128,19 +128,14 @@ describe("Home and the trip kept offline", () => {
     expect(await screen.findByText(words)).toBeTruthy();
   });
 
-  it("chooses a trip from its menu, and hands it back from the ticked item", async () => {
+  // Mitchell's phone walk: keeping a trip by hand is chosen inside the trip, not from Home.
+  it("offers no Keep offline in a trip card's menu", async () => {
     offlineStatus.setChosen(null);
     render(<HomeScreen />);
     await userEvent.click(await screen.findByRole("button", { name: /trip actions for portugal/i }));
-    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Keep offline", checked: false }));
-    expect(chooseTripMock).toHaveBeenLastCalledWith(OTHER_ID);
-    // The menu closes on the choice.
+    expect(screen.getByRole("menuitem", { name: "Duplicate" })).toBeTruthy();
     expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
-
-    act(() => offlineStatus.setChosen(OTHER_ID));
-    await userEvent.click(screen.getByRole("button", { name: /trip actions for portugal/i }));
-    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Keep offline", checked: true }));
-    expect(chooseTripMock).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByRole("menuitem", { name: "Keep offline" })).toBeNull();
   });
 
   it("warns about a due trip that is not the one kept, and saves it on the button", async () => {
