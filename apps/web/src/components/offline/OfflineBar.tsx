@@ -8,6 +8,9 @@ import { readSavedTrip } from "@/lib/offline/savedTrip";
 import { NO_TRIP, OFFLINE_BAR_RESIZED, offlineStatus } from "@/lib/offline/status";
 import { useOnline } from "@/lib/useOnline";
 
+// A copy that cannot be read keeps the button: the saved page says why.
+const readKept = () => readSavedTrip().then((read) => read.status !== "none");
+
 /**
  * Publishes the bar's height as `--offline-bar-height`, which everything pinned under the app header
  * adds to its offset (`.below-app-header`, globals.css), so the bar stacks above it and covers nothing.
@@ -58,7 +61,7 @@ export function OfflineBar() {
   // The browser says it has signal on a captive portal or weak data while every read still fails. A
   // read answered from the device copy is a copy shown, however `onLine` reads, and says so.
   const showing = !online || (subject !== null && status.served[subject] !== undefined);
-  const kept = useSavedTripOpens(showing, readSavedTrip);
+  const kept = useSavedTripOpens(showing, readKept);
   const barRef = usePublishedHeight();
   // What was held belongs to the page it was tapped on.
   useEffect(() => offlineStatus.setHeld(false), [pathname]);
