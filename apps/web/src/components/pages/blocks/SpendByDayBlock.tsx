@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import type { SpendByDayPayload } from "@tc/pages";
 import { DataText } from "@/components/ui/data-text";
 import { ChartErrorBoundary, ChartLegend, ChartPlaceholder, type ChartConfig } from "@/components/ui/chart";
+import { useSavedReader } from "../savedReader";
 import { SPEND_SERIES_COLOR } from "./spendColors";
 
 // "Spend by day" — a bar per day, stacked by tag, with the budget per day as a
@@ -19,7 +20,7 @@ import { SPEND_SERIES_COLOR } from "./spendColors";
 // moves (ADR-044), and the key, the note and the table are already there.
 // `MacroView.test.tsx`'s nesting sweep waits for it, so it still covers the
 // drawn chart rather than the placeholder.
-const SpendByDayChart = lazy(() => import("./SpendByDayChart").then((m) => ({ default: m.SpendByDayChart })));
+const LazyChart = lazy(() => import("./SpendByDayChart").then((m) => ({ default: m.SpendByDayChart })));
 
 // ADR-044: fixed, so the page never moves when the chart arrives or a filter
 // changes how many days there are.
@@ -38,6 +39,7 @@ export function spendChartConfig(payload: SpendByDayPayload): ChartConfig {
  * as a table for a screen reader.
  */
 export function SpendByDayBlock({ payload }: { payload: SpendByDayPayload }) {
+  const Chart = useSavedReader()?.SpendByDayChart ?? LazyChart;
   const config = spendChartConfig(payload);
   const burn = payload.burnDown;
   const budget = burn ? burn.budget : null;
@@ -46,7 +48,7 @@ export function SpendByDayBlock({ payload }: { payload: SpendByDayPayload }) {
     <span className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-3">
       <ChartErrorBoundary fallback={<ChartPlaceholder height={SPEND_CHART_HEIGHT} label={payload.summary} busy={false} />}>
         <Suspense fallback={<ChartPlaceholder height={SPEND_CHART_HEIGHT} label={payload.summary} />}>
-          <SpendByDayChart payload={payload} config={config} height={SPEND_CHART_HEIGHT} />
+          <Chart payload={payload} config={config} height={SPEND_CHART_HEIGHT} />
         </Suspense>
       </ChartErrorBoundary>
       <ChartLegend

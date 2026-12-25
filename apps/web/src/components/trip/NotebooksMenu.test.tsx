@@ -5,6 +5,9 @@ import { setupServer } from "msw/node";
 import { SYSTEM_ACTOR_ID } from "@tc/contracts";
 import { pageFixture } from "@tc/factories";
 import { makePagesHandlers } from "@/mocks/handlers";
+import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
+import { attachDeviceStore, clearQueryCache } from "@/lib/queryCache";
+import { tripKeys } from "@/lib/queryKeys";
 import { NotebooksMenu } from "./NotebooksMenu";
 
 const TRIP_ID = "6e9a2c9e-3f7a-4b6e-9d3f-2b1a5c8d7e6f";
@@ -19,6 +22,8 @@ beforeEach(() => pushMock.mockClear());
 afterEach(() => {
   server.resetHandlers();
   cleanup();
+  attachDeviceStore(null);
+  clearQueryCache();
 });
 afterAll(() => server.close());
 
@@ -37,6 +42,19 @@ describe("NotebooksMenu", () => {
     expect(await screen.findByRole("button", { name: "Notebooks" })).toBeTruthy();
     expect(seen.filter((url) => url.includes("/pages"))).toEqual([]);
     server.events.removeAllListeners();
+  });
+
+  it("lists the notebooks this device kept when there is no signal", async () => {
+    const kept = await openDeviceStore("acct-a", memoryAdapter());
+    const page = pageFixture({ tripId: TRIP_ID, title: "Trip Overview" });
+    await kept.write(tripKeys.pages(TRIP_ID), { pages: [page], viewerId: null });
+    attachDeviceStore(kept);
+    server.use(http.get("*/pages", () => HttpResponse.error()));
+
+    render(<NotebooksMenu tripId={TRIP_ID} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notebooks" }));
+
+    expect(await screen.findByRole("link", { name: /^Trip Overview/ })).toBeTruthy();
   });
 
   it("lists the trip's notebooks when opened", async () => {

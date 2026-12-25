@@ -15,7 +15,7 @@ import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/siteMetadata";
 // screen is the colour the first paint is. The root layout's `viewport` sets
 // the same `theme-color` for the browser tab.
 /** `/manifest.webmanifest`: the installed app's name, colours and icons. */
-export default function manifest(): MetadataRoute.Manifest {
+export function webManifest(): MetadataRoute.Manifest {
   return {
     name: SITE_NAME,
     short_name: SITE_NAME,

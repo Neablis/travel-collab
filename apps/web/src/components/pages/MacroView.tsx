@@ -7,7 +7,7 @@ import { renderMacro, getMacro, UNBOUND_GHOSTS, type ExternalInputs, type Extern
 import type { AccentFamily } from "@/lib/dayAccent";
 import type { AccentTable } from "@/lib/publicDoc";
 import { cn } from "@/lib/cn";
-import { usePeople, usePersonas, useGuests } from "./people";
+import { usePeople, usePersonas, useGuests } from "./peopleCore";
 import { cityAccents, type CityAccents } from "./cityAccents";
 import { Segs } from "./WidgetSegs";
 import { EmptyChip } from "./EmptyChip";
@@ -16,6 +16,7 @@ import { LinkCardPending } from "./blocks/LinkCardBlock";
 import { linkHref } from "./blocks/linkHref";
 import { MacroEditorContext, usePageToday } from "./editor/MacroEditorContext";
 import { useReaderCapabilities } from "./readerCapabilities";
+import { useSavedReader } from "./savedReader";
 
 // Renders one widget instance. **It no longer knows any widget's name.**
 //
@@ -500,6 +501,7 @@ function ItemRows({ items, label, tripId, interactive }: {
   items: readonly Item[]; label: string | undefined; tripId: string; interactive: boolean;
 }) {
   const pathname = usePathname() ?? "";
+  const saved = useSavedReader() !== null;
   return (
     <span role="list" aria-label={label} className="my-1 flex flex-col gap-1.5">
       {items.map((item, i) => {
@@ -515,7 +517,7 @@ function ItemRows({ items, label, tripId, interactive }: {
         );
         return (
           <span role="listitem" key={i} className="flex flex-col">
-            {interactive ? (
+            {interactive && !saved ? (
               <Link href={linkHref(item.act, tripId, pathname)} className={cn(row, "focus-visible:outline-2 focus-visible:outline-brand")}>
                 {body}
               </Link>

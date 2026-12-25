@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { CONFLICT_PREFIX } from "@/lib/offline/conflicts";
 import { deviceStore } from "@/lib/offline/device";
 import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offline/store";
 
@@ -19,12 +20,17 @@ import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offli
  *   A write with no words (a rename) merges into whatever is last.
  * - **Ordered replay**, oldest first, one at a time. No signal stops it; a
  *   fault that is one key's own (a 5xx) passes that key over and sends the rest.
+ * - **A board unit is kept while it is on its way** (ADR-100 decision 1): an entry of its own (`keep`),
+ *   never merged, dropped when the server answers. While the page that made it can still send it, the
+ *   replay leaves it and everything behind it in its trip. No sender sends past an earlier one that has
+ *   none (`stranded`), and one refused takes what its page queued behind it.
  * - **One tab replays.** Web Locks, where the browser has them; every tab hears
  *   `online`, one holds the lock.
  * - **Never drops silently.** An entry leaves the outbox only when the server
  *   took it, or when the server refused it for good AND the refusal is kept
- *   (`onRefused`, which is a conflict record). If keeping the refusal fails the
- *   entry stays.
+ *   (`onRefused`: a conflict record, or for a board unit a lost record, `keepLost`). If keeping the
+ *   refusal fails the entry stays. The person's own Discard of a stuck unit is the exception (`net.ts`), and
+ *   a refusal a mounted board hears itself keeps no record (KI-2026-12-24).
  *
  * It knows nothing of pages or of `fetch`: what is sent, and what a refusal
  * means, are `deliver` and `onRefused`, given by `net.ts`, the one place a
@@ -57,6 +63,12 @@ export type OutboxEntry = {
   target?: readonly string[];
   /** Who typed it. It is only ever sent under this account's session. */
   account?: string;
+  /** The page whose sender holds this entry: it is not replayed while that page still does. */
+  owner?: string;
+  /** Entries that go in order with each other: when one cannot go, none behind it does. Its own key without. */
+  group?: string;
+  /** What the person did, in words, to say what a refusal lost. */
+  label?: string;
   queuedAt: number;
 };
 
@@ -67,19 +79,30 @@ export type Delivery =
   | { kind: "retry"; only?: "key" }
   | { kind: "refused"; status: number; code?: string; message: string };
 
+/** A refused board unit, kept until the person dismisses it. */
+export type Lost = { id: string; message: string; at: string; request: QueuedRequest };
 export type Deliver = (entry: OutboxEntry) => Promise<Delivery>;
 /** Keeps a permanent refusal where the person will find it. Resolves `false`, or rejects, when it could not, and the entry stays. */
-export type OnRefused = (entry: OutboxEntry, refusal: Extract<Delivery, { kind: "refused" }>) => Promise<boolean>;
+export type OnRefused = (
+  entry: OutboxEntry,
+  refusal: Extract<Delivery, { kind: "refused" }>,
+  /** How many entries made behind it are taken with it. */
+  behind: number,
+) => Promise<boolean>;
 /** Combines the entry already queued under a key with a newer request for it. */
 export type Merge = (older: QueuedRequest, newer: QueuedRequest) => QueuedRequest;
 /** Moves a request that was merged in while the one before it was in flight on to what that one left behind (`answer`). */
 export type Rebase = (newer: QueuedRequest, answer: unknown, delivered: QueuedRequest) => QueuedRequest;
-export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "target" | "account" | "lineage" | "was">;
+export type OutboxExtra = Pick<OutboxEntry, "scope" | "family" | "target" | "account" | "lineage" | "was" | "owner" | "group" | "label">;
 /** What was delivered: the request body as it went, and whose words it carried. */
 export type Delivered = { body: string; lineage?: string };
 export type DeliveredListener = (answer: unknown, sent: Delivered) => void;
 
 const PREFIX = "outbox:";
+const LOST = "lost:";
+const UNIT = "unit:";
+/** A page's lock, held for as long as the page lives, so another tab can tell its sender is still there. */
+const PAGE_LOCK = "tc-page:";
 const LOCK = "tc-outbox-replay";
 const WRITE_LOCK = "tc-outbox-write";
 const CHANNEL = "tc-outbox";
@@ -93,13 +116,35 @@ const NONE: OutboxSnapshot = { pending: [] };
 
 type Source = () => Promise<StoreAdapter | null>;
 
+/** The key of one board unit: its own, so units never merge. */
+export const unitKey = (tripId: string, unitId: string): string => `${UNIT}${tripId}:${unitId}`;
+/** Whether `key` is a board unit's. */
+export const isUnitKey = (key: string): boolean => key.startsWith(UNIT);
+
+/**
+ * How many things typed are on this device and nowhere else: queued, refused and waiting on a choice
+ * (`conflicts.ts`), or refused and not yet dismissed (`keepLost`). A wipe takes all three. Read off
+ * the device's own keys, not the outbox's list, which is empty until it has been read.
+ */
+export async function countUnsentChanges(adapter: Pick<StoreAdapter, "keys">): Promise<number> {
+  const unsaved = [PREFIX, CONFLICT_PREFIX, LOST];
+  return (await adapter.keys()).filter((key) => unsaved.some((prefix) => key.startsWith(prefix))).length;
+}
+
 /** The outbox kept in `source`'s copy: queueing, replaying, and the list of keys waiting. */
-export function createOutbox(source: Source) {
+export function createOutbox(source: Source, page: string = Math.random().toString(36).slice(2)) {
   let snapshot: OutboxSnapshot = NONE;
   const listeners = new Set<() => void>();
   const deliveredListeners = new Map<string, Set<DeliveredListener>>();
   let hydrated = false;
-  let replaying = false;
+  let replaying: Promise<void> | null = null;
+  // The entries this page's sender holds, and those of them the device took.
+  const claimed = new Set<string>();
+  const stored = new Set<string>();
+  // Those being removed: their sender's until the removal is done.
+  const dropping = new Set<string>();
+  const claims = (key: string) => claimed.has(key) || dropping.has(key);
+  let announced = false;
   let again = false;
   let writing: Promise<unknown> = Promise.resolve();
   let channel: BroadcastChannel | null = null;
@@ -111,6 +156,15 @@ export function createOutbox(source: Source) {
     snapshot = pending.length === 0 ? NONE : { pending };
     listeners.forEach((listener) => listener());
   };
+
+  /** Whether a unit of `tripId` with no sender here waits ahead of `key` (of anything, when `key` is not queued). */
+  function strandedAhead(tripId: string, key: string): boolean {
+    for (const queued of snapshot.pending) {
+      if (queued === key) return false;
+      if (queued.startsWith(unitKey(tripId, "")) && !claims(queued)) return true;
+    }
+    return false;
+  }
 
   async function load(adapter: StoreAdapter): Promise<OutboxEntry[]> {
     const keys = (await adapter.keys()).filter((key) => key.startsWith(PREFIX));
@@ -152,11 +206,34 @@ export function createOutbox(source: Source) {
     }
   }
 
-  /** Re-reads the queue from the device, for the in-memory view the screens read. */
-  async function hydrate(): Promise<void> {
+  /** Holds this page's lock, once, and never lets go: it ends with the page. */
+  function holdPageLock(): void {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    if (announced || locks === undefined) return;
+    announced = true;
+    void locks.request(PAGE_LOCK + page, () => new Promise<never>(() => {})).catch(() => undefined);
+  }
+
+  /** Whether a sender that can still send this entry holds it, here or in another tab. */
+  async function held(entry: OutboxEntry): Promise<boolean> {
+    if (entry.owner === undefined) return false;
+    if (entry.owner === page) return claimed.has(entry.key);
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    if (locks?.query === undefined) return false;
+    return (await locks.query()).held?.some((lock) => lock.name === PAGE_LOCK + entry.owner) ?? false;
+  }
+
+  /**
+   * Re-reads the queue from the device, for the in-memory view the screens read. `false` when it could
+   * not be read, which leaves the view as it was: unreadable is not empty.
+   */
+  async function hydrate(): Promise<boolean> {
     const adapter = await source();
-    set(adapter === null ? [] : (await load(adapter).catch(() => [])).map((entry) => entry.key));
+    const entries = adapter === null ? [] : await load(adapter).catch(() => null);
+    if (entries === null) return false;
+    set(entries.map((entry) => entry.key));
     hydrated = adapter !== null;
+    return true;
   }
 
   const delivered = (key: string, answer: unknown, sent: Delivered) =>
@@ -175,7 +252,72 @@ export function createOutbox(source: Source) {
     }
   }
 
-  return {
+  const api = {
+    /** Keeps an entry this page is about to send itself; `release` or `drop` when it stops. */
+    async keep(key: string, request: QueuedRequest, extra: OutboxExtra): Promise<void> {
+      claimed.add(key);
+      stored.add(key);
+      holdPageLock();
+      if (!(await api.enqueue(key, request, { ...extra, owner: page }))) stored.delete(key);
+    },
+    /** Whether `key` is kept, or being kept, for this page's sender. */
+    holds: (key: string): boolean => stored.has(key),
+    /** This page will not send `key` any more: the replay may. */
+    release(key: string): void {
+      claimed.delete(key);
+      stored.delete(key);
+      listeners.forEach((listener) => listener());
+    },
+    /** Whether this page's sender holds `key`: it is on its way. */
+    claims,
+    /** The write under `key` is done with (answered, or taken back): nothing of it is kept. */
+    async drop(key: string): Promise<void> {
+      claimed.delete(key);
+      stored.delete(key);
+      dropping.add(key);
+      try {
+        await exclusive(async () => {
+          const adapter = await source();
+          if (adapter === null) return;
+          const queued = await load(adapter);
+          const gone = queued.filter((entry) => entry.key === key);
+          if (gone.length === 0) return;
+          await adapter.remove(gone.map((entry) => PREFIX + entry.id));
+          set(queued.filter((entry) => entry.key !== key).map((entry) => entry.key));
+          announce();
+        });
+      } catch {
+        // It is sent again at the next open, and the server applies its key once.
+      } finally {
+        dropping.delete(key);
+      }
+    },
+    /** `stranded` by what was last read, for a page that is going and cannot wait. */
+    strandedAhead,
+    /** `strandedAhead`, read from the device, after whatever is being written to it. */
+    async stranded(tripId: string, key: string): Promise<boolean> {
+      if (!(await exclusive(hydrate).catch(() => false))) return true;
+      return strandedAhead(tripId, key);
+    },
+
+    /** Keeps what a refused unit said, so a page that goes before it is read still says it. */
+    async keepLost(entry: OutboxEntry, message: string, at: string = new Date().toISOString()): Promise<boolean> {
+      const adapter = await source();
+      if (adapter === null) return false;
+      const value: Lost = { id: entry.id, message, at, request: entry.request };
+      return adapter.put({ key: LOST + entry.id, value, savedAt: entry.queuedAt, schemaVersion: SCHEMA_VERSION }, entry.account);
+    },
+    async losses(): Promise<Lost[]> {
+      const adapter = await source();
+      if (adapter === null) return [];
+      const keys = (await adapter.keys()).filter((key) => key.startsWith(LOST));
+      const rows = await Promise.all(keys.map((key) => adapter.get(key)));
+      return rows.filter((row): row is StoredEntry => row?.schemaVersion === SCHEMA_VERSION).map((row) => row.value as Lost);
+    },
+    async forgetLost(id: string): Promise<void> {
+      await (await source())?.remove([LOST + id]);
+    },
+
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return () => {
@@ -270,12 +412,11 @@ export function createOutbox(source: Source) {
      * one is running makes that one go round once more.
      */
     async replay(deliver: Deliver, onRefused: OnRefused, rebase: Rebase = (newer) => newer): Promise<void> {
-      if (replaying) {
+      if (replaying !== null) {
         again = true;
-        return;
+        return replaying;
       }
-      replaying = true;
-      try {
+      const round = async () => {
         do {
           again = false;
           const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
@@ -285,18 +426,23 @@ export function createOutbox(source: Source) {
               if (lock !== null) await drain();
             });
         } while (again);
-      } finally {
-        replaying = false;
-      }
+      };
+      replaying = round().finally(() => (replaying = null));
+      return replaying;
 
       async function drain(): Promise<void> {
         const adapter = await source();
         if (adapter === null) return;
-        // Keys with a fault of their own this round: what follows under them waits, in order.
+        const group = (e: OutboxEntry) => e.group ?? e.key;
+        // Keys with a fault of their own this round, or a live sender: what follows under them waits, in order.
         const skipped = new Set<string>();
         for (;;) {
-          const next = (await load(adapter)).find((e) => !skipped.has(e.key));
+          const next = (await load(adapter)).find((e) => !skipped.has(group(e)));
           if (next === undefined) break;
+          if (await held(next)) {
+            skipped.add(group(next));
+            continue;
+          }
           // Recorded before it goes: an answer that never arrives still leaves what was sent.
           const entry = await exclusive(() =>
             amend(adapter, next.id, (now) =>
@@ -307,13 +453,20 @@ export function createOutbox(source: Source) {
           const outcome = await deliver(entry).catch((): Delivery => ({ kind: "retry" }));
           if (outcome.kind === "retry") {
             if (outcome.only !== "key") break;
-            skipped.add(entry.key);
+            skipped.add(group(entry));
             continue;
           }
           if (outcome.kind === "refused") {
+            // A board's edits are made on top of each other: none behind a refused one goes without it.
+            const behind = !isUnitKey(entry.key)
+              ? []
+              : (await load(adapter)).filter(
+                  (e) => e.seq > entry.seq && group(e) === group(entry) && e.owner === entry.owner && !claims(e.key),
+                );
             // Kept before it is removed: a refusal that could not be kept leaves the entry where it is.
-            const kept = await onRefused(entry, outcome).catch(() => false);
+            const kept = await onRefused(entry, outcome, behind.length).catch(() => false);
             if (!kept) break;
+            if (behind.length > 0) await exclusive(() => adapter.remove(behind.map((e) => PREFIX + e.id)));
           }
           await exclusive(async () => {
             const now = (await adapter.get(PREFIX + entry.id))?.value as OutboxEntry | undefined;
@@ -334,6 +487,7 @@ export function createOutbox(source: Source) {
       }
     },
   };
+  return api;
 }
 
 /** The outbox of this browser's device copy. */

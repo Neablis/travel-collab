@@ -3,13 +3,22 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Button, PHONE_TOUCH } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/cn";
 import { BrandMark } from "@/components/BrandMark";
 import type { SendFailure } from "@/components/trip/context/optimistic";
 import { HOME_PATH } from "@/lib/homePath";
-import { getPendingSends, getSendFailures, retryFailedSends, subscribeSendFailures } from "@/lib/net";
+import {
+  discardStuckSends,
+  getPendingSends,
+  getSendFailures,
+  keepStuckSends,
+  retryFailedSends,
+  subscribeSendFailures,
+} from "@/lib/net";
 import { useConflictCount } from "@/lib/offline/conflicts";
-import { outbox } from "@/lib/offline/outbox";
+import { isUnitKey, outbox } from "@/lib/offline/outbox";
+import { useOnline } from "@/lib/useOnline";
 
 // RULES.md 1 says the top bar is account scope only, and SPEC §"The logo is
 // the save light" answers the objection head-on rather than leaving it to be
@@ -35,6 +44,8 @@ export type SaveState = {
   retry: () => void;
   /** Set here, never published: why the writes left were refused, when `retry` only dismisses them. */
   refusal?: string;
+  /** Set here too: the changes still on this device that the press asks about throwing away. */
+  discards?: readonly string[];
 };
 
 const REST: SaveState = { unsent: 0, failure: null, retry: () => {} };
@@ -54,6 +65,7 @@ const noneQueued = () => false;
 // Retry sends both again. The ones still waiting for their answer are read the
 // same way, and count as saving.
 const NO_FAILURES: readonly never[] = [];
+const NO_DISCARDS: readonly never[] = [];
 
 export function SaveLightProvider({ children }: { children: React.ReactNode }) {
   const [published, setState] = useState<SaveState | null>(null);
@@ -67,7 +79,9 @@ export function SaveLightProvider({ children }: { children: React.ReactNode }) {
       unsent: screen.unsent + sendFailures.length + pending,
       // Only refusals left: nothing to send again, so the light says why instead.
       refusal:
-        !screen.failure && sendFailures.every((f) => f.refused) ? sendFailures[0]?.message : undefined,
+        !screen.failure && sendFailures.every((f) => f.refused) ? sendFailures.map((f) => f.message).join("; ") : undefined,
+      // Only once nothing is left to send again: until then the press is Retry.
+      discards: sendFailures.every((f) => f.refused) ? sendFailures.flatMap((f) => f.discards ?? []) : undefined,
       failure: screen.failure ?? sendFailures[0] ?? null,
       retry: () => {
         screen.retry();
@@ -122,13 +136,29 @@ function useSaveLight(): SaveState {
 // icon-sized target with an accessible name, not new chrome, and it is a
 // button *only* while there is a failure to clear.
 export function SaveLightMark() {
-  const { unsent, failure, retry, refusal } = useSaveLight();
+  const { unsent, failure, retry, refusal, discards = NO_DISCARDS } = useSaveLight();
+  const [asking, setAsking] = useState(false);
+  // What was asked about has landed or gone: nothing left to ask.
+  if (asking && discards.length === 0) setAsking(false);
   // A write waiting in the outbox (no signal) is neither saving nor saved: the light says where it is.
-  const onDevice = useSyncExternalStore(outbox.subscribe, () => outbox.getSnapshot().pending.length > 0, noneQueued);
+  // A board unit is kept while this page sends it (ADR-100), which is not worth saying; with no signal, or with no
+  // sender here, it is.
+  const online = useOnline();
+  const onDevice = useSyncExternalStore(
+    outbox.subscribe,
+    () => outbox.getSnapshot().pending.some((key) => !online || !isUnitKey(key) || !outbox.claims(key)),
+    noneQueued,
+  );
+  // One with no sender here may be stuck for good, so what waits behind it is not "Saving…".
+  const unsentHere = useSyncExternalStore(
+    outbox.subscribe,
+    () => outbox.getSnapshot().pending.some((key) => isUnitKey(key) && !outbox.claims(key)),
+    noneQueued,
+  );
   // A refused one has left the outbox for a record only its own page shows, so the light says so anywhere.
   const toChoose = useConflictCount();
   const failed = Boolean(failure);
-  const saving = !failed && unsent > 0;
+  const saving = !failed && !unsentHere && unsent > 0;
   const changes = `${unsent} ${unsent === 1 ? "change" : "changes"}`;
   // M54: when the breathing stops on a save, not a failure, the mark takes one
   // short beat (`[data-save-beat]` in globals.css), so "saved" is a moment and
@@ -163,9 +193,14 @@ export function SaveLightMark() {
       : resting
     : refusal === undefined
       ? `Couldn't save — ${changes} not sent`
-      : `Couldn't save — ${changes} refused: ${refusal}`;
+      : `Couldn't save — ${changes} ${discards.length > 0 ? "not sent" : "refused"}: ${refusal}`;
+  const one = discards.length === 1;
   const action =
-    refusal === undefined ? `Retry saving ${changes}` : `Dismiss ${unsent} refused ${unsent === 1 ? "change" : "changes"}`;
+    discards.length > 0
+      ? `Discard ${discards.length} unsent ${one ? "change" : "changes"}`
+      : refusal === undefined
+        ? `Retry saving ${changes}`
+        : `Dismiss ${unsent} refused ${unsent === 1 ? "change" : "changes"}`;
   const status = (
     <span role="status" aria-label={name} title={name} className="sr-only">
       {name}
@@ -181,7 +216,8 @@ export function SaveLightMark() {
             title when it became the settings trigger. */}
         <Button
           variant="ghost"
-          onClick={retry}
+          // Discarding cannot be undone, and the board never drew these, so it asks first.
+          onClick={discards.length > 0 ? () => setAsking(true) : retry}
           // Named for the action, not the state: the mark's colour and the
           // status region beside it already say "couldn't save", and a
           // control's name should say what pressing it does. Same name the
@@ -195,6 +231,23 @@ export function SaveLightMark() {
         </Button>
         {status}
         <span className="font-display text-md font-semibold text-ink">Caesura</span>
+        {asking && discards.length > 0 ? (
+          <ConfirmDialog
+            title={one ? "Discard this unsent change?" : `Discard ${discards.length} unsent changes?`}
+            body={`${new Intl.ListFormat("en").format(discards)} ${one ? "has" : "have"} not been saved, because the server could not save ${one ? "it" : "them"}. Discarding removes ${one ? "it" : "them"} from this device for good. Later edits that depend on ${one ? "it" : "them"} may be lost too.`}
+            cancelLabel={one ? "Keep it" : "Keep them"}
+            confirmLabel="Discard"
+            busy={false}
+            onOpenChange={() => {
+              keepStuckSends();
+              setAsking(false);
+            }}
+            onConfirm={() => {
+              discardStuckSends();
+              setAsking(false);
+            }}
+          />
+        ) : null}
       </span>
     );
   }

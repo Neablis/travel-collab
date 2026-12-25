@@ -29,6 +29,8 @@ describe("maintenance mode", () => {
     const res = maintenanceResponse(path);
     expect(res.status).toBe(503);
     expect(res.headers.get("content-type")).toMatch(/^text\/html/);
+    // What `public/sw.js` reads to show the notice rather than the saved trip.
+    expect(res.headers.get("x-caesura-maintenance")).toBe("1");
     expect(res.headers.get("retry-after")).toBe("600");
     expect(res.headers.get("x-robots-tag")).toBe("noindex");
     const html = await res.text();

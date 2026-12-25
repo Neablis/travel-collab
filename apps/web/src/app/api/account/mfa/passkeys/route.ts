@@ -3,8 +3,9 @@ import { z } from "zod";
 import type { SessionWithMfa } from "@/lib/authConfig";
 import { auth } from "@/server/auth";
 import { isUniqueViolation } from "@/server/eventStore";
+import type { DevicePasskeysResponse } from "@/lib/mfaWire";
 import { addPasskey, passkeysOf } from "@/server/mfa/factors";
-import { registrationOptions, verifyRegistration } from "@/server/mfa/passkey";
+import { devicePasskeyOf, registrationOptions, verifyRegistration } from "@/server/mfa/passkey";
 import { hasFreshCheck, mfaStateFor, mintSecondFactorProof } from "@/server/mfa/state";
 
 // Adding a passkey (M62 D6, D10): two steps, as WebAuthn is. `options` hands the
@@ -15,6 +16,19 @@ const Step = z.discriminatedUnion("step", [
   z.object({ step: z.literal("options") }),
   z.object({ step: z.literal("verify"), ticket: z.string().min(1), response: z.record(z.string(), z.unknown()) }),
 ]);
+
+/**
+ * The signed-in account's passkey public keys, for the installed app to keep so
+ * its lock can be opened with no signal (M70 part 8). Public halves only, to
+ * their owner: `auth()` refuses a session that has not passed its second factor.
+ */
+export async function GET() {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (userId === undefined || userId === "") return Response.json({ error: "unauthenticated" }, { status: 401 });
+  const body: DevicePasskeysResponse = { account: userId, passkeys: (await passkeysOf(userId)).flatMap((p) => devicePasskeyOf(p) ?? []) };
+  return Response.json(body);
+}
 
 /**
  * One step of adding a passkey: `options` returns the creation options and a ticket,

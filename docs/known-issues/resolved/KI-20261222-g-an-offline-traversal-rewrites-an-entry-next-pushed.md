@@ -1,4 +1,5 @@
-### KI-2026-12-22-g — an offline Back rewrites the history entry it lands on with another screen's tree
+### KI-2026-12-22-g — an offline Back rewrites the history entry it lands on with another screen's tree — RESOLVED
+- **Resolved (M70 part 5):** The offline router that rewrote history entries is deleted.
 - **Severity:** correctness (narrow: the address and the screen can disagree until a link or a reload).
 - **Area:** `apps/web/src/components/offline/OfflineRouter.tsx`, the offline branch of `popstate`.
 - **Symptom / What happens:** an offline Back or Forward takes Next's tree off the entry it lands on and puts the tree on screen there instead, also on an entry Next pushed with its own correct tree. The entry is marked `tcDrawn` and read again when popped online, but only while the trip layout is mounted. So a multi-step Back from outside the trip (long-press history) straight onto such an entry, not the one the reconnect re-read, can have Next draw the other screen under that address.

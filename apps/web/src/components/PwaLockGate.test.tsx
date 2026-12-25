@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
@@ -14,8 +14,23 @@ vi.mock("@/lib/pwaLock", async (original) => ({
   unlockWithPasskey: () => unlock(),
 }));
 const signOutMock = vi.fn();
-vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
+vi.mock("next-auth/react", () => ({
+  signOut: (...args: unknown[]) => signOutMock(...args),
+  getCsrfToken: async () => "csrf",
+}));
+vi.mock("@simplewebauthn/browser", async (original) => ({
+  ...(await original<typeof import("@simplewebauthn/browser")>()),
+  startRegistration: async () => ({ id: "new" }),
+}));
 
+const kept = vi.hoisted(() => ({ keys: [] as string[] }));
+vi.mock("@/lib/offline/store", async (original) => ({
+  ...(await original<typeof import("@/lib/offline/store")>()),
+  defaultAdapter: () => ({ keys: async () => kept.keys, setPasskeys: async () => undefined }),
+  wipeDeviceStore: async () => undefined,
+}));
+
+import { addPasskey, removeFactor, turnOffTwoStep } from "@/lib/mfaClient";
 import { PwaLockGate } from "./PwaLockGate";
 
 const MIN = 60_000;
@@ -54,6 +69,7 @@ afterEach(() => {
   unlock.mockReset();
   signOutMock.mockReset();
   window.localStorage.clear();
+  kept.keys = [];
   document.documentElement.removeAttribute("data-pwa-locked");
   status = { enabled: true, factors: [passkey], recoveryCodesLeft: 10 };
 });
@@ -185,6 +201,35 @@ describe("PwaLockGate", () => {
     });
     await waitFor(() => expect(lockScreen()).toBeNull(), { timeout: 2000 });
     expect(planATrip.matches(":focus")).toBe(true);
+  });
+
+  const keyReads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/api/account/mfa/passkeys") && (init?.method ?? "GET") === "GET").length;
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a passkey is added", addPasskey],
+    ["a factor is removed", () => removeFactor("f1")],
+    ["two-step sign-in is turned off", turnOffTwoStep],
+  ])("reads the kept keys again when %s", async (_, change) => {
+    installed(true);
+    idleFor(0);
+    app();
+    await vi.waitFor(() => expect(keyReads()).toBe(1));
+    await act(async () => {
+      await change();
+    });
+    await vi.waitFor(() => expect(keyReads()).toBe(2));
+  });
+
+  // An installed app is resumed far more often than it is reloaded.
+  it("reads the kept keys again when the app comes back to the front, and when the signal does", async () => {
+    installed(true);
+    idleFor(0);
+    app();
+    await vi.waitFor(() => expect(keyReads()).toBe(1));
+    fireEvent(document, new Event("visibilitychange"));
+    await vi.waitFor(() => expect(keyReads()).toBe(2));
+    fireEvent(window, new Event("online"));
+    await vi.waitFor(() => expect(keyReads()).toBe(3));
   });
 
   it("does not lock in a browser tab", async () => {
@@ -355,5 +400,65 @@ describe("before the app hydrates", () => {
     app();
     expect(lockScreen()).toBeNull();
     expect(hidden()).toBe(false);
+  });
+
+  // M70 part 8: the device's own check opens the saved trip, and nothing else.
+  it("does not count an unlock checked on the device as activity for the app", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setInterval", "clearInterval"] });
+    installed(true, { reducedMotion: true });
+    idleFor(20 * MIN);
+    const before = window.localStorage.getItem("caesura_last_active");
+    unlock.mockResolvedValue("unlocked-on-device");
+    app();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock with passkey" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(lockScreen()).toBeNull();
+    // Using what was opened keeps it open, without moving the app's idle clock.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+    });
+    fireEvent.pointerDown(window);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+    });
+    expect(lockScreen()).toBeNull();
+    expect(window.localStorage.getItem("caesura_last_active")).toBe(before);
+    // Left alone past the setting, it locks again.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+    });
+    expect(lockScreen()).toBeTruthy();
+  });
+
+  it("stays open after a device unlock when the lock setting changes in another window", async () => {
+    installed(true, { reducedMotion: true });
+    idleFor(20 * MIN);
+    unlock.mockResolvedValue("unlocked-on-device");
+    app();
+    fireEvent.click(await screen.findByRole("button", { name: "Unlock with passkey" }));
+    await waitFor(() => expect(lockScreen()).toBeNull());
+    // Another window's change arrives as a storage event and leaves the idle time as it was.
+    window.localStorage.setItem("caesura_lock_after", "1h");
+    window.localStorage.setItem("caesura_last_active", String(Date.now() - 90 * MIN));
+    fireEvent(window, new StorageEvent("storage", { key: "caesura_lock_after" }));
+    expect(lockScreen()).toBeNull();
+  });
+
+  // PR 912 re-review: offline, this is the one button that works, and signing out wipes what was not sent.
+  it("asks before signing out over unsent changes", async () => {
+    installed(true);
+    idleFor(20 * MIN);
+    kept.keys = ["outbox:1"];
+    app();
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    const confirm = await screen.findByRole("dialog", { name: "Sign out and lose unsent changes?" });
+    expect(signOutMock).not.toHaveBeenCalled();
+    await userEvent.click(within(confirm).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(signOutMock).toHaveBeenCalledTimes(1));
   });
 });

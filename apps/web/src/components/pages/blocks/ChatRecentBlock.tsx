@@ -11,7 +11,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/cn";
 import type { Persona } from "@/lib/persona";
-import { usePersonas } from "../people";
+import { usePersonas } from "../peopleCore";
+import { useSavedReader } from "../savedReader";
 
 // "Trip chat" (M52 decision 15), as a mini chat card (Mitchell, PR 537
 // preview walk): a "Trip chat" header, the last few messages drawn by the
@@ -48,6 +49,7 @@ export function ChatRecentBlock({ payload, interactive = true }: { payload: Chat
   const unreadId = useId();
   const unread = chat?.unread ?? 0;
   const pending = chat?.pending === true;
+  const saved = useSavedReader() !== null;
   const opens = interactive && !payload.solo && chat !== undefined && !pending;
   // The header is the heading only where it is not inside the button.
   const asHeading = opens ? {} : { role: "heading", "aria-level": SECTION_LEVEL };
@@ -61,7 +63,13 @@ export function ChatRecentBlock({ payload, interactive = true }: { payload: Chat
         </span>
         {unread > 0 && <span id={unreadId} className="ml-auto text-xs font-medium text-brand">{unreadWords(unread)}</span>}
       </span>
-      {pending ? (
+      {saved ? (
+        <span className="px-3 py-2.5">
+          <Text as="span" variant="secondary">
+            Needs a connection
+          </Text>
+        </span>
+      ) : pending ? (
         <span className="flex flex-col gap-3 px-3 py-2.5">
           <Skeleton className="h-4 w-2/3" data-testid="chat-recent-skeleton" />
           <Skeleton className="h-4 w-1/2" delay={2} data-testid="chat-recent-skeleton" />
@@ -83,7 +91,7 @@ export function ChatRecentBlock({ payload, interactive = true }: { payload: Chat
           )}
         </span>
       )}
-      {!payload.solo && !pending && (
+      {!payload.solo && !pending && !saved && (
         <span className="flex items-center justify-between border-t border-hairline px-3 py-2 text-sm font-medium text-brand">
           <span id={footerId}>Open chat</span>
           <ChevronRight aria-hidden className="size-4" />

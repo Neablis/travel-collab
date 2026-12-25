@@ -1,7 +1,10 @@
-import type { TripDetail, TripGlobals } from "@tc/contracts";
-import { inTripWindow, policyFor, tripIdOf } from "@/lib/offline/rules";
-import { offlineStatus } from "@/lib/offline/status";
-import { tripKeys } from "@/lib/queryKeys";
+import type { ListedTripSummary } from "@tc/contracts";
+import type { DevicePasskey } from "@/lib/mfaWire";
+import { savedTripOf } from "@/lib/offline/nextTrip";
+import { policyFor, tripIdOf } from "@/lib/offline/rules";
+import { offlineStatus, readSavedRecord } from "@/lib/offline/status";
+import { accountKeys } from "@/lib/queryKeys";
+import { localTodayIso } from "@/lib/today";
 
 /**
  * **The device copy** (ADR-098 decision 1): what `cachedRead` keeps in
@@ -30,7 +33,15 @@ export interface StoreAdapter {
   /** Who the copy belongs to, or `null` when nothing has claimed it. */
   account(): Promise<string | null>;
   setAccount(account: string): Promise<void>;
-  /** Every entry and the account marker. */
+  /** The trip chosen by hand to keep offline, or `null`. */
+  chosen(): Promise<string | null>;
+  /** Keeps the choice, or with `null` forgets it, only if the copy is still `account`'s. */
+  setChosen(tripId: string | null, account: string): Promise<void>;
+  /** The account's passkey public keys, for the lock with no signal. */
+  passkeys(): Promise<DevicePasskey[]>;
+  /** Keeps them, only if the copy is still `account`'s. */
+  setPasskeys(passkeys: DevicePasskey[], account: string): Promise<void>;
+  /** Every entry, the account marker, the choice and the passkeys. */
   clear(): Promise<void>;
 }
 
@@ -38,6 +49,8 @@ export interface StoreAdapter {
 export function memoryAdapter(): StoreAdapter {
   const entries = new Map<string, StoredEntry>();
   let owner: string | null = null;
+  let chosen: string | null = null;
+  let passkeys: DevicePasskey[] = [];
   return {
     get: async (key) => entries.get(key),
     put: async (entry, account) => {
@@ -49,9 +62,19 @@ export function memoryAdapter(): StoreAdapter {
     keys: async () => [...entries.keys()],
     account: async () => owner,
     setAccount: async (account) => void (owner = account),
+    chosen: async () => chosen,
+    setChosen: async (tripId, account) => {
+      if (account === owner) chosen = tripId;
+    },
+    passkeys: async () => passkeys,
+    setPasskeys: async (next, account) => {
+      if (account === owner) passkeys = next;
+    },
     clear: async () => {
       entries.clear();
       owner = null;
+      chosen = null;
+      passkeys = [];
     },
   };
 }
@@ -60,6 +83,8 @@ const DB_NAME = "tc-device";
 const ENTRIES = "entries";
 const META = "meta";
 const ACCOUNT = "account";
+const CHOSEN = "chosen";
+const PASSKEYS = "passkeys";
 
 /** An IndexedDB failure as an `Error`: the browser's `DOMException` is one, but it is typed `DOMException | null`. */
 function failure(error: DOMException | null): Error {
@@ -82,65 +107,152 @@ function finished(tx: IDBTransaction): Promise<void> {
   });
 }
 
-/** The IndexedDB adapter. `factory` is the browser's `indexedDB`, or a fake one in a test. */
-export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdapter {
-  const opened = new Promise<IDBDatabase>((resolve, reject) => {
+/** The longest one call waits for the database before it fails with a `TimeoutError`. */
+const DEVICE_WAIT_MS = 5_000;
+
+type Connection = { db: Promise<IDBDatabase>; blocked: boolean; opened: boolean };
+
+// One per factory, not per adapter: the app makes adapters freely, and each held a connection of its own.
+const connections = new WeakMap<IDBFactory, Connection>();
+
+/** Forgets `connection` and closes it, so the next call opens afresh. An open answering after this is closed too. */
+function drop(factory: IDBFactory, connection: Connection): void {
+  if (connections.get(factory) !== connection) return;
+  connections.delete(factory);
+  connection.db.then((db) => db.close()).catch(() => undefined);
+}
+
+function connect(factory: IDBFactory): Connection {
+  const held = connections.get(factory);
+  if (held) return held;
+  const connection = { blocked: false, opened: false } as Connection;
+  connections.set(factory, connection);
+  connection.db = new Promise<IDBDatabase>((resolve, reject) => {
     const request = factory.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore(ENTRIES, { keyPath: "key" });
       request.result.createObjectStore(META);
     };
+    request.onblocked = () => (connection.blocked = true);
     request.onsuccess = () => {
       const db = request.result;
-      // Another tab opening a newer version waits on every connection to this one; closing lets
-      // it through. This tab's later calls then fail and are swallowed, and it reads from the network.
-      db.onversionchange = () => db.close();
+      if (connections.get(factory) !== connection) {
+        db.close();
+        return reject(new DOMException("tc-device opened after it was given up on", "AbortError"));
+      }
+      connection.opened = true;
+      // Another tab opening a newer version waits on this connection; closing lets it through.
+      db.onversionchange = () => drop(factory, connection);
+      // The browser closed it: iOS does this to an app left in the background.
+      db.onclose = () => drop(factory, connection);
       resolve(db);
     };
+    // A `VersionError` lands here: the device holds a database from a later build than this one.
     request.onerror = () => reject(failure(request.error));
   });
-  // A failed open reaches the caller through the first call; this only stops it also being an unhandled rejection.
-  opened.catch(() => undefined);
-  const run = async <T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
-    const tx = (await opened).transaction(store, mode);
-    const result = await done(work(tx.objectStore(store)));
-    if (mode === "readwrite") await finished(tx);
-    return result;
-  };
-  return {
-    get: (key) => run<StoredEntry | undefined>(ENTRIES, "readonly", (s) => s.get(key)),
-    put: async (entry, account) => {
-      // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
-      const tx = (await opened).transaction([ENTRIES, META], "readwrite");
-      const owner = tx.objectStore(META).get(ACCOUNT);
-      let kept = false;
+  // Never memoized once failed. Also stops an unhandled rejection where nothing awaits it.
+  connection.db.catch(() => drop(factory, connection));
+  return connection;
+}
+
+/**
+ * `work` against the open database. It settles within `DEVICE_WAIT_MS` whatever the database does: a
+ * read that never answers leaves a screen drawing skeletons for ever.
+ */
+function withDb<T>(factory: IDBFactory, work: (db: IDBDatabase) => Promise<T>, again = true): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const connection = connect(factory);
+    // A caller told it failed must not have it done afterwards by the retry.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      const stage = connection.opened ? "reading" : connection.blocked ? "opening, blocked by another tab or window" : "opening";
+      drop(factory, connection);
+      reject(new DOMException(`tc-device did not answer in ${DEVICE_WAIT_MS / 1000}s (${stage})`, "TimeoutError"));
+    }, DEVICE_WAIT_MS);
+    connection.db.then(work).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: Error) => {
+        clearTimeout(timer);
+        drop(factory, connection);
+        // A connection closed under us, lost by the browser ("UnknownError" on iOS), or given up on by
+        // another caller while this one waited for it ("AbortError"): once more, on a new one.
+        if (again && !timedOut && ["InvalidStateError", "UnknownError", "AbortError"].includes(error.name)) {
+          withDb(factory, work, false).then(resolve, reject);
+        } else reject(error);
+      },
+    );
+  });
+}
+
+/** The IndexedDB adapter. `factory` is the browser's `indexedDB`, or a fake one in a test. */
+export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdapter {
+  const run = <T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+    withDb(factory, async (db) => {
+      const tx = db.transaction(store, mode);
+      const result = await done(work(tx.objectStore(store)));
+      if (mode === "readwrite") await finished(tx);
+      return result;
+    });
+  /** A write to `META` that happens only if the copy is still `account`'s, checked in the same transaction. */
+  const writeAsOwner = (account: string, work: (meta: IDBObjectStore) => void) =>
+    withDb(factory, async (db) => {
+      const tx = db.transaction(META, "readwrite");
+      const meta = tx.objectStore(META);
+      const owner = meta.get(ACCOUNT);
       owner.onsuccess = () => {
-        kept = account === undefined || owner.result === account;
-        if (kept) tx.objectStore(ENTRIES).put(entry);
+        if (owner.result === account) work(meta);
       };
       await finished(tx);
-      return kept;
-    },
-    remove: async (keys) => {
-      const tx = (await opened).transaction(ENTRIES, "readwrite");
-      for (const key of keys) tx.objectStore(ENTRIES).delete(key);
-      await finished(tx);
-    },
+    });
+  return {
+    get: (key) => run<StoredEntry | undefined>(ENTRIES, "readonly", (s) => s.get(key)),
+    put: (entry, account) =>
+      withDb(factory, async (db) => {
+        // One transaction over both stores, so another tab cannot claim the copy between the check and the write.
+        const tx = db.transaction([ENTRIES, META], "readwrite");
+        const owner = tx.objectStore(META).get(ACCOUNT);
+        let kept = false;
+        owner.onsuccess = () => {
+          kept = account === undefined || owner.result === account;
+          if (kept) tx.objectStore(ENTRIES).put(entry);
+        };
+        await finished(tx);
+        return kept;
+      }),
+    remove: (keys) =>
+      withDb(factory, async (db) => {
+        const tx = db.transaction(ENTRIES, "readwrite");
+        for (const key of keys) tx.objectStore(ENTRIES).delete(key);
+        await finished(tx);
+      }),
     keys: () => run<IDBValidKey[]>(ENTRIES, "readonly", (s) => s.getAllKeys()).then((keys) => keys.map(String)),
     account: () => run<string | undefined>(META, "readonly", (s) => s.get(ACCOUNT)).then((a) => a ?? null),
     setAccount: (account) => run(META, "readwrite", (s) => s.put(account, ACCOUNT)).then(() => undefined),
-    clear: async () => {
-      const tx = (await opened).transaction([ENTRIES, META], "readwrite");
-      tx.objectStore(ENTRIES).clear();
-      tx.objectStore(META).clear();
-      await finished(tx);
-    },
+    chosen: () => run<string | undefined>(META, "readonly", (s) => s.get(CHOSEN)).then((id) => id ?? null),
+    setChosen: (tripId, account) =>
+      writeAsOwner(account, (meta) => {
+        if (tripId === null) meta.delete(CHOSEN);
+        else meta.put(tripId, CHOSEN);
+      }),
+    passkeys: () => run<DevicePasskey[] | undefined>(META, "readonly", (s) => s.get(PASSKEYS)).then((kept) => kept ?? []),
+    setPasskeys: (passkeys, account) => writeAsOwner(account, (meta) => void meta.put(passkeys, PASSKEYS)),
+    clear: () =>
+      withDb(factory, async (db) => {
+        const tx = db.transaction([ENTRIES, META], "readwrite");
+        tx.objectStore(ENTRIES).clear();
+        tx.objectStore(META).clear();
+        await finished(tx);
+      }),
   };
 }
 
 /**
  * IndexedDB when the browser has it and lets this page use it; memory where touching it throws. A database
- * that fails to OPEN has no fallback: every call fails and is swallowed, and the app reads from the network.
+ * that fails or does not answer has no fallback: the call rejects, naming why, and the next one tries again.
  */
 export function defaultAdapter(): StoreAdapter {
   try {
@@ -162,9 +274,9 @@ export interface DeviceStore {
   read(key: string): Promise<{ value: unknown; savedAt: number } | null>;
   /** Keeps `value` if the policy table keeps `key`'s family and the copy is still this account's; resolves whether it did. */
   write(key: string, value: unknown): Promise<boolean>;
-  /** The trips that have anything kept, for the sweep of those past their window. */
+  /** The trips that have anything kept, for the sweep of those no longer saved. */
   tripIds(): Promise<string[]>;
-  /** Everything kept for one trip (a 403, a 404, or a trip past its window). */
+  /** Everything kept for one trip (a 403, a 404, or a trip no longer saved). */
   dropTrip(tripId: string): Promise<void>;
   /** Everything kept under a key prefix: one entry the server no longer has, say. Never what waits to be sent (`UNSENT`). */
   dropUnder(prefix: string): Promise<void>;
@@ -224,24 +336,32 @@ export async function openDeviceStore(
 }
 
 /**
- * Drops every trip whose stored detail and globals say its window (D3) has
- * closed. `warmTrip` drops a trip when it is opened online; this is for the one
- * that never is again, which would otherwise stay on the disk until sign-out.
+ * Drops every trip but the saved one, going by the list of trips kept here, the
+ * choice by hand and the day, so a trip nobody opens again does not stay on the disk until
+ * sign-out. The one that is whole stays while the one to save is not. What was
+ * typed and not yet sent is under no trip's key, and stays.
  *
- * A trip with no stored detail or no stored globals is left: the window cannot
- * be judged without both, and the notebook beside them may be the copy someone
- * with no signal needs. An orphan costs a few KB, and the next warm or
- * sign-out removes it.
+ * With no list kept nothing can be judged, and everything is left.
  */
-export async function sweepExpired(store: DeviceStore, clock: { at: number; deviceZone: string }): Promise<void> {
+export async function sweepExpired(store: DeviceStore, clock: { at: number }): Promise<void> {
+  const record = store.adapter === undefined ? null : await readSavedRecord(store.adapter);
+  offlineStatus.setSaved(record);
+  const chosen = (await store.adapter?.chosen()) ?? null;
+  if (store.adapter !== undefined) offlineStatus.setChosen(chosen);
+  const list = await store.read(accountKeys.trips);
+  if (list === null) return;
+  const trips = list.value as ListedTripSummary[];
+  const target = savedTripOf(trips, localTodayIso(new Date(clock.at)), chosen)?.tripId ?? null;
+  // `null` when there is nothing to save: then the earlier copy goes too.
+  const whole = target !== null && trips.some((trip) => trip.tripId === record?.tripId) ? (record?.tripId ?? null) : null;
+  offlineStatus.setSaved({
+    target,
+    tripId: whole,
+    confirmedAt: whole === null ? null : (record?.confirmedAt ?? null),
+    missing: record?.target === target ? (record?.missing ?? null) : null,
+  });
   for (const tripId of await store.tripIds()) {
-    const detail = await store.read(tripKeys.detail(tripId));
-    const globals = await store.read(tripKeys.globals(tripId));
-    if (detail === null || globals === null) continue;
-    if (!inTripWindow(detail.value as TripDetail, globals.value as TripGlobals, clock)) {
-      await store.dropTrip(tripId);
-      offlineStatus.forget(tripId);
-    }
+    if (tripId !== target && tripId !== whole) await store.dropTrip(tripId);
   }
 }
 
@@ -250,8 +370,8 @@ async function forget(adapter: StoreAdapter, key: string): Promise<null> {
   return null;
 }
 
-/** The rows that hold what a person typed and the server has not taken: the outbox and the conflict records. */
-const UNSENT = /^(outbox|conflict):/;
+/** The rows that hold what a person typed and the server has not taken: the outbox, conflict and lost records. */
+const UNSENT = /^(outbox|conflict|lost):/;
 
 /**
  * Empties the copy of what was read, keeping what was typed and not yet sent, and
@@ -261,6 +381,8 @@ const UNSENT = /^(outbox|conflict):/;
  */
 export async function shedDeviceCopy(adapter: StoreAdapter = defaultAdapter()): Promise<void> {
   await adapter.remove((await adapter.keys()).filter((key) => !UNSENT.test(key)));
+  const account = await adapter.account();
+  if (account !== null) await adapter.setPasskeys([], account);
 }
 
 /** Empties the copy and its owner's mark: sign-out. Works on whichever store this browser holds, open here or not. */

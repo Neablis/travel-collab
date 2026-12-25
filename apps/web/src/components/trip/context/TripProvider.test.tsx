@@ -49,9 +49,10 @@ async function lateAnswerErrors(release: () => void): Promise<unknown[]> {
   return errors;
 }
 
-// The device copy `warmTrip` fills, in place of the one the app shell opens.
+// The device copy, in place of the one the app shell opens.
 const deviceStoreMock = vi.fn();
 vi.mock("@/lib/offline/device", () => ({
+  browserCopy: () => null,
   deviceStore: () => deviceStoreMock(),
   attachedAccount: () => null,
   deviceCopy: { subscribe: () => () => undefined, getVersion: () => 0 },
@@ -77,12 +78,10 @@ vi.mock("@/lib/apiClient", async (orig) => {
 });
 
 import { TripProvider, useTrip } from "./TripProvider";
-import { attachDeviceStore, beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
-import { memoryAdapter, openDeviceStore } from "@/lib/offline/store";
+import { beginWrite, clearQueryCache, endWrite } from "@/lib/queryCache";
 import { tripKeys } from "@/lib/queryKeys";
 import { useTripSeed } from "./tripSeed";
 import { tripFirstDataFixture } from "@/test-support/tripFirstData";
-import { seedFrom } from "@/lib/tripFirstData";
 import { headSeqOf, POLL_INTERVAL_MS } from "./broadcast";
 import { resetQueueDrains } from "./queueDrain";
 
@@ -2286,147 +2285,5 @@ describe("TripProvider unload flush (KI-5)", () => {
     act(() => { window.dispatchEvent(new Event("pagehide")); });
 
     expect(sendTripUnitsMock).not.toHaveBeenCalled();
-  });
-});
-
-// M69 part 8: a trip that has loaded is filled onto the device when it is in the
-// window (D3). The window and the filling are `warmTrip`'s; this is that the
-// provider asks, once it is ready, and not before and not with no signal.
-describe("TripProvider fills the device copy", () => {
-  const underway = () =>
-    tripDetailFixture({
-      tripId: "x",
-      days: [{ dayId: "d1", activityIds: [], date: "2027-06-11", costSubtotal: 0 }],
-    });
-  // Attached as well as handed to the warm, as the app shell's is: the warm stops writing to a copy that is no longer the attached one.
-  const copy = () => {
-    const store = {
-      read: vi.fn(async () => null),
-      write: vi.fn(async () => true),
-      tripIds: vi.fn(async () => []),
-      keys: vi.fn(async () => []),
-      dropTrip: vi.fn(async () => undefined),
-      dropUnder: vi.fn(async () => undefined),
-    };
-    attachDeviceStore(store);
-    return store;
-  };
-
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
-    clearQueryCache();
-    // `send` is not mocked here, so the notebook and globals reads warm makes
-    // reach this, and a 500 is an answer the cache never stores.
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
-  });
-  afterEach(() => {
-    attachDeviceStore(null);
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-
-  it("keeps a trip in the window once the board has loaded", async () => {
-    const store = copy();
-    deviceStoreMock.mockResolvedValue(store);
-    fetchTripDetailMock.mockResolvedValue({ ok: true, value: underway() });
-    render(
-      <TripProvider tripId="x">
-        <Probe />
-      </TripProvider>,
-    );
-    await waitFor(() => expect(store.write).toHaveBeenCalledWith(tripKeys.detail("x"), expect.objectContaining({ tripId: "x" })));
-    expect(deviceStoreMock).toHaveBeenCalled();
-    expect(store.dropTrip).not.toHaveBeenCalled();
-  });
-
-  it("drops the copy of a trip outside the window instead", async () => {
-    const store = copy();
-    deviceStoreMock.mockResolvedValue(store);
-    // The window is judged in the trip's zone, so the globals must have been read.
-    const { globals } = seedFrom(tripFirstDataFixture());
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => (String(url).endsWith("/globals") ? Response.json({ globals }) : new Response("", { status: 500 }))));
-    render(
-      <TripProvider tripId="x">
-        <Probe />
-      </TripProvider>,
-    );
-    await waitFor(() => expect(store.dropTrip).toHaveBeenCalledWith("x"));
-    expect(store.write).not.toHaveBeenCalled();
-  });
-
-  it("waits for the board to load before it looks at the device", async () => {
-    fetchTripDetailMock.mockReturnValue(new Promise(() => undefined));
-    render(
-      <TripProvider tripId="x">
-        <Probe />
-      </TripProvider>,
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    expect(deviceStoreMock).not.toHaveBeenCalled();
-  });
-
-  it("does nothing while the browser has no signal, and fills the copy when the signal returns", async () => {
-    const onLine = (value: boolean) => {
-      Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
-      window.dispatchEvent(new Event(value ? "online" : "offline"));
-    };
-    const store = copy();
-    deviceStoreMock.mockResolvedValue(store);
-    fetchTripDetailMock.mockResolvedValue({ ok: true, value: underway() });
-    onLine(false);
-    try {
-      render(
-        <TripProvider tripId="x">
-          <Probe />
-        </TripProvider>,
-      );
-      await waitFor(() => expect(screen.getByTestId("trip").textContent).toBe("Rome 2027"));
-      expect(deviceStoreMock).not.toHaveBeenCalled();
-      act(() => onLine(true));
-      // The warm's own ask for the copy: the trip's read writes to it without the warm too.
-      await waitFor(() => expect(deviceStoreMock).toHaveBeenCalled());
-      await waitFor(() => expect(store.write).toHaveBeenCalledWith(tripKeys.detail("x"), expect.objectContaining({ tripId: "x" })));
-    } finally {
-      onLine(true);
-    }
-  });
-});
-
-// M69 part 9: the offline router draws the board with `initial={null}`, since the server's first
-// reads are not there. The provider then reads for itself, through the cache, and with no network
-// that answers from the device copy: this is what holds the board to that.
-describe("TripProvider with no first data and no signal", () => {
-  // A real id: the device copy re-parses what it kept with the contract's schemas.
-  const DEVICE_TRIP = "11111111-1111-4111-8111-111111111111";
-  const networkDown = () => Promise.resolve({ ok: false as const, error: { status: 0, message: "Network error" } });
-
-  beforeEach(async () => {
-    clearQueryCache();
-    const store = await openDeviceStore("acct-a", memoryAdapter(), () => Date.now());
-    await store.write(tripKeys.detail(DEVICE_TRIP), tripDetailFixture({ tripId: DEVICE_TRIP, name: "Saved on the device" }));
-    await store.write(tripKeys.history(DEVICE_TRIP), historyFixture(DEVICE_TRIP));
-    await store.write(tripKeys.access(DEVICE_TRIP), { ...accessAs("owner").value, tripId: DEVICE_TRIP });
-    attachDeviceStore(store);
-    fetchTripDetailMock.mockImplementation(networkDown);
-    fetchTripHistoryMock.mockImplementation(networkDown);
-    fetchTripAccessMock.mockImplementation(networkDown);
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
-  });
-  afterEach(() => {
-    attachDeviceStore(null);
-    vi.unstubAllGlobals();
-  });
-
-  it("is the board the device kept, not an error", async () => {
-    render(
-      <TripProvider tripId={DEVICE_TRIP} initial={null}>
-        <Probe />
-      </TripProvider>,
-    );
-    await waitFor(() => expect(screen.getByTestId("trip").textContent).toBe("Saved on the device"));
-    expect(screen.getByTestId("error").textContent).toBe("none");
   });
 });
