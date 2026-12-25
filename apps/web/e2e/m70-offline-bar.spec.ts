@@ -1,4 +1,6 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
+import { forwarder } from "./forwarder";
 import { boardHydrated, createMappedTrip } from "./helpers";
 import { e2eTripName } from "./tripNames";
 
@@ -12,6 +14,31 @@ import { e2eTripName } from "./tripNames";
 
 const DAY = 24 * 60 * 60 * 1000;
 const dateOnly = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+function codeSetWhole(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    for (const name of await caches.keys()) {
+      if (name.startsWith("caesura-code-") && (await (await caches.open(name)).match("/offline-complete"))) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether the trip's detail is on the device. */
+function kept(page: Page, tripId: string): Promise<boolean> {
+  return page.evaluate(
+    (id) =>
+      new Promise<boolean>((resolve) => {
+        const open = indexedDB.open("tc-device");
+        open.onsuccess = () => {
+          if (!open.result.objectStoreNames.contains("entries")) return resolve(false);
+          const keys = open.result.transaction("entries").objectStore("entries").getAllKeys();
+          keys.onsuccess = () => resolve(keys.result.includes(`trip:${id}:detail`));
+        };
+      }),
+    tripId,
+  );
+}
 
 // The phone's tab bar is what links one view of a trip from another.
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -28,34 +55,8 @@ test("with no signal the page stays through a wait and a tap, and the button ope
   await boardHydrated(page);
   // The worker controls the page, its set of files is whole, and the trip is on the device.
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
-  await expect
-    .poll(
-      () =>
-        page.evaluate(async () => {
-          for (const name of await caches.keys()) {
-            if (name.startsWith("caesura-code-") && (await (await caches.open(name)).match("/offline-complete"))) return true;
-          }
-          return false;
-        }),
-      { timeout: 60_000 },
-    )
-    .toBe(true);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        (id) =>
-          new Promise<boolean>((resolve) => {
-            const open = indexedDB.open("tc-device");
-            open.onsuccess = () => {
-              if (!open.result.objectStoreNames.contains("entries")) return resolve(false);
-              const keys = open.result.transaction("entries").objectStore("entries").getAllKeys();
-              keys.onsuccess = () => resolve(keys.result.includes(`trip:${id}:detail`));
-            };
-          }),
-        tripId,
-      ),
-    )
-    .toBe(true);
+  await expect.poll(() => codeSetWhole(page), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => kept(page, tripId)).toBe(true);
 
   const board = page.getByRole("heading", { name: tripName, level: 1 });
   const bar = page.getByRole("status").filter({ hasText: "You're offline." });
@@ -116,4 +117,44 @@ test("with no signal a link tapped on Playbooks is held", async ({ page, context
   await expect(bar).toContainText("That needs a connection.");
   expect(page.url()).toBe(address);
   await context.setOffline(false);
+});
+
+// The error page is on every page and loads nothing more once the signal is gone (PR 918 review): only a
+// build, with a worker that has no network either, can show that its button needs no further file.
+test("with no signal the error page offers the saved trip, and the button opens it", async ({ browser, baseURL }) => {
+  test.slow();
+  const app = await forwarder(baseURL!);
+  // Its own origin, so its worker, caches and device copy are this test's alone.
+  const context = await browser.newContext({ baseURL: app.origin });
+  try {
+    const page = await context.newPage();
+    const tripId = await createMappedTrip(page, e2eTripName("OfflineError"), 3, { startDate: dateOnly(Date.now() - DAY) });
+    await page.goto(`/trips/${tripId}`);
+    await boardHydrated(page);
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+    await expect.poll(() => codeSetWhole(page), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => kept(page, tripId), { timeout: 30_000 }).toBe(true);
+
+    await context.setOffline(true);
+    await app.shut();
+    await page.reload();
+    const tabs = page.getByRole("tablist", { name: "Saved trip" });
+    await expect(tabs).toBeVisible({ timeout: 15_000 });
+    // A render error with no signal: the next draw of the trip's dates throws.
+    await page.evaluate(() => {
+      Date.prototype.toLocaleDateString = () => {
+        throw new Error("e2e: the saved view broke");
+      };
+    });
+    await tabs.getByRole("tab", { selected: false }).first().click();
+    await expect(page.getByRole("heading", { name: "This needs a connection" })).toBeVisible();
+
+    const open = page.getByRole("button", { name: "Open saved trip" });
+    await expect(open).toBeVisible();
+    await open.click();
+    await expect(tabs).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await context.close();
+    await app.shut();
+  }
 });
