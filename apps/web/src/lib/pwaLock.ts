@@ -182,6 +182,11 @@ export type KeptPasskeys = () => Promise<DevicePasskey[]>;
 
 /** With a kept key to fall back on, how long the server has to answer each request before a weak signal is no signal. */
 const SERVER_WAIT_MS = 4_000;
+/** The wait after a device check that did not unlock: the passkey on this phone may be one with no kept key. */
+const PATIENT_WAIT_MS = 20_000;
+
+/** What the last press with kept keys learned, for the next one only; `of` is the first key, so it never crosses accounts. */
+let lastPress: { of: string; next: "check-here" | "wait-longer" } | null = null;
 
 async function post(body: unknown, signal?: AbortSignal): Promise<{ status: number; body: Record<string, unknown> | null }> {
   const res = await send(
@@ -210,32 +215,51 @@ async function passkeyPrompt(options: PublicKeyCredentialRequestOptionsJSON): Pr
  * without a proof: unlocking leaves the session as it was, where
  * `mfaClient.checkWithPasskey` would restart its second-factor clock. Never throws.
  *
- * The server is always asked first. `kept` is given by the saved trip only
+ * The server is asked first. `kept` is given by the saved trip only
  * (ADR-100 decision 10): when the server cannot be reached, the passkey is
- * checked here against those keys instead.
+ * checked here against those keys instead. The one press that skips the server
+ * follows a signature it never answered, which would otherwise repeat for ever.
  */
 export async function unlockWithPasskey(kept?: KeptPasskeys): Promise<UnlockResult> {
   try {
     // Read first: with no key to fall back on, a slow server is waited for.
     const passkeys = kept ? await kept().catch(() => []) : [];
-    const limit = () => (passkeys.length > 0 ? AbortSignal.timeout(SERVER_WAIT_MS) : undefined);
+    const of = passkeys[0]?.credentialId;
+    const learned = lastPress !== null && lastPress.of === of ? lastPress.next : null;
+    lastPress = null;
+    const learn = (next: "check-here" | "wait-longer") => {
+      if (of !== undefined) lastPress = { of, next };
+    };
+    const checkHere = async () => {
+      const result = await unlockOnDevice(passkeys);
+      if (result === "cancelled" || result === "refused") learn("wait-longer");
+      return result;
+    };
+    if (learned === "check-here") return await checkHere();
+    const limit = () =>
+      passkeys.length > 0 ? AbortSignal.timeout(learned === "wait-longer" ? PATIENT_WAIT_MS : SERVER_WAIT_MS) : undefined;
     let asked: Awaited<ReturnType<typeof post>>;
     try {
       asked = await post({ kind: "passkey", step: "options" }, limit());
     } catch {
-      return kept ? unlockOnDevice(passkeys) : "offline";
+      return kept ? await checkHere() : "offline";
     }
     // The worker covers a gateway with nothing behind it with the saved trip too.
-    if (kept && noAnswer(asked)) return unlockOnDevice(passkeys);
+    if (kept && noAnswer(asked)) return await checkHere();
     if (asked.status === 401) return "signed-out";
     if (asked.status === 409) return "unavailable";
     if (asked.status !== 200 || asked.body === null) return "refused";
     const response = await passkeyPrompt(asked.body.options as PublicKeyCredentialRequestOptionsJSON);
     if (typeof response === "string") return response;
     // This signature is over the server's challenge, so it is not judged here: with no
-    // answer the next press asks again, and falls back from there.
-    const verified = await post({ kind: "passkey", step: "verify", purpose: "unlock", ticket: asked.body.ticket, response }, limit());
-    if (kept && noAnswer(verified)) return "offline";
+    // answer the next press checks here, over a challenge of its own.
+    const verified = await post({ kind: "passkey", step: "verify", purpose: "unlock", ticket: asked.body.ticket, response }, limit()).catch(
+      () => null,
+    );
+    if (verified === null || (kept && noAnswer(verified))) {
+      learn("check-here");
+      return "offline";
+    }
     if (verified.status === 401 && verified.body?.error === "unauthenticated") return "signed-out";
     return verified.status === 200 && verified.body?.unlocked === true ? "unlocked" : "refused";
   } catch {

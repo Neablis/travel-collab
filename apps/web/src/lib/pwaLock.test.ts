@@ -134,7 +134,7 @@ describe("unlockWithPasskey on the device", () => {
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       asked.push(ms);
       const controller = new AbortController();
-      setTimeout(() => controller.abort(new DOMException("slow", "TimeoutError")), 5);
+      setTimeout(() => controller.abort(new DOMException("slow", "TimeoutError")), ms / 200);
       return controller.signal;
     });
     return asked;
@@ -252,5 +252,19 @@ describe("unlockWithPasskey on the device", () => {
     );
     expect(await unlockWithPasskey(kept(mine))).toBe("offline");
     expect(prompt).toHaveBeenCalledTimes(1);
+    // The link still answers the options and not the signature: the next press must not loop.
+    expect(await unlockWithPasskey(kept(mine))).toBe("unlocked-on-device");
+  });
+
+  // A passkey with no kept key (ES384, or added elsewhere) is not offered by the device check.
+  it("waits longer for the server on the press after a device check that did not unlock", async () => {
+    const limits = shortLimit();
+    // Answers after the four seconds (20ms here), inside the longer wait.
+    vi.stubGlobal("fetch", vi.fn((_: unknown, init?: RequestInit) => answeredIn(50, json(409, { error: "no-passkey" }), init)));
+    prompt.mockRejectedValue(Object.assign(new Error("closed"), { name: "NotAllowedError" }));
+    const mine = softAuthenticator();
+    expect(await unlockWithPasskey(kept(mine))).toBe("cancelled");
+    expect(await unlockWithPasskey(kept(mine))).toBe("unavailable");
+    expect(limits).toEqual([4_000, 20_000]);
   });
 });
