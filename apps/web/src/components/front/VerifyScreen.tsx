@@ -9,7 +9,7 @@ import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
 import { CodeEntryForm, type CodeKind } from "@/components/account/CodeEntryForm";
 import { FrontDoorHeader } from "@/components/front/FrontDoorHeader";
-import { useSignOut } from "@/components/offline/useSignOut";
+import { useSignOut } from "@/components/account/useSignOut";
 import { checkWithCode, checkWithPasskey, type CodeCheck, type PasskeyCheck } from "@/lib/mfaClient";
 import { recordActivity } from "@/lib/pwaLock";
 

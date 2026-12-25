@@ -20,7 +20,7 @@ import {
   setLockSetting,
   unlockWithPasskey,
 } from "@/lib/pwaLock";
-import { useSignOut } from "@/components/offline/useSignOut";
+import { useSignOut } from "@/components/account/useSignOut";
 import { cn } from "@/lib/cn";
 import { send } from "@/lib/net";
 import { deviceCopy } from "@/lib/offline/device";

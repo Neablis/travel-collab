@@ -547,13 +547,6 @@ export function TripHeader({
                   one frame before `useIsPhone` has answered. */}
               {!isPhone && <span className="contents max-md:hidden">{identity}</span>}
             </div>
-            {/* On a phone it is in the `⋯` menu. */}
-            {!isPhone && !isDemoTripId(tripId) && (
-              <div className="flex flex-wrap items-center gap-x-2 max-md:hidden">
-                <KeepOffline tripId={tripId} endDate={lastDate} as="button" />
-                <SavedStatus tripId={tripId} startDate={firstDate} />
-              </div>
-            )}
           </div>
 
           {/* Right side: the handoff action cluster (ghost Trip settings · ghost
@@ -729,6 +722,16 @@ export function TripHeader({
             </div>
           </div>
         </div>
+
+        {/* On a phone it is in the `⋯` menu. Under the whole row, not in its left column: the action
+            cluster aligns to that column's end, which has to stay the title's row, and a line that
+            arrives late must not move Ask. */}
+        {!isPhone && !isDemoTripId(tripId) && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 max-md:hidden">
+            <KeepOffline tripId={tripId} endDate={lastDate} as="button" />
+            <SavedStatus tripId={tripId} startDate={firstDate} />
+          </div>
+        )}
 
         {/* The meta pill and the budget chip are one row, not one-per-column:
             Mitchell, preview feedback on PR #55 — "The Budget card should be
