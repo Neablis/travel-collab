@@ -9,7 +9,7 @@ import { offlineStatus, readSavedRecord, writeSavedRecord } from "@/lib/offline/
 import { attachDeviceStore, beginWrite, cachedRead, clearQueryCache, endWrite, peekCached } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
-import { keepSavedTrip, warmSteps, warmTrip } from "@/lib/offline/warm";
+import { keepSavedTrip, keepSavedTripAfresh, warmSteps, warmTrip } from "@/lib/offline/warm";
 
 const fetchTripDetailMock = vi.fn();
 const fetchTripGlobalsMock = vi.fn();
@@ -372,6 +372,40 @@ describe("keepSavedTrip", () => {
     await keep();
     expect(await record()).toMatchObject({ target: null, tripId: null });
     expect(await tripsKept()).toEqual([]);
+  });
+
+  it("saves the trip chosen by hand, however far off", async () => {
+    await adapter.setChosen(OTHER, "acct-a");
+    fetchTripsMock.mockResolvedValue(ok([listed(TRIP, "2027-06-10", "2027-06-12"), listed(OTHER, "2027-07-11", "2027-07-12")]));
+    await keep();
+    expect(await record()).toMatchObject({ target: OTHER, tripId: OTHER });
+    expect(offlineStatus.getSnapshot().chosen).toBe(OTHER);
+  });
+
+  it.each([
+    ["has ended", [listed(TRIP, "2027-06-10", "2027-06-12"), listed(OTHER, "2027-06-01", "2027-06-02")]],
+    ["is no longer listed, deleted or left", [listed(TRIP, "2027-06-10", "2027-06-12")]],
+  ])("forgets a chosen trip that %s", async (_why, list) => {
+    await adapter.setChosen(OTHER, "acct-a");
+    fetchTripsMock.mockResolvedValue(ok(list));
+    await keep();
+    expect(await adapter.chosen()).toBeNull();
+    expect(await record()).toMatchObject({ target: TRIP });
+  });
+
+  it("saves again for a choice made while a save was running", async () => {
+    fetchTripsMock.mockResolvedValue(ok([listed(TRIP, "2027-06-10", "2027-06-12"), listed(OTHER, "2027-07-11", "2027-07-12")]));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    fetchTripDetailMock.mockImplementationOnce(async () => (await gate, ok(dated())));
+    const first = keep();
+    await vi.waitFor(() => expect(fetchTripDetailMock).toHaveBeenCalled());
+    await adapter.setChosen(OTHER, "acct-a");
+    // The app's own copy is not attached here, so the store is handed to the second save too.
+    const second = keepSavedTripAfresh({ store, pauseMs: 0 });
+    release();
+    await Promise.all([first, second]);
+    expect(await record()).toMatchObject({ target: OTHER, tripId: OTHER });
   });
 
   it("with no signal checks what is there again, and reads nothing", async () => {

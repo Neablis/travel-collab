@@ -32,7 +32,11 @@ export interface StoreAdapter {
   /** Who the copy belongs to, or `null` when nothing has claimed it. */
   account(): Promise<string | null>;
   setAccount(account: string): Promise<void>;
-  /** Every entry and the account marker. */
+  /** The trip chosen by hand to keep offline, or `null`. */
+  chosen(): Promise<string | null>;
+  /** Keeps the choice, or with `null` forgets it, only if the copy is still `account`'s. */
+  setChosen(tripId: string | null, account: string): Promise<void>;
+  /** Every entry, the account marker and the choice. */
   clear(): Promise<void>;
 }
 
@@ -40,6 +44,7 @@ export interface StoreAdapter {
 export function memoryAdapter(): StoreAdapter {
   const entries = new Map<string, StoredEntry>();
   let owner: string | null = null;
+  let chosen: string | null = null;
   return {
     get: async (key) => entries.get(key),
     put: async (entry, account) => {
@@ -51,9 +56,14 @@ export function memoryAdapter(): StoreAdapter {
     keys: async () => [...entries.keys()],
     account: async () => owner,
     setAccount: async (account) => void (owner = account),
+    chosen: async () => chosen,
+    setChosen: async (tripId, account) => {
+      if (account === owner) chosen = tripId;
+    },
     clear: async () => {
       entries.clear();
       owner = null;
+      chosen = null;
     },
   };
 }
@@ -62,6 +72,7 @@ const DB_NAME = "tc-device";
 const ENTRIES = "entries";
 const META = "meta";
 const ACCOUNT = "account";
+const CHOSEN = "chosen";
 
 /** An IndexedDB failure as an `Error`: the browser's `DOMException` is one, but it is typed `DOMException | null`. */
 function failure(error: DOMException | null): Error {
@@ -198,6 +209,19 @@ export function openIndexedDbAdapter(factory: IDBFactory = indexedDB): StoreAdap
     keys: () => run<IDBValidKey[]>(ENTRIES, "readonly", (s) => s.getAllKeys()).then((keys) => keys.map(String)),
     account: () => run<string | undefined>(META, "readonly", (s) => s.get(ACCOUNT)).then((a) => a ?? null),
     setAccount: (account) => run(META, "readwrite", (s) => s.put(account, ACCOUNT)).then(() => undefined),
+    chosen: () => run<string | undefined>(META, "readonly", (s) => s.get(CHOSEN)).then((id) => id ?? null),
+    setChosen: (tripId, account) =>
+      withDb(factory, async (db) => {
+        const tx = db.transaction(META, "readwrite");
+        const meta = tx.objectStore(META);
+        const owner = meta.get(ACCOUNT);
+        owner.onsuccess = () => {
+          if (owner.result !== account) return;
+          if (tripId === null) meta.delete(CHOSEN);
+          else meta.put(tripId, CHOSEN);
+        };
+        await finished(tx);
+      }),
     clear: () =>
       withDb(factory, async (db) => {
         const tx = db.transaction([ENTRIES, META], "readwrite");
@@ -294,8 +318,8 @@ export async function openDeviceStore(
 }
 
 /**
- * Drops every trip but the saved one, going by the list of trips kept here and
- * the day, so a trip nobody opens again does not stay on the disk until
+ * Drops every trip but the saved one, going by the list of trips kept here, the
+ * choice by hand and the day, so a trip nobody opens again does not stay on the disk until
  * sign-out. The one that is whole stays while the one to save is not. What was
  * typed and not yet sent is under no trip's key, and stays.
  *
@@ -304,10 +328,12 @@ export async function openDeviceStore(
 export async function sweepExpired(store: DeviceStore, clock: { at: number }): Promise<void> {
   const record = store.adapter === undefined ? null : await readSavedRecord(store.adapter);
   offlineStatus.setSaved(record);
+  const chosen = (await store.adapter?.chosen()) ?? null;
+  if (store.adapter !== undefined) offlineStatus.setChosen(chosen);
   const list = await store.read(accountKeys.trips);
   if (list === null) return;
   const trips = list.value as ListedTripSummary[];
-  const target = savedTripOf(trips, localTodayIso(new Date(clock.at)))?.tripId ?? null;
+  const target = savedTripOf(trips, localTodayIso(new Date(clock.at)), chosen)?.tripId ?? null;
   // `null` when there is nothing to save: then the earlier copy goes too.
   const whole = target !== null && trips.some((trip) => trip.tripId === record?.tripId) ? (record?.tripId ?? null) : null;
   offlineStatus.setSaved({

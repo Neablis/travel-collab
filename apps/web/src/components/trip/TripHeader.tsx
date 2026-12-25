@@ -35,6 +35,7 @@ import { AddCoverLine } from "@/components/cover/CoverMenu";
 import { COVER_BAND, coverIdentity, TripCoverBanner } from "./cover/TripCoverBanner";
 import { useTripCover } from "./cover/useTripCover";
 import { useTripSeed } from "./context/tripSeed";
+import { KeepOffline } from "@/components/offline/KeepOffline";
 import { SavedStatus } from "@/components/offline/SavedStatus";
 import { HOME_PATH } from "@/lib/homePath";
 import { memberRoleLabel } from "@/lib/tripRole";
@@ -326,6 +327,7 @@ export function TripHeader({
   );
 
   const firstDate = activeTrip.days.find((day) => day.date !== null)?.date ?? null;
+  const lastDate = [...activeTrip.days].reverse().find((day) => day.date !== null)?.date ?? null;
 
   // The phone row's `⋯` (M39 D6): what the desktop header lays out beside the
   // title. Undo and redo stay inside History (Mitchell, 2026-10-09), and the
@@ -360,7 +362,12 @@ export function TripHeader({
           {canEditBoard && <MenuItem onSelect={() => (afterMenu.current = "add")}>Add stop</MenuItem>}
           <MenuItem onSelect={() => (afterMenu.current = "history")}>History</MenuItem>
           <MenuItem onSelect={() => (afterMenu.current = "settings")}>Trip settings</MenuItem>
-          {isDemoTripId(tripId) ? null : <SavedStatus tripId={tripId} startDate={firstDate} inMenu />}
+          {isDemoTripId(tripId) ? null : (
+            <>
+              <KeepOffline tripId={tripId} endDate={lastDate} as="menuItem" />
+              <SavedStatus tripId={tripId} startDate={firstDate} inMenu />
+            </>
+          )}
         </MenuContent>
       </Menu>
     </span>
@@ -539,7 +546,8 @@ export function TripHeader({
             </div>
             {/* On a phone it is in the `⋯` menu. */}
             {!isPhone && !isDemoTripId(tripId) && (
-              <div className="max-md:hidden">
+              <div className="flex flex-wrap items-center gap-x-2 max-md:hidden">
+                <KeepOffline tripId={tripId} endDate={lastDate} as="button" />
                 <SavedStatus tripId={tripId} startDate={firstDate} />
               </div>
             )}

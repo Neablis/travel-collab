@@ -2,7 +2,7 @@ import { fetchTripAccess, fetchTripDetail, fetchTripGlobals, fetchTrips } from "
 import type { ApiResult } from "@/lib/net";
 import { saveCodeSet } from "@/lib/offline/codeSet";
 import { deviceStore } from "@/lib/offline/device";
-import { savedTripOf } from "@/lib/offline/nextTrip";
+import { choiceHolds, savedTripOf } from "@/lib/offline/nextTrip";
 import { offlinePolicy, policyFor } from "@/lib/offline/policy";
 import { checkSaved } from "@/lib/offline/readiness";
 import { offlineStatus, readSavedRecord, writeSavedRecord, type Missing, type SavedRecord } from "@/lib/offline/status";
@@ -190,6 +190,12 @@ const PASS_AGAIN_MS = 2_000;
 
 let keeping: { owner: DeviceStore; done: Promise<void> } | null = null;
 
+/** As `keepSavedTrip`, but never joining a save that began before now: for a choice just made. */
+export async function keepSavedTripAfresh(options: WarmOptions = {}): Promise<void> {
+  await keeping?.done;
+  return keepSavedTrip(options);
+}
+
 /** Saves the trip this device keeps, and says how that went (`offlineStatus`). Never rejects. */
 export async function keepSavedTrip(options: WarmOptions = {}): Promise<void> {
   const device = options.store ?? (await deviceStore());
@@ -220,19 +226,31 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
   };
   const prior = await readSavedRecord(adapter);
 
+  let chosen = await adapter.chosen();
+  if (attached()) offlineStatus.setChosen(chosen);
+
   // With no signal nothing is read, and what is there is checked again.
   if (navigator.onLine === false) {
     if (prior?.tripId != null && prior.tripId === prior.target) await say({ ...prior, missing: await checkSaved(adapter, prior.tripId) });
     return;
   }
 
+  // Said from here, so a choice just made reads as saving and not as waiting for a signal.
+  offlineStatus.setSaving(true);
   await readsSettled();
   const list = await cachedRead(accountKeys.trips, () => fetchTrips(), {
     authoritative: true,
     keepWith: async (value) => void (await device.write(accountKeys.trips, value).catch(() => false)),
   });
   if (!list.ok || !attached()) return;
-  const target = savedTripOf(list.value, localTodayIso(new Date(now())))?.tripId ?? null;
+  const today = localTodayIso(new Date(now()));
+  // Ended, deleted or left, as the server's own list says: the choice is forgotten.
+  if (chosen !== null && !list.value.some((trip) => trip.tripId === chosen && choiceHolds(trip, today))) {
+    chosen = null;
+    await adapter.setChosen(null, account);
+    offlineStatus.setChosen(null);
+  }
+  const target = savedTripOf(list.value, today, chosen)?.tripId ?? null;
   const dropOthers = async (...stay: (string | null)[]) => {
     for (const tripId of await device.tripIds()) {
       if (!stay.includes(tripId)) await device.dropTrip(tripId);
@@ -251,7 +269,6 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
   };
   // Said before the reads, so that what a screen reads of this trip meanwhile is kept too.
   await say(before);
-  offlineStatus.setSaving(true);
   await dropOthers(target, earlier);
 
   // Left to the registration on a page with no caches to fill.

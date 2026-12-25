@@ -62,26 +62,31 @@ function lacks({ trip, pages, files, full }: Missing): string {
 /**
  * **Whether this trip is saved for offline** (M70 D5): saving, saved with its
  * age, or not saved with what is missing and *Retry*. A trip still too far off to
- * be saved says from which day it is. Nothing for any other trip. `inMenu` draws
+ * be saved says from which day it is, and one chosen by hand with no signal that
+ * it waits for one. Nothing for any other trip. `inMenu` draws
  * *Retry* as an item of the menu it is in.
  */
 export function SavedStatus({ tripId, startDate, inMenu = false }: { tripId: string; startDate: string | null; inMenu?: boolean }) {
-  const { saved, saving } = useSyncExternalStore(offlineStatus.subscribe, offlineStatus.getSnapshot, offlineStatus.getSnapshot);
+  const { saved, chosen, saving } = useSyncExternalStore(offlineStatus.subscribe, offlineStatus.getSnapshot, offlineStatus.getSnapshot);
   const clock = useMinuteClock();
-  // Nothing is known before the device has been read.
-  if (clock === null || saved === null) return null;
+  const mine = chosen === tripId;
+  // Nothing is known before the device has been read. A choice made on a phone that has saved nothing is.
+  if (clock === null || (saved === null && !mine)) return null;
 
   let words: string | null = null;
   let retry = false;
-  const whole = saved.tripId === tripId && saved.confirmedAt !== null;
-  if (saved.target === tripId && saved.missing !== null) {
+  const whole = saved?.tripId === tripId && saved.confirmedAt !== null;
+  if (saved?.target === tripId && saved.missing !== null) {
     words = `! Not saved for offline: ${lacks(saved.missing)}`;
     retry = true;
   } else if (whole) {
     const since = Math.max(0, clock.at - saved.confirmedAt!);
     const days = Math.floor(since / DAY_MS);
     words = days >= 1 ? `! Saved ${count(days, "day", "days")} ago. Updating…` : `✓ Saved for offline · ${age(since)}`;
-  } else if (saved.target === tripId) {
+  } else if (mine) {
+    // A save that is not running and has not got it whole is waiting to reach the server.
+    words = saving ? "Saving for offline…" : "Not saved yet. Open Caesura with a signal.";
+  } else if (saved?.target === tripId) {
     words = saving ? "Saving for offline…" : null;
   } else {
     const from = savesFrom(startDate, localTodayIso(new Date(clock.at)));

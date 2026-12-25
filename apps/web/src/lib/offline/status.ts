@@ -35,6 +35,8 @@ export type SavedRecord = {
 export type OfflineSnapshot = {
   /** `null` until it has been read from the device or decided. */
   readonly saved: SavedRecord | null;
+  /** The trip chosen by hand (`chosenTrip.ts`); `undefined` until it has been read from the device. */
+  readonly chosen: string | null | undefined;
   /** A save is running. */
   readonly saving: boolean;
   /** Per trip: the OLDEST saved time among the entries answered from the device since the network last answered for it. */
@@ -49,7 +51,7 @@ export const NO_TRIP = "";
 /** A window event: the offline bar moved the pinned stack under it, which the trip header measured. */
 export const OFFLINE_BAR_RESIZED = "tc:offline-bar-resized";
 
-const EMPTY: OfflineSnapshot = { saved: null, saving: false, served: {}, held: false };
+const EMPTY: OfflineSnapshot = { saved: null, chosen: undefined, saving: false, served: {}, held: false };
 
 let snapshot: OfflineSnapshot = EMPTY;
 /** Per trip, the keys being shown from the device and when each was saved: `served` is the oldest. */
@@ -71,6 +73,9 @@ export const offlineStatus = {
   getSnapshot: (): OfflineSnapshot => snapshot,
   setSaved(saved: SavedRecord | null): void {
     set({ ...snapshot, saved });
+  },
+  setChosen(chosen: string | null): void {
+    if (snapshot.chosen !== chosen) set({ ...snapshot, chosen });
   },
   setSaving(saving: boolean): void {
     if (snapshot.saving !== saving) set({ ...snapshot, saving });

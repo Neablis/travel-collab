@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tripDetailFixture, historyFixture } from "@tc/factories";
+import { tripDetailFixture, historyFixture, uuidFrom } from "@tc/factories";
 import type { TripMemberProfile } from "@tc/contracts";
 
 // A15: TripHeader now reads useRouter() (for the delete toast's post-dismiss
@@ -10,6 +10,13 @@ import type { TripMemberProfile } from "@tc/contracts";
 const pushMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
+}));
+
+// The choice is read for real from `offlineStatus`; only the write is watched.
+const chooseTripMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/offline/chosenTrip", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/offline/chosenTrip")>()),
+  chooseTrip: chooseTripMock,
 }));
 
 const sendTripCommandMock = vi.fn();
@@ -82,6 +89,7 @@ import { EditorHost, useEditor } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
 import { tripCounts } from "./TripMetaPill";
 import { clearQueryCache } from "@/lib/queryCache";
+import { offlineStatus } from "@/lib/offline/status";
 import { setViewportMatches } from "../../../vitest.setup";
 
 // A15-fix regression probe: mounted alongside TripHeader under the same
@@ -558,6 +566,49 @@ describe("TripHeader — the phone date line (SPEC §23)", () => {
     // First day to last day, en dash, and no year — `formatTripDate`'s shape,
     // reached through the pill's function rather than restated here.
     expect(screen.getByTestId("trip-date-line").textContent).toBe("Sat, Oct 9 – Mon, Oct 11");
+  });
+});
+
+// M70 parts 6 and 7: how the trip is saved, and *Keep offline* by it.
+describe("TripHeader — saved for offline", () => {
+  beforeEach(() => {
+    chooseTripMock.mockReset();
+    offlineStatus.setSaved({ target: "x", tripId: "x", confirmedAt: Date.now(), missing: null });
+    offlineStatus.setChosen(null);
+  });
+  afterEach(() => {
+    setViewportMatches({});
+    act(() => offlineStatus.reset());
+  });
+
+  it("shows the status on a desktop, with Keep offline pressed once chosen", async () => {
+    await renderHeader();
+    expect(screen.getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep offline", pressed: false }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith("x");
+    act(() => offlineStatus.setChosen("x"));
+    await userEvent.click(screen.getByRole("button", { name: "Keep offline", pressed: true }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith(null);
+  });
+
+  it("has both in the phone's overflow menu", async () => {
+    setViewportMatches({ "(max-width: 767px)": true });
+    await renderHeader();
+    await userEvent.click(screen.getByRole("button", { name: "Trip actions" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Keep offline", checked: false }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith("x");
+  });
+
+  it("offers no Keep offline on a trip that has ended", async () => {
+    vi.mocked(fetchTripDetail).mockResolvedValueOnce({
+      ok: true,
+      value: tripDetailFixture({ tripId: "x", name: "Japan", days: [{ dayId: uuidFrom(1), activityIds: [], date: "2020-01-02", costSubtotal: 0 }] }),
+    });
+    await renderHeader();
+    expect(screen.getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Keep offline" })).toBeNull();
   });
 });
 

@@ -50,6 +50,12 @@ describe("SavedStatus", () => {
     expect(screen.getByText("Saves for offline when Caesura is opened from Mon, Jul 5")).toBeTruthy();
   });
 
+  it("says a choice made with no signal is waiting for one, on a phone that has saved nothing", () => {
+    offlineStatus.setChosen(TRIP);
+    render(<SavedStatus tripId={TRIP} startDate="2027-07-12" />);
+    expect(screen.getByText("Not saved yet. Open Caesura with a signal.")).toBeTruthy();
+  });
+
   it("saves again on Retry", async () => {
     show({ missing: { trip: true, pages: 0, files: 0 } });
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Retry" }));

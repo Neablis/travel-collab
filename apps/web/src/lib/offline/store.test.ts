@@ -1,16 +1,17 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tripDetailFixture } from "@tc/factories";
+import { tripDetailFixture, tripSummaryFactory } from "@tc/factories";
 import {
   SCHEMA_VERSION,
   memoryAdapter,
   openDeviceStore,
   openIndexedDbAdapter,
   shedDeviceCopy,
+  sweepExpired,
   wipeDeviceStore,
   type StoreAdapter,
 } from "@/lib/offline/store";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -61,6 +62,24 @@ describe.each(adapters)("the device store on %s", (_name, make) => {
     expect(await adapter.keys()).toEqual([]);
     await second.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
     expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
+  });
+
+  it("keeps the trip chosen by hand for its account, and empties it with the copy", async () => {
+    await openDeviceStore("acct-a", adapter);
+    await adapter.setChosen(TRIP, "acct-a");
+    expect(await adapter.chosen()).toBe(TRIP);
+    // Not the owner's to change, and gone when another account claims the copy.
+    await adapter.setChosen(null, "acct-b");
+    expect(await adapter.chosen()).toBe(TRIP);
+    await openDeviceStore("acct-b", adapter);
+    expect(await adapter.chosen()).toBeNull();
+  });
+
+  it("forgets the choice when it is handed back", async () => {
+    await openDeviceStore("acct-a", adapter);
+    await adapter.setChosen(TRIP, "acct-a");
+    await adapter.setChosen(null, "acct-a");
+    expect(await adapter.chosen()).toBeNull();
   });
 
   it("drops an entry saved under another schema version, and answers nothing for it", async () => {
@@ -221,6 +240,18 @@ describe("a database that does not answer as it should", () => {
     await adapter.setAccount("acct-a");
     (open.mock.results[0]!.value as IDBOpenDBRequest).result.close();
     expect(await adapter.account()).toBe("acct-a");
+  });
+});
+
+describe("sweeping the copy", () => {
+  it("leaves a trip chosen by hand, however far off", async () => {
+    const adapter = memoryAdapter();
+    const store = await openDeviceStore("acct", adapter);
+    await store.write(accountKeys.trips, [tripSummaryFactory.build({ tripId: TRIP, startDate: "2027-07-11", endDate: "2027-07-12" })]);
+    await store.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    await adapter.setChosen(TRIP, "acct");
+    await sweepExpired(store, { at: Date.parse("2027-06-11T12:00:00Z") });
+    expect(await store.tripIds()).toEqual([TRIP]);
   });
 });
 

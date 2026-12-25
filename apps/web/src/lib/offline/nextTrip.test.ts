@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { savedTripOf, savesFrom } from "./nextTrip";
+import { savedTripOf, savesFrom, unsavedTripDue } from "./nextTrip";
 
 const TODAY = "2027-06-10";
 const at = (day: number) => new Date(Date.UTC(2027, 5, 10 + day)).toISOString().slice(0, 10);
@@ -29,6 +29,37 @@ describe("savedTripOf", () => {
     ["none", [], null],
   ])("%s", (_name, trips, saved) => {
     expect(savedTripOf(trips, TODAY)?.tripId ?? null).toBe(saved);
+  });
+});
+
+describe("savedTripOf, chosen by hand", () => {
+  it.each([
+    ["far off", [trip("far", 30, 33), trip("near", 2)], "far", "far"],
+    ["undated", [trip("near", 2), trip("undated", null)], "undated", "undated"],
+    ["against one under way", [trip("now", -1, 2), trip("far", 30)], "far", "far"],
+    ["on its last day", [trip("mine", -3, 0), trip("near", 2)], "mine", "mine"],
+    ["ended, with another due: it takes over", [trip("mine", -5, -1), trip("near", 2)], "mine", "near"],
+    ["ended, with none due: it stays its 3 days", [trip("mine", -5, -1), trip("far", 30)], "mine", "mine"],
+    ["ended 4 days ago", [trip("mine", -6, -4)], "mine", null],
+    ["deleted", [{ ...trip("mine", 30), status: "deleted" as "active" | "deleted" }, trip("near", 2)], "mine", "near"],
+    ["left, so no longer listed", [trip("near", 2)], "mine", "near"],
+  ])("%s", (_name, trips, chosen, saved) => {
+    expect(savedTripOf(trips, TODAY, chosen)?.tripId ?? null).toBe(saved);
+  });
+});
+
+describe("unsavedTripDue", () => {
+  it.each([
+    ["a due trip against a chosen one", [trip("far", 30), trip("near", 2)], "far", ["near", 2, null]],
+    ["under way against a chosen one", [trip("far", 30), trip("now", -1, 2)], "far", ["now", -1, null]],
+    ["next after the one under way, kept by itself", [trip("now", -1, 2), trip("next", 3)], null, ["next", 3, "now"]],
+    ["two under way", [trip("older", -5, 2), trip("newer", -1, 2)], null, ["older", -5, null]],
+    ["the due one is the one kept", [trip("near", 2), trip("far", 30)], null, null],
+    ["another more than 7 days away", [trip("near", 2), trip("far", 8)], "near", null],
+    ["another that is over", [trip("near", 2), trip("done", -4, -1)], "near", null],
+  ])("%s", (_name, trips, chosen, expected) => {
+    const due = unsavedTripDue(trips, TODAY, chosen);
+    expect(due && [due.trip.tripId, due.startsIn, due.after?.tripId ?? null]).toEqual(expected);
   });
 });
 
