@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, request as forward, type Server } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
@@ -94,7 +95,7 @@ type App = Awaited<ReturnType<typeof forwarder>>;
 /** A dev user nobody else has: which trip is saved depends on every trip the account has. */
 async function signInAsNewUser(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
-  await signInAsDevUser(page, `cold${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+  await signInAsDevUser(page, `cold${randomUUID().replace(/-/g, "").slice(0, 12)}`);
   await page.close();
 }
 
