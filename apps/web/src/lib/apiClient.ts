@@ -171,7 +171,7 @@ export async function createTrip(input: {
     const data = (await res.json()) as { tripId: string };
     return { ok: true, value: data };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -190,7 +190,7 @@ export async function fetchTrips(): Promise<ApiResult<ListedTripSummary[]>> {
       ((data as { trips: unknown[] }).trips ?? []).map((t) => ListedTripSummary.parse(t)),
     );
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -218,7 +218,7 @@ export async function fetchTripHistory(tripId: string): Promise<ApiResult<TripHi
     const data = (await res.json()) as { history: unknown };
     return { ok: true, value: TripHistory.parse(data.history) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -241,7 +241,7 @@ export async function fetchTripEvents(
     }
     return { ok: true, value: TripEventsPage.parse(await res.json()) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -255,7 +255,7 @@ export async function fetchTripDetailAt(tripId: string, seq: number): Promise<Ap
     const data = (await res.json()) as { trip: unknown };
     return { ok: true, value: TripDetail.parse(data.trip) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -294,7 +294,7 @@ export async function sendTripCommand(
     const data = (await res.json()) as { detail: unknown; history: unknown };
     return { ok: true, value: parseOutcome(data) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -352,7 +352,7 @@ async function postBatch(
     const data = (await res.json()) as { detail: unknown; history: unknown };
     return { ok: true, value: parseOutcome(data) };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -377,7 +377,7 @@ export async function duplicateTrip(tripId: string): Promise<ApiResult<{ tripId:
     const data = (await res.json()) as { tripId: string };
     return { ok: true, value: data };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -436,7 +436,7 @@ export async function resetDemoData(): Promise<ApiResult<{ tripId: string }>> {
     const data = (await res.json()) as { tripId: string };
     return { ok: true, value: data };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   } finally {
     clearQueryCache();
   }
@@ -740,7 +740,7 @@ export async function fetchGuests(tripId: string): Promise<ApiResult<Guest[]>> {
     const res = await send({ path: `/api/v1/trips/${tripId}/guests` });
     return await readV1Json(res, (data) => Guest.array().parse((data as { items: unknown }).items));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -853,7 +853,7 @@ export async function fetchInviteLanding(token: string): Promise<ApiResult<Invit
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     return { ok: false, error: { status: res.status, message: data.error ?? res.statusText } };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -867,7 +867,7 @@ export async function fetchInvitePreview(token: string): Promise<ApiResult<TripP
     const res = await send({ path: `/api/invites/${encodeURIComponent(token)}/preview`, cache: "no-store" });
     return await readJson(res, (data) => TripPreview.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -882,7 +882,7 @@ export async function acceptInvite(token: string): Promise<ApiResult<{ tripId: s
     );
     return await readJson(res, (data) => ({ tripId: (data as { tripId: string }).tripId }));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1320,7 +1320,7 @@ export async function fetchTripShares(tripId: string): Promise<ApiResult<TripSha
       ((data as { shares: unknown[] }).shares ?? []).map((s) => TripShare.parse(s)),
     );
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1332,7 +1332,7 @@ export async function createTripShare(tripId: string): Promise<ApiResult<TripSha
     );
     return await readJson(res, (data) => TripShare.parse((data as { share: unknown }).share));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1344,7 +1344,7 @@ export async function revokeTripShare(tripId: string, shareId: string): Promise<
     );
     return await readJson(res, (data) => TripShare.parse((data as { share: unknown }).share));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1358,7 +1358,7 @@ export async function fetchSharedTrip(token: string): Promise<ApiResult<SharedTr
     const res = await send({ path: `/api/shares/${encodeURIComponent(token)}` });
     return await readJson(res, (data) => SharedTripView.parse((data as { trip: unknown }).trip));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1384,7 +1384,7 @@ export async function cloneSharedTrip(token: string): Promise<ApiResult<{ tripId
     );
     return await readJson(res, (data) => ({ tripId: (data as { tripId: string }).tripId }));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1431,7 +1431,7 @@ export async function fetchTripWeather(tripId: string, { today = false }: { toda
     const res = await send({ path: `/api/trips/${tripId}/weather${today ? "?today=1" : ""}` });
     return await readJson(res, (data) => TripWeatherResponse.parse(data).weather);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1470,7 +1470,7 @@ export async function fetchPreferences(): Promise<ApiResult<AccountPreferencesRe
       return { ...PreferencesResponse.parse(data), isAdmin: body.isAdmin === true };
     });
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1498,7 +1498,7 @@ export async function updatePreferences(
     );
     return await readJson(res, (data) => PreferencesResponse.parse(data).preferences);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1511,7 +1511,7 @@ export async function fetchSavedDays(): Promise<ApiResult<SavedDay[]>> {
       ((data as { savedDays: unknown[] }).savedDays ?? []).map((d) => SavedDay.parse(d)),
     );
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1528,7 +1528,7 @@ export async function createSavedDay(input: CreateSavedDayInput): Promise<ApiRes
     );
     return await readJson(res, (data) => SavedDay.parse((data as { savedDay: unknown }).savedDay));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1548,7 +1548,7 @@ export async function deleteSavedDay(savedDayId: string): Promise<ApiResult<{ ok
     );
     return await readJson(res, () => ({ ok: true as const }));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1576,7 +1576,7 @@ export async function insertSavedDay(
     );
     return await readJson(res, (data) => parseOutcome(data as { detail: unknown; history: unknown }));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1646,7 +1646,7 @@ export async function fetchSavedDay(
       };
     });
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1659,7 +1659,7 @@ export async function publishSavedDay(savedDayId: string): Promise<ApiResult<Sav
     );
     return await readJson(res, (data) => SavedDay.parse((data as { savedDay: unknown }).savedDay));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1672,7 +1672,7 @@ export async function unpublishSavedDay(savedDayId: string): Promise<ApiResult<S
     );
     return await readJson(res, (data) => SavedDay.parse((data as { savedDay: unknown }).savedDay));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1690,7 +1690,7 @@ export async function searchCities(q: string): Promise<ApiResult<CityMatch[]>> {
     const res = await send({ path: `/api/cities?q=${encodeURIComponent(q)}` });
     return await readJson(res, (data) => CitySearchResponse.parse(data).cities);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1704,7 +1704,7 @@ export async function searchPlaces(q: string): Promise<ApiResult<PlaceMatch[]>> 
     const res = await send({ path: `/api/places?q=${encodeURIComponent(q)}` });
     return await readJson(res, (data) => PlaceSearchResponse.parse(data).places);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1722,7 +1722,7 @@ export async function searchPlacesWithWorld(q: string): Promise<ApiResult<PlaceS
     const res = await send({ path: `/api/places?q=${encodeURIComponent(q)}&world=1` });
     return await readJson(res, (data) => PlaceSearchResponse.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1748,7 +1748,7 @@ export async function fetchNearbyStops(
     const res = await send({ path: `/api/trips/${tripId}/nearby-stops?${params.toString()}` });
     return await readJson(res, (data) => NearbyStopsResponse.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1794,7 +1794,7 @@ export async function searchPlaybooks(query: DiscoverSearch): Promise<ApiResult<
     const res = await send({ path: `/api/playbooks?${params.toString()}` });
     return await readJson(res, (data) => DiscoverResponse.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1804,7 +1804,7 @@ export async function fetchLeaderboard(): Promise<ApiResult<LeaderboardResponse>
     const res = await send({ path: "/api/playbooks/board" });
     return await readJson(res, (data) => LeaderboardResponse.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1814,7 +1814,7 @@ export async function fetchPublicProfile(userId: string): Promise<ApiResult<Publ
     const res = await send({ path: `/api/playbooks/profile/${encodeURIComponent(userId)}` });
     return await readJson(res, (data) => PublicProfileResponse.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1826,7 +1826,7 @@ export async function fetchReviews(savedDayId: string): Promise<ApiResult<SavedD
     const res = await send({ path: `/api/saved-days/${savedDayId}/reviews` });
     return await readJson(res, (data) => SavedDayReviewsResponse.parse(data));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1869,7 +1869,7 @@ export async function putReview(
       return { kind: "saved" as const, review: Review.parse(body.review), summary: ReviewSummary.parse(body.summary) };
     });
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1882,7 +1882,7 @@ export async function deleteReview(savedDayId: string): Promise<ApiResult<Review
     );
     return await readJson(res, (data) => ReviewSummary.parse((data as { summary: unknown }).summary));
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1904,7 +1904,7 @@ export async function createReport(input: CreateReportInput): Promise<ApiResult<
     );
     return await readJson(res, (data) => CreateReportResponse.parse(data).report);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1916,7 +1916,7 @@ export async function fetchAdminReports(
     const res = await send({ path: `/api/admin/reports?status=${encodeURIComponent(status)}` });
     return await readJson(res, (data) => AdminReportsResponse.parse(data).reports);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -1937,7 +1937,7 @@ export async function actOnReport(
     );
     return await readJson(res, (data) => AdminReportActionResponse.parse(data).report);
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -2437,7 +2437,7 @@ export async function askAssistant(
     if (err instanceof Error && err.name === "AbortError") {
       return { ok: false, error: { status: 0, message: "The answer was cancelled.", code: ASK_ABORTED_CODE } };
     }
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }
 
@@ -2576,6 +2576,6 @@ export async function applyAssistantProposal(
       },
     };
   } catch (err) {
-    return { ok: false, error: { status: 0, message: err instanceof Error ? err.message : "Network error" } };
+    return networkError(err);
   }
 }

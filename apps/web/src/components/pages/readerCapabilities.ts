@@ -1,6 +1,7 @@
 "use client";
 import type { WidgetContext } from "@tc/pages";
 import { usePhoneAsk } from "@/components/nav/phoneAsk";
+import { useSavedReader } from "./savedReader";
 
 /**
  * What this reader may do from a notebook beyond reading (M52 decision 20),
@@ -16,6 +17,8 @@ import { usePhoneAsk } from "@/components/nav/phoneAsk";
  */
 export function useReaderCapabilities(): Pick<WidgetContext, "canChat" | "chat" | "soloTrip"> {
   const entry = usePhoneAsk();
+  // The saved trip is a member's: a widget for members is there, saying it needs a connection.
+  const saved = useSavedReader() !== null;
   const soloTrip = entry?.soloTrip === true;
-  return { canChat: entry?.chat !== undefined || soloTrip, chat: entry?.chat?.messages ?? null, soloTrip };
+  return { canChat: saved || entry?.chat !== undefined || soloTrip, chat: entry?.chat?.messages ?? null, soloTrip };
 }

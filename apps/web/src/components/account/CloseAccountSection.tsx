@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { atRiskSentence, countAtRisk, type AtRisk } from "@/components/account/useSignOut";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Heading } from "@/components/ui/heading";
@@ -39,6 +40,13 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [risk, setRisk] = useState<AtRisk>(null);
+
+  // Asked before the confirm, not after: a closed account can send nothing.
+  async function ask() {
+    setRisk(await countAtRisk());
+    setConfirming(true);
+  }
 
   async function close() {
     setBusy(true);
@@ -84,14 +92,14 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
         </Text>
       ) : null}
       <div>
-        <Button variant="destructive" size="sm" data-testid="account-close" onClick={() => setConfirming(true)}>
+        <Button variant="destructive" size="sm" data-testid="account-close" onClick={() => void ask()}>
           Close account
         </Button>
       </div>
       {confirming ? (
         <ConfirmDialog
           title="Close your account?"
-          body={CLOSE_ACCOUNT_CONFIRM_BODY}
+          body={risk === null ? CLOSE_ACCOUNT_CONFIRM_BODY : `${atRiskSentence(risk, "Closing your account")} ${CLOSE_ACCOUNT_CONFIRM_BODY}`}
           confirmLabel="Close my account"
           busy={busy}
           onOpenChange={(open) => setConfirming(open)}

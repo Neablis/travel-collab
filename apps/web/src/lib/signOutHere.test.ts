@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tripDetailFixture } from "@tc/factories";
 import { memoryAdapter, openDeviceStore, openIndexedDbAdapter, type StoreAdapter } from "@/lib/offline/store";
@@ -31,6 +32,8 @@ async function keepATrip() {
 }
 
 beforeEach(() => {
+  // The page keeps one connection per factory: a fresh one, so a test that stubs `open` is asked to open.
+  globalThis.indexedDB = new IDBFactory();
   signedOutWith.length = 0;
   clearQueryCache();
 });
@@ -39,6 +42,7 @@ afterEach(() => {
   offlineStatus.reset();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("signOutHere and the device copy", () => {
@@ -55,11 +59,11 @@ describe("signOutHere and the device copy", () => {
     const store = await openDeviceStore("acct-a", memoryAdapter());
     await store.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
     attachDeviceStore(store);
-    offlineStatus.noteSaved(TRIP, 1);
+    offlineStatus.setSaved({ target: TRIP, tripId: TRIP, confirmedAt: 1, missing: null });
 
     signOutHere("u1");
 
-    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
+    expect(offlineStatus.getSnapshot().saved).toBeNull();
     const offline = await cachedRead(tripKeys.detail(TRIP), async () => ({ ok: false, error: { status: 0, message: "x" } }));
     expect(offline.ok).toBe(false);
   });
@@ -82,7 +86,8 @@ describe("signOutHere and the device copy", () => {
   });
 
   it("does not wait on an empty-out that never finishes", async () => {
-    adapter = openIndexedDbAdapter();
+    // What `signOut` reads afterwards is not this test's question, and must not be the hung database.
+    adapter = memoryAdapter();
     attachDeviceStore(await openDeviceStore("acct-a", memoryAdapter()));
     vi.useFakeTimers();
     // A request that never answers: a blocked database.

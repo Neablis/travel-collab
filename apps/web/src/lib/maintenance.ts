@@ -51,7 +51,13 @@ p{font-size:1.125rem;line-height:1.6;margin:0 0 .5rem}
 
 /** The 503 a request gets while maintenance is on: JSON for a machine route, the notice for anything else. */
 export function maintenanceResponse(pathname: string): Response {
-  const headers = { "Retry-After": RETRY_AFTER_SECONDS, "X-Robots-Tag": "noindex", "Cache-Control": "no-store" };
+  const headers = {
+    "Retry-After": RETRY_AFTER_SECONDS,
+    "X-Robots-Tag": "noindex",
+    "Cache-Control": "no-store",
+    // `public/sw.js` shows this answer instead of the saved trip, which a bare 503 gets.
+    "X-Caesura-Maintenance": "1",
+  };
   if (MACHINE_PATH.test(pathname)) return Response.json({ error: "maintenance" }, { status: 503, headers });
   return new Response(NOTICE, { status: 503, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
 }

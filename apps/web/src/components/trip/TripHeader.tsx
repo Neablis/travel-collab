@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Clock, MoreHorizontal } from "lucide-react";
 import { travellerIds, type TripAccess } from "@tc/contracts";
@@ -15,6 +15,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { useTrip } from "@/components/trip/context/TripProvider";
 import { useEditor } from "@/components/trip/context/EditorHost";
 import { tripSpend } from "@/lib/cost";
+import { OFFLINE_BAR_RESIZED } from "@/lib/offline/status";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { cn } from "@/lib/cn";
 import { useIsAbovePhone, useIsPhone } from "@/lib/useIsPhone";
@@ -34,6 +35,8 @@ import { AddCoverLine } from "@/components/cover/CoverMenu";
 import { COVER_BAND, coverIdentity, TripCoverBanner } from "./cover/TripCoverBanner";
 import { useTripCover } from "./cover/useTripCover";
 import { useTripSeed } from "./context/tripSeed";
+import { KeepOffline } from "@/components/offline/KeepOffline";
+import { SavedStatus } from "@/components/offline/SavedStatus";
 import { HOME_PATH } from "@/lib/homePath";
 import { memberRoleLabel } from "@/lib/tripRole";
 
@@ -136,6 +139,7 @@ export function TripHeader({
   const overflowAnchor = useRef<HTMLSpanElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const savedStatusId = useId();
   // *Add cover*, where focus goes once the band's *Remove* has taken the band away.
   const addCover = useRef<HTMLButtonElement>(null);
   // The cover whose removal the server refused, by what makes it that cover (`coverIdentity`): the
@@ -323,6 +327,9 @@ export function TripHeader({
     </>
   );
 
+  const firstDate = activeTrip.days.find((day) => day.date !== null)?.date ?? null;
+  const lastDate = [...activeTrip.days].reverse().find((day) => day.date !== null)?.date ?? null;
+
   // The phone row's `⋯` (M39 D6): what the desktop header lays out beside the
   // title. Undo and redo stay inside History (Mitchell, 2026-10-09), and the
   // post-change toast still offers an undo. The `span` is what History's
@@ -342,6 +349,8 @@ export function TripHeader({
           </Button>
         </MenuTrigger>
         <MenuContent
+          // Arrow keys reach items only: the saved status is plain text, so it is the menu's description.
+          aria-describedby={savedStatusId}
           onCloseAutoFocus={(event) => {
             const next = afterMenu.current;
             afterMenu.current = null;
@@ -356,6 +365,12 @@ export function TripHeader({
           {canEditBoard && <MenuItem onSelect={() => (afterMenu.current = "add")}>Add stop</MenuItem>}
           <MenuItem onSelect={() => (afterMenu.current = "history")}>History</MenuItem>
           <MenuItem onSelect={() => (afterMenu.current = "settings")}>Trip settings</MenuItem>
+          {isDemoTripId(tripId) ? null : (
+            <>
+              <KeepOffline tripId={tripId} endDate={lastDate} as="menuItem" />
+              <SavedStatus id={savedStatusId} tripId={tripId} startDate={firstDate} inMenu />
+            </>
+          )}
         </MenuContent>
       </Menu>
     </span>
@@ -708,6 +723,16 @@ export function TripHeader({
           </div>
         </div>
 
+        {/* On a phone it is in the `⋯` menu. Under the whole row, not in its left column: the action
+            cluster aligns to that column's end, which has to stay the title's row, and a line that
+            arrives late must not move Ask. */}
+        {!isPhone && !isDemoTripId(tripId) && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 max-md:hidden">
+            <KeepOffline tripId={tripId} endDate={lastDate} as="button" />
+            <SavedStatus tripId={tripId} startDate={firstDate} />
+          </div>
+        )}
+
         {/* The meta pill and the budget chip are one row, not one-per-column:
             Mitchell, preview feedback on PR #55 — "The Budget card should be
             same height, and aligned with the left side Date / Days / Stops /
@@ -994,8 +1019,11 @@ function useStickyStackHeight() {
     // Feature-detected: jsdom ships no ResizeObserver (PhoneTabBar's guard).
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
     observer?.observe(el);
+    // The offline bar coming or going moves this header without resizing it.
+    window.addEventListener(OFFLINE_BAR_RESIZED, sync);
     return () => {
       observer?.disconnect();
+      window.removeEventListener(OFFLINE_BAR_RESIZED, sync);
       root.style.removeProperty("--sticky-stack-height");
     };
   }, []);

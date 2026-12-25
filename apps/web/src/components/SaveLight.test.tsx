@@ -49,6 +49,32 @@ describe("SaveLightMark", () => {
     expect(screen.getByRole("status").textContent).toBe("All changes saved");
   });
 
+  // ADR-100: a board unit is kept while it is on its way, which is not worth saying. With no signal it is.
+  it("says nothing of a kept board unit until there is no signal", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct");
+    vi.spyOn(device, "deviceStore").mockResolvedValue({ adapter } as never);
+    renderLight(null);
+    await act(async () => void (await outbox.keep("unit:t:u", { path: "/p", method: "POST", headers: {}, body: "{}" }, {})));
+    expect(screen.getByRole("status").textContent).toBe("All changes saved");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    expect(screen.getByRole("status").textContent).toBe("Saved on this device");
+    online.mockRestore();
+    await act(async () => void (await outbox.drop("unit:t:u")));
+  });
+
+  it("does not say all is saved while a kept board unit has no sender here", async () => {
+    const adapter = memoryAdapter();
+    await adapter.setAccount("acct");
+    vi.spyOn(device, "deviceStore").mockResolvedValue({ adapter } as never);
+    renderLight(null);
+    await act(async () => void (await outbox.keep("unit:t:v", { path: "/p", method: "POST", headers: {}, body: "{}" }, {})));
+    act(() => outbox.release("unit:t:v"));
+    expect(screen.getByRole("status").textContent).toBe("Saved on this device");
+    await act(async () => void (await outbox.drop("unit:t:v")));
+  });
+
   // A refused write leaves the outbox for a record only its own page shows.
   it("counts writes waiting for a choice, rather than saying all is saved", async () => {
     renderLight(null);

@@ -14,6 +14,7 @@ import {
   refusal,
   retryFailedSends,
   send,
+  unitsAhead,
 } from "@/lib/net";
 import { pageFixture } from "@tc/factories";
 import { fetchTripDetail, setTripCover, setTripCoverFromUrl } from "@/lib/apiClient";
@@ -35,16 +36,46 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   clearQueryCache();
   clearSendFailures();
 });
 
 describe("send", () => {
-  it("resolves the path against the page origin and makes the one-argument call a bare read always made", async () => {
+  it("resolves the path against the page origin, giving a bare read a signal and nothing else", async () => {
     await send({ path: "/api/trips" });
-    expect(fetchMock.mock.calls).toEqual([[apiUrl("/api/trips")]]);
+    expect(fetchMock.mock.calls).toEqual([[apiUrl("/api/trips"), { signal: expect.any(AbortSignal) }]]);
     expect(new URL(apiUrl("/api/trips")).pathname).toBe("/api/trips");
+  });
+
+  it("ends a read that is never answered with a stated error", async () => {
+    const late = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(late.signal);
+    fetchMock.mockImplementation(
+      (_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(late.signal.reason as Error))),
+    );
+    let outcome = "still waiting";
+    void send({ path: "/api/trips" }).catch((err: unknown) => (outcome = networkError(err).error.message));
+    // Named as the browser's is; jsdom's own `DOMException` is no `Error`, which a browser's is.
+    late.abort(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(outcome).toBe("No connection. Try again once you are back online.");
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    timeout.mockRestore();
+  });
+
+  it("makes a unit wait when the browser's copy cannot say what is ahead of it", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        throw new DOMException("unreadable", "SecurityError");
+      },
+    });
+    const ahead = unitsAhead(TRIP, "unit-1");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await ahead).toBe(true);
+    vi.useRealTimers();
   });
 
   it("passes the rest of the request through to fetch untouched", async () => {
@@ -332,7 +363,7 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toHaveLength(1);
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     await send(PATCH(70), AFFECTS_COVER).catch(() => {});
-    expect(getSendFailures().map((failure) => failure.message)).toEqual(["", "offline"].map((m, i) => (i === 0 ? expect.any(String) : m)));
+    expect(getSendFailures().map((failure) => failure.message)).toEqual([expect.any(String), "No connection. Try again once you are back online."]);
   });
 
   // PR 897 review: the 30 failed, the 70 landed, and Retry put the 30 back over it.
@@ -580,7 +611,7 @@ describe("the idempotency key", () => {
 
   it("is not sent on a read", async () => {
     await send({ path: "/api/a" });
-    expect(fetchMock.mock.calls[0]).toEqual([apiUrl("/api/a")]);
+    expect(fetchMock.mock.calls[0]).toEqual([apiUrl("/api/a"), { signal: expect.any(AbortSignal) }]);
   });
 });
 
@@ -591,8 +622,8 @@ describe("networkError", () => {
     expect(await fetchTripDetail(TRIP)).toMatchObject({ ok: false, error: { status: 0, code: "unreadable" } });
   });
 
-  it("is status 0 with the error's message, or a stock one for a non-error", () => {
-    expect(networkError(new Error("offline"))).toEqual({ ok: false, error: { status: 0, message: "offline" } });
+  it("is status 0 with our own words, never the thrower's", () => {
+    expect(networkError(new TypeError("Failed to fetch"))).toEqual({ ok: false, error: { status: 0, message: "No connection. Try again once you are back online." } });
     expect(networkError("x")).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
   });
 });
@@ -694,6 +725,53 @@ describe("send with no signal", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // ADR-100 decision 1: what a replayed board unit's answer means.
+  describe("replaying a board unit", () => {
+    const keep = () =>
+      outbox.enqueue(
+        `unit:${TRIP}:u1`,
+        { path: `/api/trips/${TRIP}/commands/batch`, method: "POST", headers: {}, body: "{}" },
+        { account: "acct", family: "units", label: "Added Day 2" },
+      );
+
+    it("counts a change the server already has as landed, not as a conflict", async () => {
+      await keep();
+      setOnline(true);
+      answer(() => new Response(JSON.stringify({ error: "This change would have no effect.", code: "no-op" }), { status: 400 }));
+      await replayOutbox();
+      expect(writes()).toHaveLength(1);
+      expect(outbox.getSnapshot().pending).toEqual([]);
+      expect(getSendFailures()).toEqual([]);
+      expect(conflicts.getSnapshot()).toEqual([]);
+    });
+
+    it("says what was lost when the server refuses it, and makes no conflict of it", async () => {
+      await keep();
+      setOnline(true);
+      answer(() => new Response(JSON.stringify({ error: "Not a member of this trip.", code: "forbidden" }), { status: 403 }));
+      await replayOutbox();
+      expect(outbox.getSnapshot().pending).toEqual([]);
+      expect(getSendFailures()).toMatchObject([{ refused: true, message: "“Added Day 2” was not saved: Not a member of this trip." }]);
+      expect(conflicts.getSnapshot()).toEqual([]);
+    });
+
+    // The page that heard it may be gone before anyone read it (a phone discards a background tab).
+    it("keeps what was lost on the device until it is dismissed", async () => {
+      await keep();
+      setOnline(true);
+      answer(() => new Response(JSON.stringify({ error: "Not a member of this trip.", code: "forbidden" }), { status: 403 }));
+      await replayOutbox();
+      clearSendFailures();
+      await replayOutbox();
+      expect(getSendFailures()).toMatchObject([{ refused: true, message: "“Added Day 2” was not saved: Not a member of this trip." }]);
+      retryFailedSends();
+      await vi.waitFor(async () => expect(await outbox.losses()).toEqual([]));
+      clearSendFailures();
+      await replayOutbox();
+      expect(getSendFailures()).toEqual([]);
+    });
+  });
+
   it("leaves a write the table says nothing of to fail as it always did", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await expect(send({ path: "/api/account", method: "POST", body: "{}" }, { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT })).rejects.toThrow("Failed to fetch");
@@ -727,6 +805,22 @@ describe("send with no signal", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
       expect(writes()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Every edit on a held board asks for a replay; those must not push the next automatic try away.
+  it("waits no longer for its next try because it was asked to replay in between", async () => {
+    await caught(patch({ content: "typed" }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      answer(() => new Response("{}", { status: 503 }));
+      setOnline(true);
+      for (let i = 0; i < 6; i++) await replayOutbox();
+      const asked = writes().length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(writes()).toHaveLength(asked + 1));
     } finally {
       vi.useRealTimers();
     }
@@ -1014,6 +1108,64 @@ describe("send with no signal", () => {
     const err = await caught(typed({ content: "two" }));
     expect(networkError(err)?.error.code).toBe(QUEUED_CODE);
     await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+  });
+
+  /** A rename left on the device by an earlier page, which this one has not read yet. */
+  const keptRename = async () => {
+    await adapter.put({
+      key: `outbox:${pageKey}#1`,
+      value: { key: pageKey, seq: 1, rev: 1, account: "acct", family: "page", request: { path: `/api/trips/${TRIP}/pages/${PAGE}`, method: "PATCH", headers: {}, body: JSON.stringify({ title: "Old" }) }, queuedAt: 1 },
+      savedAt: 1,
+      schemaVersion: SCHEMA_VERSION,
+    });
+    outbox.stale();
+    setOnline(true);
+    answer(() => new Response(JSON.stringify({ page })));
+  };
+  const unreadable = () => new DOMException("tc-device", "UnknownError");
+
+  it("queues a rename behind a kept one when the queue could not be read", async () => {
+    await keptRename();
+    vi.spyOn(adapter, "keys").mockRejectedValueOnce(unreadable());
+    const err = await caught(patch({ title: "New" }));
+    expect(networkError(err).error.code).toBe(QUEUED_CODE);
+    await vi.waitFor(() => expect(outbox.getSnapshot().pending).toEqual([]));
+    expect(writes().map((_, i) => sentBody(i).title)).toEqual(["New"]);
+  });
+
+  it("fails a rename it can neither keep nor put in order, and still sends a document", async () => {
+    await keptRename();
+    const keys = vi.spyOn(adapter, "keys").mockRejectedValue(unreadable());
+    const err = await caught(patch({ title: "New" }));
+    expect(networkError(err).error.code).toBe(OFFLINE_REFUSED_CODE);
+    expect(writes()).toEqual([]);
+    expect(await caught(patch({ content: "typed", expectedUpdatedAt: "rev-1" }))).toBeNull();
+    expect(writes()).toHaveLength(1);
+    keys.mockRestore();
+  });
+
+  it("tries again after a queue it could not read", async () => {
+    await keptRename();
+    vi.useFakeTimers();
+    const keys = vi.spyOn(adapter, "keys").mockRejectedValue(unreadable());
+    await replayOutbox();
+    keys.mockRestore();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(PATCHED()).toHaveLength(1);
+  });
+
+  it("does not answer at once that a unit must wait, when the queue can no longer be read", async () => {
+    setOnline(true);
+    answer(() => new Response("{}"));
+    vi.useFakeTimers();
+    const keys = vi.spyOn(adapter, "keys").mockRejectedValue(unreadable());
+    let ahead: boolean | null = null;
+    void unitsAhead(TRIP, "unit-1").then((answer) => (ahead = answer));
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(ahead).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ahead).toBe(true);
+    keys.mockRestore();
   });
 
   it("drops another account's conflicts from memory when the copy changes hands", async () => {
