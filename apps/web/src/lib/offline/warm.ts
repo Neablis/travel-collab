@@ -249,6 +249,9 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
   // `onLine` is true on a weak signal and behind a captive portal.
   if (!list.ok) return recheck();
   if (!attached()) return;
+  // Read again: a choice made while the list was out is the one to judge, not the one before it.
+  chosen = await adapter.chosen();
+  offlineStatus.setChosen(chosen);
   const today = localTodayIso(new Date(now()));
   // Ended, deleted or left, as the server's own list says: the choice is forgotten.
   if (chosen !== null && !list.value.some((trip) => trip.tripId === chosen && choiceHolds(trip, today))) {

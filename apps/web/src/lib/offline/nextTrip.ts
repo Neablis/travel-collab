@@ -50,7 +50,7 @@ export type UnsavedDue<T> = {
   trip: T;
   /** Days until it starts; 0 or less once it has. */
   startsIn: number;
-  /** The trip under way, kept by itself, that this one is saved after. */
+  /** The trip under way, kept by itself and over before this one starts, that this one is saved after. */
   after: T | null;
 };
 
@@ -62,7 +62,9 @@ export function unsavedTripDue<T extends Listed>(trips: readonly T[], today: str
   if (trip === undefined) return null;
   const startsIn = days(today, trip.startDate!);
   const waits = startsIn > 0 && kept !== null && kept.tripId !== chosen && kept.startDate !== null && kept.startDate <= today;
-  return { trip, startsIn, after: waits && isDue(kept, today) ? kept : null };
+  // One that overlaps is replaced while still under way, so nothing is "saved after" it.
+  const after = waits && isDue(kept, today) && kept.endDate! < trip.startDate! ? kept : null;
+  return { trip, startsIn, after };
 }
 
 /** The day saving starts for a trip still further off than `SAVE_WITHIN_DAYS`, else `null`. */

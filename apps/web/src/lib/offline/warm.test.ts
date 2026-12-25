@@ -405,6 +405,22 @@ describe("keepSavedTrip", () => {
     expect(await record()).toMatchObject({ target: TRIP });
   });
 
+  // PR 917 review: the run that judged the old choice must not erase the new one.
+  it("keeps a choice made while the list was out, after the one before it was over", async () => {
+    const NEW = "33333333-3333-4333-8333-333333333333";
+    await adapter.setChosen(OTHER, "acct-a");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const list = [listed(OTHER, "2027-06-01", "2027-06-02"), listed(NEW, "2027-07-11", "2027-07-12")];
+    fetchTripsMock.mockImplementationOnce(async () => (await gate, ok(list)));
+    const running = keep();
+    await vi.waitFor(() => expect(fetchTripsMock).toHaveBeenCalled());
+    await adapter.setChosen(NEW, "acct-a");
+    release();
+    await running;
+    expect(await adapter.chosen()).toBe(NEW);
+  });
+
   it("saves again for a choice made while a save was running", async () => {
     fetchTripsMock.mockResolvedValue(ok([listed(TRIP, "2027-06-10", "2027-06-12"), listed(OTHER, "2027-07-11", "2027-07-12")]));
     let release!: () => void;
