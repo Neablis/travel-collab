@@ -102,11 +102,19 @@ function missingFor(tripId: string): Promise<string[]> {
   });
 }
 
-/** A trip under way with a notebook of its own, and that notebook's address. */
-async function tripUnderWay(context: BrowserContext, name: string): Promise<{ tripName: string; tripId: string; notebook: string }> {
+/**
+ * A trip under way with a notebook of its own, and that notebook's address. `seeded` lists the
+ * notebooks first: the server adds its own only to a trip that has none yet.
+ */
+async function tripUnderWay(
+  context: BrowserContext,
+  name: string,
+  { seeded = false } = {},
+): Promise<{ tripName: string; tripId: string; notebook: string }> {
   const page = await context.newPage();
   const tripName = e2eTripName(name);
   const tripId = await createMappedTrip(page, tripName, 3, { startDate: dateOnly(Date.now() - DAY) });
+  if (seeded) expect((await page.request.get(`/api/trips/${tripId}/pages`)).ok()).toBe(true);
   const created = await page.request.post(`/api/trips/${tripId}/pages`, {
     data: { title: "Packing", context: { tripId }, content: newPageDoc([{ type: "paragraph", content: [{ type: "text", text: "Bring a coat." }] }]) },
   });
@@ -143,6 +151,21 @@ async function expectSavedTrip(page: Page, address: string, tripName: string): P
   await expect.poll(() => new URL(page.url()).pathname).toBe(address === "/" ? "/home" : address);
 }
 
+type Notebook = { title: string; kind?: string; preview: { firstLine: string } };
+
+/** The trip's notebooks as the server lists them. */
+async function notebooksOf(context: BrowserContext, tripId: string): Promise<Notebook[]> {
+  const listed = await context.request.get(`/api/trips/${tripId}/pages`);
+  expect(listed.ok()).toBe(true);
+  return ((await listed.json()) as { pages: Notebook[] }).pages;
+}
+
+/** The open notebook shows its own words, not only its title; a long first line is listed cut short. */
+async function expectNotebook(page: Page, { title, preview }: Notebook): Promise<void> {
+  await expect(page.getByRole("heading", { name: title, level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText(preview.firstLine.replace(/…$/, ""))).toBeVisible();
+}
+
 /** The app itself, with a server behind it: its header has what the saved trip never does. */
 async function expectTheApp(page: Page, tripName: string): Promise<void> {
   await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
@@ -169,8 +192,12 @@ async function onPhone(browser: Browser, baseURL: string, body: (context: Browse
 
 test("from scratch with no signal: /, Home, the trip and a notebook page are the saved trip, and it leads back", async ({ browser, baseURL }) => {
   await onPhone(browser, baseURL!, async (context, app) => {
-    const { tripName, tripId, notebook } = await tripUnderWay(context, "ColdStart");
+    const { tripName, tripId, notebook } = await tripUnderWay(context, "ColdStart", { seeded: true });
     await openOnce(context, tripName, tripId);
+    // Every notebook is on the device once Home says so.
+    const home = await open(context, "/home");
+    await expect(home.getByTestId("next-trip-hero").getByText(/^✓ Saved for offline/)).toBeVisible({ timeout: 60_000 });
+    const notebooks = await notebooksOf(context, tripId);
     await goOffline(context, app);
 
     // `/` is where an install made before Home moved still starts.
@@ -179,6 +206,28 @@ test("from scratch with no signal: /, Home, the trip and a notebook page are the
       await expectSavedTrip(cold, address, tripName);
       await cold.close();
     }
+
+    const read = await open(context, `/trips/${tripId}`);
+    // Under way, the trip opens on its days.
+    for (const day of [1, 2, 3]) await expect(read.getByText(`Stop on day ${day}`, { exact: true })).toBeVisible();
+    await read.getByRole("button", { name: /Stop on day 2/ }).click();
+    await expect(read.getByText("Place 2", { exact: true })).toBeVisible();
+
+    // Under way, the Overview tab is Today.
+    await read.getByRole("tab", { name: "Overview" }).click();
+    await expectNotebook(read, notebooks.find((n) => n.title === "Today")!);
+
+    // Every notebook but the Overview, which the saved trip does not list.
+    const listed = notebooks.filter((n) => n.kind !== "overview");
+    expect(listed.length).toBeGreaterThan(1);
+    await read.getByRole("tab", { name: "Notebooks" }).click();
+    await expect(read.getByRole("tabpanel").getByRole("link")).toHaveText(listed.map((n) => n.title));
+    for (const entry of listed) {
+      await read.getByRole("tabpanel").getByRole("link", { name: entry.title, exact: true }).click();
+      await expectNotebook(read, entry);
+      await read.getByRole("link", { name: "All notebooks" }).click();
+    }
+    await read.close();
 
     const trip = await open(context, `/trips/${tripId}`);
     await trip.getByRole("tab", { name: "Notebooks" }).click();
