@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
-import { isOverviewPage, tripNow } from "@tc/pages";
+import { tripNow } from "@tc/pages";
 import { useTimeFormat } from "@/components/account/preferencesContext";
 import { PwaLockGate } from "@/components/PwaLockGate";
 import { SavedDays } from "@/components/offline/SavedDays";
@@ -239,10 +239,10 @@ function Overview({ trip, phase }: { trip: SavedTrip; phase: ReturnType<typeof t
   return pick.ok ? <SavedNotebook trip={trip} pageId={pick.page.id} /> : <Text variant="secondary">{pick.message}</Text>;
 }
 
-/** Every notebook but the Overview, which has its own tab. */
+/** Every notebook, the Overview too, as the app lists them: while a trip is under way the Overview tab is Today. */
 function NotebookList({ trip, listRef }: { trip: SavedTrip; listRef: Ref<HTMLUListElement> }) {
   if (!trip.pagesKept) return <Text variant="secondary">{NOT_KEPT}</Text>;
-  const pages = trip.pages.filter((page) => !isOverviewPage(page));
+  const { pages } = trip;
   if (pages.length === 0) return <Text variant="secondary">No notebooks are saved.</Text>;
   return (
     <ul ref={listRef} tabIndex={-1} className="flex flex-col">

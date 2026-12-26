@@ -137,6 +137,16 @@ describe("OfflineTrip", () => {
     expect(screen.getByRole("list").matches(":focus")).toBe(true);
   });
 
+  // Under way the Overview tab is Today, so the list is the only way to the Overview.
+  it("lists the Overview page with the other notebooks while the trip is under way, and opens it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-06-02T12:00:00"));
+    await draw({ status: "trip", userId: "dev-alice", trip: savedTripFixture([{ title: "Overview", kind: "overview" }, { title: "Packing" }]) });
+    await go("#notebooks");
+    await go(screen.getByRole("link", { name: "Overview" }).getAttribute("href")!);
+    expect(screen.getByRole("heading", { name: "Overview", level: 2 })).toBeTruthy();
+  });
+
   it("changes tab without adding a step for Back to walk", async () => {
     await draw(saved());
     const before = window.history.length;
