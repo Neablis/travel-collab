@@ -52,12 +52,6 @@ here two days later.
   next stop, a chat message that mentions you (already asked in *Trip chat follow-ups*), and live
   flight status (above).
 
-- **The trip works offline while you are on it (asked 2026-10-22).** Left out of M52 (decision 7),
-  and the stronger case of the two: roaming abroad is exactly when today's plan is most needed.
-  `sw.js` forbids a fetch listener today (`:5-19`), and its comments say offline needs its own ADR.
-  The smallest version is a read-only cache of an under-way trip's *During the trip* notebook and
-  today's stops, refreshed whenever the trip opens online.
-
 - **Real reviews replace the landing's sample ratings (asked 2026-10-20).** M51 gives the
   landing's sea of day cards sample ratings in `ratingLine`'s format (*★ 4.8 · 37 reviews*, about
   one in nine *"No reviews yet"*). That reverses M50 part 9's no-invented-rating call for the
@@ -88,23 +82,6 @@ here two days later.
   §6 leaves open: whether conversation text is stored at all, and how memory
   behaves on a shared trip. It depends on the eve port (the entry above), which is
   deferred.
-
-- **Reposition a playbook day's cover, as the trip band does (asked 2026-10-25).** Mitchell,
-  walking M49's preview: *"Is it expected i cant reposition the playbook covers?"*, then *"make it
-  a follow-up"*.
-  - **What exists.** M49 shipped *Reposition* for the trip cover only. `TripCover.position`
-    (0–100, default 50) came with migration 0068, and the trip band's drag mode lives in
-    `RepositionCover.tsx`, reached from the hidden cover menu of decision 10 as amended. The day
-    band uses the same `CoverMenu`, but it offers only *Change cover* and *Remove*.
-    Playbook-day covers are on the public API since 1.30.0 (`GET`/`PUT`/`PATCH`/`DELETE`
-    `/v1/playbooks/{playbookId}/cover`, author-only, position included); the day band's menu
-    is what still lacks *Reposition*.
-  - **The idea.** Put *Reposition* in the day band's menu, reuse the drag mode, and render the
-    saved position on every surface the day cover appears on.
-  - **Decisions it needs.** Whether the day cover's stored shape already carries `position`. If
-    it does not, this needs a migration and a contract change logged in
-    `docs/contracts/CHANGELOG.md`. Also whether choosing a new photo resets the position, as it
-    does for trips.
 
 - **Trip chat follow-ups from M46's preview walk (asked 2026-10-13).** Mitchell, testing PR 439:
   - **Link a notebook from a chat message.** *Shipped in PR 446 (2026-10-14), with people as
@@ -187,3 +164,8 @@ here two days later.
   deferred it ("share chip later"). The idea: render the chip and provider on the share page's
   stop rows from the field the API already sends, so no contract change. Never the code.
   Recorded in `docs/milestones/M44-a-stop-knows-what-was-booked.md` under Out of scope.
+
+- **Offer Retry after a refusal (asked 2026-12-22).** Mitchell decided for now that a write the
+  server refuses (a 4xx such as 403 or 422) rolls back and shows *Couldn't save* with no Retry;
+  Retry stays for a lost connection, 5xx, 408 and 429 (M69, ADR-099). The idea, to build later:
+  offer Retry after a refusal too, for the case where what caused it has since changed.
