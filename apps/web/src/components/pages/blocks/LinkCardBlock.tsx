@@ -12,6 +12,7 @@ import { tripKeys } from "@/lib/queryKeys";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { notebooksChanged } from "../useExternalInputs";
+import { useSavedReader } from "../savedReader";
 import { linkHref } from "./linkHref";
 
 // An internal link, as a small preview card (M30, ADR-056): what KIND of place
@@ -61,6 +62,10 @@ export function LinkCardBlock({
   interactive?: boolean;
 }) {
   const pathname = usePathname() ?? "";
+  const saved = useSavedReader() !== null;
+  // The saved trip opens its own notebooks, and nothing else in the app.
+  const href = !saved ? null : payload.to.kind === "notebook" ? `#notebooks/${payload.to.pageId}` : null;
+  const follows = saved ? href !== null : interactive && payload.to.kind !== "plain";
   const body = (
     <>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -68,29 +73,30 @@ export function LinkCardBlock({
         <span className="text-base font-semibold text-ink">{payload.title}</span>
         <span className="truncate text-sm text-slate">{payload.summary}</span>
       </span>
-      {interactive && payload.to.kind !== "plain" ? <ArrowRight aria-hidden className="size-4 shrink-0 text-slate" /> : null}
+      {follows ? <ArrowRight aria-hidden className="size-4 shrink-0 text-slate" /> : null}
     </>
   );
   const card = "my-1 flex items-center gap-3 rounded-md border border-hairline bg-surface px-3.5 py-3 no-underline";
-  // A target a public reader may not follow (M58): the label, and no arrow.
-  if (payload.to.kind === "plain") {
+  // `plain` is a target a public reader may not follow (M58): the label, and no arrow.
+  if (!follows || payload.to.kind === "plain") {
     return (
       <span className={card} data-testid="link-card">
         {body}
       </span>
     );
   }
-  if (!interactive) {
+  const live = cn(card, "transition-colors hover:border-border-strong hover:bg-moss focus-visible:outline-2 focus-visible:outline-brand");
+  if (href !== null) {
     return (
-      <span className={card} data-testid="link-card">
+      <a href={href} className={live} data-testid="link-card">
         {body}
-      </span>
+      </a>
     );
   }
   return (
     <Link
       href={linkHref(payload.to, tripId, pathname)}
-      className={cn(card, "transition-colors hover:border-border-strong hover:bg-moss focus-visible:outline-2 focus-visible:outline-brand")}
+      className={live}
       data-testid="link-card"
     >
       {body}
@@ -123,7 +129,10 @@ export function MissingNotebookBlock({
   const [isOwner, setIsOwner] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const saved = useSavedReader() !== null;
   useEffect(() => {
+    // Only an owner with a signal may add one, so the saved trip does not ask who this is.
+    if (saved) return;
     let live = true;
     void cachedRead(tripKeys.access(tripId), () => fetchTripAccess(tripId)).then((access) => {
       if (live) setIsOwner(access.ok && access.value.myRole === "owner");
@@ -131,7 +140,7 @@ export function MissingNotebookBlock({
     return () => {
       live = false;
     };
-  }, [tripId]);
+  }, [tripId, saved]);
 
   const add = () => {
     setAdding(true);

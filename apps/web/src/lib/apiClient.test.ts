@@ -797,6 +797,13 @@ describe("apiClient totality — no helper ever rejects", () => {
     await expect(fetch(apiUrl("/api/trips"))).rejects.toThrow();
   });
 
+  // Screens print `error.message` as it is (PR 912 review).
+  it("words a rejected fetch itself, never with the browser's message", async () => {
+    server.use(http.all("*", () => HttpResponse.error()));
+    const result = await fetchTripAccess(TRIP_ID);
+    expect(result).toEqual({ ok: false, error: { status: 0, message: "No connection. Try again once you are back online." } });
+  });
+
   it.each(Object.keys(FETCHING_HELPERS))(
     "%s resolves { ok: false, status: 0 } when the fetch rejects",
     async (name) => {

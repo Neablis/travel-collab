@@ -150,6 +150,7 @@ for collaboration later landing on a product people already want to join.
 | M67 | Plan retrieval embeds on our own box | **Proposed and scoped 2026-12-11 by Mitchell; placed after M65, ahead of M53; started the same day beside M65, which stays current.** Plan retrieval has been off since M59 (no OpenAI key, KI-2026-11-09-a). A Hugging Face TEI container on the box, shared by production and previews, embeds with whichever of bge-small-en-v1.5 and multilingual-e5-small wins the recall eval (bar 0.7); `day_embeddings` becomes `vector(384)` with `embedding_model` per row; the sweep runs every 15 minutes; OpenAI leaves the code. ADR-094; plan `docs/plans/2026-12-11-M67-plan-retrieval-embeds-on-our-own-box.md`, part 0 on `claude/happy-bohr-otd1pa`: `M67-plan-retrieval-embeds-on-our-own-box.md` |
 | M68 | The assistant plans a whole trip, and you see it before you take it | **Proposed 2026-12-12 by Mitchell; scoped the same day, moved ahead of M65; CLOSED 2026-12-19, gate 16 of 16, 12 boxes on Mitchell's word.** See *2026-12-12 — M68 scoped, ahead of M65*. From dogfooding an AI-planned two-week Tokyo trip on production. All ten decisions answered as recommended: the picker asks for anything else before the first turn, Stop (and Esc) keeps a partial proposal and a message typed mid-turn is held, a waiting proposal becomes the next turn's draft and shows as ghosts on the board, plan turns time every stop and cover every day in passes (16 steps against 8), a day is built fixed points → activities → meals → transit, a heuristic `tight-transfer` conflict, day headings back in the drawer, and plan cases in the eval. ADR-095 and ADR-096; 13 parts as one stack (eight at scoping, five added for cost; all merged through PR 861), plan `docs/plans/2026-12-12-M68-the-assistant-plans-a-whole-trip.md` (deleted at the close, 2026-12-19), part 0 on `claude/gracious-franklin-828qtd`: `M68-the-assistant-plans-a-whole-trip.md` |
 | M69 | A trip reads without signal, and a cover goes where you put it | **CLOSED 2026-12-24, gate 16 of 16; the offline phone check FAILED, accepted by Mitchell; M70 replaces the experience.** See *2026-12-20 — M69 minted and scoped*. `M69-a-trip-reads-without-signal.md` |
+| M70 | One trip, fully offline | **Asked 2026-12-23 by Mitchell after walking M69 on his phone; scoped 2026-12-24, every decision as recommended; placed after M69, beside M65, which stays current; reshaped by him the same day. Merged 2026-12-25 as `b39dfed8` (PR 918); CLOSED 2026-12-26, gate 20 of 20.** With no signal the app opens a small separate view of one saved trip: overview, days, notebooks. Unsent edits are kept on the device first, then the service worker answers page loads (ADR-100, amending ADR-098). When the signal drops in the open app, a bar offers a button and nothing switches by itself. A trip under way or starting within 7 days is saved from any screen, or another chosen with *Keep offline*, with a checked status and its age, and the app lock opens on the phone. Eight parts as one stack, with a phone check after part 4; part 0 on `claude/m70-plan`: `M70-one-trip-fully-offline.md` |
 
 *A closed milestone's row is its gate, one line and its file. The longer rows
 they carried until 2026-11-01 are verbatim in `decisions-archive.md`, under
@@ -262,6 +263,28 @@ of this file.
 - **2026-08-08, 2026-08-14, 2026-08-25, 2026-08-26** — the superseded reorders and M10's reopened gate, and the placement paragraphs for M26 to M28: *Moved out of README.md on 2026-09-30*, at the end
 - **Current-milestone placements, M14 to M34**: *Moved out of README.md on 2026-10-11*, at the end
 - **Table rows for closed milestones**, as they stood before the 2026-11-01 pass: *Moved out of README.md on 2026-11-01*, at the end
+
+### 2026-12-24 — M70 reshaped: a small offline view, not the whole app
+
+Parts 1 and 2 were built, and offline still had not worked end to end on Mitchell's phone. He changed
+the shape: *"a skimmed down offline experience where we just show what we have when offline"*, a
+separate view of the next trip with its overview, days and notebooks, no AI ask and no maps. And
+when the signal drops in the open app, nothing switches by itself: a bar offers a button. Parts 3 to 7
+were re-planned. Measured, the small view needs about 50 saved files (2.3 MB) against 307 (12.6 MB).
+Order unchanged.
+
+He then answered the two questions this left. Which trip is saved: *within 7 days + manual*, with a
+warning about another trip, not the recommended *always the next trip*; that added a part, so there
+are eight. A link tapped with no signal: the page stays.
+
+### 2026-12-24 — M70 scoped, beside M65
+
+**Asked 2026-12-23, answered 2026-12-24.** M69's offline reading failed on Mitchell's phone: the app
+could not open with no signal, and most trips listed on Home would not open. He proposed keeping one
+active trip in full instead, with a sign that it is ready. The proposal was accepted as a whole, and
+four open choices (the app lock, Unsplash covers, a chosen trip against one about to start, which
+phones must pass) were answered as recommended. It reverses the *no fetch listener* rule, with the
+condition in ADR-100 decision 1. Order: M65 (walk) → M69 (close) → M70.
 
 ### 2026-12-20 — M69 minted and scoped, beside M65
 

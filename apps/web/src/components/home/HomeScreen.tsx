@@ -19,6 +19,7 @@ import { NextTripHeroSkeleton, TripGridSkeleton } from "@/components/home/HomeSk
 import { RegionError } from "@/components/ui/skeleton";
 import { TripCard } from "@/components/home/TripCard";
 import { TripSection } from "@/components/home/TripSection";
+import { UnsavedTripWarning } from "@/components/offline/UnsavedTripWarning";
 import { NewTripWizard, focusNewTripPage, type KeyedHandOff } from "@/components/home/NewTripWizard";
 import { FirstTripStart } from "@/components/home/FirstTripStart";
 import { NextTripPrompt } from "@/components/home/NextTripPrompt";
@@ -772,6 +773,8 @@ export function HomeScreen({ initialTrips = null, initialToday = null }: HomeScr
           // closed the sheet and then did nothing would be worse than none.
           {...(trips === null ? {} : { onImportFile: () => importPicker.current?.pick() })}
         />
+
+        <UnsavedTripWarning trips={visibleTrips} today={dateIso} />
 
         {/* **The two regions Home paints before its list lands** — M26 link 7,
             §3b, `LOAD_PLAN.home`. Before this the page drew its date line, its

@@ -14,6 +14,7 @@ export function ConfirmDialog({
   title,
   body,
   confirmLabel,
+  cancelLabel = "Cancel",
   busy,
   onOpenChange,
   onConfirm,
@@ -21,6 +22,7 @@ export function ConfirmDialog({
   title: string;
   body: string;
   confirmLabel: string;
+  cancelLabel?: string;
   busy: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -37,7 +39,7 @@ export function ConfirmDialog({
       <Text variant="secondary">{body}</Text>
       <DialogFooter>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => openChange(false)}>
-          Cancel
+          {cancelLabel}
         </Button>
         <Button variant="destructive" size="sm" disabled={busy} onClick={onConfirm}>
           {confirmLabel}

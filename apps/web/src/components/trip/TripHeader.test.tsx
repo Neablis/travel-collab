@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tripDetailFixture, historyFixture } from "@tc/factories";
+import { tripDetailFixture, historyFixture, uuidFrom } from "@tc/factories";
 import type { TripMemberProfile } from "@tc/contracts";
 
 // A15: TripHeader now reads useRouter() (for the delete toast's post-dismiss
@@ -10,6 +10,13 @@ import type { TripMemberProfile } from "@tc/contracts";
 const pushMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
+}));
+
+// The choice is read for real from `offlineStatus`; only the write is watched.
+const chooseTripMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/offline/chosenTrip", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/offline/chosenTrip")>()),
+  chooseTrip: chooseTripMock,
 }));
 
 const sendTripCommandMock = vi.fn();
@@ -81,6 +88,7 @@ import { TripProvider, useTrip } from "@/components/trip/context/TripProvider";
 import { EditorHost, useEditor } from "@/components/trip/context/EditorHost";
 import { TripHeader } from "./TripHeader";
 import { tripCounts } from "./TripMetaPill";
+import { offlineStatus } from "@/lib/offline/status";
 import { clearQueryCache } from "@/lib/queryCache";
 import { setViewportMatches } from "../../../vitest.setup";
 
@@ -561,6 +569,53 @@ describe("TripHeader — the phone date line (SPEC §23)", () => {
   });
 });
 
+// M70 parts 6 and 7: how the trip is saved, and *Keep offline* by it.
+describe("TripHeader — saved for offline", () => {
+  beforeEach(() => {
+    chooseTripMock.mockReset();
+    offlineStatus.setSaved({ target: "x", tripId: "x", confirmedAt: Date.now(), missing: null });
+    offlineStatus.setChosen(null);
+  });
+  afterEach(() => {
+    setViewportMatches({});
+    act(() => offlineStatus.reset());
+  });
+
+  it("shows the status on a desktop, with Keep offline pressed once chosen", async () => {
+    await renderHeader();
+    expect(screen.getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep offline", pressed: false }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith("x");
+    act(() => offlineStatus.setChosen("x"));
+    await userEvent.click(screen.getByRole("button", { name: "Keep offline", pressed: true }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith(null);
+  });
+
+  it("has both in the phone's overflow menu", async () => {
+    setViewportMatches({ "(max-width: 767px)": true });
+    await renderHeader();
+    await userEvent.click(screen.getByRole("button", { name: "Trip actions" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Keep offline", checked: false }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith("x");
+    act(() => offlineStatus.setChosen("x"));
+    await userEvent.click(screen.getByRole("button", { name: "Trip actions" }));
+    await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitemcheckbox", { name: "Keep offline", checked: true }));
+    expect(chooseTripMock).toHaveBeenLastCalledWith(null);
+  });
+
+  it("offers no Keep offline on a trip that has ended", async () => {
+    vi.mocked(fetchTripDetail).mockResolvedValueOnce({
+      ok: true,
+      value: tripDetailFixture({ tripId: "x", name: "Japan", days: [{ dayId: uuidFrom(1), activityIds: [], date: "2020-01-02", costSubtotal: 0 }] }),
+    });
+    await renderHeader();
+    expect(screen.getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Keep offline" })).toBeNull();
+  });
+});
+
 // M39 D6 (KI-2026-09-24-i): below 768px the pinned header is one row, and what
 // the desktop lays out beside the title is behind its `⋯`. Driven through the
 // menu, because the claim is that each item reaches what it names. Where the
@@ -575,6 +630,14 @@ describe("TripHeader — the phone's overflow menu (M39 D6)", () => {
     return screen.findByRole("menu");
   };
   const itemNames = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((item) => item.textContent);
+
+  // Arrow keys reach items only, so plain text in a menu is read only as its description (PR 916 review).
+  it("describes the menu with whether the trip is saved", async () => {
+    offlineStatus.setSaved({ target: "x", tripId: "x", confirmedAt: Date.now(), missing: null });
+    await renderHeader();
+    await openMenu();
+    expect(screen.getByRole("menu", { description: /^✓ Saved for offline/ })).toBeTruthy();
+  });
 
   it("holds Add stop, History and Trip settings, and each opens what it names", async () => {
     const { getEditorState } = await renderHeader();

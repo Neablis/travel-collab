@@ -20,7 +20,7 @@ import { CloseAccountSection } from "./CloseAccountSection";
 import { Text } from "@/components/ui/text";
 import type { AccountPlanChoice, AccountPlanState } from "@/lib/accountPlan";
 import { HOME_PATH } from "@/lib/homePath";
-import { signOutHere } from "@/lib/signOutHere";
+import { useSignOut } from "@/components/account/useSignOut";
 import { send } from "@/lib/net";
 
 // SPEC §34.4 — Account is a page with tabs, not a Sheet.
@@ -195,6 +195,7 @@ export function AccountScreen() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const user = useSessionUser();
+  const { signOut, dialog: signOutDialog } = useSignOut(user?.id ?? null);
   const tab = accountTabFrom(searchParams.get("tab"));
   const [revokedTimes, setRevokedTimes] = useState(0);
 
@@ -296,13 +297,12 @@ export function AccountScreen() {
             variant="secondary"
             size="touch"
             data-testid="account-sign-out"
-            onClick={() => {
-              // The one sign-out: it also empties the device copy, as `AccountMenu`'s does.
-              signOutHere(user?.id);
-            }}
+            // The one sign-out, as `AccountMenu`'s: it asks about unsent changes, then empties the device copy.
+            onClick={signOut}
           >
             Sign out
           </Button>
+          {signOutDialog}
         </div>
       </div>
     </PageContainer>

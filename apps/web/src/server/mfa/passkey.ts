@@ -10,8 +10,9 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
-import { decodeClientDataJSON, isoBase64URL } from "@simplewebauthn/server/helpers";
+import { cose, decodeClientDataJSON, decodeCredentialPublicKey, isoBase64URL } from "@simplewebauthn/server/helpers";
 import { publicOrigin } from "@/lib/deployment/env";
+import type { DevicePasskey } from "@/lib/mfaWire";
 import { digestsMatch, keyedDigest } from "@/server/secrets/keyedDigest";
 
 // WebAuthn for the second step (ADR-092, M62 D10). No database in this file: the
@@ -19,6 +20,12 @@ import { digestsMatch, keyedDigest } from "@/server/secrets/keyedDigest";
 // tested here is the ceremony.
 
 const RP_NAME = "Caesura";
+
+// ES256, EdDSA and RS256: what a browser can check by itself, which the app lock
+// does with no server (`lib/pwaLock.ts`). The library's own list puts ML-DSA
+// first, which no browser's WebCrypto here reads. ES256 leads: older browsers'
+// WebCrypto has no Ed25519, and a key that can do both should make this one.
+const PASSKEY_ALGORITHMS = [cose.COSEALG.ES256, cose.COSEALG.EdDSA, cose.COSEALG.RS256];
 
 /**
  * The deployment's own host, so a passkey made on production never unlocks a
@@ -109,6 +116,7 @@ export async function registrationOptions(
     userID: createHash("sha256").update(`caesura-passkey-user|${user.id}`).digest(),
     userName: user.label,
     attestationType: "none",
+    supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
     excludeCredentials: existing.map((p) => ({ id: p.credentialId, transports: p.transports ?? undefined })),
     // Biometric unlock is the point (M62 D3a): the authenticator must verify the person.
     authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
@@ -155,6 +163,8 @@ export async function verifyRegistration(
       expectedOrigin: publicOrigin(),
       expectedRPID: rpId(),
       requireUserVerification: true,
+      // Offered is not enforced: without the list the library takes its own.
+      supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
     });
     if (!result.verified) return null;
     const { credential } = result.registrationInfo;
@@ -250,4 +260,24 @@ export async function verifyAuthentication(
   } catch {
     return null;
   }
+}
+
+/**
+ * A stored passkey's public key as a JWK, so the browser can check a signature
+ * without a CBOR reader (M70 part 8, `lib/pwaLock.ts`). Null for a key of a kind
+ * no registration here asks for.
+ */
+export function devicePasskeyOf(passkey: StoredPasskey): DevicePasskey | null {
+  const key = decodeCredentialPublicKey(isoBase64URL.toBuffer(passkey.publicKey));
+  const alg = key.get(cose.COSEKEYS.alg);
+  const part = (bytes: Uint8Array | undefined) => isoBase64URL.fromBuffer(bytes as Uint8Array<ArrayBuffer>);
+  let jwk: JsonWebKey;
+  if (alg === cose.COSEALG.ES256 && cose.isCOSEPublicKeyEC2(key)) {
+    jwk = { kty: "EC", crv: "P-256", x: part(key.get(cose.COSEKEYS.x)), y: part(key.get(cose.COSEKEYS.y)) };
+  } else if (alg === cose.COSEALG.RS256 && cose.isCOSEPublicKeyRSA(key)) {
+    jwk = { kty: "RSA", n: part(key.get(cose.COSEKEYS.n)), e: part(key.get(cose.COSEKEYS.e)) };
+  } else if (alg === cose.COSEALG.EdDSA && cose.isCOSEPublicKeyOKP(key)) {
+    jwk = { kty: "OKP", crv: "Ed25519", x: part(key.get(cose.COSEKEYS.x)) };
+  } else return null;
+  return { credentialId: passkey.credentialId, alg, jwk, transports: requestTransports(passkey.transports) };
 }

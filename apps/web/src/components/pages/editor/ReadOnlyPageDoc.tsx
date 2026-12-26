@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, createContext, useContext, type ReactNode } from "react";
 import type {
   PageDoc,
   PageInlineNode,
@@ -34,6 +34,39 @@ import type { AccentTable, PublicDoc, PublicDocNode, PublicRepeatNode, PublicRep
 // error state.
 
 const PLACEHOLDER_LABEL = "Something newer is here";
+
+/**
+ * What a caller that holds the trip draws in place of the titles (M70): a
+ * widget, and an authored repeat's lines. With none, both stay as above.
+ */
+export type ReadOnlyWidgets = {
+  widget: (name: string, params: Record<string, unknown>) => ReactNode;
+  repeat: (name: string, params: Record<string, unknown>) => ReactNode;
+};
+
+const Widgets = createContext<ReadOnlyWidgets | null>(null);
+
+function Widget({ node }: { node: Extract<PageInlineNode, { type: "macro" }> }) {
+  const draw = useContext(Widgets);
+  if (draw !== null) return <>{draw.widget(node.attrs.name, node.attrs.params)}</>;
+  // A name this build does not register gets the same words the unknown
+  // node below does, not its identifier.
+  return <span className="rounded bg-moss px-1 text-sm">{getMacro(node.attrs.name)?.title ?? PLACEHOLDER_LABEL}</span>;
+}
+
+function Repeat({ node }: { node: Extract<PageNode, { type: "repeat" }> }) {
+  const draw = useContext(Widgets);
+  if (draw !== null) return <>{draw.repeat(node.attrs.name, node.attrs.params)}</>;
+  const over = repeatOver(node.attrs.name);
+  return (
+    <div className="my-2 rounded border border-dashed border-border-strong px-2 py-1">
+      <p className="text-sm text-slate">{over ? repeatLabel(over, null) : PLACEHOLDER_LABEL}</p>
+      <p>
+        <InlineNodes nodes={node.content} />
+      </p>
+    </div>
+  );
+}
 
 // A node the editor's schema has no definition for — either a genuinely
 // unrecognised type (decision 3's `unknown`) or a known-to-us type with no
@@ -114,9 +147,7 @@ function renderInline(node: PageInlineNode): ReactNode {
     case "hardBreak":
       return <br />;
     case "macro":
-      // A name this build does not register gets the same words the unknown
-      // node below does, not its identifier.
-      return <span className="rounded bg-moss px-1 text-sm">{getMacro(node.attrs.name)?.title ?? PLACEHOLDER_LABEL}</span>;
+      return <Widget node={node} />;
     case "unknown":
       return <span className="text-sm text-slate">[{PLACEHOLDER_LABEL}]</span>;
     default: {
@@ -179,20 +210,11 @@ function renderBlock(node: PageNode): ReactNode {
     }
     case "macro":
       return <p>{renderInline(node)}</p>;
-    // An authored repeat, unresolved like every widget here: what it repeats
-    // over, then its template once. It printed the STORED name (`day.rows`)
-    // while no editor could mount one; that is raw syntax on the screen.
-    case "repeat": {
-      const over = repeatOver(node.attrs.name);
-      return (
-        <div className="my-2 rounded border border-dashed border-border-strong px-2 py-1">
-          <p className="text-sm text-slate">{over ? repeatLabel(over, null) : PLACEHOLDER_LABEL}</p>
-          <p>
-            <InlineNodes nodes={node.content} />
-          </p>
-        </div>
-      );
-    }
+    // An authored repeat, unresolved unless the caller writes it: what it
+    // repeats over, then its template once. It printed the STORED name
+    // (`day.rows`) while no editor could mount one; that is raw syntax on the screen.
+    case "repeat":
+      return <Repeat node={node} />;
     case "blockquote":
       return (
         <blockquote>
@@ -230,11 +252,13 @@ function renderBlock(node: PageNode): ReactNode {
   }
 }
 
-export function ReadOnlyPageDoc({ doc }: { doc: PageDoc }) {
+export function ReadOnlyPageDoc({ doc, widgets = null }: { doc: PageDoc; widgets?: ReadOnlyWidgets | null }) {
   return (
-    <div className="tc-page-editor" data-testid="read-only-page">
-      <Blocks nodes={doc.content} />
-    </div>
+    <Widgets.Provider value={widgets}>
+      <div className="tc-page-editor" data-testid="read-only-page">
+        <Blocks nodes={doc.content} />
+      </div>
+    </Widgets.Provider>
   );
 }
 

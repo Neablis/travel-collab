@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { tripDetailFixture } from "@tc/factories";
-import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
+import { openDeviceStore, openIndexedDbAdapter, SCHEMA_VERSION } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +56,17 @@ describe("CloseAccountSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close my account" }));
     await waitFor(() => expect(signOut).toHaveBeenCalled());
     expect(calls).toEqual([{ url: "/api/account/close", method: "POST" }]);
+  });
+
+  // Closing wipes this device, so what it holds unsaved is said before the person agrees.
+  it("says in the confirm that closing deletes the changes this device has not saved", async () => {
+    const adapter = await keepATripOnDevice();
+    await adapter.put({ key: "conflict:one", value: {}, savedAt: 1, schemaVersion: SCHEMA_VERSION }, "acct-a");
+    render(<CloseAccountSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Close account" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/1 change hasn't been saved.*Closing your account deletes it/);
+    await adapter.remove(["conflict:one"]);
   });
 
   it("empties the trips kept on this device before it signs out", async () => {

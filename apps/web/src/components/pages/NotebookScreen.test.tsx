@@ -1095,7 +1095,7 @@ describe("NotebookScreen's reads and what a trip's warm fills", () => {
       await warmSteps[row.family]?.(TRIP_ID, async (key) => {
         filled.push(key);
         return { ok: false, error: { status: 0, message: "not read here" } };
-      });
+      }, async () => undefined);
     }
     const screenKeys = asked.filter((key) => key.startsWith(tripKeys.all(TRIP_ID)));
     expect(screenKeys.length).toBeGreaterThan(0);

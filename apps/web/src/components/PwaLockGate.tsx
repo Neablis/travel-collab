@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Fingerprint, Lock, LockOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,17 +10,21 @@ import type { MfaStatusResponse } from "@/lib/mfaWire";
 import { isStandalone } from "@/lib/installPrompt";
 import {
   isPastIdle,
+  keepDevicePasskeys,
   lastActiveAt,
   lockSetting,
   onLockSettingChange,
+  onPasskeysChanged,
   recordActivity,
   releaseEarlyLock,
   setLockSetting,
   unlockWithPasskey,
 } from "@/lib/pwaLock";
-import { signOutHere } from "@/lib/signOutHere";
+import { useSignOut } from "@/components/account/useSignOut";
 import { cn } from "@/lib/cn";
 import { send } from "@/lib/net";
+import { deviceCopy } from "@/lib/offline/device";
+import { defaultAdapter } from "@/lib/offline/store";
 
 // The installed app's idle lock (M62 D3b, `lib/pwaLock.ts`). The app stays
 // mounted under the lock, only `inert`, so whatever was open is still there,
@@ -63,14 +67,24 @@ async function accountHasPasskey(): Promise<boolean | null> {
   }
 }
 
-/** Covers the app with a lock screen once the installed app has sat idle past this device's setting. */
+/** When this device last saw use: in storage, or, for what the device's own check opened, the later of that and `onDevice`. */
+const lastSeen = (onDevice: number | null) => (onDevice === null ? lastActiveAt() : Math.max(lastActiveAt() ?? 0, onDevice));
+
+/**
+ * Covers the app with a lock screen once the installed app has sat idle past this
+ * device's setting. With a setting chosen it asks the server on mount whether the
+ * account still has a passkey; with no answer the setting stands.
+ */
 export function PwaLockGate({
   signedIn,
   userId,
+  opensOnDevice = false,
   children,
 }: {
   signedIn: boolean;
   userId: string | null;
+  /** The saved trip's alone: with no server, a passkey checked on the device opens it. */
+  opensOnDevice?: boolean;
   children: React.ReactNode;
 }) {
   const [watching, setWatching] = useState(false);
@@ -83,11 +97,39 @@ export function PwaLockGate({
   // lock on in Account takes hold without a relaunch.
   const [settingChanges, setSettingChanges] = useState(0);
   const lastRecorded = useRef(0);
+  // Set while what is open was opened by the device's own check: its use is timed
+  // here, never in storage, so the app behind stays idle and asks the server.
+  const openedOnDevice = useRef<number | null>(null);
   const lockScreen = useRef<HTMLDivElement>(null);
   const unlockButton = useRef<HTMLButtonElement>(null);
   const focusBeforeLock = useRef<Element | null>(null);
+  const { signOut, dialog: signOutDialog } = useSignOut(userId);
 
   useEffect(() => onLockSettingChange(() => setSettingChanges((n) => n + 1)), []);
+
+  // While there is a lock here, the keys that open it with no signal are kept fresh.
+  // Again when the copy attaches (before that there is nobody to keep them for), when a
+  // passkey changes here, and when the app comes back to the front or to a signal:
+  // an installed app is resumed for days without a reload.
+  const copy = useSyncExternalStore(deviceCopy.subscribe, deviceCopy.getVersion, deviceCopy.getVersion);
+  useEffect(() => {
+    if (!signedIn || userId === null || !isStandalone(window)) return;
+    const refresh = () => {
+      if (lockSetting() !== "off") void keepDevicePasskeys(userId, defaultAdapter());
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    refresh();
+    const unsubscribe = onPasskeysChanged(refresh);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [signedIn, userId, settingChanges, copy]);
 
   // A layout effect, so a cold start past the idle time locks before the first
   // client frame rather than after it.
@@ -101,7 +143,7 @@ export function PwaLockGate({
     }
     // Locked at once if it was closed past its time, before the check below
     // answers: the app must not show for the length of a request.
-    const pastIdle = isPastIdle(lockSetting(), lastActiveAt(), Date.now());
+    const pastIdle = isPastIdle(lockSetting(), lastSeen(openedOnDevice.current), Date.now());
     setLocked(pastIdle);
     if (!pastIdle) releaseEarlyLock();
     setWatching(true);
@@ -125,15 +167,16 @@ export function PwaLockGate({
       setLocked(true);
     };
     const check = () => {
-      if (isPastIdle(lockSetting(), lastActiveAt(), Date.now())) lock();
+      if (isPastIdle(lockSetting(), lastSeen(openedOnDevice.current), Date.now())) lock();
     };
     const activity = () => {
       const now = Date.now();
       if (now - lastRecorded.current < RECORD_EVERY_MS) return;
       // Looked at first: a tap that wakes an app already past its time is not activity that resets it.
-      if (isPastIdle(lockSetting(), lastActiveAt(), now)) return lock();
+      if (isPastIdle(lockSetting(), lastSeen(openedOnDevice.current), now)) return lock();
       lastRecorded.current = now;
-      recordActivity(now);
+      if (openedOnDevice.current === null) recordActivity(now);
+      else openedOnDevice.current = now;
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") check();
@@ -186,23 +229,24 @@ export function PwaLockGate({
   async function unlock() {
     setPhase("verifying");
     setProblem(null);
-    const result = await unlockWithPasskey();
-    if (result === "unlocked" || result === "unavailable") {
+    const result = await unlockWithPasskey(opensOnDevice ? () => defaultAdapter().passkeys() : undefined);
+    if (result === "unlocked" || result === "unlocked-on-device" || result === "unavailable") {
       // `unavailable` is the server saying the account has no passkey now: the lock is not for it.
       if (result === "unavailable") setLockSetting("off");
-      else recordActivity();
+      else if (result === "unlocked") recordActivity();
       lastRecorded.current = Date.now();
       // The unlock's own moment, kept here as well: storage that refuses the
       // write above would leave the old idle time, and the check below would
       // then refuse a passkey that worked (PR 880 review).
       const unlockedAt = lastRecorded.current;
+      openedOnDevice.current = result === "unlocked-on-device" ? unlockedAt : null;
       // "Unlocked" is said, and the strokes part, before the app shows: the
       // lock opening is the answer, so it is not skipped past.
       const open = () => {
         setPhase("locked");
         // Looked at again when the pause ends: an app suspended during it and
         // woken past its time stays locked (PR 880 review).
-        if (isPastIdle(lockSetting(), Math.max(lastActiveAt() ?? 0, unlockedAt), Date.now())) return;
+        if (isPastIdle(lockSetting(), lastSeen(unlockedAt), Date.now())) return;
         setLocked(false);
       };
       if (prefersReducedMotion()) open();
@@ -316,7 +360,7 @@ export function PwaLockGate({
                   <Text variant="muted" className="text-xs">
                     This keeps the app private on this device. It does not sign you out.
                   </Text>
-                  <Button variant="ghost" size="sm" disabled={phase === "opening"} onClick={() => signOutHere(userId)}>
+                  <Button variant="ghost" size="sm" disabled={phase === "opening"} onClick={signOut}>
                     Sign out
                   </Button>
                 </div>
@@ -325,6 +369,8 @@ export function PwaLockGate({
             document.body,
           )
         : null}
+      {/* After the lock in the body, so it stacks over it and is not made inert with the app. */}
+      {locked ? signOutDialog : null}
     </>
   );
 }

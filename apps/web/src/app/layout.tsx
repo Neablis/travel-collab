@@ -146,6 +146,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             whichever page it is on; only the landing's is exact, and a crawler
             takes the rest as site-wide pointers. `llms-txt` and `mcp` are not
             registered relations. */}
+        {/* Written here, not by Next's `manifest.ts` convention, which asks without credentials
+            outside Vercel: Chrome then gets 401 from a password-protected preview and offers no
+            install. With them it sends the password it already holds (PR 912). */}
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         <link rel="api-catalog" href="/.well-known/api-catalog" />
         <link rel="service-desc" href="/api/v1/openapi" type="application/json" />
         <link rel="llms-txt" href="/llms.txt" />

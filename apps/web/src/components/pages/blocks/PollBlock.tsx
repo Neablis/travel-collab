@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { closePoll, fetchPoll, reopenPoll, votePoll, type ApiResult } from "@/lib/apiClient";
 import { cn } from "@/lib/cn";
-import { usePersonas } from "../people";
+import { usePersonas } from "../peopleCore";
+import { useSavedReader } from "../savedReader";
 
 // "Poll" (M58 decision 8): a question and its options, for the people going.
 //
@@ -25,6 +26,8 @@ const SECTION_LEVEL = 2;
 
 /** A poll: the question, the options with their counts, and for a member the way to vote. */
 export function PollBlock({ payload, tripId, interactive = true }: { payload: PollPayload; tripId: string; interactive?: boolean }) {
+  const saved = useSavedReader() !== null;
+  if (saved) return <PollCard payload={payload} results={null} note="Needs a connection" />;
   if (!interactive || payload.pollId === null) return <PollCard payload={payload} results={null} />;
   return <LivePoll payload={payload} pollId={payload.pollId} tripId={tripId} />;
 }
@@ -100,7 +103,7 @@ function LivePoll({ payload, pollId, tripId }: { payload: PollPayload; pollId: s
   );
 }
 
-function PollCard({ payload, results, onVote, onClose, onReopen, problem = null, announcement = "", headingRef }: {
+function PollCard({ payload, results, onVote, onClose, onReopen, problem = null, announcement = "", headingRef, note }: {
   payload: PollPayload;
   /** A member's live read; `null` for the static card. */
   results: PollResults | null;
@@ -110,6 +113,8 @@ function PollCard({ payload, results, onVote, onClose, onReopen, problem = null,
   problem?: string | null;
   announcement?: string;
   headingRef?: RefObject<HTMLSpanElement | null>;
+  /** Said instead of how to vote, where nobody can. */
+  note?: string;
 }) {
   const personas = usePersonas();
   const counts = results?.counts ?? payload.counts;
@@ -174,7 +179,7 @@ function PollCard({ payload, results, onVote, onClose, onReopen, problem = null,
       )}
       <span className="flex flex-wrap items-center justify-between gap-2">
         <Text as="span" variant="muted">
-          {closed ? "Poll closed" : closes === null ? (payload.multi ? "Pick as many as you like" : "Pick one") : `Open until ${closes}`}
+          {note ?? (closed ? "Poll closed" : closes === null ? (payload.multi ? "Pick as many as you like" : "Pick one") : `Open until ${closes}`)}
         </Text>
         {onClose !== undefined && !closed && (
           <Button variant="secondary" size="sm" onClick={onClose}>
