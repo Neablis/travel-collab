@@ -1,10 +1,9 @@
 # M70 — One trip, fully offline
 
-**Status (2026-12-25): built, merged and deployed; the gate is open, 17 of 20.** All eight parts
-(PRs 911 to 918) landed on `main` through PR 918 (`b39dfed8`), and `deploy-production` run
-51825188278 finished green. No migration. Open: the *From scratch* e2e box, the whole-diff review
-box, and Mitchell's final walk (parts 6 to 8 are not walked). ADR-100, which amends ADR-098. Part 0
-is PR 910 on `claude/m70-plan`. M65 stays current. The plan is deleted; what outlived it is under
+**Status (2026-12-26): closed, gate 20 of 20.** All eight parts (PRs 911 to 918) landed on `main`
+through PR 918 (`b39dfed8`), and `deploy-production` run 51825188278 finished green. No migration.
+ADR-100, which amends ADR-098. Part 0 is PR 910 on `claude/m70-plan`. The *From scratch* evidence is
+on PR 920, open at the close. M65 stays current. The plan is deleted; what outlived it is under
 *Kept from the plan*.
 
 Mitchell, 2026-12-23, after walking M69 on his phone: *"The offline functionality really isn't
@@ -195,9 +194,9 @@ signal back, [Open Caesura]: the server's own check, as today
 | 3 | The saved trip: overview, days, notebooks, read from the device (D13) | PR 913, merged |
 | 4 | It opens with no signal, from about 50 files instead of 307, and what it replaces is removed (D6, D13). **Mitchell tries this on his phone before part 5 starts** | PR 914, merged; walked on Android |
 | 5 | The bar and its button in the open app; the old offline screens go (D14, D16) | PR 915, merged; walked on Android |
-| 6 | The trip under way or starting within 7 days is saved from any screen, kept current, and says so (D4, D5, D15) | PR 916, merged; not walked |
-| 7 | *Keep offline* on a trip, and the warning about another (D11, D15) | PR 917, merged; not walked |
-| 8 | The app lock opens the saved trip on the phone (D9) | PR 918, merged; not walked |
+| 6 | The trip under way or starting within 7 days is saved from any screen, kept current, and says so (D4, D5, D15) | PR 916, merged |
+| 7 | *Keep offline* on a trip, and the warning about another (D11, D15) | PR 917, merged |
+| 8 | The app lock opens the saved trip on the phone (D9) | PR 918, merged |
 
 ## Out of scope
 
@@ -212,10 +211,14 @@ signal back, [Open Caesura]: the server's own check, as today
 
 Every box is ticked only with evidence. "From scratch" means every page is closed, the network is
 off **for the worker too**, and a new page opens the address. Every spec and test named below ran in
-CI run 51738586783 on `0b587c8e`, green.
+CI run 51738586783 on `0b587c8e`, green, except where a box's evidence names another run.
 
-- [ ] **From scratch (e2e):** `/`, `/home`, a trip's address and a notebook page's address each open the saved trip with no signal, and its overview, a day's stops and every notebook can be read. Seen red.
-  Open: `e2e/m70-cold-start.spec.ts:170` opens all four addresses and reads one notebook, but asserts no overview content and no day's stops. Those are unit-tested (`components/offline/OfflineTrip.test.tsx:54`) and were walked on a phone, which is not the e2e the box asks for.
+- [x] **From scratch (e2e):** `/`, `/home`, a trip's address and a notebook page's address each open the saved trip with no signal, and its overview, a day's stops and every notebook can be read. Seen red.
+  Evidence: PR 920 (`claude/m70-part10-cold-start-e2e`, head `e48f2717`, open at the close), CI run
+  52009636626 green. `e2e/m70-cold-start.spec.ts` asserts the Overview tab, each day's stop and every
+  notebook. Red: PR 920, planned stops, Overview content and a notebook's document each left undrawn.
+  The same PR lists the Overview page among the saved trip's notebooks, so it can be read while a trip
+  is on (Mitchell, 2026-12-26: all notebooks should be readable).
 - [x] **No edit is lost to the worker (e2e):** `m6-unload-flush` passes 20 of 20 with the listener in control and 400 ms of latency. Separately, with the unload request dropped on purpose, the edits land once each at the next open. Seen red.
   Evidence: `e2e/m6-unload-flush.spec.ts:104` (dropped request) and `:200` (listener in control, 400 ms); `--repeat-each=20` on PR 914, 101 passed, 20 of 20 per test. Red: PR 911, `Expected: 4 Received: 0`.
 - [x] **Never the wrong person's trip:** after sign-out, or another account signing in, the saved view draws none of the earlier trip. Seen red.
@@ -246,14 +249,17 @@ CI run 51738586783 on `0b587c8e`, green.
   Evidence: `e2e/m62-pwa-lock.spec.ts:115`; cancelled, `lib/pwaLock.test.ts:284`. Red: PR 918. Not tried on a phone.
 - [x] **Signing out asks** when something is unsent. Seen red.
   Evidence: `components/AccountMenu.test.tsx:324`, `components/account/AccountScreen.test.tsx:260`. Red: PR 915.
-- [ ] **No normal screen or handler carries offline code of its own** (Mitchell, 2026-12-20), and nothing on the plan's *What goes* list is left: review of the whole diff.
-  Open: no review of the whole diff is recorded; each part was reviewed on its own. At the close, the *What goes* files were checked gone from `main` (`/offline-shell` survives only as `public/sw.js`'s move off part 2's set, on purpose).
+- [x] **No normal screen or handler carries offline code of its own** (Mitchell, 2026-12-20), and nothing on the plan's *What goes* list is left: review of the whole diff.
+  Evidence: whole-diff review of `0a5779ab..1e75f9a0`, passed. `TripProvider.tsx` and `queueDrain.ts`
+  carry offline logic that ADR-100 decision 1 and plan part 1 require there. Three notes are not in the
+  plan's tables and none blocks: N1 a resize listener in `TripHeader.tsx`, N2 the unsent warning in
+  `CloseAccountSection.tsx`, N3 the passkey refresh in `lib/mfaClient.ts`.
 - [x] **CI green** on the top part.
   Evidence: CI run 51738586783 on `0b587c8e`, green.
 - [x] **[walk, after part 4]** Mitchell, on his Android phone: the installed app closed, airplane mode on, opened again; overview, days, a notebook.
   Evidence: Mitchell walked parts 4 and 5 on an Android phone and reported that all of it worked (reported in the orchestrator session, 2026-12-25).
-- [ ] **[walk]** Mitchell, on his Android phone: Home opened online until *Saved for offline*, airplane mode on with the app open, the bar's button; app swiped away and reopened; a notebook never visited before; airplane mode off, *Open Caesura*. Then the same the next morning, without opening it in between.
-  Open: parts 6 to 8 are not walked; no report.
+- [x] **[walk]** Mitchell, on his Android phone: Home opened online until *Saved for offline*, airplane mode on with the app open, the bar's button; app swiped away and reopened; a notebook never visited before; airplane mode off, *Open Caesura*. Then the same the next morning, without opening it in between.
+  Evidence: Mitchell's report, 2026-12-26: "I did the walk".
 
 ## Kept from the plan
 
@@ -264,7 +270,7 @@ CI run 51738586783 on `0b587c8e`, green.
   `apps/web/e2e/forwarder.ts`.
 - Playwright here is desktop Chromium. Say what is unverified on a phone.
 
-## Retro — written 2026-12-25 (17 of 20 boxes ticked)
+## Retro — written 2026-12-25, updated at the close 2026-12-26 (20 of 20 boxes ticked)
 
 ### What went well
 
@@ -272,6 +278,8 @@ CI run 51738586783 on `0b587c8e`, green.
   migration.
 - Trying part 4 on a phone before building on it was done this time (M69's lesson), and parts 4
   and 5 worked there.
+- Walk fixes: PR 919 (*Keep offline* tick and Home menu, level currency select) and PR 920 (the
+  Overview page readable offline, and the *From scratch* assertions).
 - The small view saves 56 files, 2.7 MB, where the whole app took 310 files, 13.3 MB (PR 914).
 - Reviews found real faults before the merge, among them an error page that had lost its button
   (fixed in `0b587c8e`).
@@ -287,14 +295,11 @@ CI run 51738586783 on `0b587c8e`, green.
 - **Two KI entries took the same id** (`KI-2026-12-24-d`), one on the M69 close branch and one on
   the part stack. The close renamed M69's to `-e`.
 - **One exit box asked for more than its e2e asserts** (*From scratch*), and one asked for a
-  whole-diff review that no step runs. Both were found at the close.
+  whole-diff review that no step runs. Both were found at the close and met on 2026-12-26.
 
 ### Leftovers
 
-- Mitchell: walk parts 6 to 8 (the last gate box). Whether Android offers the passkey with no
-  signal is unknown.
-- Post-merge fixes (*Keep offline* menu icon; the item removed from Home's card menu; a misaligned
-  currency select): another session, on `claude/m70-follow-ups`.
+- Whether Android offers the passkey with no signal is unknown.
 - Offline, trip settings prints *No connection* under the people list.
 - One high Dependabot alert on `main`, not looked at.
 - `KI-2026-12-25`: signing out with no signal leaves you signed in once it returns. Mitchell chose
