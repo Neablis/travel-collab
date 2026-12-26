@@ -217,12 +217,11 @@ test("from scratch with no signal: /, Home, the trip and a notebook page are the
     await read.getByRole("tab", { name: "Overview" }).click();
     await expectNotebook(read, notebooks.find((n) => n.title === "Today")!);
 
-    // Every notebook but the Overview, which the saved trip does not list.
-    const listed = notebooks.filter((n) => n.kind !== "overview");
-    expect(listed.length).toBeGreaterThan(1);
+    // Every notebook, the Overview too, which the Overview tab is not showing.
+    expect(notebooks.map((n) => n.kind)).toContain("overview");
     await read.getByRole("tab", { name: "Notebooks" }).click();
-    await expect(read.getByRole("tabpanel").getByRole("link")).toHaveText(listed.map((n) => n.title));
-    for (const entry of listed) {
+    await expect(read.getByRole("tabpanel").getByRole("link")).toHaveText(notebooks.map((n) => n.title));
+    for (const entry of notebooks) {
       await read.getByRole("tabpanel").getByRole("link", { name: entry.title, exact: true }).click();
       await expectNotebook(read, entry);
       await read.getByRole("link", { name: "All notebooks" }).click();
