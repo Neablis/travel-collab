@@ -45,7 +45,8 @@ and every refresh, and Claude's token calls must answer within 10 seconds.
    - `oauth_grants`: id, `owner_id`, `client_id`, `client_name` (a snapshot, so Connected apps
      can still name a grant after its client expires), `redirect_uri`, `scopes text[]`, `resource`, `created_at`,
      `last_used_at` (coarse, as `api_tokens`), `expires_at` (created + 365 days), `revoked_at`,
-     `revoked_reason` (`owner` | `code-reuse` | `refresh-reuse`).
+     `revoked_reason` (`owner` | `client` | `code-reuse` | `refresh-reuse`; `client`, the app
+     revoking its own token over RFC 7009, was added 2026-12-27, and read as `owner` before).
    - `oauth_codes`: `code_hash`, `key_version`, `grant_id`, `code_challenge` (**not null**:
      amendment I), `redirect_uri`, `resource`, `expires_at`, `used_at`.
    - `oauth_tokens`: `token_hash`, `key_version`, `grant_id`, `kind` (`access` | `refresh`),

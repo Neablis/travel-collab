@@ -7,9 +7,9 @@ import type { DiscoverResponse } from "@/lib/playbooks";
 import { executeTripCommand } from "@/server/commands";
 import { forgetCitySearches } from "@/server/cities";
 import { db } from "@/server/db/client";
-import { savedDays } from "@/server/db/schema";
+import { externalDataCache, savedDays } from "@/server/db/schema";
 import type { PlaceSuggestion } from "@/server/geocoding";
-import { forgetCountrySearches } from "@/server/places";
+import { forgetCountrySearches, WORLD_CACHE_PREFIX } from "@/server/places";
 import { dailyPolicy, peekQuota, worldPlaceSearchQuota } from "@/server/quota";
 
 // Place search (M12 link 7), against the real index and the real save path —
@@ -28,6 +28,13 @@ let currentUserId = AUTHOR;
 
 vi.mock("@/server/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
+}));
+
+// `after` needs a request scope; the tasks it was given are run by the test.
+const deferred = vi.hoisted(() => [] as (() => Promise<void>)[]);
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: (task: () => Promise<void>) => void deferred.push(task),
 }));
 
 // The vendor seam (ADR-007), replaced wholesale, never the real LocationIQ.
@@ -117,9 +124,13 @@ async function discover(query: string): Promise<string[]> {
 beforeEach(() => {
   currentUserId = AUTHOR;
   autocomplete.mockClear();
+  deferred.length = 0;
 });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 /** What the world search has charged `userId` today. */
 const worldUsed = async (userId: string) => (await peekQuota(dailyPolicy(worldPlaceSearchQuota()), userId)).used;
@@ -193,6 +204,25 @@ describe("GET /api/places", () => {
     expect(second.places).toEqual(first.places);
     expect(autocomplete).toHaveBeenCalledTimes(1);
     expect(await worldUsed(currentUserId)).toBe(1);
+  });
+
+  // KI-2026-10-30-a: a typed query's row is never overwritten, so a search that
+  // spent a call sometimes sweeps the ended ones, after its response.
+  it("sweeps ended world rows after a search that asked the vendor, and not after one the cache answered", async () => {
+    currentUserId = `places-sweep-${RUN}`;
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const key = `${WORLD_CACHE_PREFIX}ended-${RUN}`;
+    const past = new Date(Date.now() - 60_000);
+    await db.insert(externalDataCache).values({
+      key, payload: [], fetchedAt: past, expiresAt: past, lastModified: null, sourceUpdatedAt: null, backoffUntil: null,
+    });
+    await search(`Sweeptown${RUN}`, true);
+    expect(deferred).toHaveLength(1);
+    await deferred.pop()!();
+    expect(await db.select().from(externalDataCache).where(eq(externalDataCache.key, key))).toEqual([]);
+
+    await search(`Sweeptown${RUN}`, true);
+    expect(deferred).toEqual([]);
   });
 
   // The per-account limit: past it the vendor is not asked, and the library

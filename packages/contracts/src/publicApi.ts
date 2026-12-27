@@ -524,10 +524,11 @@ export type ApiTokenCreateInput = z.infer<typeof ApiTokenCreateInput>;
 
 /**
  * Why a connected app's grant ended (ADR-083 §4): `owner` pressed Disconnect;
+ * `client` is the app revoking its own refresh token (RFC 7009);
  * `code-reuse` and `refresh-reuse` are the server cutting off a grant whose
  * secret was presented twice. Null while it is live.
  */
-export const ConnectedAppRevokedReason = z.enum(["owner", "code-reuse", "refresh-reuse"]);
+export const ConnectedAppRevokedReason = z.enum(["owner", "client", "code-reuse", "refresh-reuse"]);
 export type ConnectedAppRevokedReason = z.infer<typeof ConnectedAppRevokedReason>;
 
 /**

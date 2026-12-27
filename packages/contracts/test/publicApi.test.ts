@@ -341,7 +341,7 @@ describe("ConnectedApp", () => {
   // was presented twice (ADR-083 §4); the list says which, and nothing else.
   it("carries why a grant ended, from a closed set", () => {
     const revoked = { ...app, revokedAt: "2026-10-28T00:00:00.000Z" };
-    for (const reason of ["owner", "code-reuse", "refresh-reuse"]) {
+    for (const reason of ["owner", "client", "code-reuse", "refresh-reuse"]) {
       expect(ConnectedApp.safeParse({ ...revoked, revokedReason: reason }).success, reason).toBe(true);
     }
     expect(ConnectedApp.safeParse({ ...revoked, revokedReason: "storage-changed" }).success).toBe(false);

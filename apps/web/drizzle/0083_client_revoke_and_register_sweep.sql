@@ -1,0 +1,3 @@
+ALTER TABLE "oauth_grants" DROP CONSTRAINT "oauth_grants_revoked_reason";--> statement-breakpoint
+CREATE INDEX "rate_limit_counters_oauth_register_window" ON "rate_limit_counters" USING btree ("window_start") WHERE starts_with("rate_limit_counters"."bucket", 'oauth-register-hourly:');--> statement-breakpoint
+ALTER TABLE "oauth_grants" ADD CONSTRAINT "oauth_grants_revoked_reason" CHECK ("oauth_grants"."revoked_reason" is null or ("oauth_grants"."revoked_at" is not null and "oauth_grants"."revoked_reason" in ('owner', 'client', 'code-reuse', 'refresh-reuse')));

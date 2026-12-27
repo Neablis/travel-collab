@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { db } from "@/server/db/client";
 import { externalDataCache } from "@/server/db/schema";
-import { pgCacheStore, readThrough, type ReadThrough } from "./cache";
+import { pgCacheStore, readThrough, sweepExpiredRows, type ReadThrough } from "./cache";
 import { UpstreamError, type CacheValidators, type Fetched } from "./upstream";
 
 // ADR-052 decision 2's read path against real Postgres (decision 9's "cache
@@ -159,5 +159,24 @@ describe("external_data_cache read-through", () => {
     expect(await read(minutes(1))).toEqual({ value: { asOf: "2026-09-24T08:00:00Z", n: 1 }, stale: false });
     expect(port).not.toHaveBeenCalled();
     expect(charge).not.toHaveBeenCalled();
+  });
+});
+
+describe("sweepExpiredRows", () => {
+  it("deletes one family's ended rows, and leaves live ones, backed-off ones and every other family's", async () => {
+    const at = (key: string, expiresAt: Date, backoffUntil: Date | null = null) => ({
+      key, payload: [], fetchedAt: T0, expiresAt, lastModified: null, sourceUpdatedAt: null, backoffUntil,
+    });
+    await db.insert(externalDataCache).values([
+      at("search:ended", minutes(10)),
+      at("search:ended-backoff-over", minutes(10), minutes(20)),
+      at("search:live", minutes(40)),
+      at("search:backed-off", minutes(10), minutes(40)),
+      at("searches:ended", minutes(10)),
+      at(KEY, minutes(10)),
+    ]);
+    await sweepExpiredRows("search:", minutes(30));
+    const left = (await db.select({ key: externalDataCache.key }).from(externalDataCache)).map((row) => row.key).sort();
+    expect(left).toEqual([KEY, "search:backed-off", "search:live", "searches:ended"]);
   });
 });

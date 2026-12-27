@@ -10,6 +10,7 @@ import { entitleAccounts } from "./test-support/entitledAccount";
 import {
   consumeQuota,
   linkPreviewQuota,
+  oauthRegisterQuota,
   publicLibraryQuota,
   pgCounters,
   sweepExpiredCounters,
@@ -387,11 +388,12 @@ describe("sweepExpiredCounters", () => {
   it.each([
     ["link-preview", linkPreviewQuota, "rate_limit_counters_link_preview_window"],
     ["public-library", publicLibraryQuota, "rate_limit_counters_public_library_window"],
+    ["oauth-register", oauthRegisterQuota, "rate_limit_counters_oauth_register_window"],
   ] as const)("plans the %s sweep on its partial index, not a table scan", async (_name, quota, indexName) => {
     const [linkPreview] = quota();
     if (linkPreview === undefined) throw new Error(`${_name} names no policy`);
     const now = new Date("2026-08-28T12:00:30.000Z");
-    const ended = new Date("2026-08-28T11:58:00.000Z");
+    const ended = new Date(now.getTime() - linkPreview.windowMs - 60_000);
     const live = new Date("2026-08-28T12:00:00.000Z");
     const rolledBack = new Error("rolled back");
     let plan = "";

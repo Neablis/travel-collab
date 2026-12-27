@@ -13,6 +13,12 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-27 — `ConnectedAppRevokedReason` gains `client`
+- `ConnectedAppRevokedReason` (`packages/contracts/src/publicApi.ts`) accepts `client`: the app revoked its own refresh token over RFC 7009. It was recorded as `owner`, as if the person had pressed Disconnect; grants revoked before this keep `owner`.
+- Why: KI-2026-10-27-g.
+- Consumers updated: `apps/web` (`oauth/tokens`, the `oauth_grants_revoked_reason` check in migration `0083`, `ConnectedAppsSection`'s wording).
+- Breaking? no: an added enum value. A tab opened before the deploy refuses a list holding one until it reloads.
+
 ## 2026-12-21 — `SetUrlCoverBody` moves into contracts; the app's cover `PUT` takes a link (M69 part 2)
 - New exported `SetUrlCoverBody` (`url`, `alt`, `credit`, `position`) in `packages/contracts/src/cover.ts`, the shape both `/api/v1` cover routes each defined locally. Unchanged on the wire for them.
 - `PUT /api/trips/{tripId}/cover` (an editor) and `PUT /api/saved-days/{savedDayId}/cover` (the author) accept either `{ candidate }` (as before) or a `SetUrlCoverBody`. A link the guarded fetcher refuses answers 422 `{ error: "cover-url-rejected", reason }`; each person may set 30 covers from links an hour (429, as every quota refusal).

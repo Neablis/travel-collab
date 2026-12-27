@@ -391,7 +391,7 @@ describe("revoking", () => {
     const { exchange, app, grant } = await consented();
     const body = tokensOf(await exchange());
     await revokeSecret(body.refresh_token);
-    expect(await grantOf(grant.id)).toEqual(expect.objectContaining({ revokedReason: "owner" }));
+    expect(await grantOf(grant.id)).toEqual(expect.objectContaining({ revokedReason: "client" }));
     expect(errorOf(await refresh({ refreshToken: body.refresh_token, clientId: app.clientId }))).toBe("invalid_grant");
   });
 
@@ -664,7 +664,7 @@ describe("a private_key_jwt client", () => {
     expect(await revokeSecret(refresh_token, new Date(), { clientId: agent.clientId }, deps)).toMatchObject({ ok: false });
     expect((await grantOf(grant.id))!.revokedAt).toBeNull();
     expect(await revokeSecret(refresh_token, new Date(), { clientId: agent.clientId, ...(await signed()) }, deps)).toEqual({ ok: true });
-    expect(await grantOf(grant.id)).toEqual(expect.objectContaining({ revokedReason: "owner" }));
+    expect(await grantOf(grant.id)).toEqual(expect.objectContaining({ revokedReason: "client" }));
   });
 });
 
@@ -693,7 +693,7 @@ describe("a public CIMD client", () => {
     const { refresh_token } = tokensOf(await exchange());
     const cold = { ...deps, fetch: down, cache: createRedisCache(createMemoryClient()) };
     expect(await revokeSecret(refresh_token, new Date(), {}, cold)).toEqual({ ok: true });
-    expect(await grantOf(grant.id)).toEqual(expect.objectContaining({ revokedReason: "owner" }));
+    expect(await grantOf(grant.id)).toEqual(expect.objectContaining({ revokedReason: "client" }));
   });
 
   it("is not held to the grant's exact scope on refresh, as before", async () => {
