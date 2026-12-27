@@ -132,8 +132,8 @@ describe("simulatedModel", () => {
 // The page turn (ADR-033 Decision 4)
 // -----------------------------------------------------------------------------
 //
-// This is the branch with the least slack in the file. `ai-live` is off in every
-// deployed environment, so a deployed app that cannot reach it cannot author a
+// This is the branch with the least slack in the file. With `ai-live` off,
+// a deployed app that cannot reach it cannot author a
 // Notebook page at all — and it used to be reached through `generateText` on an
 // endpoint that no longer exists, so "it still works" is a claim about the
 // STREAMING path specifically.
@@ -357,7 +357,7 @@ describe("simulatedModel — the ask surface", () => {
   });
 
   // The four chips the final branch review found were dead ends on the only
-  // path anyone deploys (ai-live is off in every deployed environment). Each one
+  // path anyone deploys with ai-live off. Each one
   // is asserted here as prose; `askChipCoverage.test.ts` is what stops the
   // chip and the answer drifting apart again.
   it("answers what a day still needs booked, from the stops' own kinds and tags", async () => {
@@ -960,8 +960,8 @@ describe("simulatedModel — proposing a change", () => {
   });
 });
 
-// The pre-turn classification call (askIntent.ts). Every deployed environment
-// runs with `ai-live` off, so if this branch did not exist the classifier
+// The pre-turn classification call (askIntent.ts). Wherever `ai-live` is
+// off, if this branch did not exist the classifier
 // would fail open on every deployed turn and the whole optimisation would buy
 // nothing there.
 describe("simulatedModel — the intent classification call", () => {
@@ -1017,7 +1017,7 @@ describe("simulatedModel — the intent classification call", () => {
   // `classifyAskIntent`, so the SDK's schema parsing is in the loop. Before
   // the KI-88 fix the simulated model emitted a bare `write`, which is not
   // JSON for the response schema `Output.choice` now sends — every turn on
-  // every deployed environment (where `ai-live` is off, always) would have
+  // every ai-live-off environment would have
   // failed open and the optimisation would have bought nothing, silently, on
   // the only path anyone experiences.
   it("produces a verdict the real classifier parses, on both answers", async () => {
@@ -1044,8 +1044,8 @@ describe("simulatedModel — the intent classification call", () => {
   // on `asksForAPlaybookDay` — so a request that names the library without a
   // change verb was called a question, was offered no write tools, and could
   // never reach the branch written for it. Both phrasings below were measured
-  // broken on the deployed preview, 2026-09-08; `ai-live` is off there, so the
-  // simulated path is the only path anyone can click.
+  // broken on the deployed preview, 2026-09-08, where `ai-live` was off and
+  // the simulated path was the only path anyone could click.
   it.each([
     "find me a ready-made day for Kyoto",
     "show me a saved day for Kyoto",
@@ -1074,8 +1074,8 @@ describe("simulatedModel — the intent classification call", () => {
 
 // **The deployed symptom, not the architectural gap** (M9 design §1).
 //
-// `ai-live` is off in every deployed environment, so this model IS the
-// classifier everywhere anybody can click. `CHANGE_VERBS` deliberately excludes
+// With `ai-live` off this model IS the classifier everywhere anybody can
+// click. `CHANGE_VERBS` deliberately excludes
 // the word "plan" — sound, because *"What's the plan for day 2"* is a question
 // — and the cost of that exclusion was that M9's headline flow, and KI-12's
 // gate box, classified as a question and were handed no write tools at all.

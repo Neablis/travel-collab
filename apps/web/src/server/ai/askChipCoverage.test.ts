@@ -11,9 +11,8 @@
 // were dead ends — the empty-trip chip, the empty-day chip, the day-scoped
 // conflict chip and the day-scoped booking chip — each offered from real trip
 // state and each answered with something that ignored the question. That matters
-// more than its severity suggests, because `ai-live` is off in every deployed
-// environment: the simulated model is the ONLY path anyone experiences on a
-// deployment.
+// more than its severity suggests, because wherever `ai-live` is off the
+// simulated model is the ONLY path anyone experiences on a deployment.
 //
 // Fixing the four was the easy half. This is the half that keeps them fixed:
 // the chips are ENUMERATED from the real function over representative trip
