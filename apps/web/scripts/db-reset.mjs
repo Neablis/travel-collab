@@ -20,19 +20,33 @@
 // when present, same as db-seed.ts and the drizzle-kit scripts — it does
 // NOT override an already-exported DATABASE_URL (Node's own precedence),
 // so `DATABASE_URL=<preview-url> pnpm --filter web db:reset` still targets
-// the value you gave it, not whatever .env.local happens to have.
+// the value you gave it, not whatever .env.local happens to have. That
+// precedence is also the hazard: `db:reseed` chains `db:reset --yes`, so
+// an exported production DATABASE_URL used to truncate production with no
+// prompt. The target guard (lib/db-reset-guard.mjs) therefore runs before
+// anything else: only loopback dev/test/preview database names pass, and
+// anything else needs `--allow-database=<exact name>` plus typing that
+// name at the prompt, `--yes` or not.
 import { createInterface } from "node:readline/promises";
 import { is } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import pg from "pg";
 import * as schema from "../src/server/db/schema.ts";
+import { assertResettableTarget, parseAllowOverride } from "./lib/db-reset-guard.mjs";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
   console.error("DATABASE_URL is required (local: postgres://postgres:postgres@localhost:5433/travel)");
   process.exit(1);
 }
-const host = new URL(url).hostname;
+let target;
+try {
+  target = assertResettableTarget(url, parseAllowOverride(process.argv.slice(2)));
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const { host, database, overridden } = target;
 
 // Every exported pgTable, by its real SQL name. `is(v, PgTable)` is Drizzle's
 // own brand check, so non-table exports (relations, enums, types) are ignored
@@ -49,14 +63,20 @@ if (TABLES.length === 0) {
   process.exit(1);
 }
 
-if (!process.argv.includes("--yes")) {
+// `--yes` skips the prompt only for an allowlisted target — that is the
+// db:reseed flow, and it stays one command. An overridden target always
+// prompts, and what must be typed is the database name: the hostname is
+// 127.0.0.1 for production-through-the-tunnel, so confirming it confirms
+// nothing.
+if (overridden || !process.argv.includes("--yes")) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const answer = await rl.question(
-    `About to TRUNCATE ${TABLES.join(", ")} on ${host}.\nType the hostname to confirm: `,
+    `About to TRUNCATE ${TABLES.join(", ")} in database '${database}' on ${host}.\n` +
+      `Type the database name to confirm: `,
   );
   rl.close();
-  if (answer.trim() !== host) {
-    console.error("aborted (hostname mismatch)");
+  if (answer.trim() !== database) {
+    console.error("aborted (database name mismatch)");
     process.exit(1);
   }
 }
