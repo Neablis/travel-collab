@@ -110,8 +110,14 @@ Rules (ADR-004 + M1 retro):
     migration that removes it. A rename is add, backfill, switch reads and
     writes, then drop.
 
-  Nothing checks this mechanically: whether a `DROP` is safe depends on what
-  the running code reads. The PR template's Migrations section asks it.
+  Whether a `DROP` is safe depends on what the running code reads, which no
+  wall can know — so `pnpm lint` → `scripts/check-migration-safety.mjs`
+  checks the declaration instead: contracting SQL (`DROP`/`RENAME`/`SET NOT
+  NULL`/type change/…) in a migration newer than `0082` fails lint unless
+  the SQL carries a `-- contract: <prior PR that stopped using the old
+  shape>` marker. Writing the marker is the review; the wall exists so
+  nobody skips it by accident. The PR template's Migrations section still
+  asks it in prose.
 
   **What tells you a migration is pending** (the last three added by KI-2026-09-05-k;
   before them, the PR body was the only control and nothing checked it):

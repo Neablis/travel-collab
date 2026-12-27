@@ -1,0 +1,66 @@
+name: ruleset-check
+
+# Asserts that `main`'s ruleset still says what the repo's comments claim:
+# `ci-ok` is a required status check, and the branch cannot be deleted or
+# force-pushed.
+#
+# Why this exists: the required check is the load-bearing claim under the
+# whole CI design (AGENTS.md Tier 1, `ci.yml`'s header, the draft gating,
+# the fail-closed verdict). It lives in GitHub settings, not in the tree,
+# so nothing in a PR diff would show it being edited, disabled, or never
+# matching the comments — and the tree once contradicted itself about it
+# (`dependabot-automerge.yml` claimed `main` had no required checks while
+# `ci.yml` claimed the opposite). This workflow reads the active rules for
+# `main` and fails loudly if the claim stops being true.
+#
+# `GET /repos/{owner}/{repo}/rules/branches/{branch}` needs only
+# Metadata:read, which the default GITHUB_TOKEN carries, so no secret is
+# involved. What it cannot see is the ruleset's bypass-actor list (that
+# needs Administration:read); "no bypass" remains a settings claim this
+# check does not verify, and the header of AGENTS.md Tier 1 should be read
+# with that limit in mind.
+#
+# Weekly plus on demand, not per-PR: the ruleset changes by hand in
+# settings, not by merge, so a per-PR check would pay on every PR to catch
+# an event that happens outside PRs. A red run here is the alarm; it gates
+# nothing by itself.
+on:
+  schedule:
+    # Mondays, offset from codeql's weekly slot.
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  assert-ruleset:
+    name: main ruleset still requires ci-ok
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read active rules for main and assert the claim
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rules=$(gh api "repos/$GH_REPO/rules/branches/main")
+          echo "$rules" | jq -r '.[] | "\(.type) (ruleset \(.ruleset_id))"'
+
+          fail=0
+          if ! echo "$rules" | jq -e '
+            [.[] | select(.type == "required_status_checks")
+                 | .parameters.required_status_checks[]?.context]
+            | index("ci-ok")' >/dev/null; then
+            echo "::error::ci-ok is NOT a required status check on main. AGENTS.md Tier 1 and ci.yml claim it is; either the ruleset changed or the docs are wrong. Fix one of them."
+            fail=1
+          fi
+          for rule in deletion non_fast_forward; do
+            if ! echo "$rules" | jq -e --arg t "$rule" '[.[].type] | index($t)' >/dev/null; then
+              echo "::error::main has no '$rule' rule. The branch can be deleted or force-pushed, which the repo's process assumes it cannot."
+              fail=1
+            fi
+          done
+          if [ "$fail" != "0" ]; then exit 1; fi
+          echo "main ruleset OK: ci-ok required, deletion and non_fast_forward rules present."

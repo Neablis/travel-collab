@@ -1,0 +1,52 @@
+# Gitleaks configuration for the `secrets` job in `.github/workflows/ci.yml`.
+#
+# The default rule set, plus narrow allowlists for the false positives a
+# full-tree scan measured on 2026-12-27 (78 findings, all false): curl
+# examples with placeholder tokens in the generated OpenAPI document, test
+# fixtures with fake token ids/secrets, the API fingerprint hash, and a
+# content bundle key. Each allowlist names its files and its rule, so a
+# real secret in one of these files under a different rule still fails,
+# and a new false positive elsewhere fails loudly instead of being
+# pre-forgiven. Do not widen these to whole directories or drop the
+# targetRules; add a named entry with a reason instead.
+
+title = "caesura gitleaks config"
+
+[extend]
+useDefault = true
+
+# Generated OpenAPI document: every operation carries a curl example with
+# a placeholder Authorization header. The file is generated from
+# apps/web/src/server/public-api, so inline `gitleaks:allow` comments
+# cannot live in it.
+[[allowlists]]
+description = "curl examples with placeholder tokens in generated openapi.json"
+paths = ['''apps/web/src/app/api/v1/openapi\.json''']
+targetRules = ["curl-auth-header"]
+
+# Test fixtures: fake token ids and throwaway secrets, named per file.
+[[allowlists]]
+description = "fake token ids / throwaway secrets in named test fixtures"
+paths = [
+  '''apps/web/src/components/account/AccountScreen\.security\.test\.tsx''',
+  '''apps/web/src/components/account/TokensSection\.test\.tsx''',
+  '''apps/web/src/server/api-tokens/apiTokens\.int\.test\.ts''',
+  '''apps/web/src/server/cache/keys\.test\.ts''',
+  '''apps/web/src/server/secrets/keyedDigest\.test\.ts''',
+  '''packages/contracts/test/publicApi\.test\.ts''',
+]
+targetRules = ["generic-api-key"]
+
+# The API fingerprint is a content hash of the public API surface, not a
+# credential; it changes whenever the API does.
+[[allowlists]]
+description = "API_FINGERPRINT content hash in openapi.ts"
+paths = ['''apps/web/src/server/public-api/openapi\.ts''']
+regexes = ['''API_FINGERPRINT\s*=\s*"[0-9a-f]+"''']
+targetRules = ["generic-api-key"]
+
+# Content bundle: a playbook stop's "key" field, not a credential.
+[[allowlists]]
+description = "content bundle key field in Bologna playbook"
+paths = ['''content/playbooks/3-days-in-bologna-tortellini-mortadella-market-mornings\.json''']
+targetRules = ["generic-api-key"]
