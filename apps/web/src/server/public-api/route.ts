@@ -150,8 +150,12 @@ interface BaseDef {
    * second read of a body that has already been consumed, and a second error
    * shape on a surface whose whole claim is one envelope.
    *
-   * Only endpoints that take a file-shaped body set it. A JSON patch with five
-   * fields has no use for one.
+   * Only endpoints whose legitimate body can pass the wrapper's default
+   * ceiling (`DEFAULT_MAX_BODY_BYTES`) set it — the file-shaped imports, a
+   * notebook page, an inline Playbook. Everything else inherits the default:
+   * before Dec 27, 2026 an undeclared body was buffered unbounded, bounded in
+   * production only by Cloudflare's ~100 MB upload cap, which is a platform
+   * assumption and not a code guarantee.
    */
   readonly maxBodyBytes?: number;
   /**
@@ -419,6 +423,21 @@ function tooLarge(max: number): string {
   return `That file is too large. The limit is ${max.toLocaleString("en-US")} bytes.`;
 }
 
+/**
+ * The body ceiling an endpoint gets when it declares none: 1 MB.
+ *
+ * Sized from the largest legitimate undeclared bodies, not from the platform.
+ * Everything undeclared is a small JSON write — a trip, a stop (notes cap at
+ * 2,000 characters), a guest, a cover URL — orders of magnitude under this.
+ * The bodies that can legitimately pass it declare their own: notebook pages
+ * at 512 KB, trip/playbook imports and inline Playbook create/replace at
+ * 2 MB (500 stops with full notes is ~1.1 MB before locations). 1 MB shrinks
+ * the old worst case — Cloudflare's ~100 MB, buffered and JSON-parsed by the
+ * one web container — by two orders of magnitude without touching a real
+ * caller.
+ */
+const DEFAULT_MAX_BODY_BYTES = 1_000_000;
+
 /** 401s carry `WWW-Authenticate`, because a bearer scheme that does not is guessing. */
 const BEARER_CHALLENGE = { "WWW-Authenticate": "Bearer" };
 
@@ -655,6 +674,23 @@ function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
 
     const params = await context.params;
 
+    // ---- session-write fence ---------------------------------------------
+    // A session actor carries the user's full authority on a cookie, so a
+    // write it makes must be one the app itself sent. Two fences, because
+    // each covers the other's hole (Dec 27, 2026 review): the content-type
+    // check below kills the CORS simple request a form can send, and this
+    // one refuses a write the browser itself marks as coming from another
+    // site — including a sibling subdomain, which SameSite=Lax does not
+    // separate. Only a present-and-foreign header refuses: token and OAuth
+    // callers are not cookie authority and are untouched, and a non-browser
+    // session caller sends no header at all.
+    if (actor.via === "session" && method !== "GET") {
+      const site = request.headers.get("sec-fetch-site");
+      if (site !== null && site !== "same-origin" && site !== "none") {
+        return fail("forbidden", "This write did not come from the app.", 403);
+      }
+    }
+
     // ---- request shape ---------------------------------------------------
     let query: unknown;
     if (def.query !== undefined) {
@@ -670,32 +706,36 @@ function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
 
     let body: unknown;
     if (def.body !== undefined) {
+      // **The body must declare itself JSON.** The OpenAPI document promises
+      // `application/json`; parsing JSON out of any content type made a
+      // session write forgeable as a CORS simple request — a cross-site form
+      // posting a `text/plain` JSON body, no preflight — with only
+      // SameSite=Lax in the way (Dec 27, 2026 review). A form cannot set
+      // this header, so requiring it kills that vector for every actor, and
+      // every legitimate caller already sends it: the app's apiClient, MCP
+      // dispatch, and the published code samples all do. `+json` suffix
+      // types are JSON by RFC 6839 and stay welcome.
+      const contentType = (request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (contentType !== "application/json" && !/^application\/[^/]+\+json$/.test(contentType)) {
+        return fail(
+          "invalid-request",
+          "The request body must be sent as application/json.",
+          400,
+        );
+      }
       // **Measured, not trusted.** `Content-Length` is a claim a client makes
       // and can be absent entirely on a chunked upload, so it is worth an early
       // refusal and is never the answer on its own. The text below is what
-      // actually arrived.
-      const max = def.maxBodyBytes;
-      if (max !== undefined) {
-        const claimed = Number(request.headers.get("content-length"));
-        if (Number.isFinite(claimed) && claimed > max) {
-          return fail("invalid-request", tooLarge(max), 400);
-        }
+      // actually arrived. Every body has a ceiling now — the endpoint's
+      // declared one, or the wrapper default — so the read is always the
+      // chunked, counted one, never an unbounded buffer.
+      const max = def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+      const claimed = Number(request.headers.get("content-length"));
+      if (Number.isFinite(claimed) && claimed > max) {
+        return fail("invalid-request", tooLarge(max), 400);
       }
-      // `text()` rather than `json()` so the size can be measured before it is
-      // parsed — and, when a ceiling is declared, read in chunks so the measure
-      // happens BEFORE the whole body is held rather than after.
-      //
-      // **The first version buffered and then measured** (CodeRabbit, PR #191).
-      // Vercel (the host then) refused a payload over 4.5 MB before a function saw it, so the
-      // allocation was bounded there and this was never unbounded-memory — but
-      // an endpoint declaring a 2 MB ceiling still read every byte of a 4 MB
-      // body before saying no, which is work done on behalf of a request
-      // already known to be refused.
-      const text =
-        max === undefined
-          ? await request.text().catch(() => undefined)
-          : await readCapped(request, max);
-      if (text === TOO_LARGE) return fail("invalid-request", tooLarge(max!), 400);
+      const text = await readCapped(request, max);
+      if (text === TOO_LARGE) return fail("invalid-request", tooLarge(max), 400);
       let raw: unknown;
       try {
         raw = text === undefined ? undefined : JSON.parse(text);

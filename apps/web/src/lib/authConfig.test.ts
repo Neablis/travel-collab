@@ -402,9 +402,29 @@ describe("the session cookie's SameSite attribute", () => {
       const session = response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
       expect(session, "Auth.js wrote no session cookie to read the attribute from").toBeDefined();
       expect(session).toMatch(/;\s*SameSite=(Lax|Strict)(;|$)/i);
+      // The rest of the posture the v1 CSRF reasoning leans on (Dec 27, 2026
+      // review): script cannot read it, it is host-only (no Domain widens it
+      // to sibling subdomains), and on an https origin it is Secure.
+      expect(session).toMatch(/;\s*HttpOnly(;|$)/i);
+      expect(session).toMatch(/;\s*Path=\/(;|$)/i);
+      expect(session).not.toMatch(/;\s*Domain=/i);
+      if (origin.startsWith("https://")) expect(session).toMatch(/;\s*Secure(;|$)/i);
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  // The attributes above are pinned in `authConfig`, not inherited from
+  // Auth.js defaults a library upgrade could quietly change underneath the
+  // CSRF reasoning in `server/public-api/route.ts`.
+  it("pins the session cookie options in config rather than inheriting defaults", async () => {
+    const { authConfig } = await import("./authConfig");
+    expect(authConfig.cookies?.sessionToken?.options).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+    });
+    expect(authConfig.cookies?.sessionToken?.options).not.toHaveProperty("domain");
   });
 });
 
