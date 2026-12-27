@@ -32,6 +32,7 @@ function healthyReport(overrides: Partial<AdminAiModelsReport> = {}): AdminAiMod
       failed: i % 5 === 0 ? 1 : 0,
     })),
     taskClasses: { question: 180, change: 120, compose: 0, offTopic: 0 },
+    classifierCertainty: { sure: 260, unsure: 24, failed: 6, classified: 290, failedShare: 6 / 290 },
     escalatedTurns: 51,
     contextByStep: [
       { step: "1", median: 3100, p95: 5200, turns: 300 },
@@ -132,6 +133,10 @@ describe("the AI models tab", () => {
     // A read tool cannot propose: a dash, not 0%.
     expect(within(screen.getByTestId("ai-tool-read_trip")).getByTestId("ai-tool-proposal").textContent).toBe("—");
     expect(within(screen.getByTestId("ai-tool-AddActivity")).getByTestId("ai-tool-proposal").textContent).toBe("91%");
+    // The classifier's certainty, fail-open share included: 6 of 290 classified.
+    expect(screen.getByTestId("ai-classifier-certainty").textContent).toContain(
+      "260 sure, 24 unsure, 6 failed open (2.1% of 290 classified turns)",
+    );
     expect(screen.getByTestId("ai-rarely-called").textContent).toContain("delete_day (0 calls) and set_budget (2)");
     expect(screen.queryByTestId("ai-ledger-gap")).toBeNull();
     expect(screen.queryByTestId("ai-models-unpriced")).toBeNull();

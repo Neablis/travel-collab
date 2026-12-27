@@ -146,6 +146,11 @@ function TurnsPanel({ report }: { report: AdminAiModelsReport }) {
             </span>
           ))}
         </span>
+        {report.classifierCertainty.classified > 0 ? (
+          <Text variant="secondary" data-testid="ai-classifier-certainty">
+            {`Classifier: ${count(report.classifierCertainty.sure)} sure, ${count(report.classifierCertainty.unsure)} unsure, ${count(report.classifierCertainty.failed)} failed open (${percent(report.classifierCertainty.failedShare ?? 0)} of ${count(report.classifierCertainty.classified)} classified turns) — a failed classification runs the widest tool set at mid tier or above.`}
+          </Text>
+        ) : null}
         <Table className="sr-only">
           <caption>Turns a day</caption>
           <thead>

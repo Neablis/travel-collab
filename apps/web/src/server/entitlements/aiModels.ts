@@ -162,6 +162,23 @@ export interface AiModelsReport {
   days: AiTurnsDay[];
   /** `offTopic`: turns the classifier refused as unrelated to the trip or travel (2026-10-10). */
   taskClasses: { question: number; change: number; compose: number; offTopic: number };
+  /**
+   * The classifier's certainty over counted turns that made a classifier
+   * call (`classifier_certainty` non-null): `failed` is the fail-open —
+   * throw, timeout or off-schema, widest tool set at mid tier or above —
+   * and `failedShare` is its share of `classified`, `null` when no turn
+   * was classified. `unsure` is the model reporting uncertainty, which
+   * widens tools without being a failure. Recorded since M9 to make the
+   * fail-open rate measurable; aggregated here so it is measured where
+   * spend is reviewed (2026-12-27).
+   */
+  classifierCertainty: {
+    sure: number;
+    unsure: number;
+    failed: number;
+    classified: number;
+    failedShare: number | null;
+  };
   escalatedTurns: number;
   contextByStep: AiContextStep[];
   cacheReadShare: number | null;
@@ -243,6 +260,7 @@ export async function aiModelsReport(
         turnTokensOut: aiUsage.turnTokensOut,
         steps: aiUsage.steps,
         classifierModel: aiUsage.classifierModel,
+        classifierCertainty: aiUsage.classifierCertainty,
         classifierTokensIn: aiUsage.classifierTokensIn,
         classifierTokensOut: aiUsage.classifierTokensOut,
         createdAt: aiUsage.createdAt,
@@ -329,7 +347,11 @@ export async function aiModelsReport(
     failed: 0,
   }));
   const taskClasses = { question: 0, change: 0, compose: 0, offTopic: 0 };
+  const certainty = { sure: 0, unsure: 0, failed: 0 };
   for (const turn of turns) {
+    if (turn.classifierCertainty === "sure") certainty.sure += 1;
+    else if (turn.classifierCertainty === "unsure") certainty.unsure += 1;
+    else if (turn.classifierCertainty === "failed") certainty.failed += 1;
     const day = days[turnDay.get(turn.id)!]!;
     day.turns += 1;
     if (turn.outcome === "error") day.failed += 1;
@@ -560,6 +582,14 @@ export async function aiModelsReport(
     worstDay,
     days,
     taskClasses,
+    classifierCertainty: {
+      ...certainty,
+      classified: certainty.sure + certainty.unsure + certainty.failed,
+      failedShare:
+        certainty.sure + certainty.unsure + certainty.failed === 0
+          ? null
+          : certainty.failed / (certainty.sure + certainty.unsure + certainty.failed),
+    },
     escalatedTurns: escalated.size,
     contextByStep,
     cacheReadShare: cacheBase === 0 ? null : cacheRead / cacheBase,
