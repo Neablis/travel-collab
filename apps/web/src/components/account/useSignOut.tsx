@@ -48,13 +48,12 @@ export function useSignOut(userId: string | null) {
     const timer = setTimeout(() => setSlow(true), SAY_AFTER_MS);
     const left = await signOutHere(userId);
     clearTimeout(timer);
-    // Busy to the end when it worked: the page is on its way out.
-    if (left) return;
+    // Released when it worked too: the page is on its way out, but its own "Leave site?" can be declined.
     leaving.current = false;
     setBusy(false);
     setSlow(false);
     setAsking(null);
-    setUnreached("first");
+    if (!left) setUnreached("first");
   };
   const signOut = async () => {
     // Before the question about unsent changes: with no signal the answer could not be acted on.

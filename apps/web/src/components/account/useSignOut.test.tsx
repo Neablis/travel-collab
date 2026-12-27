@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const unsent = vi.hoisted(() => vi.fn());
@@ -84,5 +84,17 @@ describe("useSignOut", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText(/^Still no connection/)).toBeTruthy();
     onLine.mockRestore();
+  });
+
+  // A suggestion not yet sent asks "Leave site?" as the page goes, and the person can stay.
+  it("can be pressed again when leaving the page was cancelled", async () => {
+    unsent.mockResolvedValue(0);
+    signOutHere.mockClear();
+    render(<Button />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(signOutHere).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(signOutHere).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
