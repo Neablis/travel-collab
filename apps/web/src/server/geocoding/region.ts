@@ -192,7 +192,10 @@ const COUNTRY_CODE = /^[A-Z]{2}$/;
  */
 export function tripCountriesOf(detail: TripDetail): string[] {
   const codes = new Set<string>();
-  for (const place of evidence(Object.values(detail.activities).flatMap((a) => [a.location, a.endLocation]))) {
+  const places = evidence(Object.values(detail.activities).flatMap((a) => [a.location, a.endLocation]));
+  // The region's own places too: a confirmed far end must not leave the hint
+  // naming only a country the region would refuse.
+  for (const place of [...regionPlacesOf(detail), ...places]) {
     const code = place.countryCode?.toUpperCase();
     if (code && COUNTRY_CODE.test(code)) codes.add(code);
   }

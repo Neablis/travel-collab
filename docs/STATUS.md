@@ -51,7 +51,7 @@ untested undated trip (his call). Hand tasks for Mitchell from M56: delete the s
 (`1449913`), and, in the old container only, the empty `/tc-orchestrator` at the filesystem root.
 Open follow-ups from M56: KI-2026-10-30-b, -c, -m and -p, KI-2026-10-28-e, whether
 LocationIQ's `/v1/search` returns `name`, PR 655's unresolved CodeQL thread, and the live eval
-(his call). Open follow-ups from M55: KI-2026-10-27-e to -i, and the candidate *Claude can search
+(his call). Open follow-ups from M55: KI-2026-10-27-e, and the candidate *Claude can search
 for a cover photo* in `docs/candidates.md`. Open follow-ups from M54: KI-20261027-a to -c,
 KI-20261026-x and -y, and KI-20261013-a's first-load gap. Open follow-ups from M49:
 KI-20261025-w, and the candidate *Reposition a playbook day's cover*.

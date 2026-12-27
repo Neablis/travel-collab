@@ -166,6 +166,14 @@ describe("a trip with only unconfirmed places", () => {
     expect(tripRegionOf(trip)).toEqual(boundingBoxAround([{ lat: lat!, lng: lng! }], TRIP_REGION_MARGIN_KM));
     expect(tripCountriesOf(trip)).toEqual(["IT"]);
   });
+
+  it("still hints the region's own country beside a confirmed far end", () => {
+    const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 1, located: true } });
+    const stop = Object.values(trip.activities)[0]!;
+    stop.location = { ...stop.location!, verified: false };
+    stop.endLocation = { name: "Incheon", lat: 37.46, lng: 126.44, countryCode: "KR" };
+    expect(tripCountriesOf(trip)).toEqual(["IT", "KR"]);
+  });
 });
 
 // The country hint (Mitchell, 2026-09-30, option A). The URL it becomes is
