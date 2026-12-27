@@ -394,6 +394,34 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Secret scanning. Unlike the jobs above this runs on prose-only PRs too:
+  # a credential pasted into a doc is still a credential, and the scan is
+  # seconds. It is in `ci-ok`'s needs, so it gates merge like everything
+  # else here — and because Dependabot automerge requires every `ci` job
+  # green, it gates automerge too. The action is third-party, so it is
+  # SHA-pinned like the docker/pnpm actions (codeql.yml's header sets that
+  # bar); Dependabot's github-actions ecosystem keeps the pin current.
+  # Personal-account repo, so no GITLEAKS_LICENSE is needed (org repos
+  # require one). False positives live in `.gitleaks.toml`, named per file
+  # and rule, measured against a full-tree scan.
+  secrets:
+    name: security / secret scan
+    needs: changes
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history: the action scans the PR's commit range, and a
+          # shallow checkout cannot see a secret added and removed across
+          # two commits of the same PR.
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
   # THE ONE REQUIRED CHECK on `main` (ruleset "Required checks for main").
   # One name, so adding, splitting or renaming a job above never needs a
   # ruleset edit — add the job to `needs` here and it is required.
@@ -403,7 +431,7 @@ jobs:
   # a way to merge. A draft cannot merge, so skipping there is safe.
   ci-ok:
     if: always() && github.event.pull_request.draft == false
-    needs: [changes, typecheck, lint, unit, script-tests, integration, e2e]
+    needs: [changes, typecheck, lint, unit, script-tests, integration, e2e, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

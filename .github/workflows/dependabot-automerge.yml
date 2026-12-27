@@ -1,15 +1,19 @@
 name: dependabot-automerge
 
-# Merges a Dependabot PR once `ci` has passed on its current head. Majors are
-# left for a person.
+# Merges a Dependabot PR once `ci` AND `codeql` have passed on its current
+# head. Majors are left for a person.
 #
-# Why this runs on `workflow_run` and not `gh pr merge --auto`:
-# GitHub's native auto-merge waits on *required* status checks, and `main` has
-# none (`docs/guidelines/ci-cost-and-capacity.md`). With no required checks,
-# `--auto` on a clean PR merges straight away, before CI has finished. Turning
-# on required checks is not the fix either: `ci.yml`'s `paths-ignore` would then
-# block every docs-only PR forever (the trap that guideline describes). So this
-# job waits for `ci` to finish and then checks what it needs to itself.
+# `main` does have a required check — `ci-ok`, no bypass (AGENTS.md Tier 1;
+# `.github/workflows/ruleset-check.yml` asserts the ruleset weekly so that
+# claim is verified, not just commented). This job still does not use
+# `gh pr merge --auto`, for two reasons the required check does not cover:
+# CodeQL is not part of `ci-ok`, so `--auto` would merge a dependency bump
+# before its CodeQL result exists; and the checks below (every commit
+# Dependabot's, every `ci` job itself successful, no majors) are this job's
+# own judgement, which `--auto` cannot make. So it triggers on either
+# workflow completing, verifies BOTH are green on the head SHA, and only
+# then merges. Whichever finishes second is the run that merges; the first
+# finds the other unfinished and exits quietly.
 #
 # `workflow_run` runs with a write token in the context of `main`. That is safe
 # here only because nothing below checks out or runs code from the PR: the one
@@ -17,7 +21,7 @@ name: dependabot-automerge
 # API. Keep it that way.
 on:
   workflow_run:
-    workflows: [ci]
+    workflows: [ci, codeql]
     types: [completed]
 
 permissions:
@@ -48,7 +52,6 @@ jobs:
           GH_REPO_OWNER: ${{ github.repository_owner }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
 
@@ -68,15 +71,42 @@ jobs:
             exit 0
           fi
 
+          # Both workflows green on this head. This run was triggered by one
+          # of them finishing; the other may still be running, in which case
+          # its completion re-triggers this job and that run merges. A
+          # completed-but-not-successful other workflow also exits here —
+          # quietly, because a red CodeQL on a Dependabot PR is a person's
+          # problem to look at, not this job's to retry. Latest run per
+          # workflow name wins (a re-run supersedes the attempt before it).
+          runs=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
+            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "codeql")]
+                  | group_by(.name)
+                  | map(max_by(.id) | "\(.name)=\(.status)/\(.conclusion // "none"):\(.id)")
+                  | join(", ")')
+          ci_run_id=""
+          codeql_green=""
+          old_ifs=$IFS; IFS=', '
+          for entry in $runs; do
+            case "$entry" in
+              ci=completed/success:*) ci_run_id=${entry##*:} ;;
+              codeql=completed/success:*) codeql_green=1 ;;
+            esac
+          done
+          IFS=$old_ifs
+          if [ -z "$ci_run_id" ] || [ -z "$codeql_green" ]; then
+            echo "ci and codeql not both green on $HEAD_SHA ($runs); not merging PR #$pr."
+            exit 0
+          fi
+
           # A skipped job still leaves the run green (a draft PR skips them
-          # all), so every job of the `ci` run that triggered this one must
-          # itself have succeeded. Read from the run rather than by job name,
-          # so splitting or renaming ci.yml's jobs cannot quietly drop one
-          # from this check; zero jobs is a failure, not a vacuous pass.
-          not_passed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+          # all), so every job of the `ci` run on this head must itself have
+          # succeeded. Read from the run rather than by job name, so
+          # splitting or renaming ci.yml's jobs cannot quietly drop one from
+          # this check; zero jobs is a failure, not a vacuous pass.
+          not_passed=$(gh api "repos/$GH_REPO/actions/runs/$ci_run_id/jobs?per_page=100" \
             --jq '(.jobs | length) as $n | if $n == 0 then "no jobs" else [.jobs[] | select(.conclusion != "success") | "\(.name)=\(.conclusion)"] | join(", ") end')
           if [ -n "$not_passed" ]; then
-            echo "ci run $RUN_ID did not fully pass ($not_passed); not merging PR #$pr."
+            echo "ci run $ci_run_id did not fully pass ($not_passed); not merging PR #$pr."
             exit 0
           fi
 
