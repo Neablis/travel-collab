@@ -31,7 +31,14 @@ export function aiModel(modelId: string = serverConfig.aiModel, tier: ModelTier 
       provider: { require_parameters: true, data_collection: "deny" },
       // This provider ignores the `anthropic` key of `providerOptions` that the
       // direct path sets, so the cache breakpoint is set here. Only a fallback
-      // served by Anthropic acts on it.
+      // served by Anthropic acts on this parameter — that is not the whole
+      // caching story: DeepSeek caches prefixes automatically and Gemini 2.5+
+      // caches implicitly, both through OpenRouter with no configuration, and
+      // the rate table prices their cache reads. The risk is routing: the
+      // provider constraints above can land on a third-party host without
+      // implicit caching, and warmth is per-host, so host hopping between
+      // steps defeats it. The ledger records the serving host and the admin
+      // AI tab shows cache-read share per model, which is where a miss shows.
       cache_control: { type: "ephemeral" },
     });
     return wrapLanguageModel({ model, middleware: {}, modelId: resolved.id });

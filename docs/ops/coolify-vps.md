@@ -112,7 +112,7 @@ for each image. The Dockerfile's `ARG`s are only the fallback for a laptop
 | `PUBLIC_ORIGIN` | `https://caesura.today`, build and runtime | build and runtime | `lib/deployment/env.ts`. **Build too**: prerendered pages bake `metadataBase` from it, and without it they name `http://localhost:3001` as their canonical (found 2026-11-09). `scripts/check-public-origin.mjs` fails a production build that lacks it |
 | `APP_VERSION` | runtime | runtime | `lib/deployment/env.ts` |
 | `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build | build | Umami. The tag is absent when either is unset. Since M65 the browser loads the script from our own origin (`/m/s.js`) and posts events to `/m/e`; the route handlers `app/m/s.js` and `app/m/e` proxy both to `UMAMI_INTERNAL_URL` (below), read at runtime |
-| `UMAMI_ID_SECRET` | runtime | runtime | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-097 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. Unset, nobody is identified and every visitor is anonymous. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
+| `UMAMI_ID_SECRET` | **not set** (verified 2026-12-27) | not set | Key of the HMAC that makes a signed-in visitor's distinct id (M65, ADR-097 decision 1): `HMAC-SHA256(secret, users.id)`, 32 hex characters, computed on the server. It is absent from production, so nobody is identified and every visitor is anonymous — the identity feature is silently off until Mitchell sets it. Any long random string; rotating it splits every identified visitor in Umami in two, so rotate only on a leak |
 | `UMAMI_BOARD_SHARE_URLS`, `UMAMI_PUBLIC_URL` | runtime | runtime | The console's *Analytics* tab and the account page's *View in Umami* (M65 decisions 4, 8, 9; `docs/ops/analytics.md`). `UMAMI_BOARD_SHARE_URLS` is one JSON object of the four boards' view-only share links; `UMAMI_PUBLIC_URL` is Umami as an operator's browser reaches it. Both server-only, read behind the admin gate; unset, the tab says *Not configured* and the button is absent |
 | `GSC_SERVICE_ACCOUNT_JSON`, `UMAMI_API_KEY` | runtime | runtime | The console's *Search performance* section (M65 decisions 16 and 17; `docs/ops/analytics.md`). `GSC_SERVICE_ACCOUNT_JSON` is a Google service account's key file as one JSON string, read-only on the `sc-domain:caesura.today` property. `UMAMI_API_KEY` is an Umami API key the server reads annotations with, for the release markers. Both server-only; unset, the section reads *Search Console unavailable* and the boards above it still render |
 | `UMAMI_INTERNAL_URL`, `UMAMI_WEBSITE_ID` | runtime | runtime | Server-sent analytics events (M65, ADR-097). `UMAMI_INTERNAL_URL` is Umami's address on Coolify's private network (e.g. `http://umami:3000`), never public; unset, every send is a no-op **and `/m/s.js` and `/m/e` answer 404**, so the tracker never loads. `UMAMI_WEBSITE_ID` is the website the events are filed under and falls back to `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, so set it only if the two differ. A send times out after 2 seconds and never fails a request |
@@ -136,9 +136,18 @@ there is nothing to bypass. A `VERCEL_*` variable left on the application does
 nothing after the cutover except feed the fallbacks in `lib/deployment/env.ts`;
 delete them.
 
-`NEXT_PUBLIC_VERCEL_ENV`, `LOCATION_API_KEY` and `UNSPLASHED_ACCESS_KEY` are still set on
-`caesura-web` from the copy out of Vercel and nothing reads them (the app reads
-`LOCATIONIQ_API_KEY` and `UNSPLASH_ACCESS_KEY`); they are to be deleted (`KI-20261109-b`).
+The Vercel-copy leftovers are gone: `NEXT_PUBLIC_VERCEL_ENV`, `LOCATION_API_KEY` and
+`UNSPLASHED_ACCESS_KEY` were verified absent from `caesura-web` on 2026-12-27 (env key
+names read through the Coolify API). What that same check found still set and unread:
+`NEXT_PUBLIC_PLAUSIBLE_DOMAIN` and `NEXT_PUBLIC_PLAUSIBLE_SRC` (Umami replaced
+Plausible), and seven preview-scope duplicate entries on `caesura-web` itself —
+previews are a separate application, so the duplicates are inert but invite the
+KI-2026-09-06-h class of confusion. Both are delete candidates (`KI-20261109-b`,
+updated). The check also found keys set in production that this table does not name —
+`AUTH_REDIRECT_PROXY_URL`, `AUTH_TRUST_HOST`, `EXTERNAL_DATA_CONTACT`, `MFA_SECRET_KEY`,
+`SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_OTLP_TRACES_URL`, `SENTRY_PROJECT`,
+`SENTRY_PUBLIC_KEY` — undocumented rather than necessarily wrong; the Sentry
+org/project/token set reads as build/upload leftovers.
 
 **Embeddings live in the app's own Postgres.** `day_embeddings` is a pgvector table in it
 (the `vector` extension, migration `0054`; `vector(384)` since `0080`). There is no Upstash Vector, and no index to move. The vectors come from the TEI service below.
@@ -538,7 +547,9 @@ environment: confirm on the preview that `/m/s.js` returns JavaScript and that
 the tracker posts to `/m/e`.) The paths are `ANALYTICS_SCRIPT_PATH` and
 `ANALYTICS_COLLECT_PATH` in `lib/analytics.ts`.
 
-**Identity (decisions 1 and 2).** Set `UMAMI_ID_SECRET` on the app (table above).
+**Identity (decisions 1 and 2).** `UMAMI_ID_SECRET` belongs on the app (table above)
+but was verified **not set** in production on 2026-12-27, so identity is off and every
+visitor is anonymous until Mitchell sets it.
 A signed-in browser asks `/api/analytics/identity` and the script is given its
 32-character distinct id plus exactly three properties: `plan`, `signup_week`
 and `ref`. Do Not Track and Global Privacy Control each stop the script and every

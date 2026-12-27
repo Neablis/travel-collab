@@ -76,6 +76,13 @@ export interface AdminAiModelsReport {
   worstDay: AdminAiWorstDay | null;
   days: AdminAiTurnsDay[];
   taskClasses: { question: number; change: number; compose: number; offTopic: number };
+  classifierCertainty: {
+    sure: number;
+    unsure: number;
+    failed: number;
+    classified: number;
+    failedShare: number | null;
+  };
   escalatedTurns: number;
   contextByStep: AdminAiContextStep[];
   cacheReadShare: number | null;

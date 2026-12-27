@@ -54,6 +54,7 @@ async function turn(
     taskClass = "question",
     turnModel = CHEAP,
     classifier = null as { tokensIn: number; tokensOut: number | null } | null,
+    classifierCertainty = null as string | null,
     steps = [] as StepSpec[],
     calls = [] as CallSpec[],
     stepCount,
@@ -63,6 +64,8 @@ async function turn(
     taskClass?: string;
     turnModel?: string;
     classifier?: { tokensIn: number; tokensOut: number | null } | null;
+    /** `ai_usage.classifier_certainty`: sure | unsure | failed, null when unclassified. */
+    classifierCertainty?: string | null;
     steps?: StepSpec[];
     calls?: CallSpec[];
     /** `ai_usage.steps` when it should differ from the rows written (a ledger gap). */
@@ -82,6 +85,7 @@ async function turn(
     classifierModel: classifier ? CLASSIFIER : null,
     classifierTokensIn: classifier?.tokensIn ?? null,
     classifierTokensOut: classifier?.tokensOut ?? null,
+    classifierCertainty,
     steps: stepCount ?? steps.length,
     planVersionRef: "plus@v1",
     latencyMs: null,
@@ -181,6 +185,31 @@ describe("turns over the trailing 30 days", () => {
     const report = await aiModelsReport([], now);
 
     expect(report.taskClasses).toEqual({ question: 1, change: 0, compose: 0, offTopic: 1 });
+  });
+
+  // The certainty column exists to make the fail-open rate measurable
+  // (askIntent.ts); the tab is where spend is reviewed, so the breakdown —
+  // counts and the failed share of classified turns — is read here. Null
+  // certainty (no classifier call) is no sample, and a simulated turn's
+  // scripted classification counts for nothing, like every other rate here.
+  it("breaks classifier certainty down, fail-open share over classified turns", async () => {
+    const now = freshNow();
+    await turn(daysBefore(now, 1), { classifierCertainty: "sure" });
+    await turn(daysBefore(now, 1), { classifierCertainty: "sure" });
+    await turn(daysBefore(now, 2), { classifierCertainty: "unsure" });
+    await turn(daysBefore(now, 2), { classifierCertainty: "failed" });
+    await turn(daysBefore(now, 3), {});
+    await turn(daysBefore(now, 3), { turnModel: "simulated/no-op", classifierCertainty: "failed" });
+
+    const report = await aiModelsReport([], now);
+
+    expect(report.classifierCertainty).toEqual({
+      sure: 2,
+      unsure: 1,
+      failed: 1,
+      classified: 4,
+      failedShare: 0.25,
+    });
   });
 
   it("compares the window with the same span before it, so flat traffic reads as no change", async () => {
