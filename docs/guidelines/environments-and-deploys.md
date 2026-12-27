@@ -171,7 +171,13 @@ Rules (ADR-004 + M1 retro):
   once wait for each other on the importer's advisory lock.
 - Resetting the preview database (or local db):
   `DATABASE_URL=<preview url, through the tunnel> pnpm --filter web db:reset`
-  — see the header of `apps/web/scripts/db-reset.mjs`. For local dev, `pnpm
+  — see the header of `apps/web/scripts/db-reset.mjs`. The reset refuses
+  any target that is not a loopback `travel` / `tc_test_*` /
+  `caesura_preview` database (`lib/db-reset-guard.mjs`): production
+  (`caesura`) arrives over the same loopback tunnel, so the database
+  name is the guard, and `--yes` (which `db:reseed` passes) never
+  overrides it. Anything else needs `--allow-database=<exact name>`
+  and typing that name at the prompt. For local dev, `pnpm
   --filter web db:reseed` wipes and refills with realistic data in one shot
   (`db:reset --yes` + `db:seed` + `content:import`, `.env.local`'s
   `DATABASE_URL` picked up automatically) — see `apps/web/scripts/db-seed.ts`.

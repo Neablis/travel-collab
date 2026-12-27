@@ -108,6 +108,10 @@ export default defineConfig({
           // `scripts/build-migrate.test.ts` covers what a build
           // does to its database: migrate and import on a preview, never prune,
           // nothing on production.
+          // `scripts/db-reset.test.ts` covers which DATABASE_URL targets
+          // the truncate-everything script may touch without an override —
+          // production arrives over a loopback tunnel, so the database
+          // name, not the host, is the guard.
           // Named file by
           // file, not by a `scripts/**` glob: the other files in `scripts/`
           // are entry points, not test subjects.
@@ -122,6 +126,7 @@ export default defineConfig({
             "scripts/landing-plans.test.ts",
             "scripts/assistant-live-set.test.ts",
             "scripts/build-migrate.test.ts",
+            "scripts/db-reset.test.ts",
             "scripts/check-public-origin.test.ts", "scripts/offline-files.test.ts",
           ],
           exclude: [...ALWAYS_EXCLUDE, ...JSDOM_TS_FILES],
