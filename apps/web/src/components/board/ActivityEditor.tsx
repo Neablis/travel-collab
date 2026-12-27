@@ -290,7 +290,7 @@ export function ActivityEditor({
     // Put back before it was sent, it was never changed. Once sent, the stop may be about to have it.
     const putBack = costKey(next) === storedCost && !typedCostSent.current;
     setTypedCost(putBack ? undefined : next);
-    setCostEdits((edits) => edits + (putBack ? -1 : 1));
+    setCostEdits((edits) => edits + 1);
   };
   useEffect(() => {
     typedCostSent.current = false;
@@ -579,7 +579,7 @@ export function ActivityEditor({
       if (built === BOOKING_LINK_ERROR) setBookingOpen(true);
       return setError(built);
     }
-    typedCostSent.current = true;
+    if (built.cost !== undefined) typedCostSent.current = true;
     void onSave(built);
   }
 
@@ -595,8 +595,8 @@ export function ActivityEditor({
     if (mode !== "edit" || submitDisabled || builtKey === null || builtKey === savedKey.current) return;
     const timer = setTimeout(() => {
       savedKey.current = builtKey;
-      typedCostSent.current = true;
       const { built: value, onSave: save } = latest.current;
+      if (typeof value !== "string" && value.cost !== undefined) typedCostSent.current = true;
       if (typeof value !== "string") void save(value, { stay: true });
     }, 600);
     return () => clearTimeout(timer);

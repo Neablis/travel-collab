@@ -527,6 +527,29 @@ describe("ActivityEditor attribution (M13 link 5)", () => {
       expect(sent()).toEqual([usd(40_00), usd(30_00)]);
     });
 
+    it("forgets a price put back after a save that carried none", () => {
+      const { stored, sent } = open(30_00);
+      fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Renamed" } });
+      pause();
+      type("40");
+      type("30");
+      pause();
+      stored(30_00, "EUR");
+      save();
+      expect(sent().filter((cost) => cost !== undefined)).toEqual([]);
+    });
+
+    it("sends a price typed after one that a teammate had just set", () => {
+      const { stored, sent } = open(30_00);
+      type("40");
+      pause();
+      stored(50_00);
+      type("50");
+      type("60");
+      pause();
+      expect(sent()).toEqual([usd(40_00), usd(60_00)]);
+    });
+
     it("forgets a price typed and put back before it was sent", () => {
       const { stored, sent } = open(30_00);
       type("40");
