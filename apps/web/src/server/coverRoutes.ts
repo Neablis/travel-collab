@@ -14,6 +14,7 @@ import { UpstreamError } from "./external/upstream";
 import { PublicApiError } from "./public-api/commands";
 import { consumeQuota, coverLinkQuota, quotaRefusal, unsplashPickQuota, unsplashSearchQuota } from "./quota";
 import { readBody } from "./readBody";
+import { writeOnce } from "./repeatedWrite";
 
 // What a trip's cover routes and a playbook day's share once each has decided
 // who may act (M37 parts 3 and 5): the search, the pick with its one download
@@ -101,7 +102,8 @@ const PutCoverBody = z.union([SetCoverBody, SetUrlCoverBody]);
  * to the pick quota (its own, so searching cannot spend it), handed to
  * `store`, and then reported to Unsplash as a download after the response —
  * once per pick, a re-pick of the same photo included (guideline 2). Answers
- * `{ cover }`. A body with an image link instead goes to `coverFromUrl`.
+ * `{ cover }`. A body with an image link instead goes to `coverFromUrl`. The
+ * same pick sent twice under one key is stored, charged and reported once.
  */
 export async function coverPick(
   request: Request,
@@ -112,10 +114,20 @@ export async function coverPick(
 ): Promise<Response> {
   const body = await readBody(request, PutCoverBody, "a candidate or an image link is required");
   if ("error" in body) return body.error;
-  if ("url" in body.data) return coverFromUrl(body.data, userId, storeUrl);
+  const input = body.data;
+  return writeOnce(request, userId, input, () =>
+    "url" in input ? coverFromUrl(input, userId, storeUrl) : pickCandidate(input.candidate, userId, photos, store),
+  );
+}
+
+async function pickCandidate(
+  candidate: CoverCandidate,
+  userId: string,
+  photos: CoverSource | null,
+  store: (candidate: CoverCandidate) => Promise<TripCover>,
+): Promise<Response> {
   // Only a pick needs the Unsplash key: a link works on a deployment without one.
   if (photos === null) return coversUnavailable();
-  const { candidate } = body.data;
   // The pick comes from the browser and its links are then shown to everyone
   // who sees the cover, so it must be one the source could have returned:
   // images on its CDN, credits on unsplash.com, the ping on its API.

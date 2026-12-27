@@ -82,6 +82,7 @@ import {
   affect,
   type Affect,
   apiUrl,
+  mint,
   networkError,
   OPT_OUT_REASON,
   refusal,
@@ -277,8 +278,9 @@ export async function sendTripCommand(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          // ADR-066: the queued unit's key, so a resend is not applied twice.
-          ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+          // ADR-066: the queued unit's key, so a resend is not applied twice. A command sent outside
+          // the queue (undo, delete, restore) gets one here: every write carries a key.
+          "Idempotency-Key": options.idempotencyKey ?? mint(),
         },
         body: JSON.stringify(command),
       },

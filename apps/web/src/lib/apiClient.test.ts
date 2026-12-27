@@ -101,7 +101,7 @@ import {
 import { cachedRead, clearQueryCache, peekCached, primeCached, writesOpen } from "@/lib/queryCache";
 import { clearSendFailures, getSendFailures } from "@/lib/net";
 import { coverKeys, tripKeys } from "@/lib/queryKeys";
-import { ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
+import { CommandUnitKey, ASK_FAILED_MESSAGE, ASK_PROPOSAL_FAILED_MESSAGE, CURRENT_PAGE_DOC_VERSION } from "@tc/contracts";
 import { historyFixture, tripDetailFixture, tripSummaryFactory } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
 
@@ -185,8 +185,9 @@ describe("apiClient", () => {
     expect(r.value.detail.days).toHaveLength(1);
   });
 
-  // ADR-066: the unit's key goes where each route reads it.
-  it("sendTripCommand sends its unit's key as Idempotency-Key, and no header without one", async () => {
+  // ADR-066: the unit's key goes where each route reads it. Undo, redo and a trip's delete and restore
+  // are sent outside the queue, which mints the units' keys (KI-2026-12-24-e).
+  it("sendTripCommand sends its unit's key as Idempotency-Key, and one the server accepts without one", async () => {
     const fixture = tripDetailFixture();
     const seen: (string | null)[] = [];
     server.use(
@@ -198,7 +199,8 @@ describe("apiClient", () => {
     const command = { type: "AddDay", tripId: fixture.tripId, dayId: "44444444-4444-4444-8444-444444444444" } as const;
     await sendTripCommand(command, { idempotencyKey: "unit-1" });
     await sendTripCommand(command);
-    expect(seen).toEqual(["unit-1", null]);
+    expect(seen[0]).toBe("unit-1");
+    expect(CommandUnitKey.safeParse(seen[1]).success).toBe(true);
   });
 
   it("sendTripUnits posts each unit with its key to the batch endpoint", async () => {

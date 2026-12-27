@@ -66,8 +66,12 @@ the server.
    New code is optimistic by default. Taking an entry off the list is the only way the list
    changes, apart from adding a never-optimistic write with its reason.
 5. **Every write carries an idempotency key.** `send()` mints a key per logical write and sends it
-   as an `Idempotency-Key` header. Today only the board's units honour such a key (on the server).
-   The header costs nothing elsewhere, and it is the client half of the future in decision 6.
+   as an `Idempotency-Key` header. When this was decided only the board's
+   units honoured such a key on the server. *Amended 2026-12-27 (Mitchell):* so do the notebook page
+   edit (a title, or words that name no revision), the cover routes and the member routes, through
+   `writeOnce` (`server/repeatedWrite.ts`), so sending one again never undoes what somebody else did
+   since. A key is known for 24 hours. The header costs nothing elsewhere, and it is the client half
+   of the future in decision 6.
 6. **Direction, not M69 scope.** The aim is that any write works offline and fast-forwards on
    reconnect. Under ADR-098 that means each write family moves from `refuse` to `queue` once its
    server route honours the idempotency key and answers a stale base as a conflict. No client

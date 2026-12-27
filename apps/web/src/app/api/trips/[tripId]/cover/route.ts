@@ -3,6 +3,7 @@ import { requireTripAccess } from "@/server/access/trip-access";
 import { coverPick, tripDeleted } from "@/server/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
 import { readBody } from "@/server/readBody";
+import { writeOnce } from "@/server/repeatedWrite";
 import { clearTripCover, setTripCover, setTripCoverFromUrl, setTripCoverPosition } from "@/server/tripCovers";
 import { tripCoverView } from "@/server/tripViews";
 
@@ -50,17 +51,21 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ tr
   if (access.detail.status === "deleted") return tripDeleted();
   const body = await readBody(request, SetCoverPositionBody, "position is a whole number from 0 to 100");
   if ("error" in body) return body.error;
-  const cover = await setTripCoverPosition(tripId, body.data.position);
-  if (cover === null) return Response.json({ error: "no-cover" }, { status: 404 });
-  return Response.json(TripCoverResponse.parse({ cover }));
+  return writeOnce(request, access.userId, body.data, async () => {
+    const cover = await setTripCoverPosition(tripId, body.data.position);
+    if (cover === null) return Response.json({ error: "no-cover" }, { status: 404 });
+    return Response.json(TripCoverResponse.parse({ cover }));
+  });
 }
 
 /** Removes the trip's cover; answers `{ cover: null }`. */
-export async function DELETE(_request: Request, { params }: { params: Promise<{ tripId: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ tripId: string }> }) {
   const { tripId } = await params;
   const access = await requireTripAccess(tripId, "editor");
   if ("error" in access) return access.error;
   if (access.detail.status === "deleted") return tripDeleted();
-  await clearTripCover(tripId);
-  return Response.json(TripCoverResponse.parse({ cover: null }));
+  return writeOnce(request, access.userId, null, async () => {
+    await clearTripCover(tripId);
+    return Response.json(TripCoverResponse.parse({ cover: null }));
+  });
 }
