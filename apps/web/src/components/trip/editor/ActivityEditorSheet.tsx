@@ -309,7 +309,6 @@ export function ActivityEditorSheet() {
       {open && readOnly && (
         <ReadOnlyActivity
           activity={editingActivity}
-          currency={activeTrip?.currency ?? "USD"}
           // The access read carries the guests; the line re-renders when it
           // lands, from the members-only count meanwhile.
           travellerCount={travellerIds(activeTrip?.members ?? [], guests ?? []).length}
@@ -379,12 +378,10 @@ export function ActivityEditorSheet() {
 // real content, not just an affordance.
 function ReadOnlyActivity({
   activity,
-  currency,
   travellerCount,
   onClose,
 }: {
   activity: ActivityView | null;
-  currency: string;
   travellerCount: number;
   onClose: () => void;
 }) {
@@ -419,12 +416,12 @@ function ReadOnlyActivity({
             </Text>
           )}
           <DataText size="xs" className="block">
-            {activity.cost === null ? "No cost yet" : `${formatMoney(activity.cost.amountMinor, currency)} per person`}
+            {activity.cost === null ? "No cost yet" : `${formatMoney(activity.cost.amountMinor, activity.cost.currency)} per person`}
           </DataText>
           {/* The same line the editor shows under its Cost field (ADR-060). */}
           {activity.cost !== null && (
             <Text variant="muted" data-testid="activity-cost-total">
-              {stopTotalLine(activity, travellerCount, currency)}
+              {stopTotalLine(activity, travellerCount)}
             </Text>
           )}
           {activity.notes !== null && activity.notes !== "" && (

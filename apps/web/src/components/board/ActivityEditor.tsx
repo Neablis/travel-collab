@@ -281,7 +281,7 @@ export function ActivityEditor({
   // second argument: a claimed guest counts as their member, so the picker
   // and the line below price exactly what the server's overlay does.
   const travelling = new Set(travellerIds(members, guests));
-  const stopLine = stopTotalLine({ cost, participants }, travelling.size, tripCurrency);
+  const stopLine = stopTotalLine({ cost, participants }, travelling.size);
   // Who is in offers the travellers first and everyone else after them, under
   // "Not travelling" (D6): a non-traveller may still join one dinner, and once
   // picked they count, so the chip says so — the line above just went up.
@@ -765,7 +765,7 @@ export function ActivityEditor({
           id="activity-cost"
           label="Cost per person"
         >
-          <MoneyInput id="activity-cost" value={cost} currency={tripCurrency} onChange={setCost} placeholder="e.g. 120" />
+          <MoneyInput id="activity-cost" value={cost} currency={cost?.currency ?? tripCurrency} onChange={setCost} placeholder="e.g. 120" />
         </FormField>
         {/* Always rendered, a no-break space holding its line when there is
             no cost. MoneyInput commits on blur, so a line that only appeared

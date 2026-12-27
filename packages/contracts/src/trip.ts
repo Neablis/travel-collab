@@ -516,6 +516,8 @@ export const ListedTripSummary = TripSummary.extend({
       totalMinor: z.number().int().nonnegative(),
       budgetMinor: z.number().int().nonnegative().nullable(),
       currency: z.string(),
+      // What is priced in other currencies, which `totalMinor` leaves out.
+      otherCosts: z.array(Money).optional(),
     })
     .nullable()
     .default(null),

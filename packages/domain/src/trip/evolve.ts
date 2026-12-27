@@ -1,4 +1,4 @@
-import type { EventEnvelope, TripEvent } from "@tc/contracts";
+import type { EventEnvelope, Money, TripEvent } from "@tc/contracts";
 import type { TripState } from "./state";
 
 // Off every list, and so off `parkedFrom` too: a stop that is not parked has
@@ -38,6 +38,23 @@ function requireDay(state: TripState, dayId: string, eventType: string): void {
   if (!state.days.some((d) => d.dayId === dayId)) {
     throw new Error(`${eventType} references unknown day ${dayId} — corrupt stream`);
   }
+}
+
+/**
+ * The trip in its new currency. The budget and the prices that were in the old one keep their numbers
+ * under the new code (ADR-008: there is no rate to convert by); a price in any other currency was set
+ * so on purpose, and stays.
+ */
+function inCurrency(state: TripState, currency: string): TripState {
+  const follow = (money: Money): Money => (money.currency === state.currency ? { ...money, currency } : money);
+  return {
+    ...state,
+    currency,
+    budget: state.budget && follow(state.budget),
+    activities: Object.fromEntries(
+      Object.entries(state.activities).map(([id, a]) => [id, a.cost ? { ...a, cost: follow(a.cost) } : a]),
+    ),
+  };
 }
 
 export function evolveTrip(state: TripState | null, event: TripEvent): TripState {
@@ -83,7 +100,7 @@ export function evolveTrip(state: TripState | null, event: TripEvent): TripState
     case "TripStartDateSet":
       return { ...state, startDate: event.payload.startDate };
     case "TripCurrencySet":
-      return { ...state, currency: event.payload.currency };
+      return inCurrency(state, event.payload.currency);
     case "TripBudgetSet":
       return { ...state, budget: event.payload.budget };
     case "TripStyleSet":

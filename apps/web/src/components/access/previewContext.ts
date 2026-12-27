@@ -59,11 +59,12 @@ export function previewContext(preview: TripPreview, today: string): WidgetConte
   // of that: `cost.balances` (not in the fixed set) would show the total
   // against the stand-in, the one row it can name, as "Former member".
   const backlog: string[] = [];
-  if (preview.total.amountMinor !== 0) {
+  for (const cost of [preview.total, ...(preview.otherCosts ?? [])]) {
+    if (cost.amountMinor === 0) continue;
     const activityId = ids();
     activities[activityId] = {
       ...stopView(activityId, "The trip's total", null),
-      cost: preview.total,
+      cost,
       participants: [TOTAL_STAND_IN],
     };
     backlog.push(activityId);
@@ -90,6 +91,8 @@ export function previewContext(preview: TripPreview, today: string): WidgetConte
     createdAt: EPOCH,
     unscheduledCostSubtotal: preview.total.amountMinor,
     tripCostTotal: preview.total.amountMinor,
+    unscheduledOtherCosts: preview.otherCosts,
+    otherCosts: preview.otherCosts,
     budgetRemaining: null,
   };
 

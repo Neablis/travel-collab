@@ -167,7 +167,6 @@ export function RiverBlock({
   hasConflict,
   overlap,
   overlapPartners,
-  currency,
   onEdit,
   onRemove,
   onDismissOverlap,
@@ -196,7 +195,6 @@ export function RiverBlock({
   overlap: Overlap | null;
   /** Every stop this one overlaps (undismissed), by title — empty when none. */
   overlapPartners: readonly string[];
-  currency: string;
   onEdit: () => void;
   onRemove: () => void;
   onDismissOverlap: (conflictId: string) => void;
@@ -359,7 +357,7 @@ export function RiverBlock({
   // the only thing that said where a leg went.
   const route = legRoute(activity);
   const where = route ?? (activity.location ? displayPlace(activity.location) : null);
-  const cost = activity.cost ? formatMoney(activity.cost.amountMinor, currency) : null;
+  const cost = activity.cost ? formatMoney(activity.cost.amountMinor, activity.cost.currency) : null;
   // M51 decision 8a. Nobody picked means everyone is going (ADR-060), which
   // is no news on a stop, so only a pick is drawn.
   const nameOf = useNameOf();
@@ -642,7 +640,7 @@ export function RiverBlock({
             </span>
             {showCost && activity.cost && (
               <DataText aria-hidden size="xs" className="pointer-events-none shrink-0 font-semibold text-ink">
-                {formatMoney(activity.cost.amountMinor, currency)}
+                {formatMoney(activity.cost.amountMinor, activity.cost.currency)}
               </DataText>
             )}
           </div>

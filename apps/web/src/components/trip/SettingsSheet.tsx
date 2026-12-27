@@ -19,7 +19,7 @@ import { TripDateControl } from "@/components/lenses/TripDateControl";
 import { formatInstantLong, formatTripDate } from "@/lib/formatDate";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { formatMoney } from "@/lib/formatMoney";
-import type { TripSpend } from "@/lib/cost";
+import { plusOthers, type TripSpend } from "@/lib/cost";
 import type { SettingsSection } from "@/lib/tripSettingsLink";
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
@@ -403,7 +403,7 @@ export function SettingsSheet({
                 <BudgetMeter cost={spend.total} budget={spend.budget} currency={currency} />
               )}
               <Text as="span" className="text-xs text-slate">
-                {statusLine}
+                {spend.budget === null ? statusLine : `${statusLine}${plusOthers(spend.others, currency)}`}
               </Text>
             </div>
 

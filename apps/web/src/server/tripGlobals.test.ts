@@ -39,6 +39,12 @@ describe("buildTripGlobals", () => {
     expect(g.days.map((d) => d.index)).toEqual([0, 1]);
   });
 
+  it("carries what a day costs in other currencies, and nothing for a day with none", () => {
+    const trip = travelTrip();
+    trip.days[0]!.otherCosts = [{ amountMinor: 5000, currency: "EUR" }];
+    expect(buildTripGlobals(trip).days.map((d) => d.otherCosts)).toEqual([[{ amountMinor: 5000, currency: "EUR" }], undefined]);
+  });
+
   it("lists a travel day under both of its cities", () => {
     const g = buildTripGlobals(travelTrip());
     expect(g.cities.find((c) => c.name === "Tokyo")?.dayIndexes).toEqual([0, 1]);

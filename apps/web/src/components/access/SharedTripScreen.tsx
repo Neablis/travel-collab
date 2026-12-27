@@ -12,6 +12,7 @@ import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
 import { FrontDoorHeader } from "@/components/front/FrontDoorHeader";
 import { PublicCta } from "./PublicCta";
+import { totalText } from "@/lib/cost";
 import { formatMoney } from "@/lib/formatMoney";
 import { formatTripDate } from "@/lib/formatDate";
 import { toClockRange } from "@/lib/time";
@@ -146,8 +147,8 @@ export function SharedTripScreen({ token }: { token: string }) {
               ? "Nobody is marked as travelling, so a stop nobody is picked for costs nothing until someone is."
               : `${trip.travellerCount} traveller${trip.travellerCount === 1 ? "" : "s"}`}
           </Text>
-          {trip.tripCostTotal > 0 && (
-            <DataText size="sm">{formatMoney(trip.tripCostTotal, trip.currency)}</DataText>
+          {(trip.tripCostTotal > 0 || trip.otherCosts) && (
+            <DataText size="sm">{totalText(trip.tripCostTotal, trip.otherCosts, trip.currency)}</DataText>
           )}
         </div>
 
@@ -167,8 +168,8 @@ export function SharedTripScreen({ token }: { token: string }) {
                 <Text as="span" className="font-display text-md font-semibold text-ink">
                   {dayLabel(index, day.date)}
                 </Text>
-                {day.costSubtotal > 0 && (
-                  <DataText size="sm">{formatMoney(day.costSubtotal, trip.currency)}</DataText>
+                {(day.costSubtotal > 0 || day.otherCosts) && (
+                  <DataText size="sm">{totalText(day.costSubtotal, day.otherCosts, trip.currency)}</DataText>
                 )}
               </div>
               {day.activityIds.length === 0 ? (

@@ -4,7 +4,7 @@ import type { MacroDef, RepeatPayload, RepeatRow, RepeatValue, WidgetContext, Wi
 import { chip, rowCity, rowLabel, rowValue, rowsOf, text } from "../../registry-types";
 import { ok, empty, needsTrip, type MacroResult } from "../../result";
 import { filterInputs, filterParams } from "../../filters";
-import { cityDayOrdinals, costOfStops, narrow, stopsInCity, type SelectedStop } from "../../select";
+import { cityDayOrdinals, costText, narrow, stopsInCity, totalText, type SelectedStop } from "../../select";
 import { dayLabel, formatMoney, formatDate } from "../../format";
 import { readerClock, toClockRange } from "../../clockLabel";
 import { passesOnly } from "../../booked";
@@ -82,12 +82,13 @@ export const dayRows: MacroDef<DayRowsParams, RepeatPayload> = {
       // that touches two cities wears two colours on the board, and one value
       // can only wear one.
       const cities = (globals?.days[index]?.cities ?? []).map(rowCity);
+      const dayCost = totalText(day.costSubtotal, day.otherCosts, trip.currency);
       return {
         lead: rowLabel(dayLabel(index)),
         cells: [
           day.date === null ? [] : [rowValue(formatDate(day.date))],
           cities,
-          day.costSubtotal === 0 ? [] : [rowValue(formatMoney(day.costSubtotal, trip.currency))],
+          dayCost === null ? [] : [rowValue(dayCost)],
         ],
       };
     });
@@ -325,7 +326,7 @@ type CostRowsParams = z.infer<typeof CostRowsParams>;
  * the SELECTED stops rather than reading `day.costSubtotal`, because unlike
  * `day.rows` it accepts the content dimensions: `cost.rows{tag: "meal"}` is
  * "what each day's meals came to", and a precomputed subtotal cannot answer
- * that. Unfiltered the two agree exactly, since `costOfStops` sums what
+ * that. Unfiltered the two agree exactly, since `costText` sums what
  * `rollupCosts` sums.
  *
  * Days that cost nothing are dropped, which is what `costs.table` already does:
@@ -349,8 +350,8 @@ export const costRows: MacroDef<CostRowsParams, RepeatPayload> = {
     const selection = narrow(trip, globals, params, item);
     if (selection.status !== "ok") return selection;
     const { days, stops } = selection.value;
-    const total = costOfStops(stops, trip.members, guests ?? []);
-    if (total === 0) return empty();
+    const total = costText(stops, trip, guests ?? []);
+    if (total === null) return empty();
 
     const byDay = new Map<number | null, SelectedStop[]>();
     for (const stop of stops) {
@@ -361,8 +362,8 @@ export const costRows: MacroDef<CostRowsParams, RepeatPayload> = {
 
     const rows: RepeatRow[] = [];
     for (const index of days) {
-      const subtotal = costOfStops(byDay.get(index) ?? [], trip.members, guests ?? []);
-      if (subtotal === 0) continue;
+      const subtotal = costText(byDay.get(index) ?? [], trip, guests ?? []);
+      if (subtotal === null) continue;
       const date = trip.days[index]!.date;
       rows.push({
         // Day and date in their own columns, not joined on a `·`. They were
@@ -378,16 +379,16 @@ export const costRows: MacroDef<CostRowsParams, RepeatPayload> = {
         // abbreviated month it produces rather than inventing a second date
         // format for one widget.
         lead: rowLabel(dayLabel(index)),
-        cells: [date ? [rowValue(formatDate(date))] : [], [rowValue(formatMoney(subtotal, trip.currency))]],
+        cells: [date ? [rowValue(formatDate(date))] : [], [rowValue(subtotal)]],
       });
     }
-    const unscheduled = costOfStops(byDay.get(null) ?? [], trip.members, guests ?? []);
-    if (unscheduled !== 0) {
-      rows.push({ lead: rowLabel("Unscheduled"), cells: [[], [rowValue(formatMoney(unscheduled, trip.currency))]] });
+    const unscheduled = costText(byDay.get(null) ?? [], trip, guests ?? []);
+    if (unscheduled !== null) {
+      rows.push({ lead: rowLabel("Unscheduled"), cells: [[], [rowValue(unscheduled)]] });
     }
     rows.push({
       lead: rowLabel("Total"),
-      cells: [[], [rowValue(formatMoney(total, trip.currency))]],
+      cells: [[], [rowValue(total)]],
       kind: "total",
     });
     return ok({ kind: "repeat-rows", rows });

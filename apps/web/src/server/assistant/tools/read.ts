@@ -44,7 +44,7 @@
 // conversion happens here and only here. Handing a model both an `index` and a
 // `day` for the same row is how off-by-one answers get written.
 import { z } from "zod";
-import { ActivityKind, ActivityMode, ActivityTag, ActivityTagDescribed, LocationPrecision, Money, PendingReason, TimeWindow, TripPace, stopHeadcount, travellerIds, type Guest, type Location, type TripDetail } from "@tc/contracts";
+import { ActivityKind, ActivityMode, ActivityTag, ActivityTagDescribed, LocationPrecision, Money, PendingReason, TimeWindow, TripPace, splitByCurrency, stopHeadcount, travellerIds, type Guest, type Location, type TripDetail } from "@tc/contracts";
 import { DAYTIME_END_MINUTES, DAYTIME_START_MINUTES, citiesOfDay, citiesOfStops, findFreeGaps, minutesOf, stopsInTimeOrder, summarizeFreeDays } from "@tc/domain";
 import { needsBooking } from "@/lib/needsBooking";
 import { activeConflicts, conflictsOnDay, type AiConflictSummary, type AskScope } from "@/server/assistant/context";
@@ -118,6 +118,8 @@ export interface TripDayReadout {
   toBook: number;
   /** Integer minor units, same convention as `TripDetail.days[].costSubtotal`. */
   costSubtotal: number;
+  /** What `costSubtotal` leaves out: a sum per currency other than the trip's. Absent when there is none. */
+  otherCosts?: Money[];
 }
 
 export interface TripReadout {
@@ -141,6 +143,8 @@ export interface TripReadout {
   members: number;
   travellers: number;
   tripCostTotal: number;
+  /** As on a day: what `tripCostTotal` leaves out. */
+  otherCosts?: Money[];
   days: TripDayReadout[];
   /** Active (non-dismissed) conflicts, by the same 1-based `ref` the command envelope uses. */
   conflicts: AiConflictSummary[];
@@ -156,6 +160,7 @@ export const TripReadoutSchema: z.ZodType<TripReadout> = z.object({
   members: z.number(),
   travellers: z.number(),
   tripCostTotal: z.number(),
+  otherCosts: z.array(Money).optional(),
   days: z.array(
     z.object({
       day: z.number(),
@@ -165,6 +170,7 @@ export const TripReadoutSchema: z.ZodType<TripReadout> = z.object({
       stops: z.array(z.string()),
       toBook: z.number(),
       costSubtotal: z.number(),
+      otherCosts: z.array(Money).optional(),
     }),
   ),
   conflicts: z.array(ConflictSummarySchema),
@@ -206,6 +212,7 @@ export function readTrip(detail: TripDetail, guests: readonly Guest[] = []): Tri
     members: detail.members.length,
     travellers: travellerIds(detail.members, guests).length,
     tripCostTotal: detail.tripCostTotal,
+    ...(detail.otherCosts ? { otherCosts: detail.otherCosts } : {}),
     days: detail.days.map((day, index) => ({
       day: index + 1,
       date: day.date,
@@ -217,6 +224,7 @@ export function readTrip(detail: TripDetail, guests: readonly Guest[] = []): Tri
         return activity !== undefined && needsBooking(activity);
       }).length,
       costSubtotal: day.costSubtotal,
+      ...(day.otherCosts ? { otherCosts: day.otherCosts } : {}),
     })),
     // The raw content-derived `id` embeds UUIDs and is stripped for the same
     // reason the command envelope strips it — see context.ts.
@@ -292,6 +300,8 @@ export interface TripSegmentReadout {
   toBook: number;
   /** Integer minor units: the segment's days' `costSubtotal`s, summed. */
   costSubtotal: number;
+  /** What `costSubtotal` leaves out: a sum per currency other than the trip's. Absent when there is none. */
+  otherCosts?: Money[];
 }
 
 export interface TripOverviewReadout {
@@ -313,6 +323,8 @@ export interface TripOverviewReadout {
   members: number;
   travellers: number;
   tripCostTotal: number;
+  /** As on a day: what `tripCostTotal` leaves out. */
+  otherCosts?: Money[];
   /** Stops on days, the backlog excluded. */
   stopCount: number;
   toBook: number;
@@ -358,6 +370,7 @@ export const TripOverviewReadoutSchema: z.ZodType<TripOverviewReadout> = z.objec
   members: z.number(),
   travellers: z.number(),
   tripCostTotal: z.number(),
+  otherCosts: z.array(Money).optional(),
   stopCount: z.number(),
   toBook: z.number(),
   segments: z.array(
@@ -368,6 +381,7 @@ export const TripOverviewReadoutSchema: z.ZodType<TripOverviewReadout> = z.objec
       stops: z.number(),
       toBook: z.number(),
       costSubtotal: z.number(),
+      otherCosts: z.array(Money).optional(),
     }),
   ),
   segmentsOmitted: z.number(),
@@ -436,10 +450,11 @@ export function readTripOverview(detail: TripDetail, guests: readonly Guest[] = 
   const rows = readTrip(detail, guests).days;
   const segments: TripSegmentReadout[] = [];
   let open: { from: number; to: number; city: string | null; touched: string[] } | null = null;
-  const totals = { stops: 0, toBook: 0, costSubtotal: 0 };
+  const totals = { stops: 0, toBook: 0, costSubtotal: 0, others: [] as Money[] };
   const close = () => {
     if (open === null) return;
     const { from, to, city, touched } = open;
+    const { others } = splitByCurrency(totals.others, detail.currency);
     segments.push({
       days: dayRange(from, to),
       city,
@@ -447,8 +462,9 @@ export function readTripOverview(detail: TripDetail, guests: readonly Guest[] = 
       stops: totals.stops,
       toBook: totals.toBook,
       costSubtotal: totals.costSubtotal,
+      ...(others.length > 0 ? { otherCosts: others } : {}),
     });
-    Object.assign(totals, { stops: 0, toBook: 0, costSubtotal: 0 });
+    Object.assign(totals, { stops: 0, toBook: 0, costSubtotal: 0, others: [] });
   };
   rows.forEach((row, index) => {
     const city = endingCityOf(detail, index);
@@ -461,6 +477,7 @@ export function readTripOverview(detail: TripDetail, guests: readonly Guest[] = 
     totals.stops += row.stopCount;
     totals.toBook += row.toBook;
     totals.costSubtotal += row.costSubtotal;
+    totals.others.push(...(row.otherCosts ?? []));
   });
   close();
 
@@ -508,6 +525,7 @@ export function readTripOverview(detail: TripDetail, guests: readonly Guest[] = 
     members: detail.members.length,
     travellers: travellerIds(detail.members, guests).length,
     tripCostTotal: detail.tripCostTotal,
+    ...(detail.otherCosts ? { otherCosts: detail.otherCosts } : {}),
     stopCount: rows.reduce((sum, row) => sum + row.stopCount, 0),
     toBook: rows.reduce((sum, row) => sum + row.toBook, 0),
     segments: segments.slice(0, MAX_OVERVIEW_SEGMENTS),
@@ -627,6 +645,8 @@ export interface DayReadout {
   day: number;
   date: string | null;
   costSubtotal: number;
+  /** What `costSubtotal` leaves out: a sum per currency other than the trip's. Absent when there is none. */
+  otherCosts?: Money[];
   stops: StopReadout[];
   /**
    * The active conflicts that touch this day, by the same trip-wide `ref`
@@ -659,6 +679,7 @@ export const DayReadoutSchema: z.ZodType<DayReadout, unknown> = z.object({
   day: z.number(),
   date: z.string().nullable(),
   costSubtotal: z.number(),
+  otherCosts: z.array(Money).optional(),
   stops: z.array(
     z.object({
       title: z.string(),
@@ -712,6 +733,7 @@ export function readDay(detail: TripDetail, day: number, guests: readonly Guest[
     day,
     date: record.date,
     costSubtotal: record.costSubtotal,
+    ...(record.otherCosts ? { otherCosts: record.otherCosts } : {}),
     conflicts: conflictsOnDay(detail, index),
     // An id listed on the day but missing from `detail.activities` is dropped
     // rather than rendered as a placeholder stop — the same rule

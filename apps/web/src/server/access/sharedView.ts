@@ -32,6 +32,8 @@ export function toSharedView(
     | "activities"
     | "unscheduledCostSubtotal"
     | "tripCostTotal"
+    | "unscheduledOtherCosts"
+    | "otherCosts"
   >,
   share: { seq: number; createdAt: string },
   travellerCount: number,
@@ -55,6 +57,8 @@ export function toSharedView(
     ),
     unscheduledCostSubtotal: at.unscheduledCostSubtotal,
     tripCostTotal: at.tripCostTotal,
+    ...(at.unscheduledOtherCosts ? { unscheduledOtherCosts: at.unscheduledOtherCosts } : {}),
+    ...(at.otherCosts ? { otherCosts: at.otherCosts } : {}),
     travellerCount,
     seq: share.seq,
     sharedAt: share.createdAt,

@@ -12,7 +12,7 @@ import type {
 import { blockOf } from "../../registry-types";
 import { ok, empty, needsTrip, type MacroResult } from "../../result";
 import { filterInputs, filterParams } from "../../filters";
-import { cityDayOrdinals, costOfStops, narrow, stopsInCity, type SelectedStop } from "../../select";
+import { cityDayOrdinals, costText, narrow, stopsInCity, type SelectedStop } from "../../select";
 import { formatDate, formatLongDate, formatMoney } from "../../format";
 import { readerClock, toClockLabel, toClockRange } from "../../clockLabel";
 
@@ -67,14 +67,13 @@ function dayCard(
   // different selections, and printing one as the other is the kind of
   // disagreement between two surfaces this repo keeps finding. Each stop line
   // below stays its per-person price; the card's total is what the day costs
-  // the people in it (ADR-060), which is what `costOfStops` sums.
-  const costMinor = costOfStops(stops, trip.members, guests);
+  // the people in it (ADR-060), which is what `costText` sums.
   return {
     kind: "itinerary-day",
     dayId: day.dayId,
     cities: globals?.days[index]?.cities ?? [],
     window: windowOf(stops, format),
-    cost: costMinor === 0 ? null : formatMoney(costMinor, trip.currency),
+    cost: costText(stops, trip, guests),
     // Which day of the TRIP this is, counting from 1 — not its position in the
     // selection. `day.detail{kind: booked}` can leave days 2 and 5, and
     // labelling them "Day 1" and "Day 2" would be the selection's private
@@ -90,7 +89,7 @@ function dayCard(
     activities: stops.map(({ activity }) => ({
       title: activity.title,
       timeWindow: activity.timeWindow ? toClockRange(activity.timeWindow.start, activity.timeWindow.end, format) : null,
-      cost: activity.cost ? formatMoney(activity.cost.amountMinor, trip.currency) : null,
+      cost: activity.cost ? formatMoney(activity.cost.amountMinor, activity.cost.currency) : null,
     })),
   };
 }

@@ -1,4 +1,4 @@
-import { stopTotal, travellerIds, type ActivityTag, type ActivityView, type TripDetail } from "@tc/contracts";
+import { splitByCurrency, stopTotal, travellerIds, type ActivityTag, type ActivityView, type Money, type TripDetail } from "@tc/contracts";
 import { needsBooking } from "@/lib/needsBooking";
 import { toMinutes } from "@/lib/time";
 
@@ -16,7 +16,8 @@ export type CityCard = {
    */
   activityIds: string[];
   /** Minor units, summed over this group's stops. Null when none carry a cost. */
-  costMinor: number | null;
+  /** The stops' whole prices, a sum per currency; null when none is priced. */
+  costs: Money[] | null;
   /** This group's earliest start and latest end, or null if nothing is timed. */
   window: { start: string; end: string } | null;
   /**
@@ -154,7 +155,7 @@ function summarise(city: string | null, stops: ActivityView[], focusedTag: Activ
     .map((s) => s.timeWindow)
     .filter((w): w is { start: string; end: string } => w !== null && w !== undefined);
 
-  const costs = stops.filter((s) => s.cost).map((s) => stopTotal(s, travellerCount));
+  const costs = stops.flatMap((s) => (s.cost ? [{ amountMinor: stopTotal(s, travellerCount), currency: s.cost.currency }] : []));
 
   const window =
     windows.length === 0
@@ -171,7 +172,7 @@ function summarise(city: string | null, stops: ActivityView[], focusedTag: Activ
     city,
     stops: stops.length,
     activityIds: stops.map((s) => s.activityId),
-    costMinor: costs.length === 0 ? null : costs.reduce((a, c) => a + c, 0),
+    costs: costs.length === 0 ? null : splitByCurrency(costs, "").others,
     window,
     span: window === null ? null : { from: clamp(toMinutes(window.start)), to: clamp(toMinutes(window.end)) },
     firstStart: window?.start ?? null,

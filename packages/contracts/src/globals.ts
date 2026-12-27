@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ActivityTag } from "./activity.ts";
+import { OtherCosts } from "./detail.ts";
 import { described, describedCollection, type ValueKind } from "./valueKind.ts";
 
 // The trip's addressable collections — ADR-037 open question 4's "trip globals",
@@ -59,6 +60,8 @@ export const TripGlobalsDay = z.object({
   cities: described("text", "Cities", z.array(z.string()), "The cities this day touches, in arrival order"),
   activityCount: described("count", "Number of stops", z.number().int().nonnegative(), "How many stops are on this day"),
   costSubtotal: described("money", "Cost", z.number().int(), "What this day costs"),
+  // Printed with `costSubtotal`, not offered as a field of its own.
+  otherCosts: OtherCosts,
   // **Where the day is, for the sun and the clock** (M14 link 11): the first
   // located stop in TIME order, untimed stops after timed ones — `citiesOfDay`'s
   // ordering, so "the day's place" and "the day's first city" come from the same

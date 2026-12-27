@@ -5,9 +5,8 @@ import { blockOf } from "../../registry-types";
 import type { SpendBurnDown, SpendByDayBar, SpendByDayPayload, SpendSeriesKey } from "../../chartPayloads";
 import { ok, empty, needsTrip, type MacroResult } from "../../result";
 import { filterInputs, filterParams } from "../../filters";
-import { costOfStops, narrow, type SelectedStop } from "../../select";
+import { costOfStops, narrow, otherCostText, type SelectedStop } from "../../select";
 import { dayLabel, formatDate, formatMoney, ordinal } from "../../format";
-import { collapseKind } from "../../kinds";
 import { SPEND_SERIES, SPEND_SERIES_LABEL, isSpendSeries, seriesOf } from "./spendSeries";
 
 // `cost.chart` — "Spend by day", the first chart (M14 link 11; widget
@@ -85,7 +84,7 @@ function ticksFor(highest: number, currency: string): SpendByDayPayload["ticks"]
  *
  * **It folds the bars, so it is the same money by construction** — the
  * trip-currency rule and the one-stack-per-stop rule are theirs, and nothing
- * here sums a second currency (KI-2026-09-24-p stays where it was).
+ * here sums a second currency.
  *
  * The pace is per TRIP day, for `budgetPerDay`'s reason: what a narrowed chart
  * should have left after day 2 is the whole trip's answer. The running total
@@ -143,19 +142,16 @@ export const costChart: MacroDef<CostChartParams, SpendByDayPayload> = {
     // in a pure package (Invariant 4), and a bar made of yen and dollars is a
     // wrong bar. What is left off is named under the chart instead.
     const charted = stops.filter((s) => s.dayIndex !== null && s.activity.cost?.currency === trip.currency);
-    const otherCurrencies = stops.flatMap((s) =>
-      s.activity.cost && s.activity.cost.currency !== trip.currency ? [s.activity.cost] : [],
-    );
-    const unscheduled = costOfStops(stops.filter((s) => s.dayIndex === null && s.activity.cost?.currency === trip.currency), trip.members, guests ?? []);
+    const unscheduled = costOfStops(stops.filter((s) => s.dayIndex === null && s.activity.cost?.currency === trip.currency), trip, guests ?? []);
 
     const bars: SpendByDayBar[] = days.map((index) => {
       const amounts = zeroes();
       for (const stop of charted) {
         if (stop.dayIndex !== index) continue;
         const key = stackOf(stop, params.tag);
-        amounts[key] += costOfStops([stop], trip.members, guests ?? []);
+        amounts[key] += costOfStops([stop], trip, guests ?? []);
       }
-      const total = costOfStops(charted.filter((s) => s.dayIndex === index), trip.members, guests ?? []);
+      const total = costOfStops(charted.filter((s) => s.dayIndex === index), trip, guests ?? []);
       const date = trip.days[index]!.date;
       const parts = SERIES.filter((key) => amounts[key] > 0).map((key) => ({
         key, label: SERIES_LABEL[key], text: formatMoney(amounts[key], trip.currency),
@@ -171,7 +167,7 @@ export const costChart: MacroDef<CostChartParams, SpendByDayPayload> = {
       };
     });
 
-    const others = collapseKind("money", otherCurrencies, { currency: trip.currency });
+    const others = otherCostText(stops, trip, guests ?? []);
     const left = [
       others === null ? null : `${others} in other currencies`,
       unscheduled === 0 ? null : `${formatMoney(unscheduled, trip.currency)} unscheduled`,
@@ -180,7 +176,7 @@ export const costChart: MacroDef<CostChartParams, SpendByDayPayload> = {
     // Nothing to draw is only "no costs yet" when nothing is priced at all:
     // trip-currency money on no day is still money, and saying otherwise would
     // contradict the `notCharted` line the same stops earn beside a chart.
-    const chartedTotal = costOfStops(charted, trip.members, guests ?? []);
+    const chartedTotal = costOfStops(charted, trip, guests ?? []);
     if (chartedTotal === 0) {
       if (left.length === 0) return empty();
       if (unscheduled === 0) return empty(`only priced in other currencies: ${others}`);
@@ -208,7 +204,7 @@ export const costChart: MacroDef<CostChartParams, SpendByDayPayload> = {
       const onDays = whole.status === "ok"
         ? whole.value.stops.filter((s) => s.dayIndex !== null && s.activity.cost?.currency === trip.currency)
         : [];
-      const tripSpentThrough = (dayIndex: number) => costOfStops(onDays.filter((s) => s.dayIndex! <= dayIndex), trip.members, guests ?? []);
+      const tripSpentThrough = (dayIndex: number) => costOfStops(onDays.filter((s) => s.dayIndex! <= dayIndex), trip, guests ?? []);
       const burnDown = burnDownOf(
         bars, days, budget === null ? null : { amountMinor: budget, text: formatMoney(budget, trip.currency) },
         trip.days.length, tripSpentThrough, trip.currency,

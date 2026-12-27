@@ -24,6 +24,17 @@ describe("BudgetChip", () => {
     expect(screen.getByText("$7,315.00 left")).toBeTruthy();
   });
 
+  it("says what is priced in another currency beside the budget, not in the total", () => {
+    render(
+      <BudgetChip
+        spend={{ total: 2000, estimated: 0, unpriced: 0, budget: 3000, remaining: 1000, over: false, others: [{ amountMinor: 5000, currency: "EUR" }] }}
+        currency="USD"
+        onOpenSettings={() => {}}
+      />,
+    );
+    expect(screen.getByRole("button").textContent).toBe("$20.00of $30.00+ €50.00$10.00 left");
+  });
+
   it("reads as over budget with a warning badge", () => {
     render(
       <BudgetChip

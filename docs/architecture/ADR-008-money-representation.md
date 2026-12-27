@@ -1,6 +1,6 @@
 # ADR-008: Money as integer minor units, single currency per trip
 
-**Status:** Accepted — 2026-07-10; amended 2026-09-07 (see the Amendment)
+**Status:** Accepted — 2026-07-10; amended 2026-09-07 and 2026-12-27 (see the Amendments)
 **Deciders:** Mitchell (product/eng), Claude (architect)
 
 ## Context
@@ -74,7 +74,8 @@ precedent from M3.
   offline-at-rebuild source), a per-cost currency picker, and a per-currency or
   converted rollup. No stored data migrates. Recorded constraint: any future FX
   source, like the holiday oracle, must be deterministic at rebuild time.
-- **A trip currency change does not convert existing amounts** in M4. The
+- **A trip currency change does not convert existing amounts** in M4 (amended
+  2026-12-27, below: the amounts stay and their currency code follows). The
   `amountMinor` values are unchanged and re-presented under the new code — a
   known single-currency simplification, acceptable because the demo/dogfood flow
   sets the currency before entering costs.
@@ -127,3 +128,24 @@ formatters and the interpretation of every already-stored JPY amount. This app
 is single-currency per trip with a seven-currency picker, none of them
 non-decimal; a real non-decimal currency is the event that should reopen this,
 and the stored shape still supports any exponent when it does.
+
+## Amendment (2026-12-27) — prices follow the trip's currency, and a total is one currency
+
+Two currencies did meet on one trip: a stop can be priced in any currency, and
+`SetTripCurrency` left existing prices in the old one. Every total then added
+them as one number (KI-2026-09-24-p). Decided by Mitchell, 2026-12-27:
+
+- **Changing the trip's currency moves its prices with it, by the same numbers.**
+  The budget and every price that was in the old currency take the new code: $20
+  becomes €20. Nothing is converted, because there is still no rate. A price in
+  some third currency was set so on purpose and stays. This is `evolveTrip`'s
+  reading of `TripCurrencySet`, so a trip that switched before it reads the same
+  way on replay; migration `0084` brings the stored copies into line.
+- **A total is in one currency.** The trip's own is the total, and the only thing
+  the budget is held against; each other currency is a sum of its own beside it
+  ("$20.00 + €50.00"), as `otherCosts`. `stopTotals` in `packages/contracts` is
+  the one place this is worked out.
+
+A switch to a currency some stop was already priced in makes the two alike:
+switching back moves both. Undo does not have that limit, since it restores each
+price by itself.

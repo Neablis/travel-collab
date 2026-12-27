@@ -1,6 +1,6 @@
 import {
   FilterDimension,
-  stopTotal,
+  stopTotals,
   travellerIds,
   type ActivityView,
   type CityRef,
@@ -9,12 +9,13 @@ import {
   type DayRef,
   type FILTER_VALUE_SCHEMAS,
   type Guest,
+  type Money,
   type TripDetail,
   type TripGlobals,
   type TripGlobalsCity,
 } from "@tc/contracts";
 import type { z } from "zod";
-import { formatShortDate } from "./format";
+import { formatMoney, formatShortDate } from "./format";
 import { ok, unbound, type MacroResult } from "./result";
 import type { WidgetScope } from "./registry-types";
 
@@ -371,27 +372,40 @@ function scoped(filters: WidgetFilterValues, item: WidgetScope | undefined): Wid
  * narrowed to one day, it equals that day's `costSubtotal`. Both are asserted in
  * `select.test.ts` against a trip whose totals the domain computed.
  *
- * A stop's own `cost.currency` is not converted, exactly as the domain does not
- * convert it. Mixing currencies on one trip produces a number nobody should
- * trust, and it produces the SAME untrustworthy number the board already shows,
- * which is the property that matters here.
+ * **The trip's currency only**, exactly as the domain's totals are; `costText` says the rest beside it
+ * (ADR-008: no rate, so no one number for two currencies).
  *
  * A price is per person (ADR-060), so each stop counts `stopTotal`: its price
  * times who is in it, or times every traveller when nobody is picked
- * (travellers spec D1). Callers pass `trip.members` and the context's guests —
- * the same lists the server's overlay was recosted for (guests spec P2) — so
+ * (travellers spec D1). Callers pass the trip and the context's guests —
+ * the same people the server's overlay was recosted for (guests spec P2) — so
  * the widget and the board multiply by the same people. The lists rather than
  * a count, so the traveller rule is read here once and no widget can hand over
  * the member count instead.
  */
-export const costOfStops = (
-  stops: readonly SelectedStop[],
-  members: TripDetail["members"],
-  guests: readonly Guest[] = [],
-): number => {
-  const travellerCount = travellerIds(members, guests).length;
-  return stops.reduce((sum, stop) => sum + stopTotal(stop.activity, travellerCount), 0);
+export const costOfStops = (stops: readonly SelectedStop[], trip: CostedTrip, guests: readonly Guest[] = []): number =>
+  totalsOf(stops, trip, guests).own;
+
+type CostedTrip = Pick<TripDetail, "members" | "currency">;
+
+const totalsOf = (stops: readonly SelectedStop[], trip: CostedTrip, guests: readonly Guest[]) =>
+  stopTotals(stops.map((stop) => stop.activity), travellerIds(trip.members, guests).length, trip.currency);
+
+/** What a selection costs as a reader sees it, a sum per currency: "$20.00 + €50.00". Null when it costs nothing. */
+export const costText = (stops: readonly SelectedStop[], trip: CostedTrip, guests: readonly Guest[] = []): string | null => {
+  const { own, others } = totalsOf(stops, trip, guests);
+  return totalText(own, others, trip.currency);
 };
+
+/** Only what a selection costs in currencies other than the trip's, for a widget that counts one currency. */
+export const otherCostText = (stops: readonly SelectedStop[], trip: CostedTrip, guests: readonly Guest[] = []): string | null =>
+  totalText(0, totalsOf(stops, trip, guests).others, trip.currency);
+
+/** A stored total and what it leaves out, as `costText` prints them. */
+export const totalText = (own: number, others: readonly Money[] | undefined, currency: string): string | null =>
+  [...(own === 0 ? [] : [{ amountMinor: own, currency }]), ...(others ?? [])]
+    .map((money) => formatMoney(money.amountMinor, money.currency))
+    .join(" + ") || null;
 
 /**
  * The selected stops attributed to one city — **by the stop's OWN location,

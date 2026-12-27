@@ -1,4 +1,4 @@
-### KI-2026-09-24-p — cost totals add yen to dollars when a trip's stops are priced in more than one currency
+### KI-2026-09-24-p — cost totals add yen to dollars when a trip's stops are priced in more than one currency — RESOLVED
 
 - **Severity:** minor today (ADR-008 S1 says a trip has one currency), latent correctness bug the moment two currencies meet on one trip — and nothing stops them meeting.
 - **Milestone:** M14, carried rather than gating. Filed by the M14 polish pass.
@@ -16,3 +16,4 @@
   `kinds.ts:119-125` still totals per currency. Also seen: `block.ts:88`
   formats each stop's own cost in `trip.currency` too, while `rows.ts:274`
   uses the stop's own currency — the same notebook disagrees per row.
+- **Resolved:** 2026-12-27. Totals are kept per currency (`stopTotals`, read by `rollupCosts` and every notebook cost widget): the trip's own is the total and the only one held against the budget, the others are listed beside it. Changing the trip's currency moves the budget and the prices that were in the old one, by the same numbers; migration `0084` does it to trips stored before. ADR-008, amended. Proved by `currency-totals.test.ts` and `currency-switch.test.ts` (domain), `mixedCurrency.test.ts` (pages) and `currencyRelabel.int.test.ts`, each seen red. Not covered: a budget set in a currency that is not the trip's, which only an API caller can do, is still read as the trip's.

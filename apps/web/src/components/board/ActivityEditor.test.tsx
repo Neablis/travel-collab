@@ -442,6 +442,20 @@ describe("ActivityEditor attribution (M13 link 5)", () => {
     expect(screen.getByTestId("activity-cost-total").textContent).toBe("× 1 person = $30.00");
   });
 
+  // This trip is in dollars: leaving the field used to make €30 into $30.
+  it("keeps a price in the currency it was given, through a look at the field and a new amount", () => {
+    const onSave = mount(stop({ cost: { amountMinor: 30_00, currency: "EUR" } }));
+    const field = screen.getByLabelText("Cost per person");
+    expect(screen.getByTestId("activity-cost-total").textContent).toBe("× 2 people = €60.00");
+    fireEvent.focus(field);
+    fireEvent.blur(field);
+    expect(screen.getByTestId("activity-cost-total").textContent).toBe("× 2 people = €60.00");
+    fireEvent.change(field, { target: { value: "40" } });
+    fireEvent.blur(field);
+    save();
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ cost: { amountMinor: 40_00, currency: "EUR" } }));
+  });
+
   // The line's room is kept with no cost to show. MoneyInput commits on blur,
   // so the line used to APPEAR on the mousedown that blurs the field — on
   // "Add stop" — and push the buttons below it out from under the pointer: the

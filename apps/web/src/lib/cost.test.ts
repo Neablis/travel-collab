@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tripSpend, daySpend, plannedOfBudgetLine, committedLine } from "./cost";
+import { tripSpend, daySpend, plannedOfBudgetLine, committedLine, stopTotalLine } from "./cost";
 import { costedTripDetailFixture, withCostRollups } from "@tc/factories";
 
 describe("tripSpend", () => {
@@ -47,6 +47,33 @@ describe("plannedOfBudgetLine", () => {
   it("reports the honest 'No budget yet' when the trip has none, never a fabricated figure", () => {
     const spend = tripSpend({ ...costedTripDetailFixture(), budget: null });
     expect(plannedOfBudgetLine(spend, "USD")).toBe("No budget yet");
+  });
+});
+
+describe("a trip priced in more than one currency", () => {
+  const usd = (amountMinor: number) => ({ amountMinor, currency: "USD" });
+  const mixed = () => {
+    const base = costedTripDetailFixture();
+    const id = base.days[0]!.activityIds[0]!;
+    const own = { ...base.activities[id]!, participants: ["u1"], cost: usd(2000) };
+    const euro = { ...own, activityId: "e", kind: "pending" as const, cost: { amountMinor: 5000, currency: "EUR" } };
+    return withCostRollups({
+      ...base,
+      budget: usd(3000),
+      days: [{ ...base.days[0]!, activityIds: [id, "e"] }],
+      backlog: [],
+      activities: { [id]: { ...own, kind: "planned" }, e: euro },
+    });
+  };
+
+  it("counts the trip's own currency against the budget and says the rest beside it", () => {
+    const spend = tripSpend(mixed());
+    expect(spend).toMatchObject({ total: 2000, estimated: 0, remaining: 1000, over: false, others: [{ amountMinor: 5000, currency: "EUR" }] });
+    expect(plannedOfBudgetLine(spend, "USD")).toBe("$20.00 planned of $30.00, plus €50.00");
+  });
+
+  it("says a stop's whole price in the stop's currency", () => {
+    expect(stopTotalLine(mixed().activities.e!, 1)).toBe("× 1 person = €50.00");
   });
 });
 

@@ -1,3 +1,4 @@
+import { totalText } from "./select";
 import { REPEAT_SCOPES, parseSentenceTemplate, type SentencePart } from "@tc/contracts";
 import type { ItemScope, WidgetContext } from "./registry-types";
 import { fieldAt, fieldChoices, formatStopField, type FieldChoice } from "./fields";
@@ -63,7 +64,10 @@ function itemValue(ctx: WidgetContext, item: ItemScope, choice: FieldChoice): st
   switch (item.kind) {
     case "day": {
       const day = ctx.globals?.days.find((d) => d.index === item.index);
-      return day ? formatMember(choice, (day as Record<string, unknown>)[field], kindCtx) : null;
+      if (!day) return null;
+      // The one field with a companion: what the day costs in other currencies is said beside it.
+      if (field === "costSubtotal" && day.otherCosts) return totalText(day.costSubtotal, day.otherCosts, kindCtx.currency);
+      return formatMember(choice, (day as Record<string, unknown>)[field], kindCtx);
     }
     case "city": {
       const city = ctx.globals?.cities.find((c) => c.name === item.name);

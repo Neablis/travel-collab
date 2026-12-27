@@ -17,6 +17,7 @@ import {
   CreateSuggestionInput,
   EditChatMessage,
   MarkChatRead,
+  type Money,
   NearbyStopsResponse,
   PAGE_CHANGED_CODE,
   PutReviewInput,
@@ -30,7 +31,7 @@ import {
   SetTravellingInput,
   SYSTEM_ACTOR_ID,
   pageKindOf,
-  stopTotal,
+  stopTotals,
   travellerIds,
   TripCommand,
   TripWeatherResponse,
@@ -75,17 +76,22 @@ function rederiveDates(detail: TripDetail): void {
 
 // Deliberately naive rollup — the mock stands in for the projection
 // (`packages/domain` may not be imported here, per the UI/server lint wall).
-// A stop's price is still `stopTotal`'s, from contracts: per person, times who
+// A stop's price is still `stopTotals`'s, from contracts: per person, times who
 // is in it, or every traveller when nobody is (ADR-060; travellers spec D1).
 // Naive about structure, never about what a price means.
 function rerollup(detail: TripDetail): void {
   const travellers = travellerIds(detail.members).length;
-  const costOf = (id: string): number => {
-    const activity = detail.activities[id];
-    return activity ? stopTotal(activity, travellers) : 0;
-  };
-  detail.days.forEach((day) => (day.costSubtotal = day.activityIds.reduce((s, id) => s + costOf(id), 0)));
-  detail.unscheduledCostSubtotal = detail.backlog.reduce((s, id) => s + costOf(id), 0);
+  const totalOf = (ids: string[]) => stopTotals(ids.flatMap((id) => detail.activities[id] ?? []), travellers, detail.currency);
+  const listed = (others: Money[]) => (others.length > 0 ? others : undefined);
+  detail.days.forEach((day) => {
+    const { own, others } = totalOf(day.activityIds);
+    day.costSubtotal = own;
+    day.otherCosts = listed(others);
+  });
+  const unscheduled = totalOf(detail.backlog);
+  detail.unscheduledCostSubtotal = unscheduled.own;
+  detail.unscheduledOtherCosts = listed(unscheduled.others);
+  detail.otherCosts = listed(totalOf([...detail.days.flatMap((day) => day.activityIds), ...detail.backlog]).others);
   detail.tripCostTotal = detail.days.reduce((s, d) => s + d.costSubtotal, 0) + detail.unscheduledCostSubtotal;
   detail.budgetRemaining = detail.budget ? detail.budget.amountMinor - detail.tripCostTotal : null;
   detail.conflicts = detail.conflicts.filter((c) => c.kind !== "over-budget");
@@ -188,6 +194,10 @@ function applyMock(detail: TripDetail, command: TripCommand): TripDetail {
       next.dismissedConflictIds = [...next.dismissedConflictIds, command.conflictId].sort();
       break;
     case "SetTripCurrency":
+      // As `evolveTrip` does: the budget and the prices in the old currency follow.
+      for (const money of [next.budget, ...Object.values(next.activities).map((a) => a.cost)]) {
+        if (money?.currency === next.currency) money.currency = command.currency;
+      }
       next.currency = command.currency;
       break;
     case "SetTripBudget":

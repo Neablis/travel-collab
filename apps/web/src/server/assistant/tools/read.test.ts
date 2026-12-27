@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Guest, TripDetail } from "@tc/contracts";
 import { detectConflicts, hydrate, rollupCosts } from "@tc/domain";
-import { tripDetailFactory } from "@tc/factories";
+import { tripDetailFactory, withCostRollups } from "@tc/factories";
 import { newDayReadBudget, type AssistantDeps } from "@/server/assistant/deps";
 import { MAX_DAYS_READ_PER_TURN } from "@/server/assistant/limits";
 import { untrusted } from "@/server/assistant/prompt";
@@ -262,6 +262,27 @@ const LONG = tripThrough([
   [], // 13: empty
   ...repeat(9, ["Tokyo"]), // 14-22: a repeat visit
 ]);
+
+describe("read tools on a trip priced in more than one currency", () => {
+  const EURO = (amountMinor: number) => [{ amountMinor, currency: "EUR" }];
+
+  it("list other currencies beside every total they are left out of, and sum them across a long trip's stay", () => {
+    const priced = (days: number) => {
+      const trip = tripThrough(repeat(days, ["Tokyo", "Tokyo"]));
+      for (const day of trip.days.slice(0, 2)) {
+        const id = day.activityIds[0]!;
+        trip.activities[id] = { ...trip.activities[id]!, participants: ["u1"], cost: { amountMinor: 5000, currency: "EUR" } };
+      }
+      return withCostRollups(trip);
+    };
+    const short = readTrip(priced(3));
+    expect([short.otherCosts, ...short.days.map((d) => d.otherCosts)]).toEqual([EURO(10_000), EURO(5000), EURO(5000), undefined]);
+    expect(readDay(priced(3), 1)).toMatchObject({ otherCosts: EURO(5000) });
+    const long = readTripOverview(priced(OVERVIEW_ABOVE_DAYS + 1));
+    expect([long.otherCosts, long.segments.map((s) => s.otherCosts)]).toEqual([EURO(10_000), [EURO(10_000)]]);
+    expect(readTripTool.output.parse(short)).toMatchObject({ otherCosts: EURO(10_000) });
+  });
+});
 
 describe("read_trip on a long trip", () => {
   // The line itself, from both sides: at OVERVIEW_ABOVE_DAYS the model gets

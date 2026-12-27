@@ -57,7 +57,6 @@ export function Column({
   overlaps,
   overlapPartners,
   axis,
-  currency,
   accent,
   onEditActivity,
   onRemoveActivity,
@@ -109,7 +108,6 @@ export function Column({
   overlapPartners: ReadonlyMap<string, readonly string[]>;
   /** The trip's one shared time axis — the same for every column. */
   axis: RiverAxis;
-  currency: string;
   // Per-day tint (Task 2's dayAccents, keyed off the same chipModel city
   // derivation Tasks 8/10 use).
   accent: AccentFamily;
@@ -409,7 +407,6 @@ export function Column({
         conflictIds={conflictIds}
         overlaps={overlaps}
         overlapPartners={overlapPartners}
-        currency={currency}
         onEditActivity={onEditActivity}
         onRemoveActivity={onRemoveActivity}
         onDismissOverlap={onDismissOverlap}

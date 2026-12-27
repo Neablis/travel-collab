@@ -589,6 +589,13 @@
       "when": 1798384492382,
       "tag": "0083_client_revoke_and_register_sweep",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1798404029141,
+      "tag": "0084_relabel_prices_after_currency_switch",
+      "breakpoints": true
     }
   ]
 }

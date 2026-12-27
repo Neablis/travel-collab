@@ -430,7 +430,6 @@ export function AssistantPanel(): React.ReactElement {
               day={assistant.river}
               people={{}}
               dayAccents={ASSISTANT_ACCENTS}
-              dayCurrency={assistant.currency}
               pxPerHour={ASSISTANT_PX_PER_HOUR}
               suggestions={ASSISTANT_SUGGESTIONS}
             />
@@ -470,7 +469,7 @@ export function CrewPanel(): React.ReactElement {
           <TripPeopleBlock payload={crew.people} />
         </div>
         <div className="px-3.5 py-3">
-          <LandingRiver day={crew.river} people={crew.personas} dayAccents={CREW_ACCENTS} dayCurrency={crew.currency} pxPerHour={CREW_PX_PER_HOUR} />
+          <LandingRiver day={crew.river} people={crew.personas} dayAccents={CREW_ACCENTS} pxPerHour={CREW_PX_PER_HOUR} />
         </div>
       </div>
     </FixedPeopleProvider>

@@ -13,7 +13,7 @@ import { LANDING_DEMO, type LandingRiverDay } from "@/lib/landingDemo";
 // `/demo/<slug>` board takes: `readOnly`, no gestures, and every handler a
 // no-op, because a read-only river renders no control that could call one.
 
-const { river, accents, currency } = LANDING_DEMO;
+const { river, accents } = LANDING_DEMO;
 
 /**
  * The whole day in the panel, rather than the board's 44px an hour clipped at
@@ -42,14 +42,12 @@ export function LandingRiver({
   day = river,
   people = river.people,
   dayAccents = LANDING_ACCENTS,
-  dayCurrency = currency,
   pxPerHour = DEMO_PX_PER_HOUR,
   suggestions,
 }: {
   day?: LandingRiverDay;
   people?: Readonly<Record<string, Persona>>;
   dayAccents?: CityAccents;
-  dayCurrency?: string;
   pxPerHour?: number;
   /** Ghost stops to draw on the day, as the board draws a pending suggestion's. */
   suggestions?: BoardSuggestions;
@@ -72,7 +70,6 @@ export function LandingRiver({
         conflictIds={NO_CONFLICTS}
         overlaps={NO_OVERLAPS}
         overlapPartners={NO_PARTNERS}
-        currency={dayCurrency}
         onEditActivity={nothing}
         onRemoveActivity={nothing}
         onDismissOverlap={nothing}
