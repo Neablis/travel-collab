@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chromium, type Locator, type Page } from "@playwright/test";
 import { newPageDoc } from "@tc/contracts";
 import { expect, test } from "./fixtures/test";
@@ -7,12 +8,12 @@ import { e2eTripName, escapeForRegExp } from "./tripNames";
 
 // **M39 Part 4 — Caesura installs like an app** (D4, D10). Proven here:
 // Chrome's own installability check passes, and the service worker, once in
-// control, answers nothing — every request goes straight to the network
-// (KI-2026-10-09-e: a worker in the request path lost the unload flush).
-// `src/lib/serviceWorker.test.ts` holds the script to having no fetch
-// listener; this is the half only a browser can say.
+// control, answers only what ADR-100 decision 2 gives it: a page load of an app
+// address and the build files. The API never (KI-2026-10-09-e: a worker in the
+// request path lost the unload flush). `src/lib/serviceWorker.test.ts` pins the
+// same list against the script; this is the half only a browser can say.
 test.describe("M39 Part 4 — installable", () => {
-  test("Chrome finds nothing stopping an install, and the worker answers no request", async ({ baseURL }, testInfo) => {
+  test("Chrome finds nothing stopping an install, and the worker answers app pages and build files only", async ({ baseURL }, testInfo) => {
     // Its own browser, for two reasons Chrome itself gives. The default
     // headless shell answers `getInstallabilityErrors` with [] for a page with
     // no manifest at all, so it can never fail; the full build in new headless
@@ -56,17 +57,23 @@ test.describe("M39 Part 4 — installable", () => {
       const sw = await context.request.get("/sw.js");
       expect(sw.headers()["cache-control"]).toMatch(/max-age=0|no-cache/);
 
-      // Controlled now, and still nothing comes back from the worker: not the
-      // page, not a static chunk, not an API call. Controlled is asserted, so
-      // a `false` below is the worker declining, not a page it never saw.
+      // Controlled, and signed in (the profile is its own, so the suite's
+      // cookies are added), so that an app address answers with a page.
+      const { cookies } = JSON.parse(readFileSync(".auth/alice.json", "utf8")) as { cookies: Parameters<typeof context.addCookies>[0] };
+      await context.addCookies(cookies);
       const answeredByWorker = new Map<string, boolean>();
       page.on("response", (r) => answeredByWorker.set(new URL(r.url()).pathname, r.fromServiceWorker()));
-      await page.reload();
+      await page.goto("/home");
       await expect.poll(() => controlled(page)).toBe(true);
       const api = await page.evaluate(async () => (await fetch("/api/auth/session")).status);
       expect(api).toBe(200);
-      expect([...answeredByWorker.keys()].some((path) => path.startsWith("/_next/static/"))).toBe(true);
-      expect([...answeredByWorker].filter(([, fromWorker]) => fromWorker)).toEqual([]);
+      expect(answeredByWorker.get("/home")).toBe(true);
+      expect([...answeredByWorker].some(([path, fromWorker]) => fromWorker && path.startsWith("/_next/static/"))).toBe(true);
+      expect([...answeredByWorker].filter(([path, fromWorker]) => fromWorker && path.startsWith("/api/"))).toEqual([]);
+
+      // A public page is left to the browser.
+      await page.goto("/demo");
+      expect(answeredByWorker.get("/demo")).toBe(false);
     } finally {
       await context.close();
     }

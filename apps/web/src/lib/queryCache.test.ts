@@ -608,6 +608,7 @@ describe("the device copy", () => {
   beforeEach(async () => {
     vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
     offlineStatus.reset();
+    offlineStatus.setSaved({ target: TRIP, tripId: OTHER, confirmedAt: null, missing: null });
     adapter = memoryAdapter();
     store = await openDeviceStore("acct-a", adapter, () => Date.now());
     attachDeviceStore(store);
@@ -655,9 +656,10 @@ describe("the device copy", () => {
     expect(answer.ok).toBe(false);
   });
 
-  it("answers a failure as a failure when the device holds nothing", async () => {
+  // A trip outside the window (D3) has no copy, and the screen shows the message as it is.
+  it("says the trip was not saved, not the browser's fetch error, when the device holds nothing", async () => {
     const answer = await cachedRead(tripKeys.detail(TRIP), offline);
-    expect(answer).toEqual({ ok: false, error: { status: 0, message: "Network error" } });
+    expect(answer).toEqual({ ok: false, error: { status: 0, message: "No connection, and this was not saved on this device." } });
   });
 
   it("a read the network answered later clears that a trip was being shown from the device", async () => {
@@ -676,37 +678,13 @@ describe("the device copy", () => {
     primeCached(tripKeys.detail(TRIP), underway());
     await settle();
     expect(await adapter.keys()).toEqual([]);
-    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
   });
 
-  it("says nothing of having saved a family the device does not keep", async () => {
-    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
-    await settle();
-    offlineStatus.reset();
-    await cachedRead(tripKeys.history(TRIP), reader({ entries: [] }).read);
-    await settle();
-    expect(offlineStatus.getSnapshot().savedAt).toEqual({});
-  });
-
-  it("keeps a trip only inside the window: one months away is not written", async () => {
-    vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+  it("writes nothing of a trip that is not the saved one", async () => {
+    offlineStatus.setSaved(null);
     await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
     await settle();
     expect(await adapter.keys()).toEqual([]);
-  });
-
-  it("keeps another family of a trip only once its detail says the trip is in the window", async () => {
-    const globals = { days: [], cities: [], tags: [] };
-    await cachedRead(tripKeys.globals(TRIP), reader(globals).read);
-    await settle();
-    expect(await adapter.keys()).toEqual([]); // the detail is not known yet
-
-    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
-    clearQueryCache();
-    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
-    await cachedRead(tripKeys.globals(TRIP), reader(globals).read);
-    await settle();
-    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(TRIP), tripKeys.globals(TRIP)].sort());
   });
 
   it("does not write an answer a write has made stale while it was on the wire", async () => {
@@ -733,15 +711,6 @@ describe("the device copy", () => {
     await cachedRead(tripKeys.pages(TRIP), refused(status));
     await settle();
     expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
-  });
-
-  it("forgets when the trip was saved once its copy is gone, so the bar does not name a copy that is not there", async () => {
-    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
-    await settle();
-    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeDefined();
-    clearQueryCache();
-    await cachedRead(tripKeys.pages(TRIP), refused(403));
-    expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
   });
 
   // A screen's read joining the warm's (or the reverse) shares the network's answer only.
@@ -776,28 +745,6 @@ describe("the device copy", () => {
     expect((await adapter.keys()).sort()).toEqual(
       [tripKeys.detail(TRIP), tripKeys.pages(TRIP), tripKeys.page(TRIP, OTHER_PAGE)].sort(),
     );
-  });
-
-  it("keeps a page read that lands before its trip's detail, once the detail arrives", async () => {
-    const PAGE = uuidFrom(7);
-    const view = { page: pageFixture({ id: PAGE, tripId: TRIP }), publicToken: null, publishable: false };
-    await cachedRead(tripKeys.pageView(TRIP, PAGE), reader(view).read);
-    await settle();
-    expect(await adapter.keys()).toEqual([]); // the detail is not known yet
-
-    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
-    await settle();
-    expect((await adapter.keys()).sort()).toEqual([tripKeys.detail(TRIP), tripKeys.pageView(TRIP, PAGE)].sort());
-  });
-
-  it("does not keep a page read that waited for a detail a write has since cleared", async () => {
-    const PAGE = uuidFrom(7);
-    const view = { page: pageFixture({ id: PAGE, tripId: TRIP }), publicToken: null, publishable: false };
-    await cachedRead(tripKeys.pageView(TRIP, PAGE), reader(view).read);
-    invalidate(tripKeys.all(TRIP));
-    await cachedRead(tripKeys.detail(TRIP), reader(underway()).read);
-    await settle();
-    expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
   });
 
   // A write through the one send path. Offline means "as last seen", so it may take nothing off
@@ -916,7 +863,6 @@ describe("the device copy", () => {
       await store.write(tripKeys.access(TRIP), access);
       await store.write(tripKeys.pages(TRIP), { pages: [page, other], viewerId: null });
       for (const each of [page, other]) await store.write(tripKeys.page(TRIP, each.id), each);
-      offlineStatus.noteSaved(TRIP, Date.now());
     };
     const answering = (body: unknown) =>
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })));
@@ -942,14 +888,13 @@ describe("the device copy", () => {
       expect(await cachedRead(tripKeys.globals(TRIP), offline)).toEqual({ ok: true, value: fresh });
     });
 
-    it("holds nothing of a trip the person left, and no saved time for it", async () => {
+    it("holds nothing of a trip the person left, and no longer the saved one", async () => {
       await kept();
       await store.write(tripKeys.detail(OTHER), underway(OTHER));
       answering({ ok: true });
       await leaveTrip(TRIP);
       await settle();
       expect(await adapter.keys()).toEqual([tripKeys.detail(OTHER)]);
-      expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
     });
 
     it("holds nothing of a trip a write answered as deleted", async () => {
@@ -957,7 +902,6 @@ describe("the device copy", () => {
       await command({ ...underway(), status: "deleted" });
       await settle();
       expect(await adapter.keys()).toEqual([]);
-      expect(offlineStatus.getSnapshot().savedAt[TRIP]).toBeUndefined();
     });
 
     it("holds nothing of a trip an online read answers as deleted, nor keeps more of it", async () => {
@@ -1049,6 +993,7 @@ describe("the device copy after a refusal or a delete", () => {
   beforeEach(async () => {
     vi.setSystemTime(new Date("2027-06-11T12:00:00Z"));
     offlineStatus.reset();
+    offlineStatus.setSaved({ target: TRIP, tripId: OTHER, confirmedAt: null, missing: null });
     adapter = memoryAdapter();
     store = await openDeviceStore("acct-a", adapter, () => Date.now());
     attachDeviceStore(store);

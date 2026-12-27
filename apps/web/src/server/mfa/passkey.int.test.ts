@@ -43,6 +43,15 @@ describe("passkey registration", () => {
     expect(options.rp.id).toBe("caesura.example");
   });
 
+  // ES256 first: a key that can do both should make one every WebCrypto here reads.
+  it("asks for the kinds of key the app can check by itself, ES256 first, and refuses any other", async () => {
+    const device = softAuthenticator({ alg: "ES384" });
+    const { options, ticket } = await registrationOptions({ id: "u1", label: "sam" }, SID, [], NOW);
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -8, -257]);
+    const response = device.attest(options, ctx) as unknown as RegistrationResponseJSON;
+    expect(await verifyRegistration("u1", SID, response, ticket, NOW)).toBeNull();
+  });
+
   it("refuses a registration made for another origin", async () => {
     const device = softAuthenticator();
     const { options, ticket } = await registrationOptions({ id: "u1", label: "sam" }, SID, [], NOW);

@@ -1,16 +1,17 @@
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
-import { tripDetailFixture } from "@tc/factories";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tripDetailFixture, tripSummaryFactory } from "@tc/factories";
 import {
   SCHEMA_VERSION,
   memoryAdapter,
   openDeviceStore,
   openIndexedDbAdapter,
   shedDeviceCopy,
+  sweepExpired,
   wipeDeviceStore,
   type StoreAdapter,
 } from "@/lib/offline/store";
-import { tripKeys } from "@/lib/queryKeys";
+import { accountKeys, tripKeys } from "@/lib/queryKeys";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -61,6 +62,38 @@ describe.each(adapters)("the device store on %s", (_name, make) => {
     expect(await adapter.keys()).toEqual([]);
     await second.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
     expect(await adapter.keys()).toEqual([tripKeys.detail(TRIP)]);
+  });
+
+  it("keeps the trip chosen by hand for its account, and empties it with the copy", async () => {
+    await openDeviceStore("acct-a", adapter);
+    await adapter.setChosen(TRIP, "acct-a");
+    expect(await adapter.chosen()).toBe(TRIP);
+    // Not the owner's to change, and gone when another account claims the copy.
+    await adapter.setChosen(null, "acct-b");
+    expect(await adapter.chosen()).toBe(TRIP);
+    await openDeviceStore("acct-b", adapter);
+    expect(await adapter.chosen()).toBeNull();
+  });
+
+  it("keeps the passkey public keys for their account, and empties them with the copy", async () => {
+    const mine = [{ credentialId: "c1", alg: -7 as const, jwk: { kty: "EC" } }];
+    await openDeviceStore("acct-a", adapter);
+    await adapter.setPasskeys(mine, "acct-a");
+    await adapter.setPasskeys([], "acct-b");
+    expect(await adapter.passkeys()).toEqual(mine);
+    // A session that ended without a sign-out empties what was read, these with it.
+    await shedDeviceCopy(adapter);
+    expect(await adapter.passkeys()).toEqual([]);
+    await adapter.setPasskeys(mine, "acct-a");
+    await openDeviceStore("acct-b", adapter);
+    expect(await adapter.passkeys()).toEqual([]);
+  });
+
+  it("forgets the choice when it is handed back", async () => {
+    await openDeviceStore("acct-a", adapter);
+    await adapter.setChosen(TRIP, "acct-a");
+    await adapter.setChosen(null, "acct-a");
+    expect(await adapter.chosen()).toBeNull();
   });
 
   it("drops an entry saved under another schema version, and answers nothing for it", async () => {
@@ -115,6 +148,124 @@ describe("the IndexedDB adapter and a newer version", () => {
       request.onblocked = () => resolve("blocked");
     });
     expect(upgraded).toBe("upgraded");
+  });
+});
+
+// PR 912, on a real phone: the copy was "not read" and screens drew skeletons for ever.
+describe("a database that does not answer as it should", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** An `open` the test answers by hand, or never. */
+  function stuck() {
+    const requests: Record<string, (() => void) | undefined | object>[] = [];
+    const open = vi.fn(() => {
+      const request = {} as Record<string, (() => void) | undefined | object>;
+      requests.push(request);
+      return request;
+    });
+    return { factory: { open } as unknown as IDBFactory, open, requests };
+  }
+
+  /** What `call` came to after `ms`, or "still waiting". */
+  async function after(ms: number, call: Promise<unknown>): Promise<string> {
+    let came = "still waiting";
+    void call.then(
+      () => (came = "answered"),
+      (error: Error) => (came = `${error.name}: ${error.message}`),
+    );
+    await vi.advanceTimersByTimeAsync(ms);
+    return came;
+  }
+
+  it("fails, saying it timed out, where the open is never answered", async () => {
+    vi.useFakeTimers();
+    const { factory } = stuck();
+    expect(await after(10_000, openIndexedDbAdapter(factory).account())).toMatch(/^TimeoutError: .*opening/);
+  });
+
+  it("says the open is blocked, and closes a connection that arrives too late", async () => {
+    vi.useFakeTimers();
+    const { factory, requests } = stuck();
+    const call = openIndexedDbAdapter(factory).account();
+    (requests[0]!.onblocked as () => void)();
+    expect(await after(10_000, call)).toMatch(/^TimeoutError: .*blocked/);
+    const close = vi.fn();
+    requests[0]!.result = { close };
+    (requests[0]!.onsuccess as () => void)();
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("opens again after one that was never answered", async () => {
+    vi.useFakeTimers();
+    const { factory, open } = stuck();
+    const adapter = openIndexedDbAdapter(factory);
+    await after(10_000, adapter.account());
+    await after(0, adapter.account());
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not try again for a call it has already reported as timed out", async () => {
+    vi.useFakeTimers();
+    let fail: ((error: Error) => void) | undefined;
+    const transaction = vi.fn(() => {
+      const tx = {} as Record<string, unknown>;
+      const request = {} as Record<string, unknown>;
+      fail = (error) => (Object.assign(request, { error }), (request.onerror as () => void)());
+      tx.objectStore = () => ({ get: () => request });
+      return tx;
+    });
+    const { factory, open, requests } = stuck();
+    const call = openIndexedDbAdapter(factory).account();
+    requests[0]!.result = { transaction, close: vi.fn() };
+    (requests[0]!.onsuccess as () => void)();
+    expect(await after(10_000, call)).toMatch(/^TimeoutError: /);
+    fail!(new DOMException("lost", "UnknownError"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  // One caller's timeout drops the connection the others are still waiting on.
+  it("opens afresh for a caller whose connection another gave up on", async () => {
+    vi.useFakeTimers();
+    const { factory, open, requests } = stuck();
+    const adapter = openIndexedDbAdapter(factory);
+    void adapter.account().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(3_000);
+    void adapter.keys().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(2_000);
+    requests[0]!.result = { close: vi.fn() };
+    (requests[0]!.onsuccess as () => void)();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds one connection however many adapters the app makes", async () => {
+    const factory = new IDBFactory();
+    const open = vi.spyOn(factory, "open");
+    for (let n = 0; n < 3; n += 1) await openIndexedDbAdapter(factory).account();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  // iOS drops an installed app's connections while it is in the background.
+  it("reconnects where the browser has closed the connection under it", async () => {
+    const factory = new IDBFactory();
+    const open = vi.spyOn(factory, "open");
+    const adapter = openIndexedDbAdapter(factory);
+    await adapter.setAccount("acct-a");
+    (open.mock.results[0]!.value as IDBOpenDBRequest).result.close();
+    expect(await adapter.account()).toBe("acct-a");
+  });
+});
+
+describe("sweeping the copy", () => {
+  it("leaves a trip chosen by hand, however far off", async () => {
+    const adapter = memoryAdapter();
+    const store = await openDeviceStore("acct", adapter);
+    await store.write(accountKeys.trips, [tripSummaryFactory.build({ tripId: TRIP, startDate: "2027-07-11", endDate: "2027-07-12" })]);
+    await store.write(tripKeys.detail(TRIP), tripDetailFixture({ tripId: TRIP }));
+    await adapter.setChosen(TRIP, "acct");
+    await sweepExpired(store, { at: Date.parse("2027-06-11T12:00:00Z") });
+    expect(await store.tripIds()).toEqual([TRIP]);
   });
 });
 

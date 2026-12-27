@@ -88,6 +88,13 @@ describe("maintenance mode", () => {
     expect(await doc.json()).toEqual({ error: "maintenance" });
   });
 
+  // Behind the notice, a worker that must be turned off could not be replaced.
+  it("lets the service worker's file through, so its off switch still works", () => {
+    vi.stubEnv("MAINTENANCE_MODE", "true");
+    const res = handle(request("/sw.js", { session: false, hint: false }));
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+  });
+
   // The failure D9 exists to prevent: with this entry gone, `/` and `/signin`
   // keep running through the cutover and the notice shows on eight routes only.
   // `/api` is deliberately outside it (see `proxy.ts`), as is `/_next`.
@@ -133,6 +140,16 @@ describe("proxy", () => {
       expect(hintSetCookie(res)).toBeUndefined();
     },
   );
+
+  // M70: the service worker keeps this page to open the app with no signal, so it must
+  // be the page itself for anyone, never a redirect to sign in.
+  it("serves the saved trip's page to a signed-out browser, without asking who they are", () => {
+    authCalls.count = 0;
+    const res = handle(request("/offline-trip", { session: false, hint: false }));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+    expect(authCalls.count).toBe(0);
+  });
 
   it("leaves a signed-in browser's hint alone", () => {
     const res = handle(request("/trips/t1", { session: true, hint: true, dest: "document" }));

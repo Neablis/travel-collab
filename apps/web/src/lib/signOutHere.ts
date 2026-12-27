@@ -40,7 +40,7 @@ export function signOutHere(userId: string | null | undefined): void {
 }
 
 /** Settles when `work` does, fails or not, or when the wait runs out. */
-function withinWait(work: Promise<void>): Promise<void> {
+function withinWait(work: Promise<unknown>): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, WIPE_WAIT_MS);
     const done = () => {

@@ -96,6 +96,57 @@ test("an edit whose request never left the page is still saved, ahead of the one
   await expect.poll(persistedDays).toBe(before + 4);
 });
 
+// ADR-100 decision 1: the unload request is only the fast path. With the unit in
+// flight never sent AND the flush dropped, what is left is the copy kept on the
+// device, which the next open sends, each unit once. The flush is dropped inside
+// the page (a keepalive batch that never goes out): a Playwright route does not
+// see a request made as the page unloads.
+test("edits are sent at the next open when the unload request is dropped", async ({ page }) => {
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!init?.keepalive || !url.endsWith("/commands/batch")) return real(input, init);
+      sessionStorage.setItem("dropped-flush", "yes");
+      return new Promise<Response>(() => {});
+    };
+  });
+  const tripName = e2eTripName("Hammerfest");
+  await page.goto("/home");
+  await createEmptyTripViaWizard(page, tripName);
+  await page.getByRole("link", { name: tripName }).click();
+  await expect(page.getByRole("heading", { name: tripName, level: 1 })).toBeVisible();
+  await openPlan(page);
+
+  const days = page.getByTestId("day-column");
+  const before = await days.count();
+
+  await page.route("**/api/trips/*/commands", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await new Promise(() => {});
+  });
+
+  const addDay = page.getByRole("button", { name: "Add a day", exact: true });
+  for (let i = 0; i < 4; i++) await addDay.click();
+  await expect(days).toHaveCount(before + 4);
+
+  const tripId = new URL(page.url()).pathname.split("/")[2];
+  await page.reload();
+
+  const persistedDays = async () => {
+    const res = await page.request.get(`/api/trips/${tripId}`);
+    return ((await res.json()) as { trip: { days: unknown[] } }).trip.days.length;
+  };
+  await expect.poll(persistedDays).toBe(before + 4);
+  // The witness: without a flush to drop, this run would prove only the flush.
+  expect(await page.evaluate(() => sessionStorage.getItem("dropped-flush"))).toBe("yes");
+  // The open board catches up without another reload, and nothing went in twice.
+  await expect(days).toHaveCount(before + 4);
+  await page.reload();
+  await expect(days).toHaveCount(before + 4);
+  expect(await persistedDays()).toBe(before + 4);
+});
+
 // The same queue, left by an IN-APP navigation instead of a reload: the page
 // lives on, so the queue is drained after the unit in flight, one unit at a
 // time — four edits, four history entries, where the reload's single keepalive

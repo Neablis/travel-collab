@@ -98,7 +98,8 @@ export default function proxy(...args: Parameters<ReturnType<typeof guard>>) {
   const [req] = args;
   // PR 794: the cutover's maintenance mode answers first, for every page and
   // discovery path the matcher's catch-all brings in. `/api` is not among them.
-  if (isMaintenance()) return maintenanceResponse(req.nextUrl.pathname);
+  // Not the service worker's file: a 503 there keeps the old worker in charge, with no way to turn it off.
+  if (isMaintenance()) return req.nextUrl.pathname === "/sw.js" ? NextResponse.next() : maintenanceResponse(req.nextUrl.pathname);
   // The catch-all entry exists for maintenance mode alone. A page the matcher
   // did not reach before it gets the answer it got then: no cookie banked and
   // no `auth()`.

@@ -307,8 +307,8 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   },
   "account/mfa/passkeys": {
     status: "never",
-    why: "Adding a passkey — a token could plant a factor of its own",
-    reaches: [{ module: "@/server/mfa/passkey" }, { module: "@/server/mfa/factors", symbols: ["addPasskey"] }],
+    why: "Adding a passkey, and listing the account's own public keys for the app lock — a token could plant a factor of its own",
+    reaches: [{ module: "@/server/mfa/passkey" }, { module: "@/server/mfa/factors", symbols: ["addPasskey", "passkeysOf"] }],
   },
   "account/mfa/recovery-codes": {
     status: "never",

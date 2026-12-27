@@ -1,7 +1,8 @@
 # ADR-098: Offline is a property of the read and write path, not of each data handler
 
 **Status:** **Accepted 2026-12-20.** Mitchell scoped M69 on 2026-12-20
-(`docs/milestones/M69-a-trip-reads-without-signal.md`, decisions D2–D7).
+(`docs/milestones/M69-a-trip-reads-without-signal.md`, decisions D2–D7). **Amended 2026-12-24 by ADR-100**: the offline router (decision 5, removed), what is kept (decision 6), and the ban on a
+service-worker fetch listener (decision 7 and *Rejected*).
 **Deciders:** Mitchell (product/eng); Claude (drafted).
 **Builds on:** ADR-046 (the read cache is a window, not a store), ADR-049 (realtime is a cursor
 poll), ADR-066 (keyed units, applied once), KI-20261009-e (the service worker that dropped the

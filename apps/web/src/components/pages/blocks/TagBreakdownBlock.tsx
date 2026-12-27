@@ -1,4 +1,5 @@
 import { Suspense, lazy } from "react";
+import { useSavedReader } from "../savedReader";
 import type { TagBreakdownPayload } from "@tc/pages";
 import { DataText } from "@/components/ui/data-text";
 import { ChartErrorBoundary, ChartPlaceholder, tokenColor, type ChartConfig } from "@/components/ui/chart";
@@ -16,7 +17,7 @@ import { SPEND_SERIES_COLOR } from "./spendColors";
 // one. With `key: "hidden"` the chart stands alone, its numbers on hover, and
 // the same table is kept for a screen reader and for print, as "Tags by day"
 // keeps its own.
-const TagBreakdownChart = lazy(() => import("./TagCharts").then((m) => ({ default: m.TagBreakdownChart })));
+const LazyChart = lazy(() => import("./TagCharts").then((m) => ({ default: m.TagBreakdownChart })));
 
 // ADR-044: fixed, so the page never moves when the picture arrives.
 const TAG_CHART_HEIGHT = 224;
@@ -37,6 +38,7 @@ export function tagKeyName(payload: TagBreakdownPayload): string {
  * screen reader when the chart stands alone), and what it left out.
  */
 export function TagBreakdownBlock({ payload }: { payload: TagBreakdownPayload }) {
+  const Chart = useSavedReader()?.TagBreakdownChart ?? LazyChart;
   const config = tagBreakdownConfig(payload);
   const shown = payload.key === "shown";
   return (
@@ -48,7 +50,7 @@ export function TagBreakdownBlock({ payload }: { payload: TagBreakdownPayload })
         <span className="block min-w-0 flex-1">
           <ChartErrorBoundary fallback={<ChartPlaceholder height={TAG_CHART_HEIGHT} label={payload.summary} busy={false} />}>
             <Suspense fallback={<ChartPlaceholder height={TAG_CHART_HEIGHT} label={payload.summary} />}>
-              <TagBreakdownChart payload={payload} config={config} height={TAG_CHART_HEIGHT} />
+              <Chart payload={payload} config={config} height={TAG_CHART_HEIGHT} />
             </Suspense>
           </ChartErrorBoundary>
         </span>

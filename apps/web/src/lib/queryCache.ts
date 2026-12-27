@@ -1,5 +1,5 @@
 import type { ApiResult } from "@/lib/net";
-import { inTripWindow, policyFor, tripIdOf, type TripDetail, type TripGlobals, type AppliedWrite } from "@/lib/offline/rules";
+import { policyFor, tripIdOf, type AppliedWrite } from "@/lib/offline/rules";
 import { NO_TRIP, offlineStatus } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
@@ -415,7 +415,6 @@ let device: DeviceStore | null = null;
 /** Attaches the signed-in account's device copy to the read path, or detaches it with `null`. */
 export function attachDeviceStore(store: DeviceStore | null): void {
   device = store;
-  awaitingDetail.clear();
   refusedTrips.clear();
 }
 
@@ -437,15 +436,6 @@ export function isTripRefused(tripId: string): boolean {
 const refusedTrips = new Map<string, number>();
 
 /**
- * Answers for a trip's non-detail families that landed before its detail did.
- * The window (D3) is the detail's to say, and the page screen reads both at
- * once, so on a cold deep link the page can come first: it waits here, and
- * `keepOnDevice` writes it when the detail arrives. `invalidate` drops what it
- * covers, so a write is not undone by a wait.
- */
-const awaitingDetail = new Map<string, Map<CacheKey, unknown>>();
-
-/**
  * Every change to the device copy, one at a time and in the order it was asked for. A refill is a
  * read and then a write, so two running at once would each put back what the other removed.
  */
@@ -462,7 +452,6 @@ export function deviceWorkDone(): Promise<void> {
 
 /** Drops a whole trip from the copy, and what the offline bar was told about it. */
 function forgetTrip(store: DeviceStore, tripId: string): void {
-  awaitingDetail.delete(tripId);
   offlineStatus.forget(tripId);
   queueDevice(async () => {
     await store.dropTrip(tripId);
@@ -489,16 +478,13 @@ async function quietly(work: () => Promise<void>): Promise<void> {
   try {
     await work();
   } catch {
-    // Part 8's warm step is what stops on a storage error; a single read does not report one.
+    // Saving the trip is what reports a storage error; a single read does not.
   }
 }
 
 /**
- * Write `value` to the device copy, if the policy keeps its family and the trip
- * is in the window (D3). The window is read off the trip's detail: from memory,
- * and when a write has cleared that (or it has not landed yet), from the detail
- * already on the device, whose window was decided when it was kept. With neither
- * the value waits: the page reading it has asked for the detail beside it.
+ * Write `value` to the device copy, if the policy keeps its family and, for a
+ * trip's own, the trip is one the device saves (ADR-100 decision 7).
  */
 function keepOnDevice(key: CacheKey, value: unknown): void {
   const store = device;
@@ -508,38 +494,12 @@ function keepOnDevice(key: CacheKey, value: unknown): void {
   if (tripId !== null) {
     if (refusedTrips.has(tripId)) return;
     if (row.gone?.(value)) return forgetTrip(store, tripId);
-    const isDetail = key === tripKeys.detail(tripId);
-    const detail = isDetail ? (value as TripDetail) : okValue<TripDetail>(tripKeys.detail(tripId));
-    if (detail === undefined) {
-      const waiting = awaitingDetail.get(tripId) ?? new Map<CacheKey, unknown>();
-      waiting.set(key, value);
-      awaitingDetail.set(tripId, waiting);
-      queueDevice(async () => {
-        const kept = await store.read(tripKeys.detail(tripId));
-        if (kept === null) return;
-        const globals = await store.read(tripKeys.globals(tripId));
-        if (inWindow(kept.value as TripDetail, (globals?.value ?? null) as TripGlobals | null)) {
-          await write(store, tripId, key, value);
-        }
-      });
-      return;
-    }
     // A trip a read has just said is gone keeps nothing more.
-    if (!isDetail && policyFor(tripKeys.detail(tripId))?.gone?.(detail)) return;
-    const keeps = inWindow(detail, okValue<TripGlobals>(tripKeys.globals(tripId)) ?? null);
-    if (isDetail) {
-      // The window is now known, for what waited on it as well.
-      const waiting = awaitingDetail.get(tripId);
-      awaitingDetail.delete(tripId);
-      if (keeps) for (const [waitingKey, waitingValue] of waiting ?? []) keepOnDevice(waitingKey, waitingValue);
-    }
-    if (!keeps) return;
+    const detail = okValue(tripKeys.detail(tripId));
+    if (detail !== undefined && policyFor(tripKeys.detail(tripId))?.gone?.(detail)) return;
+    if (!offlineStatus.keeps(tripId)) return;
   }
   queueDevice(() => write(store, tripId, key, value));
-}
-
-function inWindow(detail: TripDetail, globals: TripGlobals | null): boolean {
-  return inTripWindow(detail, globals, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 }
 
 /** Puts one value into the copy, unless it was detached while this waited its turn: nothing goes back into a wiped one. */
@@ -550,8 +510,7 @@ async function write(store: DeviceStore, tripId: string | null, key: CacheKey, v
     const kept = await store.read(key);
     if (kept !== null && older(kept.value, value)) return;
   }
-  if (!(await store.write(key, value))) return;
-  if (tripId !== null) offlineStatus.noteSaved(tripId, Date.now());
+  await store.write(key, value);
 }
 
 function okValue<T>(key: CacheKey): T | undefined {
@@ -559,18 +518,29 @@ function okValue<T>(key: CacheKey): T | undefined {
   return hit?.ok ? (hit.value as T) : undefined;
 }
 
-/** What a read that got no network answer returns instead: the device's copy, or the failure itself. */
-async function answerFromDevice<T>(key: CacheKey, failure: ApiResult<T>): Promise<ApiResult<T>> {
+const NOT_SAVED = "No connection, and this was not saved on this device.";
+
+/**
+ * A read that got no answer and has no copy. A screen shows the message as it is, and the browser's
+ * own ("Failed to fetch") reads as the app breaking. With no copy attached nothing was ever going to
+ * be saved, so the failure stands.
+ */
+function notSaved<T>(failure: ApiResult<T>): ApiResult<T> {
+  return device === null || failure.ok ? failure : { ok: false, error: { ...failure.error, message: NOT_SAVED } };
+}
+
+/** What stands in for a read that got no network answer: the device's copy, or `null` with none. */
+async function answerFromDevice<T>(key: CacheKey): Promise<ApiResult<T> | null> {
   const store = device;
   const tripId = tripIdOf(key);
   const refusedNow = () => device !== store || (tripId !== null && refusedTrips.has(tripId));
-  if (store === null || refusedNow()) return failure;
+  if (store === null || refusedNow()) return null;
   let kept: Awaited<ReturnType<DeviceStore["read"]>> = null;
   await quietly(async () => {
     kept = await store.read(key);
   });
   // Asked again: a sign-out or a refusal can overtake the read.
-  if (kept === null || refusedNow()) return failure;
+  if (kept === null || refusedNow()) return null;
   const { value, savedAt } = kept as { value: unknown; savedAt: number };
   offlineStatus.noteServed(tripId ?? NO_TRIP, savedAt, key);
   return { ok: true, value: value as T };
@@ -590,7 +560,6 @@ function forgetOnDevice(key: CacheKey, status: number): void {
   const row = policyFor(key);
   if (row?.refusal === "key" && status === 404) {
     const gone = row.goneWith?.(key) ?? [key];
-    for (const each of gone) awaitingDetail.get(tripId)?.delete(each);
     queueDevice(() => applyToDevice(store, tripKeys.all(tripId), { answer: undefined, removed: gone }));
   } else {
     refusedTrips.set(tripId, ++clock);
@@ -603,7 +572,7 @@ function forgetOnDevice(key: CacheKey, status: number): void {
  * scope). The entries it deleted go, a whole trip's with what the offline bar knew of it. Every other
  * copy stays readable, "as last seen", and is rewritten where the policy table finds its new value in
  * the write's answer: nothing is dropped that nothing would put back. It refills and never starts a
- * copy, so the window (D3) was already decided when the copy was made. Call it before the answer's
+ * copy, so which trip is kept was already decided when the copy was made. Call it before the answer's
  * body is read.
  */
 export function refillFromWrite(prefix: string, response: Response, removed: readonly string[] = []): void {
@@ -782,7 +751,18 @@ async function answer<T>(
 async function settle<T>(key: CacheKey, result: ApiResult<T>, authoritative: boolean): Promise<ApiResult<T>> {
   // `unreadable` is an answer that came and did not parse: old data must not stand in for it.
   const unanswered = !result.ok && result.error.status === 0 && result.error.code !== "unreadable";
-  return unanswered && !authoritative ? answerFromDevice(key, result) : result;
+  if (!unanswered || authoritative) return result;
+  return (await answerFromDevice<T>(key)) ?? notSaved(result);
+}
+
+const QUIET_STEP_MS = 100;
+const QUIET_MOST_MS = 10_000;
+
+/** Resolves once no read is on the wire (or after a while), so background work is not ahead of one a person waits on. */
+export async function readsSettled(): Promise<void> {
+  for (let waited = 0; inFlight.size > 0 && waited < QUIET_MOST_MS; waited += QUIET_STEP_MS) {
+    await new Promise((resolve) => setTimeout(resolve, QUIET_STEP_MS));
+  }
 }
 
 /**
@@ -864,10 +844,6 @@ export function holdLatest<T>(key: CacheKey, value: T): void {
  */
 export function invalidate(prefix: string): void {
   const at = ++clock;
-  for (const [tripId, waiting] of awaitingDetail) {
-    for (const key of waiting.keys()) if (key.startsWith(prefix)) waiting.delete(key);
-    if (waiting.size === 0) awaitingDetail.delete(tripId);
-  }
   let dropped = false;
   for (const key of entries.keys()) {
     if (!key.startsWith(prefix)) continue;
@@ -912,7 +888,6 @@ export function clearQueryCache(): void {
   // can store.
   clearedAt = ++clock;
   entries.clear();
-  awaitingDetail.clear();
   layers.length = 0;
   staleWhileLayered.clear();
   shown.clear();

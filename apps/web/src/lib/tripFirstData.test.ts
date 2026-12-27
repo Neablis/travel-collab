@@ -26,6 +26,7 @@ describe("primeTripSeed", () => {
   it("stores every read the board makes, in a browser", () => {
     const seed = seedFrom(tripFirstDataFixture());
     const tripId = seed.detail.tripId;
+    offlineStatus.setSaved({ target: tripId, tripId: null, confirmedAt: null, missing: null });
     vi.stubGlobal("window", {});
     primeTripSeed(tripId, seed);
     expect(peekCached(tripKeys.detail(tripId))).toBe(seed.detail);
@@ -75,11 +76,12 @@ describe("primeTripSeed with a device copy attached", () => {
     offlineStatus.reset();
   });
 
-  it("keeps what the board reads of a trip in the window, and says when it was saved", async () => {
+  it("keeps what the board reads of the saved trip", async () => {
     const store = await openDeviceStore("acct-a", memoryAdapter(), () => Date.now());
     attachDeviceStore(store);
     const seed = seedFrom(tripFirstDataFixture({ trip: underway }));
     const tripId = seed.detail.tripId;
+    offlineStatus.setSaved({ target: tripId, tripId: null, confirmedAt: null, missing: null });
     vi.stubGlobal("window", {});
     primeTripSeed(tripId, seed);
     vi.unstubAllGlobals();
@@ -93,11 +95,9 @@ describe("primeTripSeed with a device copy attached", () => {
     expect((await store.read(tripKeys.pages(tripId)))?.value).toEqual(seed.pages);
     // The history is outside the policy: on the board, not on the device.
     expect(await store.read(tripKeys.history(tripId))).toBeNull();
-    const saved = (await entries()).map((entry) => entry!.savedAt);
-    expect(offlineStatus.getSnapshot().savedAt[tripId]).toBe(Math.max(...saved));
   });
 
-  it("keeps nothing of a trip outside the window", async () => {
+  it("keeps nothing of a trip that is not the saved one", async () => {
     const store = await openDeviceStore("acct-a", memoryAdapter(), () => Date.now());
     attachDeviceStore(store);
     const seed = seedFrom(tripFirstDataFixture());

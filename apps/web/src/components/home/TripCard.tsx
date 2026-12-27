@@ -3,6 +3,8 @@ import { useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { travellerIds, type TripSummary, type TripStatus } from "@tc/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { SavedStatus } from "@/components/offline/SavedStatus";
+import { useChosenTrip } from "@/lib/offline/chosenTrip";
 import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
 import { DataText } from "@/components/ui/data-text";
@@ -140,6 +142,8 @@ export function TripCard({
     else cancel();
   }, [leaving, exit, cancel, onGone]);
   const accent = dayAccents([trip.tripId])[0]!;
+  // The hero says how its own trip is saved; a card only when this one was chosen by hand.
+  const keptByHand = useChosenTrip() === trip.tripId;
   // The stack is who is going (travellers spec §5): an adviser who joined to
   // help plan is not counted, and not drawn — so the label and the avatars it
   // names agree.
@@ -282,6 +286,7 @@ export function TripCard({
             {plannedOfBudget && <DataText size="sm">{plannedOfBudget}</DataText>}
           </div>
         )}
+        {keptByHand && <SavedStatus tripId={trip.tripId} startDate={trip.startDate} />}
       </div>
 
       {/* M50 decision 7, once the trip is over. */}

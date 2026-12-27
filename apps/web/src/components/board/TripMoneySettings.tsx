@@ -87,6 +87,8 @@ export function TripMoneySettings({
         <NativeSelect
           id="trip-currency"
           aria-label="Currency"
+          // `Input`'s height, so the row lines up: `NativeSelect` has no phone floor of its own.
+          className="min-h-11 fine:min-h-0"
           value={currency}
           onChange={(e) => onCommand({ type: "SetTripCurrency", tripId, currency: e.target.value })}
         >

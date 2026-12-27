@@ -68,6 +68,8 @@ content/.geocode-review.json
 # shared chunk under their original names. Copied from node_modules so the
 # shipped worker cannot drift from the installed version; never edit by hand.
 apps/web/public/maplibre/
+# Written after `next build` by apps/web/scripts/offline-files.mjs.
+apps/web/public/offline-files.json
 
 # Transient fixtures written INTO THE WORKING TREE by scripts/check-lint-wall.mjs
 # (and by scripts/__tests__/check-lint-wall.test.mjs, which drives it) while a

@@ -324,6 +324,14 @@ per-PR URL exists.
   traefik.http.routers.https-0-<app uuid>-stripe.service=<service-name-from-generated-labels>
   ```
 
+  **Installing the app from the preview** needs no exemption: the page links the
+  manifest with `crossorigin="use-credentials"`, so Chrome sends the password it
+  already holds (PR 912; proven in desktop Chromium, not yet on Android). If a
+  phone still gets no install offer, or only a shortcut, Mitchell adds a third
+  router like the webhook's, `…-install`, with
+  `rule=Host(`preview.caesura.today`) && (Path(`/manifest.webmanifest`) || PathPrefix(`/icons/`))`,
+  and nothing else: both are public on production and hold nothing of anyone's.
+
   `<app uuid>` and the router names are the ones in the generated labels. For
   `<service-name-from-generated-labels>`, copy the exact service name from the
   generated label ending `loadbalancer.server.port` for `caesura-preview`

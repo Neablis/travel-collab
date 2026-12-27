@@ -1,6 +1,7 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { getCsrfToken } from "next-auth/react";
 import type { SecondFactorProofBody } from "./mfaWire";
+import { notePasskeysChanged } from "./pwaLock";
 import { send, OPT_OUT_REASON } from "@/lib/net";
 
 // The browser half of the second step (M62): the routes under `/api/mfa` and
@@ -101,6 +102,7 @@ export async function addPasskey(): Promise<AddPasskeyResult> {
     // is told. One more try: a lapse in the network here costs the session.
     const proof = added.body.proof as SecondFactorProofBody;
     const signedIn = (await applySecondFactorProof(proof).catch(() => false)) || (await applySecondFactorProof(proof).catch(() => false));
+    notePasskeysChanged();
     return { status: "added", recoveryCodes: (added.body.recoveryCodes as string[] | null) ?? null, signedIn };
   } catch {
     return { status: "failed", reason: "other" };
@@ -220,6 +222,7 @@ async function change(url: string): Promise<ChangeResult> {
     if (res.status !== 200 || res.body === null) return { status: "failed" };
     const proof = res.body.proof as SecondFactorProofBody;
     const signedIn = (await applySecondFactorProof(proof).catch(() => false)) || (await applySecondFactorProof(proof).catch(() => false));
+    notePasskeysChanged();
     return { status: "done", signedIn };
   } catch {
     return { status: "failed" };

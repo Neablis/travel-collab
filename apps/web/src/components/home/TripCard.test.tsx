@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import type { TripSummary, UserPreferences } from "@tc/contracts";
 import { tripCoverFactory, tripSummaryFactory, tripSummaryMemberFactory } from "@tc/factories";
 import { PreferencesProvider } from "@/components/account/PreferencesProvider";
+import { offlineStatus } from "@/lib/offline/status";
 import { TripCard } from "./TripCard";
 
 const updatePreferencesMock = vi.fn();
@@ -45,6 +46,17 @@ const twoMemberTrip = () =>
   });
 
 describe("TripCard", () => {
+  it("says how a trip is saved only when it was chosen by hand", () => {
+    const trip = tripSummaryFixture();
+    offlineStatus.setSaved({ target: trip.tripId, tripId: trip.tripId, confirmedAt: Date.now(), missing: null });
+    offlineStatus.setChosen(null);
+    render(<TripCard trip={trip} />);
+    expect(screen.queryByText(/saved for offline/i)).toBeNull();
+    act(() => offlineStatus.setChosen(trip.tripId));
+    expect(screen.getByText(/^✓ Saved for offline · /)).toBeTruthy();
+    act(() => offlineStatus.reset());
+  });
+
   it("renders the trip name as a display heading, a state badge, an accent bar, and the actions menu with Duplicate/Delete", () => {
     const trip = tripSummaryFixture();
     render(

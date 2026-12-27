@@ -1,5 +1,4 @@
 import { AppShell } from "@/components/AppShell";
-import { OfflineRouter } from "@/components/offline/OfflineRouter";
 import { PwaLockGate } from "@/components/PwaLockGate";
 import { EARLY_LOCK_SCRIPT } from "@/lib/pwaLock";
 import { servedForApp } from "@/server/servedSession";
@@ -12,10 +11,6 @@ import { servedForApp } from "@/server/servedSession";
 // The public library is not under it any more: it lives in `app/playbooks`,
 // whose live layout makes the same read and whose cached copy makes none
 // (`lib/playbooksReader.ts`).
-//
-// One router sits over every screen here and draws Home and a trip's screens
-// from the device copy when there is no signal (`OfflineRouter`); with a signal
-// it renders `children` and nothing else.
 //
 // The installed app's idle lock goes over all of it (M62 D3b). A request with no
 // session cookie has no account to lock; the user id is for Sign out on the lock.
@@ -31,7 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {signedIn ? <script dangerouslySetInnerHTML={{ __html: EARLY_LOCK_SCRIPT }} /> : null}
       <PwaLockGate signedIn={signedIn} userId={served.served?.user?.id ?? null}>
         <AppShell {...served}>
-          <OfflineRouter>{children}</OfflineRouter>
+          {children}
         </AppShell>
       </PwaLockGate>
     </>

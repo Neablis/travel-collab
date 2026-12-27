@@ -49,7 +49,7 @@ export function tripHasEnded({ endDate }: Pick<TripSummary, "endDate">, now: Dat
  * the clock — treats every dated trip as upcoming; Home's trips cannot arrive
  * before that frame, so it does not show.
  */
-export function orderHomeTrips<T extends TripSummary>(trips: readonly T[], today: string | null): T[] {
+export function orderHomeTrips<T extends Pick<TripSummary, "startDate" | "endDate">>(trips: readonly T[], today: string | null): T[] {
   return [...trips].sort((a, b) => {
     const bandA = band(a, today);
     const bandB = band(b, today);
@@ -66,7 +66,7 @@ const UPCOMING = 1;
 const UNDATED = 2;
 const PAST = 3;
 
-function band({ startDate, endDate }: TripSummary, today: string | null): number {
+function band({ startDate, endDate }: Pick<TripSummary, "startDate" | "endDate">, today: string | null): number {
   if (startDate === null) return UNDATED;
   if (today === null) return UPCOMING;
   if (startDate <= today && endDate !== null && endDate >= today) return UNDER_WAY;

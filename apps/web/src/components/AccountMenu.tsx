@@ -19,7 +19,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { useInstallApp } from "@/components/install/InstallApp";
 import { GetTheAppButton } from "@/components/install/GetTheAppButton";
 import { HOME_PATH } from "@/lib/homePath";
-import { signOutHere } from "@/lib/signOutHere";
+import { useSignOut } from "@/components/account/useSignOut";
 
 // Handoff `…dc.html:97`: the 30px round avatar sits between Tailwind's h-7
 // (28px) and h-8 (32px) steps — same computed-geometry escape hatch as
@@ -435,6 +435,8 @@ function AccountMenuFor({
   // rendered bare in its own tests and a name is display, not an operation.
   const preferences = usePreferences();
   const color = useShownColor();
+  // Asks first when this device holds changes not yet sent, which signing out wipes.
+  const { signOut, dialog } = useSignOut(user.id ?? null);
   // A hard navigation, not a router.push: the freshly seeded trip needs every
   // client-fetched view — Home's trip list, any open trip board — to refetch
   // from scratch rather than reconcile stale state. On a trip page it goes to
@@ -449,26 +451,29 @@ function AccountMenuFor({
   }
 
   return (
-    <AccountMenu
-      // Through the seam, not a fourth hand-spelled fallback. This line used to
-      // read `user.name ?? user.email ?? "Account"` — the same chain
-      // `displayNameFor` owns, minus the chosen display name M17 put at the
-      // front of it and minus the "never render a raw identifier" rule, so a
-      // name typed into account settings would not have reached the one place
-      // it is most obviously meant to show.
-      name={displayNameFor({
-        userId: user.id ?? "",
-        displayName: preferences.displayName,
-        name: user.name,
-        email: user.email,
-      })}
-      email={user.email ?? null}
-      avatar={preferences.avatar}
-      // The colour trips show, chosen or derived; slate only while unknown.
-      color={color}
-      onSignOut={() => signOutHere(user.id)}
-      demoResetEnabled={demoResetEnabled}
-      onResetDemoData={demoResetEnabled ? handleResetDemoData : undefined}
-    />
+    <>
+      <AccountMenu
+        // Through the seam, not a fourth hand-spelled fallback. This line used to
+        // read `user.name ?? user.email ?? "Account"` — the same chain
+        // `displayNameFor` owns, minus the chosen display name M17 put at the
+        // front of it and minus the "never render a raw identifier" rule, so a
+        // name typed into account settings would not have reached the one place
+        // it is most obviously meant to show.
+        name={displayNameFor({
+          userId: user.id ?? "",
+          displayName: preferences.displayName,
+          name: user.name,
+          email: user.email,
+        })}
+        email={user.email ?? null}
+        avatar={preferences.avatar}
+        // The colour trips show, chosen or derived; slate only while unknown.
+        color={color}
+        onSignOut={signOut}
+        demoResetEnabled={demoResetEnabled}
+        onResetDemoData={demoResetEnabled ? handleResetDemoData : undefined}
+      />
+      {dialog}
+    </>
   );
 }

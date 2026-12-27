@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createOutbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { countUnsentChanges, createOutbox, unitKey, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { memoryAdapter } from "@/lib/offline/store";
 
 const request = (body: string, path = "/api/p"): QueuedRequest => ({ path, method: "PATCH", headers: {}, body });
@@ -12,6 +12,14 @@ function outboxOver(adapter = memoryAdapter()) {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, "locks");
+});
+
+describe("countUnsentChanges", () => {
+  // Sign-out wipes refused words waiting on a choice, and refused changes not yet read, as it does the queue.
+  it("counts what was refused and kept, beside what is queued", async () => {
+    const keys = async () => ["outbox:a", "conflict:b", "lost:c", "trip:1:detail"];
+    expect(await countUnsentChanges({ keys })).toBe(3);
+  });
 });
 
 describe("enqueue: one entry a key", () => {
@@ -40,6 +48,36 @@ describe("enqueue: one entry a key", () => {
     const box = createOutbox(async () => null);
     expect(await box.enqueue("page:a", request("a"), extra)).toBe(false);
     expect(box.getSnapshot().pending).toEqual([]);
+  });
+});
+
+describe("a queue that cannot be read", () => {
+  it("is not taken for an empty one", async () => {
+    const adapter = memoryAdapter();
+    let broken = false;
+    const box = createOutbox(async () => ({
+      ...adapter,
+      keys: async () => {
+        if (broken) throw new DOMException("tc-device did not answer", "TimeoutError");
+        return adapter.keys();
+      },
+    }));
+    await box.enqueue("page:a", request("a1"), extra);
+    await box.hydrate();
+    broken = true;
+    await box.hydrate();
+    expect(box.getSnapshot().pending).toEqual(["page:a"]);
+  });
+
+  it("makes a unit wait, since an older one may be in it", async () => {
+    const box = createOutbox(async () => ({
+      ...memoryAdapter(),
+      keys: async () => {
+        throw new DOMException("tc-device did not answer", "TimeoutError");
+      },
+    }));
+    expect(await box.stranded("t1", unitKey("t1", "u1"))).toBe(true);
+    expect(box.isHydrated()).toBe(false);
   });
 });
 
@@ -199,6 +237,70 @@ describe("the outbox and the copy it writes to", () => {
       },
     };
     expect(await createOutbox(async () => taken).enqueue("page:a", request, { account: "acct-a" })).toBe(false);
+    expect(await adapter.keys()).toEqual([]);
+  });
+});
+
+// ADR-100 decision 1: a board unit is kept under a key of its own while the page that made it sends it.
+describe("a board unit", () => {
+  const unit = (id: string) => unitKey("t", id);
+  const group = { group: unitKey("t", "") };
+  const replayed = async (box: ReturnType<typeof createOutbox>, outcome: (entry: OutboxEntry) => Delivery = sent) => {
+    const tried: string[] = [];
+    await box.replay(async (entry) => (tried.push(entry.request.body), outcome(entry)), async () => true);
+    return tried;
+  };
+
+  it("is not replayed while its page holds it, nor is anything behind it in its trip", async () => {
+    const { box } = outboxOver();
+    await box.keep(unit("a"), request("a"), group);
+    await box.enqueue(unit("b"), request("b"), group);
+    await box.enqueue("page:p", request("p"), extra);
+    expect(await replayed(box)).toEqual(["p"]);
+    box.release(unit("a"));
+    expect(await replayed(box)).toEqual(["a", "b"]);
+  });
+
+  it("is not replayed by another tab while the page that holds it is open", async () => {
+    const adapter = memoryAdapter();
+    const mine = createOutbox(async () => adapter, "one");
+    const other = createOutbox(async () => adapter, "two");
+    let open = true;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        query: async () => ({ held: open ? [{ name: "tc-page:one" }] : [] }),
+        request: async (_name: string, _options: unknown, work?: (lock: unknown) => unknown) => work?.({}),
+      },
+    });
+    await mine.keep(unit("a"), request("a"), group);
+    expect(await replayed(other)).toEqual([]);
+    open = false;
+    expect(await replayed(other)).toEqual(["a"]);
+  });
+
+  it("holds back the rest of its trip when it has a fault of its own", async () => {
+    const { box } = outboxOver();
+    await box.enqueue(unit("a"), request("a"), group);
+    await box.enqueue(unit("b"), request("b"), group);
+    expect(await replayed(box, () => ({ kind: "retry", only: "key" }))).toEqual(["a"]);
+  });
+
+  it("is gone once dropped, though its keeping was still under way", async () => {
+    const { box, adapter } = outboxOver();
+    const keeping = box.keep(unit("a"), request("a"), group);
+    await box.drop(unit("a"));
+    await keeping;
+    expect(await adapter.keys()).toEqual([]);
+  });
+
+  it("takes what its page queued behind it when it is refused, and only that", async () => {
+    const { box, adapter } = outboxOver();
+    await box.enqueue(unit("a"), request("a"), { ...group, owner: "gone" });
+    await box.enqueue(unit("b"), request("b"), { ...group, owner: "gone" });
+    await box.enqueue(unit("c"), request("c"), { ...group, owner: "later" });
+    const tried = await replayed(box, (entry) => (entry.request.body === "a" ? { kind: "refused", status: 403, message: "No." } : sent()));
+    expect(tried).toEqual(["a", "c"]);
     expect(await adapter.keys()).toEqual([]);
   });
 });

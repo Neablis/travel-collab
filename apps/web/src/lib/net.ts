@@ -1,8 +1,9 @@
 import { BASE_URL } from "@/config";
 import { applyOptimistic, beginWrite, endWrite, refillFromWrite, type CacheKey } from "@/lib/queryCache";
 import { conflicts } from "@/lib/offline/conflicts";
-import { attachedAccount, deviceCopy } from "@/lib/offline/device";
-import { outbox, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
+import { attachAccount, attachedAccount, browserCopy, deviceCopy, deviceStore } from "@/lib/offline/device";
+import { openDeviceStore } from "@/lib/offline/store";
+import { isUnitKey, outbox, unitKey, type Delivery, type OutboxEntry, type QueuedRequest } from "@/lib/offline/outbox";
 import { policyFor, writeModeFor } from "@/lib/offline/rules";
 
 // The one place a browser request to the app is made (ADR-099, M69). Reads,
@@ -203,6 +204,13 @@ export type SendOptions = {
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
 
+/**
+ * The longest a read waits, body included. A weak signal can leave a request with no answer for
+ * minutes, and a screen waiting on it draws placeholders all that time. Writes are not bounded: the
+ * assistant streams and uploads are legitimately slow.
+ */
+const READ_WAIT_MS = 30_000;
+
 // Browsers resolve relative URLs against the page; Node's fetch (jsdom tests)
 // rejects them. Resolve explicitly against the window origin, falling back to
 // the dev config (Task 0) when no DOM is present.
@@ -273,7 +281,7 @@ function heldBy(options: SendOptions): ReturnType<typeof writeModeFor> {
 }
 
 /** Throws `WriteNotSent` for a write that was refused or kept; returns when neither could be done, and it goes to the network. */
-async function hold(request: SendRequest, options: SendOptions, mode: NonNullable<ReturnType<typeof writeModeFor>>): Promise<void> {
+async function hold(request: SendRequest, options: SendOptions, mode: NonNullable<ReturnType<typeof writeModeFor>>, unread = false): Promise<void> {
   if (mode.mode === "refuse") throw new WriteNotSent(OFFLINE_REFUSED_CODE, RECONNECT_TO_EDIT);
   const { path, body, method = "POST", headers } = request;
   const account = attachedAccount();
@@ -289,7 +297,11 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
     mergeBodies,
   );
   // Not kept is not queued: the write fails as an offline one did before, and the caller's own copy stands.
-  if (!kept) return;
+  if (!kept) {
+    // A rename names no revision, so one kept unseen would later be sent over it. A document does, and goes.
+    if (unread && !words) throw new WriteNotSent(OFFLINE_REFUSED_CODE, "Not saved: this phone could not read the changes waiting to be sent");
+    return;
+  }
   if (!isOffline()) void replayOutbox();
   throw new WriteNotSent(QUEUED_CODE, "Saved on this device");
 }
@@ -297,10 +309,14 @@ async function hold(request: SendRequest, options: SendOptions, mode: NonNullabl
 /**
  * A write `send()` could not confirm, held for the save light's Retry. `refused` is a retry the server
  * answered for good (403, 409...): nobody awaits it, so the light says why, and Retry only lets it go.
+ * `discards`: the words for a change still kept on this device, which the person may now throw away
+ * (`discardStuckSends`); no Retry does it.
  */
-export type SentFailure = { id: number; at: string; message: string; refused?: true };
+export type SentFailure = { id: number; at: string; message: string; refused?: true; discards?: string };
 
-type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number };
+type Failed = SentFailure & { request: SendRequest; options: SendOptions; order: number; lost?: string; stuck?: string };
+// The kept units a Retry has been pressed for: one the server faults again is offered to be discarded.
+const pressed = new Set<string>();
 
 let failed: readonly Failed[] = [];
 let nextFailureId = 0;
@@ -371,14 +387,37 @@ export function retryFailedSends(): void {
   // A refused one is let go only by a press that sends nothing: that press is its Dismiss, offered with the
   // reason. With no signal, a write the table refuses would be refused and lost, so it stays listed too.
   const retrying = failed.some((entry) => !entry.refused);
-  const kept = failed.filter((entry) =>
-    entry.refused ? retrying : isOffline() && heldBy(entry.options)?.mode === "refuse",
+  // A kept unit is the outbox's to send, in its order, so it stays listed until it lands or is discarded.
+  const kept = failed.filter(
+    (entry) =>
+      entry.stuck !== undefined || (entry.refused ? retrying : isOffline() && heldBy(entry.options)?.mode === "refuse"),
   );
   const batch = failed.filter((entry) => !entry.refused && !kept.includes(entry)).sort((a, b) => a.order - b.order);
+  for (const entry of failed) {
+    if (!kept.includes(entry)) {
+      // Dismissed, so the device stops saying it too.
+      if (entry.lost !== undefined) void outbox.forgetLost(entry.lost).catch(() => undefined);
+    } else if (entry.stuck !== undefined && !entry.refused) pressed.add(entry.stuck);
+  }
   setFailed(kept);
+  if (kept.some((entry) => entry.stuck !== undefined)) void replayOutbox();
   for (const { request, options } of batch) {
     void send(request, { ...options, inOrder: true }).catch(() => {});
   }
+}
+
+/** Throws away the kept changes offered for it, once the person has said so; what waited behind them goes. */
+export function discardStuckSends(): void {
+  const gone = failed.filter((entry) => entry.discards !== undefined);
+  setFailed(failed.filter((entry) => !gone.includes(entry)));
+  for (const entry of gone) pressed.delete(entry.stuck!);
+  void Promise.all(gone.map((entry) => outbox.drop(entry.stuck!))).then(() => replayOutbox());
+}
+
+/** The person would rather keep them: the light offers Retry again, until the server faults one once more. */
+export function keepStuckSends(): void {
+  for (const entry of failed) if (entry.discards !== undefined) pressed.delete(entry.stuck!);
+  setFailed(failed.map((entry) => (entry.discards === undefined ? entry : { ...entry, refused: undefined, discards: undefined })));
 }
 
 const retryListeners = new Set<{ scope: string; listener: () => void }>();
@@ -401,6 +440,7 @@ export function clearSendFailures(): void {
   confirmedOrder.clear();
   queued.clear();
   unanswered.clear();
+  pressed.clear();
   setFailed([]);
 }
 
@@ -516,17 +556,23 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     );
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
+  // Missing before iOS 16, where a read waits as long as the browser does.
+  if (!isWrite && init.signal === undefined && typeof AbortSignal.timeout === "function") init.signal = AbortSignal.timeout(READ_WAIT_MS);
   // The board's units carry the queue's own key (ADR-066), or none by design.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
   const holdable = isWrite && options.keepalive === undefined && !options.replay;
   let mode = holdable ? heldBy(options) : null;
   // Until the queue has been read from the device, "nothing is waiting" is not known.
-  if (holdable && mode === null && attachedAccount() !== null && !outbox.isHydrated() && writeModeFor(options.family, options.target ?? [])?.mode === "queue") {
-    await outbox.hydrate().catch(() => undefined);
-    mode = heldBy(options);
+  let unread = false;
+  if (holdable && mode === null && attachedAccount() !== null && !outbox.isHydrated()) {
+    const queueing = writeModeFor(options.family, options.target ?? []);
+    if (queueing?.mode === "queue") {
+      unread = !(await outbox.hydrate().catch(() => false));
+      mode = unread ? queueing : heldBy(options);
+    }
   }
-  if (mode !== null) await hold({ path, ...init }, options, mode);
+  if (mode !== null) await hold({ path, ...init }, options, mode, unread);
   // An unload flush goes past whatever is queued: the queued words are told, so they are not sent over it.
   const key = options.target?.[0];
   if (options.keepalive !== undefined && key !== undefined && options.lineage !== undefined && typeof init.body === "string") {
@@ -563,7 +609,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   let landed: boolean;
   try {
     if (turn?.before !== undefined) await turn.before;
-    // A bare read keeps the one-argument call it always made.
+    // One argument where there is nothing to pass: a read before iOS 16, which gets no signal.
     res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
     // A retried DELETE answered 404: the first one committed and its answer was lost.
     landed = res.ok || (res.status === 404 && options.inOrder === true && method === "DELETE");
@@ -575,7 +621,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   } catch (err) {
     write?.rollback();
     if (write) {
-      recordFailure({ path, ...init }, options, err instanceof Error ? err.message : "Network error", order, null);
+      recordFailure({ path, ...init }, options, networkError(err).error.message, order, null);
     }
     throw err;
   } finally {
@@ -604,12 +650,20 @@ async function refusalReason(res: Response): Promise<string | undefined> {
 // `pagesClient` and `savedNotebooksClient` read a failure the way `apiClient`
 // does rather than each keeping a copy (PR 223 review).
 
+const NO_CONNECTION = "No connection. Try again once you are back online.";
+const UNREADABLE = "The server's answer could not be read.";
+
 /** A request that never produced a response: a rejected fetch, or a `.parse` throw on a 200. */
 export function networkError(err: unknown): { ok: false; error: ApiError } {
-  const message = err instanceof Error ? err.message : "Network error";
   // `unreadable`: the server did answer. By name, not `instanceof`: no zod here (`offline/rules.ts`).
   const unreadable = err instanceof Error && err.name === "ZodError" ? { code: "unreadable" } : {};
   const code = err instanceof WriteNotSent ? { code: err.code } : unreadable;
+  // A screen prints this as it is, so it is never the thrower's own words ("Failed to fetch", a zod dump).
+  const message =
+    err instanceof WriteNotSent ? err.message
+    : !(err instanceof Error) ? "Network error"
+    : err.name === "ZodError" || err.name === "SyntaxError" ? UNREADABLE
+    : NO_CONNECTION;
   return { ok: false, error: { status: 0, message, ...code } };
 }
 
@@ -698,12 +752,19 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
       { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, replay: true },
     );
     if (res.ok) {
-      return { kind: "sent", body: await res.json().catch(() => null) };
+      const sent = await res.json().catch(() => null);
+      if (isUnitKey(entry.key)) unitLanded(entry.scope);
+      return { kind: "sent", body: sent };
     }
     // Signed out between the two, or too many requests: everything waits, as for no signal.
     if (res.status === 401 || res.status === 429) return { kind: "retry" };
-    if (retryable(res.status)) return { kind: "retry", only: "key" };
+    if (retryable(res.status)) {
+      if (isUnitKey(entry.key) && res.status >= 500) sayStuck(entry);
+      return { kind: "retry", only: "key" };
+    }
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+    // A board unit that changes nothing is already there: it landed.
+    if (isUnitKey(entry.key) && data.code === "no-op") return { kind: "sent", body: null };
     if (res.status === 409) {
       // A 409 with no code is the trip moving under the request: the route asks for another try.
       if (!movedUnder(entry, data.code)) return { kind: "retry", only: "key" };
@@ -721,8 +782,113 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
   }
 }
 
+/** A replayed unit has no screen waiting on it, so whoever holds its trip is told to read again. */
+function unitLanded(scope: string | undefined): void {
+  for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
+}
+
+/**
+ * A kept unit the server faulted: nothing behind it can go, so the save light says it is not saved and
+ * offers Retry, as for a live edit. Faulted again after that press, it offers to discard it, which the
+ * light asks about first.
+ */
+function sayStuck(entry: OutboxEntry): void {
+  const discards = pressed.has(entry.key) ? `“${entry.label ?? "An edit"}”` : undefined;
+  const listed = failed.find((f) => f.stuck === entry.key);
+  if (listed !== undefined && listed.discards === discards) return;
+  const { path, method, headers, body } = entry.request;
+  setFailed([
+    ...failed.filter((f) => f !== listed),
+    {
+      id: ++nextFailureId,
+      at: new Date().toISOString(),
+      message: `“${entry.label ?? "An edit"}” was not saved: the server could not save it`,
+      request: { path, method, headers, body },
+      options: {},
+      order: ++nextOrder,
+      stuck: entry.key,
+      ...(discards === undefined ? {} : { refused: true as const, discards }),
+    },
+  ]);
+}
+
+/** A stuck unit that landed, was discarded or left with its copy is no longer a failure. */
+function forgetStuck(): void {
+  const { pending } = outbox.getSnapshot();
+  const gone = failed.filter((f) => f.stuck !== undefined && !pending.includes(f.stuck));
+  if (gone.length === 0) return;
+  for (const f of gone) pressed.delete(f.stuck!);
+  setFailed(failed.filter((f) => !gone.includes(f)));
+}
+
+const UNREADABLE_WAIT_MS = 2_000;
+
+// The trips this browser's copy holds units for while nobody is attached yet.
+const unseen = new Set<string>();
+
+/** Whether units may wait for `tripId` that the outbox cannot show yet: for a page that is going and cannot look. */
+export function unitsUnseen(tripId: string): boolean {
+  return unseen.has(tripId) && (attachedAccount() === null || !outbox.isHydrated());
+}
+
+/**
+ * Whether the unit `unitId` must wait: one made before it is kept for its trip with no sender, and the
+ * server has not taken it. Sends those first. Before the session has answered, the device is asked
+ * whether there are any, and if so the session is read here.
+ */
+export async function unitsAhead(tripId: string, unitId: string): Promise<boolean> {
+  if (attachedAccount() === null) {
+    const adapter = browserCopy();
+    if (adapter === null) return false;
+    const keys = await adapter.keys().catch(() => null);
+    // Unreadable is not empty, so the unit waits. Not answered at once, or a fast failure would be asked in a loop.
+    if (keys === null) return new Promise((resolve) => setTimeout(() => resolve(true), UNREADABLE_WAIT_MS));
+    if (!keys.some((key) => key.startsWith(`outbox:${unitKey(tripId, "")}`))) return false;
+    unseen.add(tripId);
+    const account = await sessionAccount().catch(() => null);
+    if (account === null) return true;
+    // Unless the shell got there first. Another account's copy is wiped as it opens, and its units with it.
+    if (attachedAccount() === null) attachAccount(account, (id) => openDeviceStore(id, adapter));
+    await deviceStore();
+  }
+  const key = unitKey(tripId, unitId);
+  if (!(await outbox.stranded(tripId, key))) return false;
+  await replayOutbox();
+  const left = await outbox.stranded(tripId, key);
+  // Unreadable counts as left, and is not answered at once either.
+  if (left && !(await outbox.hydrate().catch(() => false))) await new Promise((resolve) => setTimeout(resolve, UNREADABLE_WAIT_MS));
+  return left;
+}
+
+/** Lists the board units the device says were refused: the save light says what was lost, and its press lets it go. */
+async function sayLost(): Promise<void> {
+  const unsaid = (await outbox.losses()).filter((loss) => !failed.some((f) => f.lost === loss.id));
+  if (unsaid.length === 0) return;
+  setFailed([
+    ...failed,
+    ...unsaid.map(({ id, at, message, request }): Failed => ({
+      id: ++nextFailureId,
+      at,
+      message,
+      request,
+      options: {},
+      order: ++nextOrder,
+      refused: true,
+      lost: id,
+    })),
+  ]);
+}
+
 /** A permanent refusal becomes a conflict record, which is what the person sees and chooses from (invariant 3). */
-async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>): Promise<boolean> {
+async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind: "refused" }>, behind: number): Promise<boolean> {
+  // A board edit is not words to choose between, so it is no conflict record (ADR-100).
+  if (isUnitKey(entry.key)) {
+    if (entry.account !== attachedAccount()) return false;
+    const after = behind === 0 ? "" : ` (nor ${behind === 1 ? "the edit" : `the ${behind} edits`} made after it)`;
+    if (!(await outbox.keepLost(entry, `“${entry.label ?? "An edit"}” was not saved${after}: ${refused.message}`))) return false;
+    await sayLost();
+    return true;
+  }
   let mine: unknown = null;
   try {
     mine = JSON.parse(entry.request.body);
@@ -748,17 +914,19 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
 /** Sends the outbox, in this tab if no other is. Called on `online`, at start and when a device copy attaches. */
 export async function replayOutbox(): Promise<void> {
   clearTimeout(retryTimer);
+  let unread = false;
   try {
     // Read even with no signal: a reload offline still shows what waits.
-    await outbox.hydrate();
+    unread = !(await outbox.hydrate());
     await conflicts.hydrate();
+    await sayLost();
     if (isOffline()) return;
     await outbox.replay((entry) => deliver(entry), keepRefusal, rebaseBody);
   } catch {
     // Nothing here may reject: it runs from listeners. A write it could not send is still queued, and
     // the retry below, the next `online`, start or attached copy tries again.
   }
-  retryLater();
+  retryLater(unread);
 }
 
 const RETRY_FIRST_MS = 5_000;
@@ -769,16 +937,19 @@ let retryDelay = RETRY_FIRST_MS;
 /**
  * A server fault or a rate limit leaves writes queued with the signal up, so no
  * `online` is coming: try again, twice as long after each time, until the queue
- * is empty.
+ * is empty. So too where the queue could not be read: it is not known to be empty.
  */
-function retryLater(): void {
+function retryLater(unread: boolean): void {
   clearTimeout(retryTimer);
-  if (attachedAccount() === null || outbox.getSnapshot().pending.length === 0) {
+  if (attachedAccount() === null || (!unread && outbox.getSnapshot().pending.length === 0)) {
     retryDelay = RETRY_FIRST_MS;
     return;
   }
-  retryTimer = setTimeout(() => void replayOutbox(), retryDelay);
-  retryDelay = Math.min(retryDelay * 2, RETRY_MOST_MS);
+  // Grown only by its own firing: a replay asked for in between says nothing about the server.
+  retryTimer = setTimeout(() => {
+    retryDelay = Math.min(retryDelay * 2, RETRY_MOST_MS);
+    void replayOutbox();
+  }, retryDelay);
 }
 
 if (typeof window !== "undefined") {
@@ -786,6 +957,7 @@ if (typeof window !== "undefined") {
     retryDelay = RETRY_FIRST_MS;
     void replayOutbox();
   });
+  outbox.subscribe(forgetStuck);
   // A copy attaching is the start of a visit to the account's queue; detaching is a sign-out or another
   // account, whose conflicts must not stay on the screen.
   deviceCopy.subscribe(() => {

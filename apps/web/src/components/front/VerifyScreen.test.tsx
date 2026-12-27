@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { tripDetailFixture } from "@tc/factories";
-import { openDeviceStore, openIndexedDbAdapter } from "@/lib/offline/store";
+import { openDeviceStore, openIndexedDbAdapter, SCHEMA_VERSION } from "@/lib/offline/store";
 import { tripKeys } from "@/lib/queryKeys";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -41,6 +41,19 @@ afterEach(() => {
 });
 
 describe("VerifyScreen", () => {
+  // Finishing sign-in is the one thing that would still send these, so Sign out must not take them unasked.
+  it("asks before Sign out over an edit this device has not sent", async () => {
+    check.mockResolvedValue("cancelled");
+    const adapter = await keepATripOnDevice();
+    await adapter.put({ key: "outbox:one", value: {}, savedAt: 1, schemaVersion: SCHEMA_VERSION }, "acct-a");
+    render(<VerifyScreen callbackUrl="/home" />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("dialog", { name: "Sign out and lose unsent changes?" })).toBeTruthy();
+    expect(signOutMock).not.toHaveBeenCalled();
+    expect(await adapter.keys()).toContain("outbox:one");
+    await adapter.remove(["outbox:one"]);
+  });
+
   it("opens with the passkey prompt already up, and returns to where the person was going once it passes", async () => {
     check.mockResolvedValue("passed");
     render(<VerifyScreen callbackUrl="/trips/abc?tab=days" />);

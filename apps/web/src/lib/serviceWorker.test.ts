@@ -1,64 +1,276 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Run against `public/sw.js` itself — the bytes the browser installs — in a
 // sandbox with a stand-in `self`, so there is no second copy to drift from the
 // one that ships.
 
-type LifecycleEvent = { waitUntil: (work: Promise<unknown>) => void };
+const ORIGIN = "https://app.test";
+
+type Routes = { condition: { urlPattern: string }; source: string }[];
+type Event = {
+  request?: { url: string; method: string; mode: string; cache?: string };
+  addRoutes?: (rules: Routes) => Promise<void>;
+  respondWith?: (answer: Promise<unknown>) => void;
+  waitUntil?: (work: Promise<unknown>) => void;
+  origin?: string;
+  data?: unknown;
+  ports?: { postMessage: (message: unknown) => void }[];
+};
+
+/** Named caches in creation order, as `CacheStorage` keeps them. */
+function cacheStorage(sets: Record<string, Record<string, string>>) {
+  const deleted: string[] = [];
+  return {
+    deleted,
+    keys: async () => Object.keys(sets),
+    delete: async (name: string) => deleted.push(name),
+    open: async (name: string) => ({
+      match: async (address: string) => sets[name]?.[new URL(address, ORIGIN).pathname],
+    }),
+  };
+}
 
 /** Evaluates the worker script and hands back the listeners it registered. */
-function loadWorker() {
-  const listeners = new Map<string, (event: LifecycleEvent) => void>();
+function loadWorker(sets: Record<string, Record<string, string>> = {}, fetch: (request: unknown) => Promise<unknown> = vi.fn()) {
+  const listeners = new Map<string, (event: Event) => void>();
   const skipWaiting = vi.fn();
   const claim = vi.fn(async () => undefined);
   const self = {
-    addEventListener: (type: string, listener: (event: LifecycleEvent) => void) => listeners.set(type, listener),
+    addEventListener: (type: string, listener: (event: Event) => void) => listeners.set(type, listener),
     skipWaiting,
     clients: { claim },
+    location: new URL(`${ORIGIN}/sw.js`),
   };
-  const deleted: string[] = [];
-  const caches = {
-    keys: async () => ["caesura-static-v0", "caesura-static-v1", "someone-elses-cache"],
-    delete: async (key: string) => deleted.push(key),
-  };
-  const sandbox = vm.createContext({ self, URL, caches });
+  const caches = cacheStorage(sets);
+  const sandbox = vm.createContext({ self, URL, caches, fetch, Response, setTimeout, clearTimeout });
   vm.runInContext(readFileSync(join(process.cwd(), "public/sw.js"), "utf8"), sandbox);
-  return { listeners, skipWaiting, claim, deleted };
+  return { listeners, skipWaiting, claim, caches };
 }
 
-/** Runs `type`'s listener, if the worker has one, and waits for its work. */
-async function dispatchLifecycle(w: ReturnType<typeof loadWorker>, type: "install" | "activate"): Promise<void> {
+/** What the worker answers a request with, or `undefined` when it leaves it to the browser. */
+function answered(w: ReturnType<typeof loadWorker>, path: string, mode = "cors", method = "GET", cache = "default"): Promise<unknown> | undefined {
+  let answer: Promise<unknown> | undefined;
+  w.listeners.get("fetch")?.({ request: { url: new URL(path, ORIGIN).toString(), method, mode, cache }, respondWith: (a) => void (answer = a), waitUntil: () => undefined });
+  return answer;
+}
+
+/** Runs `type`'s listener and waits for its work. */
+async function dispatchLifecycle(w: ReturnType<typeof loadWorker>, type: "install" | "activate", event: Event = {}): Promise<void> {
   const work: Promise<unknown>[] = [];
-  const event: LifecycleEvent = { waitUntil: (p) => work.push(p) };
-  w.listeners.get(type)?.(event);
+  w.listeners.get(type)?.({ ...event, waitUntil: (p) => work.push(p) });
   await Promise.all(work);
 }
 
-// KI-2026-10-09-e. A fetch listener puts the worker in the path of every
-// request, even the ones it declines without `respondWith` — and the unload
-// flush lost edits there. So the guarantee is that there is no listener at all,
-// not that some route is left alone.
-describe("the service worker's request path", () => {
-  it("registers no fetch listener, so no request ever goes through it", () => {
-    const { listeners } = loadWorker();
-    expect([...listeners.keys()].sort()).toEqual(["activate", "install"]);
+const BUILD_FILE = "/_next/static/chunks/a1.js";
+const SAVED = { "caesura-code-b1": { "/offline-trip": "shell b1", "/offline-complete": "b1", [BUILD_FILE]: "a1 saved" } };
+const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+const online = () => Promise.resolve("from the network");
+
+afterEach(() => void vi.useRealTimers());
+
+describe("what the service worker answers", () => {
+  it.each(["/", "/home", "/plans", "/account", "/trips/t1", "/trips/t1?view=Map", "/trips/t1/pages/p1", "/offline-trip"])(
+    "a page load of %s: the saved trip's page, with no signal",
+    async (path) => {
+      expect(await answered(loadWorker(SAVED, offline), path, "navigate")).toBe("shell b1");
+    },
+  );
+
+  it("a page load: the network's answer first, whatever it is, and nothing saved from it", async () => {
+    expect(await answered(loadWorker(SAVED, online), "/home", "navigate")).toBe("from the network");
+  });
+
+  it("a page load with no answer in 5 seconds: the shell", async () => {
+    vi.useFakeTimers();
+    const answer = answered(loadWorker(SAVED, () => new Promise(() => undefined)), "/home", "navigate");
+    let got: unknown = "nothing yet";
+    void answer!.then((a) => (got = a));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(got).toBe("nothing yet");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got).toBe("shell b1");
+  });
+
+  it("a page load with no complete set saved: the browser's own, with no time limit", async () => {
+    const half = { "caesura-code-b2": { "/offline-trip": "half saved" } };
+    await expect(answered(loadWorker(half, offline), "/home", "navigate")).rejects.toThrow("Failed to fetch");
+  });
+
+  it("a set being saved does not stand in for the complete one before it", async () => {
+    const sets = { ...SAVED, "caesura-code-b2": { "/offline-trip": "half saved" } };
+    expect(await answered(loadWorker(sets, offline), "/trips/t1", "navigate")).toBe("shell b1");
+  });
+
+  it("a build file: the saved copy first, and the network for one not saved", async () => {
+    const fetch = vi.fn(online);
+    const w = loadWorker(SAVED, fetch);
+    expect(await answered(w, BUILD_FILE)).toBe("a1 saved");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await answered(w, "/_next/static/chunks/new.js")).toBe("from the network");
+  });
+
+  // Its button is pressed with the app open: a weak signal must not make it wait.
+  it("a page load of /offline-trip: the saved copy first, and the network only with none saved", async () => {
+    const fetch = vi.fn(online);
+    expect(await answered(loadWorker(SAVED, fetch), "/offline-trip", "navigate")).toBe("shell b1");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await answered(loadWorker({}, fetch), "/offline-trip", "navigate")).toBe("from the network");
+  });
+
+  // An older install starts at `/`, on a signal that may neither answer nor fail.
+  it.each(["/", "/trips/t1"])("a page load of %s with no answer in 5 seconds: the saved page, in place", async (path) => {
+    vi.useFakeTimers();
+    let got: unknown = "nothing yet";
+    void answered(loadWorker(SAVED, () => new Promise(() => undefined)), path, "navigate")!.then((a) => (got = a));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(got).toBe("nothing yet");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got).toBe("shell b1");
+  });
+
+  // Try again / Open Caesura: the server just answered, so a slow page is waited for, once.
+  describe("a page load the person asked for", () => {
+    const ask = (w: ReturnType<typeof loadWorker>) =>
+      w.listeners.get("message")?.({ origin: ORIGIN, data: "wait-for-page", ports: [], waitUntil: () => undefined });
+
+    it("waits past 5 seconds for the page, and the next load does not", async () => {
+      vi.useFakeTimers();
+      let answer: (value: unknown) => void = () => undefined;
+      const w = loadWorker(SAVED, () => new Promise((resolve) => void (answer = resolve)));
+      ask(w);
+      let got: unknown = "nothing yet";
+      void answered(w, "/trips/t1", "navigate")!.then((a) => (got = a));
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(got).toBe("nothing yet");
+      answer({ status: 200, headers: new Headers() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(got).toMatchObject({ status: 200 });
+
+      let next: unknown = "nothing yet";
+      void answered(w, "/trips/t1", "navigate")!.then((a) => (next = a));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(next).toBe("shell b1");
+    });
+
+    it("still gets the saved trip when the load fails", async () => {
+      const w = loadWorker(SAVED, offline);
+      ask(w);
+      expect(await answered(w, "/home", "navigate")).toBe("shell b1");
+    });
+  });
+
+  // PR 912's phone: its worker is replaced at once, while its set has only that build's page.
+  describe("a set saved by the worker before this one", () => {
+    const earlier = { "/offline-shell": "the earlier shell", "/offline-complete": "a0", [BUILD_FILE]: "a0 file" };
+
+    it.each(["/home", "/trips/t1", "/offline-trip"])("opens %s with its own page, until a new set is whole", async (path) => {
+      const sets = { "caesura-code-a0": earlier, "caesura-code-b2": { "/offline-trip": "half saved" } };
+      expect(await answered(loadWorker(sets, offline), path, "navigate")).toBe("the earlier shell");
+    });
+  });
+
+  it.each(["/maplibre/w.mjs", "/icons/icon-192-v2.png", "/offline-covers/ridge.svg"])("leaves %s, which the saved trip does not draw, to the browser", (path) => {
+    expect(answered(loadWorker(SAVED, online), path)).toBeUndefined();
+  });
+
+  // Playbooks is public: only a load that failed is answered, never a gateway's or a slow one.
+  it.each(["/playbooks", "/playbooks/day/d1"])("a page load of %s the server answers: that answer, whatever it is", async (path) => {
+    const gateway = { status: 502, headers: new Headers() };
+    expect(await answered(loadWorker(SAVED, () => Promise.resolve(gateway)), path, "navigate")).toBe(gateway);
+  });
+
+  it("a page load of /playbooks still unanswered after 5 seconds: still waiting", async () => {
+    vi.useFakeTimers();
+    let got: unknown = "nothing yet";
+    void answered(loadWorker(SAVED, () => new Promise(() => undefined)), "/playbooks", "navigate")!.then((a) => (got = a));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(got).toBe("nothing yet");
+  });
+
+  it("a page load of /playbooks with no signal: the shell", async () => {
+    expect(await answered(loadWorker(SAVED, offline), "/playbooks", "navigate")).toBe("shell b1");
+  });
+
+  it.each(["/", "/playbooks", "/offline-trip"])("a page load of %s with nothing saved: the browser's own", async (path) => {
+    await expect(answered(loadWorker({}, offline), path, "navigate")).rejects.toThrow("Failed to fetch");
+  });
+
+  it.each([
+    ["/signin?callbackUrl=%2Fhome", "navigate"],
+    ["/invite/tok", "navigate"],
+    ["/s/tok", "navigate"],
+    ["/admin", "navigate"],
+    ["/api/auth/session", "navigate"],
+    ["/api/trips/t1", "cors"],
+    ["/monitoring", "cors"],
+    ["/trips/t1", "cors"],
+    ["/offline-files.json", "cors"],
+    ["https://images.unsplash.com/_next/static/x.js", "cors"],
+  ])("leaves %s (%s) to the browser", (path, mode) => {
+    expect(answered(loadWorker(SAVED, online), path, mode)).toBeUndefined();
+  });
+
+  it("leaves a write alone, the unload flush included", () => {
+    expect(answered(loadWorker(SAVED, online), "/api/trips/t1/commands/batch", "cors", "POST")).toBeUndefined();
+    expect(answered(loadWorker(SAVED, online), "/home", "navigate", "POST")).toBeUndefined();
   });
 });
 
-// A worker that waits for every old page to close never updates an installed
-// standalone window, which is rarely closed — and this worker's whole job is to
-// replace one with a fetch listener in windows already open.
-describe("the service worker's lifecycle", () => {
-  it("installs by skipping the wait, and activates by dropping its old caches and claiming", async () => {
-    const w = loadWorker();
-    await dispatchLifecycle(w, "install");
-    expect(w.skipWaiting).toHaveBeenCalledOnce();
+describe("when the worker's storage or the server is broken", () => {
+  it("a page load answered by maintenance mode: its notice, not the shell", async () => {
+    const notice = { status: 503, headers: new Headers({ "x-caesura-maintenance": "1" }) };
+    expect(await answered(loadWorker(SAVED, () => Promise.resolve(notice)), "/home", "navigate")).toBe(notice);
+  });
 
+  it.each([502, 503, 504])("a page load answered %s: the shell", async (status) => {
+    for (const path of ["/", "/home"]) {
+      expect(await answered(loadWorker(SAVED, () => Promise.resolve({ status, headers: new Headers() })), path, "navigate")).toBe("shell b1");
+    }
+  });
+
+  it.each([
+    ["/home", "navigate"],
+    [BUILD_FILE, "cors"],
+  ])("Cache Storage failing leaves %s to the network", async (path, mode) => {
+    const w = loadWorker(SAVED, online);
+    w.caches.keys = () => Promise.reject(new DOMException("corrupt", "UnknownError"));
+    expect(await answered(w, path, mode)).toBe("from the network");
+  });
+});
+
+describe("the service worker's lifecycle", () => {
+  it("keeps the API from the listener where the browser has static routes", async () => {
+    const addRoutes = vi.fn(async (_rules: Routes) => undefined);
+    await dispatchLifecycle(loadWorker(), "install", { addRoutes });
+    expect(addRoutes.mock.calls[0]?.[0].map((r) => [r.condition.urlPattern, r.source])).toEqual([
+      ["/api/*", "network"],
+      ["/monitoring*", "network"],
+    ]);
+  });
+
+  it.each([
+    ["its own origin", ORIGIN, 1],
+    ["another origin", "https://elsewhere.test", 0],
+  ])("takes a wait-for-page only from %s", (_name, origin, replies) => {
+    const w = loadWorker();
+    const got: unknown[] = [];
+    w.listeners.get("message")?.({ origin, data: "wait-for-page", ports: [{ postMessage: (m: unknown) => got.push(m) }], waitUntil: () => undefined });
+    expect(got).toHaveLength(replies);
+  });
+
+  it("installs by skipping the wait, even where static routes are refused", async () => {
+    const w = loadWorker();
+    await dispatchLifecycle(w, "install", { addRoutes: vi.fn().mockRejectedValue(new TypeError("no")) });
+    expect(w.skipWaiting).toHaveBeenCalledOnce();
+  });
+
+  it("activates by dropping M39's caches and claiming, keeping the saved code", async () => {
+    const w = loadWorker({ "caesura-static-v0": {}, "caesura-offline-log": {}, "caesura-code-b1": {}, "someone-elses-cache": {} });
     await dispatchLifecycle(w, "activate");
-    expect(w.deleted).toEqual(["caesura-static-v0", "caesura-static-v1"]);
+    expect(w.caches.deleted).toEqual(["caesura-static-v0", "caesura-offline-log"]);
     expect(w.claim).toHaveBeenCalledOnce();
   });
 });

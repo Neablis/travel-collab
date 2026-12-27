@@ -43,7 +43,8 @@ export type ConflictRecord = {
   lineage?: string;
 };
 
-const PREFIX = "conflict:";
+/** What every conflict record's device key starts with. */
+export const CONFLICT_PREFIX = "conflict:";
 const CHANNEL = "tc-conflicts";
 type Source = () => Promise<StoreAdapter | null>;
 export type ConflictSnapshot = readonly ConflictRecord[];
@@ -78,7 +79,7 @@ export function createConflicts(source: Source, attached: () => string | null = 
       // A memory-only copy takes it, for `hydrate` to read back, but it is not kept and says so.
       const held: ConflictRecord = adapter.volatile ? { ...record, unkept: true } : record;
       if (adapter.volatile) set(snapshot.map((r) => (r.id === record.id ? held : r)));
-      const entry = { key: PREFIX + record.id, value: held, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION };
+      const entry = { key: CONFLICT_PREFIX + record.id, value: held, savedAt: Date.parse(record.at) || Date.now(), schemaVersion: SCHEMA_VERSION };
       if (!(await adapter.put(entry, record.account))) return false;
       unwritten.delete(record.id!);
       reading.forEach((read) => read.written.add(record.id!));
@@ -116,11 +117,11 @@ export function createConflicts(source: Source, attached: () => string | null = 
         const version = deviceCopy.getVersion();
         const owner = await adapter.account();
         if (owner !== attached()) return;
-        const keys = (await adapter.keys()).filter((key) => key.startsWith(PREFIX));
+        const keys = (await adapter.keys()).filter((key) => key.startsWith(CONFLICT_PREFIX));
         const rows = await Promise.all(keys.map((key) => adapter.get(key)));
         const kept = rows
           .filter((row) => row !== undefined && row.schemaVersion === SCHEMA_VERSION)
-          .map((row) => ({ ...(row!.value as ConflictRecord), id: row!.key.slice(PREFIX.length) }))
+          .map((row) => ({ ...(row!.value as ConflictRecord), id: row!.key.slice(CONFLICT_PREFIX.length) }))
           .filter((record) => (record.account ?? null) === owner && !during.resolved.has(record.id));
         // A record made in this tab and not yet written stays beside what was read.
         const fresh = snapshot.filter(
@@ -165,7 +166,7 @@ export function createConflicts(source: Source, attached: () => string | null = 
       unwritten.delete(id);
       reading.forEach((read) => read.resolved.add(id));
       try {
-        await (await source())?.remove([PREFIX + id]);
+        await (await source())?.remove([CONFLICT_PREFIX + id]);
         announce();
       } catch {
         // A record that cannot be removed is shown again next time, not lost.

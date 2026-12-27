@@ -1,4 +1,4 @@
-import { openDeviceStore, sweepExpired, type DeviceStore } from "@/lib/offline/store";
+import { defaultAdapter, openDeviceStore, sweepExpired, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore } from "@/lib/queryCache";
 
@@ -14,7 +14,7 @@ import { attachDeviceStore } from "@/lib/queryCache";
  */
 type Open = (accountKey: string) => Promise<DeviceStore>;
 
-/** Bumped when a copy attaches or detaches, so what skipped for want of one can run again (`useWarmTrip`). */
+/** Bumped when a copy attaches or detaches, so what skipped for want of one can run again (`KeepSavedTrip`). */
 let version = 0;
 const listeners = new Set<() => void>();
 function changed(): void {
@@ -37,16 +37,23 @@ let attachedFor: string | null = null;
 /** A later `attachAccount` or `detachAccount` supersedes an open still running. */
 let generation = 0;
 
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MOST_MS = 5 * 60_000;
+
 /**
  * Opens the copy for `accountKey` and attaches it to the read cache. Asking
- * again for the account already attached does nothing. A failed open leaves the
- * app as it was before M69: reads go to the network and nothing is kept.
+ * again for the account already attached does nothing. While the open fails the
+ * app is as it was before M69 (reads go to the network and nothing is kept),
+ * and it is tried again, since a phone just woken can be slow to answer.
  */
 export function attachAccount(accountKey: string, open: Open = (key) => openDeviceStore(key)): void {
   if (attachedFor === accountKey) return;
   attachedFor = accountKey;
-  const mine = ++generation;
   attachDeviceStore(null);
+  attempt(accountKey, open, ++generation, RETRY_FIRST_MS);
+}
+
+function attempt(accountKey: string, open: Open, mine: number, delay: number): void {
   opening = open(accountKey).then(
     async (store) => {
       if (mine !== generation) return null;
@@ -55,10 +62,17 @@ export function attachAccount(accountKey: string, open: Open = (key) => openDevi
       attachDeviceStore(store);
       changed();
       // A failed sweep costs a stale copy, not the open.
-      await sweepExpired(store, { at: Date.now(), deviceZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined);
+      await sweepExpired(store, { at: Date.now() }).catch(() => undefined);
       return mine === generation ? store : null;
     },
-    () => null,
+    () => {
+      if (mine === generation) {
+        setTimeout(() => {
+          if (mine === generation) attempt(accountKey, open, mine, Math.min(delay * 2, RETRY_MOST_MS));
+        }, delay);
+      }
+      return null;
+    },
   );
 }
 
@@ -76,6 +90,16 @@ export function detachAccount(): void {
 export function attachedAccount(): string | null {
   return attachedFor;
 }
+
+/**
+ * The bytes this browser already holds, whoever's they are, for the one question that cannot wait for
+ * the session (is an edit waiting to be sent?). `null` where nothing outlives a page. Nothing is shown from it.
+ */
+export function browserCopy(): StoreAdapter | null {
+  browser ??= defaultAdapter();
+  return browser.volatile ? null : browser;
+}
+let browser: StoreAdapter | undefined;
 
 /** The attached copy, waiting for an open still running; `null` with none. */
 export function deviceStore(): Promise<DeviceStore | null> {

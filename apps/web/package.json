@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/copy-maplibre-worker.mjs && next dev --turbopack -p ${WEB_PORT:-3001}",
-    "build": "node scripts/copy-maplibre-worker.mjs && next build",
+    "build": "node scripts/copy-maplibre-worker.mjs && next build && node scripts/offline-files.mjs",
     "start": "next start -p ${WEB_PORT:-3001}",
     "lint": "eslint --max-warnings 0 src e2e *.ts",
     "typecheck": "tsc --noEmit",

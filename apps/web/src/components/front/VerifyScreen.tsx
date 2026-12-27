@@ -9,9 +9,9 @@ import { Heading } from "@/components/ui/heading";
 import { Text } from "@/components/ui/text";
 import { CodeEntryForm, type CodeKind } from "@/components/account/CodeEntryForm";
 import { FrontDoorHeader } from "@/components/front/FrontDoorHeader";
+import { useSignOut } from "@/components/account/useSignOut";
 import { checkWithCode, checkWithPasskey, type CodeCheck, type PasskeyCheck } from "@/lib/mfaClient";
 import { recordActivity } from "@/lib/pwaLock";
-import { signOutHere } from "@/lib/signOutHere";
 
 // The second step after Google (M62 D3a). It opens with the passkey prompt already
 // up, so on a phone the whole step is one Face ID; if the prompt is closed, the
@@ -26,6 +26,8 @@ import { signOutHere } from "@/lib/signOutHere";
 /** The verify step of sign-in for an account that asks for a second factor. */
 export function VerifyScreen({ callbackUrl }: { callbackUrl: string }) {
   const router = useRouter();
+  // Asks first: finishing this step is what would still send an edit left on the device.
+  const { signOut, dialog: signOutDialog } = useSignOut(null);
   const [outcome, setOutcome] = useState<PasskeyCheck | "asking">("asking");
   const [mode, setMode] = useState<"passkey" | CodeKind>("passkey");
   const [codeOutcome, setCodeOutcome] = useState<CodeCheck | "checking" | null>(null);
@@ -176,12 +178,11 @@ export function VerifyScreen({ callbackUrl }: { callbackUrl: string }) {
             variant="ghost"
             size="sm"
             className="self-center"
-            onClick={() => {
-              signOutHere(null);
-            }}
+            onClick={signOut}
           >
             Sign out
           </Button>
+          {signOutDialog}
         </div>
       </main>
     </div>

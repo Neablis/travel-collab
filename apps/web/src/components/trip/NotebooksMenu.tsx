@@ -10,6 +10,8 @@ import { DEFAULT_TEMPLATES } from "@tc/pages";
 import { createPage, fetchPages } from "@/lib/pagesClient";
 import { provenanceLabel } from "@/lib/pageScope";
 import { cn } from "@/lib/cn";
+import { cachedRead, invalidate } from "@/lib/queryCache";
+import { tripKeys } from "@/lib/queryKeys";
 import { canEditNotebook } from "@/lib/tripRole";
 import { formatRelativeInstant } from "@/lib/formatDate";
 import { Button } from "@/components/ui/button";
@@ -66,8 +68,8 @@ export function NotebooksMenu({ tripId, myRole = null }: { tripId: string; myRol
   // this repo has already shipped once in `ComposePanel`.)
   const openSeq = useRef(0);
 
-  // Fetched on open rather than on mount, and re-fetched on every open rather
-  // than cached: this menu sits on the board, where a person can spend an hour
+  // Fetched on open rather than on mount, and re-fetched on every open (the
+  // cache is only what answers with no signal): this menu sits on the board, where a person can spend an hour
   // without ever opening it, and where a notebook created in another tab (or on
   // the index route in this one) would otherwise show a list that is quietly
   // wrong. The list is small and the request is cheap; a stale menu is not.
@@ -76,7 +78,9 @@ export function NotebooksMenu({ tripId, myRole = null }: { tripId: string; myRol
     if (!next) return;
     const seq = ++openSeq.current;
     setStatus("loading");
-    void fetchPages(tripId).then((result) => {
+    // Dropped first, so an open neither reuses a held answer nor joins the last open's read.
+    invalidate(tripKeys.pages(tripId));
+    void cachedRead(tripKeys.pages(tripId), () => fetchPages(tripId)).then((result) => {
       if (seq !== openSeq.current) return;
       if (result.ok) {
         setNotebooks(result.value.pages);
