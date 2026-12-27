@@ -11,10 +11,9 @@ import { getTripDetail } from "./projections";
 
 // Migration 0084: a trip that switched currency before prices followed it gets the event it never had,
 // and its stored copy the same currencies. Production never rebuilds (KI-2026-09-05-j).
-const migration = readFileSync(
-  fileURLToPath(new URL("../../drizzle/0084_relabel_prices_after_currency_switch.sql", import.meta.url)),
-  "utf8",
-);
+const read = (name: string) => readFileSync(fileURLToPath(new URL(`../../drizzle/${name}.sql`, import.meta.url)), "utf8");
+const migration = read("0084_relabel_prices_after_currency_switch");
+const again = read("0085_relabel_prices_edited_during_deploy");
 const OWNER = "relabel-owner";
 const usd = (amountMinor: number) => ({ amountMinor, currency: "USD" });
 const eur = (amountMinor: number) => ({ amountMinor, currency: "EUR" });
@@ -102,5 +101,28 @@ describe("migration 0084", () => {
     expect(tripStatesEqual(foldEnvelopes(await fresh.log())!, states[1]!)).toBe(true);
     expect([own, tour].map((await back.stored()).cost)).toEqual([usd(2000), eur(5000)]);
     expect([priced, typed].map((await fresh.stored()).cost)).toEqual([eur(2000), usd(100)]);
+  });
+});
+
+describe("migration 0085", () => {
+  it("moves what the old code wrote back after 0084, and adds nothing to a trip 0084 settled", async () => {
+    const [edited, settled, late] = [await trip(), await trip(), await trip()];
+    const [hotel, other, priced] = [await edited.stop(usd(2000)), await settled.stop(usd(2000)), await late.stop(usd(900))];
+    await edited.oldSwitch("EUR");
+    await settled.oldSwitch("EUR");
+    await migrate();
+    // The old code still held the price in dollars, and sent it with the rename.
+    await edited.run({ type: "UpdateActivity", activityId: hotel, title: "Renamed", cost: usd(2000) });
+    await late.oldSwitch("EUR");
+    const [editedLog, settledLog] = [await edited.log(), await settled.log()];
+
+    await db.execute(sql.raw(again));
+
+    expect((await edited.stored()).cost(hotel)).toEqual(eur(2000));
+    expect(foldEnvelopes(await edited.log())!.activities[hotel]?.cost).toEqual(eur(2000));
+    expect(await edited.log()).toHaveLength(editedLog.length + 1);
+    expect(await settled.log()).toEqual(settledLog);
+    expect((await settled.stored()).cost(other)).toEqual(eur(2000));
+    expect((await late.stored()).cost(priced)).toEqual(eur(900));
   });
 });
