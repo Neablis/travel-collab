@@ -77,8 +77,11 @@ describe("publicViewOf, a trip stored with its currencies added together", () =>
       OWNER,
     );
     expect(created.ok).toBe(true);
-    const { otherCosts: _trip, ...detail } = (await getTripDetail(tripId))!;
-    const old = { ...detail, tripCostTotal: 7000, days: detail.days.map(({ otherCosts: _day, ...day }) => ({ ...day, costSubtotal: 7000 })) };
+    const detail = (await getTripDetail(tripId))!;
+    const old = {
+      ...detail, tripCostTotal: 7000, otherCosts: undefined,
+      days: detail.days.map((day) => ({ ...day, costSubtotal: 7000, otherCosts: undefined })),
+    };
 
     const shown = JSON.stringify((await publicViewOf(old, (await getPage(pageId))!)).content);
     expect(shown).toContain("$20.00 + €50.00");
