@@ -2,7 +2,7 @@ import { TripShare } from "@tc/contracts";
 import { createShare, listShares } from "@/server/access/shares";
 import { PublicApiError } from "@/server/public-api/commands";
 import { requireCurrentTrip } from "@/server/public-api/current";
-import { route } from "@/server/public-api/route";
+import { decodeKeyedCursor, keyedCursor, route } from "@/server/public-api/route";
 
 // Read-only share links for a trip.
 //
@@ -17,12 +17,22 @@ export const { GET, POST } = route({
     orScope: "current:read",
     trip: "path",
     role: "owner",
-    collection: { item: TripShare, cursorOf: (share: TripShare) => share.createdAt },
+    collection: {
+      item: TripShare,
+      cursorOf: (share: TripShare) => keyedCursor(share.createdAt, share.shareId),
+    },
     handle: async ({ actor, params, page, trip }) => {
       requireCurrentTrip(actor, trip!, "trips:read", "current:read", Date.now());
       const all = await listShares(params["tripId"]!);
-      const after = page.after;
-      return (after === null ? all : all.filter((s) => s.createdAt < after)).slice(0, page.limit);
+      // Newest first with the id as tie-break, as the page-shares sibling
+      // does: a bare `createdAt` cursor steps past a second share created
+      // in the same millisecond, and it is never returned on any page.
+      const after = decodeKeyedCursor(page.after);
+      const rest =
+        after === null
+          ? all
+          : all.filter((s) => s.createdAt < after.sortKey || (s.createdAt === after.sortKey && s.shareId < after.id));
+      return rest.slice(0, page.limit);
     },
   },
   POST: {

@@ -81,7 +81,8 @@ export async function listShares(tripId: string): Promise<TripShare[]> {
   const rows = await db.select().from(tripShares).where(eq(tripShares.tripId, tripId));
   return rows
     .map(toDto)
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+    // The id breaks a same-millisecond tie, so the v1 cursor can pick up exactly where a page ended.
+    .sort((a, b) => (a.createdAt === b.createdAt ? (a.shareId < b.shareId ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1));
 }
 
 export async function revokeShare(

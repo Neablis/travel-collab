@@ -19,9 +19,9 @@ import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 // co-members** (M38, Mitchell's decision 2026-10-07): a token is a third
 // party's, and the list is the read that would tell it who else is on every
 // trip at once. Derived from the contract, so every other field stays the
-// app's; the handler builds members without a persona rather than trusting
-// this schema to strip one, because the wrapper validates items and sends what
-// the handler returned.
+// app's; the handler builds members without a persona rather than relying on
+// this schema to strip one, though the wrapper now sends the parse output
+// and would.
 const PublicTripSummary = TripSummary.extend({ members: z.array(TripMember).min(1) });
 type PublicTripSummary = z.infer<typeof PublicTripSummary>;
 

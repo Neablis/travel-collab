@@ -14,6 +14,9 @@ import { mintToken } from "@/server/api-tokens";
 import { listSavedDays } from "@/server/savedDays";
 import { db } from "@/server/db/client";
 import { savedDays } from "@/server/db/schema";
+import { executeTripCommand } from "@/server/commands";
+import { grantMembership } from "@/server/access/members";
+import { createShare } from "@/server/access/shares";
 
 vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
 
@@ -24,6 +27,8 @@ vi.mock("@/server/cities", () => ({ searchCities: (q: string) => searchCities(q)
 
 const { GET: LIST_CITIES } = await import("@/app/api/v1/cities/route");
 const { GET: LIST_LIBRARY } = await import("@/app/api/v1/library/route");
+const { GET: LIST_MEMBERS } = await import("@/app/api/v1/trips/[tripId]/members/route");
+const { GET: LIST_SHARES } = await import("@/app/api/v1/trips/[tripId]/shares/route");
 
 const RUN = randomUUID().slice(0, 8);
 const NO_PARAMS = { params: Promise.resolve({} as Record<string, string>) };
@@ -57,6 +62,7 @@ async function walk(
   url: string,
   secret: string,
   limit: number,
+  params: Record<string, string> = {},
 ): Promise<Record<string, unknown>[]> {
   const seen: Record<string, unknown>[] = [];
   let cursor: string | null = null;
@@ -66,7 +72,7 @@ async function walk(
     }`;
     const res: Response = await endpoint(
       new Request(href, { headers: { authorization: `Bearer ${secret}` } }),
-      NO_PARAMS,
+      { params: Promise.resolve(params) },
     );
     expect(res.status, href).toBe(200);
     const body = (await res.json()) as {
@@ -165,5 +171,84 @@ describe("the library pages over a total order", () => {
 
     const walked = await walk(LIST_LIBRARY, "http://localhost/api/v1/library", secret, 2);
     expect(walked.map((d) => d["savedDayId"]).sort()).toEqual([...ids].sort());
+  });
+});
+
+describe("trip members page in join order without skipping", () => {
+  it("serves every member exactly once across pages of one", async () => {
+    const { owner, secret } = await entitledToken(["trips:read"]);
+    const tripId = randomUUID();
+    const created = await executeTripCommand({ type: "CreateTrip", tripId, name: "Kyoto" }, owner);
+    expect(created.ok).toBe(true);
+
+    // Join order is owner, then a-guest, then m-guest — deliberately NOT
+    // userId order relative to the owner (`v1c-…` sorts after both), which is
+    // the shape a `userId > cursor` filter silently drops members from.
+    const guests = [`a-guest-${RUN}`, `m-guest-${RUN}`];
+    for (const [index, guest] of guests.entries()) {
+      await upsertUser({ id: guest, email: `${guest}@example.test`, name: null, image: null });
+      await db.transaction((tx) =>
+        grantMembership(tx, {
+          tripId,
+          userId: guest,
+          role: "editor",
+          invitedBy: owner,
+          now: `2026-06-01T12:00:0${index}.000Z`,
+        }),
+      );
+    }
+
+    const walked = await walk(
+      LIST_MEMBERS,
+      `http://localhost/api/v1/trips/${tripId}/members`,
+      secret,
+      1,
+      { tripId },
+    );
+    expect(walked.map((m) => m["userId"])).toEqual([owner, ...guests]);
+  });
+});
+
+describe("trip shares page over same-millisecond ties", () => {
+  it("serves every share exactly once across pages of one", async () => {
+    const { owner, secret } = await entitledToken(["trips:read"]);
+    const tripId = randomUUID();
+    const created = await executeTripCommand({ type: "CreateTrip", tripId, name: "Kyoto" }, owner);
+    expect(created.ok).toBe(true);
+
+    const now = "2026-06-01T12:00:00.000Z";
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const share = await createShare(tripId, owner, now);
+      expect(share.ok).toBe(true);
+      if (share.ok) ids.push(share.value.shareId);
+    }
+
+    const walked = await walk(
+      LIST_SHARES,
+      `http://localhost/api/v1/trips/${tripId}/shares`,
+      secret,
+      1,
+      { tripId },
+    );
+    expect(walked.map((s) => s["shareId"]).sort()).toEqual([...ids].sort());
+    expect(new Set(walked.map((s) => s["shareId"])).size).toBe(ids.length);
+  });
+});
+
+describe("collection items are the schema's parse output", () => {
+  it("strips a handler field the item schema does not declare", async () => {
+    const { secret } = await entitledToken(["trips:read"]);
+    searchCities.mockResolvedValue([{ city: "Kyoto", days: 3, internalNote: "not for the wire" }]);
+
+    const res = await LIST_CITIES(
+      new Request("http://localhost/api/v1/cities?q=k", {
+        headers: { authorization: `Bearer ${secret}` },
+      }),
+      NO_PARAMS,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    expect(body.items).toEqual([{ city: "Kyoto", days: 3 }]);
   });
 });
