@@ -1,4 +1,4 @@
-### KI-2026-10-27-h — The sweep of `oauth-register-hourly` counters scans the whole counter table
+### KI-2026-10-27-h — The sweep of `oauth-register-hourly` counters scans the whole counter table — RESOLVED
 
 - **Severity:** performance, low while `rate_limit_counters` is small.
 - **Area:** the sweep M55 part 2 added for `oauth-register-hourly` rows in `rate_limit_counters`
@@ -10,3 +10,4 @@
   policies, or one index on `(policy, window_start)`. If the sweep shows in slow-query logs, do it.
 - **Cross-reference:** M55 part 2, PR 615.
 - **First noted:** 2026-10-27, M55 part 2 fix.
+- **Resolved:** 2026-12-27, migration `0083`: the partial index `rate_limit_counters_oauth_register_window`, as the other two IP-keyed policies have. Proof: the plan test in `quota.int.test.ts` runs for `oauth-register-hourly` too; it failed with the scan before the index.

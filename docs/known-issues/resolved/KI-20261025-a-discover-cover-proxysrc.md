@@ -1,4 +1,4 @@
-### KI-2026-10-25-a — Discover cards would show a URL cover as none: their read never mints `proxySrc`
+### KI-2026-10-25-a — Discover cards would show a URL cover as none: their read never mints `proxySrc` — RESOLVED
 
 - **Severity:** latent. Nothing is wrong today, because no saved day can hold a URL cover yet
   (ADR-081 item 7 gives saved days no URL setter). It becomes a visible defect the day one can.
@@ -20,3 +20,4 @@
   verifiable `proxySrc`.
 - **Cross-reference:** ADR-081 items 3 and 7; PR 584's review, round 1, judgement call (c).
 - **First noted:** 2026-10-25, on PR 584's review.
+- **Resolved:** 2026-12-27, found already fixed by `0e3c1e3`: every Discover row goes through `discoverCard` (`server/playbooks.ts`), which passes the cover through `withProxySrc`. `savedDayCovers.int.test.ts` reads a URL-covered day back from Discover and expects its `proxySrc`; run on this date, green.
