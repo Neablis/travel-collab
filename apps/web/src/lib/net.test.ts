@@ -932,6 +932,18 @@ describe("send with no signal", () => {
       expect(writes().map(bodyOf)).toEqual([{ title: "Older" }, { title: "Newer" }]);
     });
 
+    it("does not keep one account's write in the queue of another that attached while it was in flight", async () => {
+      let fail!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+      const mine = caught(patch({ title: "Mine" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      const other = memoryAdapter();
+      attachAccount("other", (key) => openDeviceStore(key, other));
+      fail(new TypeError("Failed to fetch"));
+      expect(networkError(await mine).error.code).toBeUndefined();
+      expect(outbox.getSnapshot().pending).toEqual([]);
+    });
+
     it("does not put an older rename over a newer one that is waiting on the device", async () => {
       let failOlder!: (err: Error) => void;
       fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (failOlder = reject)));
