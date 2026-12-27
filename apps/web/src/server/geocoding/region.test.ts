@@ -154,6 +154,20 @@ describe("tripRegionOf", () => {
   });
 });
 
+// A trip planned while the vendor was down holds nothing but guesses. They are
+// still the only evidence of where it is (KI-2026-11-03: an Ithaca trip must not
+// take a wine bar in Atlanta).
+describe("a trip with only unconfirmed places", () => {
+  it("is still bounded by them, and hints their countries", () => {
+    const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 1, located: true } });
+    const stop = Object.values(trip.activities)[0]!;
+    stop.location = { ...stop.location!, verified: false };
+    const { lat, lng } = stop.location;
+    expect(tripRegionOf(trip)).toEqual(boundingBoxAround([{ lat: lat!, lng: lng! }], TRIP_REGION_MARGIN_KM));
+    expect(tripCountriesOf(trip)).toEqual(["IT"]);
+  });
+});
+
 // The country hint (Mitchell, 2026-09-30, option A). The URL it becomes is
 // pinned in locationiq.test.ts; this is the derivation and the precedence.
 describe("tripCountriesOf", () => {

@@ -15,7 +15,7 @@
 // load-bearing when M9's grounding put this module on the assistant kernel's
 // import allowlist (eslint.config.mjs), whose stated criterion is the whole
 // closure and not the direct imports.
-import type { TripDetail } from "@tc/contracts";
+import type { Location, TripDetail } from "@tc/contracts";
 import type { BoundingBox, GeocodeOptions, LatLng } from "@/server/geocoding/geocoder";
 export type { BoundingBox, LatLng };
 
@@ -132,10 +132,28 @@ export function withinBox(box: BoundingBox, point: LatLng): boolean {
 }
 
 /**
- * The region a trip already occupies: the padded box around every activity
- * whose location carries believable coordinates, or `null` when none does. An
- * assistant's guess no geocoder confirmed (`verified: false`) is left out: a
- * wrong one would admit wrong answers near it (KI-2026-11-04).
+ * The places among `places` that say where a trip is: those with believable
+ * coordinates, less an assistant's guess no geocoder confirmed (`verified:
+ * false`), which if wrong would admit wrong answers near it (KI-2026-11-04).
+ *
+ * When every one is such a guess they all count: a trip planned while the
+ * vendor was down has no other evidence of where it is, and with none a lookup
+ * takes the same name on another continent (KI-2026-11-03).
+ */
+function evidence(places: readonly (Location | null | undefined)[]): Location[] {
+  const located = places.filter((place): place is Location => place != null && plausibleCoords(place) !== null);
+  const confirmed = located.filter((place) => place.verified !== false);
+  return confirmed.length > 0 ? confirmed : located;
+}
+
+/** The places `tripRegionOf` draws its box around: each activity's `location`, not a leg's far end. */
+export function regionPlacesOf(detail: TripDetail): Location[] {
+  return evidence(Object.values(detail.activities).map((activity) => activity.location));
+}
+
+/**
+ * The region a trip already occupies: the padded box around the places
+ * `regionPlacesOf` finds, or `null` when there are none.
  *
  * The trip's own already-geocoded activities are the only region signal that
  * does not come from the model. A brand-new trip planned in one prompt has
@@ -149,8 +167,8 @@ export function withinBox(box: BoundingBox, point: LatLng): boolean {
  * because `geocodeEnrichment`'s fallback still reads it.
  */
 export function tripRegionOf(detail: TripDetail): BoundingBox | null {
-  const points = Object.values(detail.activities)
-    .map((a) => (a.location && a.location.verified !== false ? plausibleCoords(a.location) : null))
+  const points = regionPlacesOf(detail)
+    .map(plausibleCoords)
     .filter((p): p is LatLng => p !== null);
   return boundingBoxAround(points, TRIP_REGION_MARGIN_KM);
 }
@@ -164,9 +182,8 @@ const COUNTRY_CODE = /^[A-Z]{2}$/;
  * these — LocationIQ's `countrycodes` first, unrestricted on a miss
  * (`locationiq.ts`, `forward`).
  *
- * "Located" means what it means to `tripRegionOf` — believable, not an
- * unconfirmed guess — so a stop the caller only named hints nothing. A transit leg's `endLocation`
- * counts as well as its `location`: a flight's far end is a country the trip
+ * "Located" means what it means to `tripRegionOf` (`evidence`), so a stop the
+ * caller only named hints nothing. A transit leg's `endLocation` counts as well as its `location`: a flight's far end is a country the trip
  * goes to, and the next stop there is exactly the one a hint must not filter
  * out.
  *
@@ -175,12 +192,9 @@ const COUNTRY_CODE = /^[A-Z]{2}$/;
  */
 export function tripCountriesOf(detail: TripDetail): string[] {
   const codes = new Set<string>();
-  for (const activity of Object.values(detail.activities)) {
-    for (const place of [activity.location, activity.endLocation]) {
-      if (!place || place.verified === false || !plausibleCoords(place)) continue;
-      const code = place.countryCode?.toUpperCase();
-      if (code && COUNTRY_CODE.test(code)) codes.add(code);
-    }
+  for (const place of evidence(Object.values(detail.activities).flatMap((a) => [a.location, a.endLocation]))) {
+    const code = place.countryCode?.toUpperCase();
+    if (code && COUNTRY_CODE.test(code)) codes.add(code);
   }
   return [...codes].sort();
 }

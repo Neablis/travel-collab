@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { Location } from "@tc/contracts";
+import { tripDetailFactory } from "@tc/factories";
 import type { Geocoder } from "@/server/geocoding";
 import type { QuotaDecision } from "@/server/quota";
-import { resolveStopLocation, resolveStopPlaces, type ResolveDeps } from "./locations";
+import { resolveContextOf, resolveStopLocation, resolveStopPlaces, type ResolveDeps } from "./locations";
 
 const HIT = {
   lat: 49.41,
@@ -411,5 +412,22 @@ describe("a name lookup's answer is judged before it is stored (KI-2026-11-03)",
     expect(headers.get("Geocode-Outcome")).toBe("name");
     expect(headers.get("Geocode-Outcome-End")).toBe("name");
     expect(leg.endLocation).toMatchObject({ lat: JFK.lat });
+  });
+});
+
+// The region leaves out a guess no geocoder confirmed (KI-2026-11-04), so the
+// guess's country is one the region cannot speak for either.
+describe("resolveContextOf: a trip with a confirmed stop and an unconfirmed one", () => {
+  it("does not let the confirmed stop's box refuse a place in the guess's country", async () => {
+    const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 2, located: true } });
+    const guess = Object.values(trip.activities)[1]!;
+    guess.location = { name: "Somewhere in Japan", lat: 35.68, lng: 139.76, countryCode: "JP", verified: false };
+    const ctx = resolveContextOf(trip, "u1");
+    expect(ctx.regionCountries).toEqual(["IT"]);
+
+    const kyoto = { ...HIT, lat: 34.9671, lng: 135.7727, countryCode: "JP", canonicalName: "Fushimi Inari Taisha, Kyoto, Japan" };
+    const d = deps({ forward: vi.fn(async () => [kyoto]) });
+    const r = await resolveStopLocation({ name: "Fushimi Inari Taisha", countryCode: "JP" }, ctx, d);
+    expect(r).toMatchObject({ outcome: "name", location: { lat: 34.9671, lng: 135.7727 } });
   });
 });

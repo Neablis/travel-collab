@@ -8,7 +8,7 @@ import {
 } from "@tc/contracts";
 import { getGeocoder, type BoundingBox, type Geocoder, type GeocodeResult, type LatLng } from "@/server/geocoding";
 import { countryAtPoint } from "@/server/geocoding/countryAt";
-import { countryFilterFor, plausibleCoords, tripCountriesOf, tripRegionOf, withinBox } from "@/server/geocoding/region";
+import { countryFilterFor, plausibleCoords, regionPlacesOf, tripCountriesOf, tripRegionOf, withinBox } from "@/server/geocoding/region";
 import { nameTokens } from "@/server/ai/geocodeNameMatch";
 import { judgeMatch, nameQueryOf, nameVerdictOf } from "@/server/ai/placeAcceptance";
 import { consumeQuota, geocodeQuota, type QuotaDecision } from "@/server/quota";
@@ -86,9 +86,8 @@ export function resolveContextOf(trip: TripDetail, userId: string, exceptActivit
       ? trip
       : { ...trip, activities: Object.fromEntries(Object.entries(trip.activities).filter(([id]) => id !== exceptActivityId)) };
   const regionCountries = new Set<string>();
-  for (const activity of Object.values(others.activities)) {
-    const place = activity.location;
-    if (place?.countryCode && plausibleCoords(place)) regionCountries.add(place.countryCode.toUpperCase());
+  for (const place of regionPlacesOf(others)) {
+    if (place.countryCode) regionCountries.add(place.countryCode.toUpperCase());
   }
   return {
     userId,
