@@ -2,9 +2,11 @@
 // ai-kill-switch-design.md). It is a real LanguageModelV4 that contacts
 // nothing: the agent loop calls it, gets canned tool calls back, and the rest of
 // /ask proceeds exactly as it would for a real model. That is the point — a
-// shared deployment stays exercisable at zero token cost, and `ai-live` is off
-// in EVERY Coolify environment today, so this file is what the deployed
-// assistant actually is.
+// shared deployment stays exercisable at zero token cost. Production runs
+// live (`FLAG_AI_LIVE=true`, verified 2026-12-27 via
+// `GET /api/health/ai-mode`), so this file is the kill-switch, preview,
+// local and CI path — the one that must still work the moment the flag
+// goes off.
 //
 // It has one surface, because /ask is the one AI route (ADR-033). Everything
 // here is a shape of one ask turn, and there is no canned-sentence branch left:
@@ -553,9 +555,9 @@ function canPropose(options: CallOptionsLike): boolean {
 // they mean "find me a ready-made day", and nothing that overlaps
 // `CHANGE_VERBS`' ordinary "add a coffee stop".
 //
-// It matters that this branch exists at all: `ai-live` is off in every Coolify
-// environment, so without it ADR-042's whole flow is unreachable anywhere
-// Mitchell can click it.
+// It matters that this branch exists at all: with `ai-live` off (kill
+// switch, preview, local, CI), without it ADR-042's whole flow is
+// unreachable anywhere Mitchell can click it.
 const PLAYBOOK_PROMPTS = /\bplaybook|\blibrary\b|\bsaved day|\bready-made\b|\bsomeone else's day\b/i;
 
 // **A request to FIND a day** — "find me a day in Kyoto and add it"
@@ -782,8 +784,8 @@ function asksToWrite(text: string): boolean {
 //      was really a `plan` turn.
 //   2. **`plan` was unreachable by its own name.** `CHANGE_VERBS` deliberately
 //      excludes the word, on the sound ground that *"What's the plan for day
-//      2"* is a question — so on every Coolify environment, where `ai-live` is
-//      off and this IS the classifier, *"plan me a six day trip"* classified as
+//      2"* is a question — so wherever `ai-live` is off and this IS the
+//      classifier, *"plan me a six day trip"* classified as
 //      a question and was offered no write tools. That is M9's headline flow
 //      and KI-12's gate box, dark on the only path anyone can click.
 //
@@ -877,9 +879,9 @@ const SIMULATED_PAGE_NOTICE =
 /**
  * A page-scoped turn: compose, then say so.
  *
- * **This is the branch with the least slack in the file.** `ai-live` is off in
- * every Coolify environment, so a deployed app that cannot reach here cannot
- * author a Notebook page at all (ADR-033's consequences). It used to be reached
+ * **This is the branch with the least slack in the file.** With `ai-live`
+ * off, a deployed app that cannot reach here cannot author a Notebook page
+ * at all (ADR-033's consequences). It used to be reached
  * through `generateText` on the command endpoint, which is why `doStream`
  * carried a loud throw for it; that throw is gone because the command path is,
  * and this is now streamed like every other turn.

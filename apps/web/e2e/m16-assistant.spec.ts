@@ -178,8 +178,8 @@ test("the assistant takes you to the map and to a notebook, and turns editing on
 
 // The four chips the final branch review found were dead ends. Every one is
 // derived from real trip state, and every one used to be answered by something
-// that ignored the question — on the ONLY path a deployment runs, since
-// `ai-live` is off in every deployed environment.
+// that ignored the question — on the ONLY path an ai-live-off deployment
+// runs.
 //
 // `askChipCoverage.test.ts` enumerates the chips and pins the answers. What only
 // a browser can add is that the chip is a control you can CLICK: the Ask button

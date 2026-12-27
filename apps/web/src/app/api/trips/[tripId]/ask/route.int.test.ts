@@ -3094,8 +3094,8 @@ describe("POST /api/trips/:id/ask", () => {
       expect(records[0]!.offeredTools).not.toContain("insert_text");
     });
 
-    // THE test for this task. `ai-live` is off in every deployed environment, so
-    // this streamed path is the only way a deployed app can author a page at
+    // THE test for this task. With `ai-live` off, this streamed path is the
+    // only way a deployed app can author a page at
     // all — and it goes through `simulatedModel`, whose `doStream` used to
     // throw for exactly this work.
     it("streams the turn's inserts on the final chunk, validated server-side", async () => {
