@@ -133,7 +133,9 @@ export function withinBox(box: BoundingBox, point: LatLng): boolean {
 
 /**
  * The region a trip already occupies: the padded box around every activity
- * whose location carries believable coordinates, or `null` when none does.
+ * whose location carries believable coordinates, or `null` when none does. An
+ * assistant's guess no geocoder confirmed (`verified: false`) is left out: a
+ * wrong one would admit wrong answers near it (KI-2026-11-04).
  *
  * The trip's own already-geocoded activities are the only region signal that
  * does not come from the model. A brand-new trip planned in one prompt has
@@ -148,7 +150,7 @@ export function withinBox(box: BoundingBox, point: LatLng): boolean {
  */
 export function tripRegionOf(detail: TripDetail): BoundingBox | null {
   const points = Object.values(detail.activities)
-    .map((a) => (a.location ? plausibleCoords(a.location) : null))
+    .map((a) => (a.location && a.location.verified !== false ? plausibleCoords(a.location) : null))
     .filter((p): p is LatLng => p !== null);
   return boundingBoxAround(points, TRIP_REGION_MARGIN_KM);
 }
@@ -162,8 +164,8 @@ const COUNTRY_CODE = /^[A-Z]{2}$/;
  * these — LocationIQ's `countrycodes` first, unrestricted on a miss
  * (`locationiq.ts`, `forward`).
  *
- * "Located" means what it means to `tripRegionOf` — believable coordinates — so
- * a stop the caller only named hints nothing. A transit leg's `endLocation`
+ * "Located" means what it means to `tripRegionOf` — believable, not an
+ * unconfirmed guess — so a stop the caller only named hints nothing. A transit leg's `endLocation`
  * counts as well as its `location`: a flight's far end is a country the trip
  * goes to, and the next stop there is exactly the one a hint must not filter
  * out.
@@ -175,7 +177,7 @@ export function tripCountriesOf(detail: TripDetail): string[] {
   const codes = new Set<string>();
   for (const activity of Object.values(detail.activities)) {
     for (const place of [activity.location, activity.endLocation]) {
-      if (!place || !plausibleCoords(place)) continue;
+      if (!place || place.verified === false || !plausibleCoords(place)) continue;
       const code = place.countryCode?.toUpperCase();
       if (code && COUNTRY_CODE.test(code)) codes.add(code);
     }

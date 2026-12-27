@@ -31,3 +31,4 @@
 - **Tripwire:** a new surface that draws or describes a stop's location.
 - **Cross-reference:** KI-2026-11-03, PR 686, `packages/contracts/src/activity.ts` (`verified`).
 - **First noted:** 2026-11-04, from the PR 686 discussion.
+- **Narrowed 2026-12-27:** the correctness half is fixed. `tripRegionOf` and `tripCountriesOf` (`geocoding/region.ts`) leave out a `verified: false` place, so a wrong guess no longer widens the box or adds a country hint for later lookups (`region.test.ts`, both red first). A trip whose places are all unconfirmed now gives no region, as a new trip does. Left: the display surfaces, the assistant's read, directions and nearby stops.

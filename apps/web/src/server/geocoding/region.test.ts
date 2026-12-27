@@ -143,6 +143,15 @@ describe("tripRegionOf", () => {
     expect(region).toEqual(boundingBoxAround([{ lat: only.lat!, lng: only.lng! }], TRIP_REGION_MARGIN_KM));
     expect(withinBox(region, { lat: only.lat!, lng: only.lng! })).toBe(true);
   });
+
+  // KI-2026-11-04: a wrong guess would widen the box later lookups are judged by.
+  it("leaves out a place no geocoder confirmed", () => {
+    const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 2, located: true } });
+    const [confirmed, guess] = Object.values(trip.activities);
+    guess!.location = { name: "Somewhere", lat: -33.87, lng: 151.21, verified: false };
+    const { lat, lng } = confirmed!.location!;
+    expect(tripRegionOf(trip)).toEqual(boundingBoxAround([{ lat: lat!, lng: lng! }], TRIP_REGION_MARGIN_KM));
+  });
 });
 
 // The country hint (Mitchell, 2026-09-30, option A). The URL it becomes is
@@ -168,6 +177,13 @@ describe("tripCountriesOf", () => {
     const leg = Object.values(trip.activities)[0]!;
     leg.endLocation = { name: "Incheon Airport", lat: 37.46, lng: 126.44, countryCode: "kr" };
     expect(tripCountriesOf(trip)).toEqual(["IT", "KR"]);
+  });
+
+  it("leaves out the country of a place no geocoder confirmed", () => {
+    const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 1, located: true } });
+    const stop = Object.values(trip.activities)[0]!;
+    stop.endLocation = { name: "Somewhere", lat: -33.87, lng: 151.21, countryCode: "AU", verified: false };
+    expect(tripCountriesOf(trip)).toEqual(["IT"]);
   });
 });
 
