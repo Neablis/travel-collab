@@ -269,6 +269,81 @@ describe("credential resolution", () => {
     }
   });
 
+  // **Every body has a ceiling, declared or not** (Dec 27, 2026 review).
+  // Only file-shaped endpoints declared `maxBodyBytes`; the rest buffered
+  // `request.text()` unbounded, bounded in production only by Cloudflare's
+  // ~100 MB upload cap. An endpoint with no declared ceiling now gets the
+  // wrapper's 1,000,000-byte default, refused in the same shape — and with
+  // the limit named — as a declared one.
+  it("refuses an oversized body on an endpoint with no declared ceiling, naming the default limit", async () => {
+    const owner = await entitled();
+    const secret = await tokenFor(owner, { scopes: ["trips:write"] });
+    const res = await CREATE_TRIP(
+      new Request("http://localhost/api/v1/trips", {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ name: "x".repeat(1_000_001) }),
+      }),
+      NO_PARAMS,
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.code).toBe("invalid-request");
+    expect(body.error.message).toContain("1,000,000");
+  });
+
+  // **A session write must not be a CORS simple request** (Dec 27, 2026
+  // review). The wrapper parsed JSON from any content type, so a cross-site
+  // form post with a `text/plain` JSON body was a simple request — no
+  // preflight — and only SameSite=Lax stood in the way, which has a
+  // two-minute Lax-Allow-Unsafe window after sign-in and does not separate
+  // sibling subdomains at all. Bodies must now declare `application/json`,
+  // which a form cannot set.
+  it("refuses a session write whose body does not declare application/json", async () => {
+    const owner = await entitled();
+    sessionUserId = owner;
+    try {
+      const res = await CREATE_TRIP(
+        new Request("http://localhost/api/v1/trips", {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ name: "Forged" }),
+        }),
+        NO_PARAMS,
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe("invalid-request");
+    } finally {
+      sessionUserId = null;
+    }
+  });
+
+  // The second half of the same fence: a browser that says the request came
+  // from another site is refused on a session write even with the right
+  // content type, while the app's own same-origin calls (and headerless
+  // non-browser session calls in tests) keep working.
+  it("refuses a session write a browser marks cross-site, serves a same-origin one", async () => {
+    const owner = await entitled();
+    sessionUserId = owner;
+    try {
+      const write = (site: string) =>
+        CREATE_TRIP(
+          new Request("http://localhost/api/v1/trips", {
+            method: "POST",
+            headers: { "content-type": "application/json", "sec-fetch-site": site },
+            body: JSON.stringify({ name: "Lisbon" }),
+          }),
+          NO_PARAMS,
+        );
+      const forged = await write("cross-site");
+      expect(forged.status).toBe(403);
+      expect((await forged.json()).error.code).toBe("forbidden");
+      expect((await write("same-origin")).status).toBe(201);
+    } finally {
+      sessionUserId = null;
+    }
+  });
+
   // **A lapse disables Premium scopes rather than revoking** (decision 10):
   // the same token keeps reading for free, its write scope answers a 402 an
   // agent can act on, and re-subscribing restores writing with no new token.

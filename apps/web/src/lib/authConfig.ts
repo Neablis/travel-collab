@@ -346,6 +346,24 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
 
 export const authConfig: NextAuthConfig = {
   providers,
+  // The session cookie's posture, pinned rather than inherited (Dec 27, 2026
+  // review). These are Auth.js's current defaults written out — HttpOnly,
+  // SameSite=Lax, host-only (no Domain), path / — because the v1 CSRF
+  // reasoning in `server/public-api/route.ts` leans on them, and a library
+  // upgrade must not be able to weaken them silently. `secure` is forced on
+  // a deployed environment and left to Auth.js's https detection elsewhere,
+  // so http localhost development keeps working; the merge in @auth/core
+  // skips an `undefined` rather than overwriting the default with it.
+  cookies: {
+    sessionToken: {
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: deployEnv() === "production" || deployEnv() === "preview" ? true : undefined,
+      },
+    },
+  },
   // M15: our screens replace Auth.js's default sign-in page. `error` points
   // at the same route so a failed or declined Google grant comes back to a
   // designed screen carrying `?error=<code>` rather than Auth.js's own error

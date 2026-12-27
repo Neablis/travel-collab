@@ -40,6 +40,15 @@ import type { HandlerContext, ResourceDef } from "./route";
 export const MAX_PLAYBOOK_STOPS = 500;
 
 /**
+ * 2 MB — the ceiling an inline Playbook body declares, matching the import
+ * endpoints'. 500 stops at the 2,000-character notes bound is ~1.1 MB before
+ * titles and locations, so the wrapper's 1 MB default would refuse a
+ * legitimate maximal Playbook; 2 MB is the same refusal line the file-shaped
+ * version of the same document already has.
+ */
+const MAX_PLAYBOOK_BODY_BYTES = 2_000_000;
+
+/**
  * **The two shapes a Playbook has, said where a caller reads them** (ADR-048,
  * ADR-050). An external consumer wrote grouped `days[].stops[]`, read back flat
  * `stops[]`, and went looking for an `id` that is spelled `savedDayId`. Both are
@@ -353,6 +362,7 @@ export const createPlaybookDef: ResourceDef = {
   description: PLAYBOOK_SHAPE_DOC,
   scope: "library:write",
   body: CreatePlaybookBody,
+  maxBodyBytes: MAX_PLAYBOOK_BODY_BYTES,
   // A keep names its source trip in the body and is gated on it there; an
   // inline body names none, so it runs tripless and a trip-confined token is
   // refused on it (KI-2026-09-24-a).
@@ -397,6 +407,7 @@ export const patchPlaybookDef: ResourceDef = {
   description: PLAYBOOK_SHAPE_DOC,
   scope: "library:write",
   body: PatchPlaybookBody,
+  maxBodyBytes: MAX_PLAYBOOK_BODY_BYTES,
   response: PlaybookWritten,
   handle: async (ctx) => {
     const body = ctx.body as PatchPlaybookBody;
