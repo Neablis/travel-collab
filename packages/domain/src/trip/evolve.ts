@@ -1,4 +1,4 @@
-import type { EventEnvelope, Money, TripEvent } from "@tc/contracts";
+import type { EventEnvelope, TripCurrencySetV1, TripEvent } from "@tc/contracts";
 import type { TripState } from "./state";
 
 // Off every list, and so off `parkedFrom` too: a stop that is not parked has
@@ -40,21 +40,15 @@ function requireDay(state: TripState, dayId: string, eventType: string): void {
   }
 }
 
-/**
- * The trip in its new currency. The budget and the prices that were in the old one keep their numbers
- * under the new code (ADR-008: there is no rate to convert by); a price in any other currency was set
- * so on purpose, and stays.
- */
-function inCurrency(state: TripState, currency: string): TripState {
-  const follow = (money: Money): Money => (money.currency === state.currency ? { ...money, currency } : money);
-  return {
-    ...state,
-    currency,
-    budget: state.budget && follow(state.budget),
-    activities: Object.fromEntries(
-      Object.entries(state.activities).map(([id, a]) => [id, a.cost ? { ...a, cost: follow(a.cost) } : a]),
-    ),
-  };
+/** The trip in its new currency, with the budget and the prices the event names under it, their numbers as they were. */
+function inCurrency(state: TripState, { currency, repriced }: TripCurrencySetV1["payload"]): TripState {
+  if (repriced === undefined) return { ...state, currency };
+  const activities = { ...state.activities };
+  for (const id of repriced.activityIds) {
+    const stop = activities[id];
+    if (stop?.cost) activities[id] = { ...stop, cost: { ...stop.cost, currency } };
+  }
+  return { ...state, currency, activities, budget: repriced.budget && state.budget ? { ...state.budget, currency } : state.budget };
 }
 
 export function evolveTrip(state: TripState | null, event: TripEvent): TripState {
@@ -100,7 +94,7 @@ export function evolveTrip(state: TripState | null, event: TripEvent): TripState
     case "TripStartDateSet":
       return { ...state, startDate: event.payload.startDate };
     case "TripCurrencySet":
-      return inCurrency(state, event.payload.currency);
+      return inCurrency(state, event.payload);
     case "TripBudgetSet":
       return { ...state, budget: event.payload.budget };
     case "TripStyleSet":

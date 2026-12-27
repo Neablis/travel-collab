@@ -138,9 +138,13 @@ them as one number (KI-2026-09-24-p). Decided by Mitchell, 2026-12-27:
 - **Changing the trip's currency moves its prices with it, by the same numbers.**
   The budget and every price that was in the old currency take the new code: $20
   becomes €20. Nothing is converted, because there is still no rate. A price in
-  some third currency was set so on purpose and stays. This is `evolveTrip`'s
-  reading of `TripCurrencySet`, so a trip that switched before it reads the same
-  way on replay; migration `0084` brings the stored copies into line.
+  some third currency was set so on purpose and stays. `decideTripCommand` works
+  out which those are and `TripCurrencySet` names them (`repriced`), so replay never
+  guesses: an event without it, from an undo or from before this, moves no price.
+  Trips that had already switched get one such event from migration `0084`, for the
+  prices that were set in the trip's currency and left behind. It is an ordinary
+  entry in the trip's history, by `system`, and can be undone. A trip copied from
+  one of those is not touched: its log does not say which prices were its own.
 - **A total is in one currency.** The trip's own is the total, and the only thing
   the budget is held against; each other currency is a sum of its own beside it
   ("$20.00 + €50.00"), as `otherCosts`. `stopTotals` in `packages/contracts` is

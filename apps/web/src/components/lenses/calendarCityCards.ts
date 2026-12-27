@@ -15,7 +15,6 @@ export type CityCard = {
    * (M41 D2). The card is the unit at this zoom, so it is the unit that moves.
    */
   activityIds: string[];
-  /** Minor units, summed over this group's stops. Null when none carry a cost. */
   /** The stops' whole prices, a sum per currency; null when none is priced. */
   costs: Money[] | null;
   /** This group's earliest start and latest end, or null if nothing is timed. */

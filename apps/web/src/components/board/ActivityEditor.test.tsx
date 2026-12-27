@@ -456,6 +456,19 @@ describe("ActivityEditor attribution (M13 link 5)", () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ cost: { amountMinor: 40_00, currency: "EUR" } }));
   });
 
+  // Someone switches the trip to euros while this is open: a save of the title must not send dollars back.
+  it("leaves the price out of an edit that did not change it, and shows it as it is now", () => {
+    const onSave = vi.fn();
+    const editor = (currency: string) => (
+      <ActivityEditor initial={stop({ cost: { amountMinor: 30_00, currency } })} mode="edit" days={[]} members={MEMBERS} onSave={onSave} onCancel={vi.fn()} />
+    );
+    const { rerender } = render(editor("USD"));
+    rerender(editor("EUR"));
+    expect(screen.getByTestId("activity-cost-total").textContent).toBe("× 2 people = €60.00");
+    save();
+    expect(onSave.mock.calls[0]![0].cost).toBeUndefined();
+  });
+
   // The line's room is kept with no cost to show. MoneyInput commits on blur,
   // so the line used to APPEAR on the mousedown that blurs the field — on
   // "Add stop" — and push the buttons below it out from under the pointer: the

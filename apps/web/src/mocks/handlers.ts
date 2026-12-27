@@ -199,6 +199,7 @@ function applyMock(detail: TripDetail, command: TripCommand): TripDetail {
         if (money?.currency === next.currency) money.currency = command.currency;
       }
       next.currency = command.currency;
+      rerollup(next);
       break;
     case "SetTripBudget":
       next.budget = command.budget;

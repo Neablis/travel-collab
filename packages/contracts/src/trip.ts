@@ -219,7 +219,13 @@ export type SetTripCurrency = z.infer<typeof SetTripCurrency>;
 export const TripCurrencySetV1 = z.object({
   type: z.literal("TripCurrencySet"),
   version: z.literal(1),
-  payload: z.object({ tripId: z.string().guid(), currency: z.string().regex(/^[A-Z]{3}$/) }),
+  payload: z.object({
+    tripId: z.string().guid(),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    // What took the new currency with it, by the same numbers (ADR-008, amended 2026-12-27). Named here
+    // and not worked out on replay, so an event written before it, or by an undo, moves no price.
+    repriced: z.object({ budget: z.boolean(), activityIds: z.array(z.string().guid()) }).optional(),
+  }),
 });
 export type TripCurrencySetV1 = z.infer<typeof TripCurrencySetV1>;
 

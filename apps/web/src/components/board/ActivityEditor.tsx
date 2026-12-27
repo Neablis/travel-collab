@@ -44,7 +44,9 @@ export type ActivityFormValue = {
   anchors: Anchor[];
   kind: ActivityKind;
   tags: ActivityTag[];
-  cost: Money | null;
+  // Absent from an edit that never changed it: the trip's currency can change while the form is open,
+  // and sending back the price it opened with would undo that for this stop.
+  cost?: Money | null;
   // M13 link 5. Two relations, not one (Mitchell, 2026-09-03): who BOOKED a
   // stop is not who is GOING to it, and M19's splits need the participants.
   bookedBy: string | null;
@@ -274,7 +276,12 @@ export function ActivityEditor({
   const [tags, setTags] = useState<ActivityTag[]>(initial?.tags ?? []);
   const [bookedBy, setBookedBy] = useState<string | null>(initial?.bookedBy ?? null);
   const [participants, setParticipants] = useState<string[]>(initial?.participants ?? []);
-  const [cost, setCost] = useState<Money | null>(initial?.cost ?? null);
+  // Undefined until the price is changed here, and the stop's own, as it is now, until then.
+  const [typedCost, setTypedCost] = useState<Money | null>();
+  const cost = typedCost === undefined ? (initial?.cost ?? null) : typedCost;
+  const setCost = (next: Money | null) => {
+    if (next?.amountMinor !== cost?.amountMinor || next?.currency !== cost?.currency) setTypedCost(next);
+  };
   // Nobody picked is every traveller (travellers spec D1); with no traveller
   // (or a caller that passes no members) that is nobody, and the line reads
   // "× 0 people" (2026-10-25, KI-2026-10-05-e). Guests ride the same set through `travellerIds`'s
@@ -527,7 +534,7 @@ export function ActivityEditor({
       // Always the complete list, for the same reason `tags` is: the command
       // replaces the array wholesale rather than adding to it.
       participants,
-      cost,
+      cost: mode === "edit" ? typedCost : cost,
       mode: kind === "transit" ? travelMode : null,
       endLocation: kind === "transit" ? endLocation : null,
       pendingReason: kind === "pending" ? pendingReason : null,

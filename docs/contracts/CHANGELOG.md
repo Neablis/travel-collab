@@ -17,7 +17,7 @@ Format:
 - `costSubtotal`, `unscheduledCostSubtotal`, `tripCostTotal` and `budgetRemaining` count the trip's own currency only. They added every price as if it were in it.
 - New optional `otherCosts: Money[]` (one sum per other currency, absent when there is none) on `TripDetail`, its days, `SharedTripView` and its days, `TripPreview`, `TripGlobalsDay` and `ListedTripSummary.spend`; `unscheduledOtherCosts` on `TripDetail` and `SharedTripView`.
 - New exports `OtherCosts`, `CurrencyTotals`, `splitByCurrency`, `stopTotals`.
-- `TripCurrencySet` replays differently (same event): the budget and the prices that were in the old currency take the new one with the same numbers. Migration `0084` does the same to stored trips.
+- `TripCurrencySet` gains optional `repriced: { budget, activityIds }`: what took the new currency with it, by the same numbers. Without it, as in every event before this, no price moves. Migration `0084` appends one to each trip that had already switched and left prices behind.
 - Why: KI-2026-09-24-p; ADR-008's 2026-12-27 amendment.
 - Consumers updated: `packages/domain` (`rollupCosts`, `evolveTrip`, the over-budget conflict), `packages/pages` (every cost widget and the repeat sentence), `apps/web` (budget chip and settings, Home cards, shared trip, invite preview, calendar cards, board and stop editor, trip globals, the assistant's read tools, mocks, `openapi.json`).
 - Breaking? no: added optional fields. The totals of a trip with one currency do not change.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TripEvent } from "@tc/contracts";
-import { diffTripStates, evolveTrip, tripStatesEqual, type TripState } from "../src";
+import { decideTripCommand, diffTripStates, evolveTrip, tripStatesEqual, type TripState } from "../src";
 import { TRIP, uuid } from "./support/tripGenerator";
 
 // A trip's own prices follow its currency, by the same numbers: nothing is converted, because the app
@@ -31,21 +31,33 @@ const costs = (state: TripState) => [state.activities[HOTEL]?.cost, state.activi
 describe("changing a trip's currency", () => {
   const priced = [created, add(HOTEL, 2000, "USD"), add(MUSEUM, 5000, "GBP"), budget(90000, "USD")];
 
+  const switchTo = (state: TripState, to: string): TripState => {
+    const decision = decideTripCommand(state, { type: "SetTripCurrency", tripId: TRIP, currency: to }, { actorId: "u1" });
+    if (!decision.ok) throw new Error(decision.rejection.message);
+    return fold(decision.events, state);
+  };
+
   it("moves the prices and the budget that were in the trip's currency, and no other price", () => {
-    const state = fold([...priced, currency("EUR")]);
+    const state = switchTo(fold(priced), "EUR");
     expect(costs(state)).toEqual([{ amountMinor: 2000, currency: "EUR" }, { amountMinor: 5000, currency: "GBP" }]);
     expect(state.budget).toEqual({ amountMinor: 90000, currency: "EUR" });
   });
 
   it("follows every switch in turn, and leaves a price typed in the old currency afterwards alone", () => {
-    const state = fold([...priced, currency("EUR"), currency("JPY"), add(MUSEUM, 700, "USD")]);
+    const state = fold([add(MUSEUM, 700, "USD")], switchTo(switchTo(fold(priced), "EUR"), "JPY"));
     expect(costs(state)).toEqual([{ amountMinor: 2000, currency: "JPY" }, { amountMinor: 700, currency: "USD" }]);
+  });
+
+  // An undo or a revert puts each price back by itself, and so did every switch before prices followed.
+  it("moves no price for an event that names none", () => {
+    const state = fold([...priced, currency("EUR"), currency("GBP"), currency("USD")]);
+    expect(tripStatesEqual(state, fold(priced))).toBe(true);
   });
 
   // Switching to a currency one stop already had makes the two alike; the way back must tell them apart.
   it("is undone exactly, a stop that already had the new currency included", () => {
     const before = fold(priced);
-    const after = fold([currency("GBP")], before);
+    const after = switchTo(before, "GBP");
     expect(costs(after)).toEqual([{ amountMinor: 2000, currency: "GBP" }, { amountMinor: 5000, currency: "GBP" }]);
     expect(tripStatesEqual(fold(diffTripStates(after, before), after), before)).toBe(true);
   });

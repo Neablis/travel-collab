@@ -59,3 +59,29 @@ describe("publicViewOf, a poll", () => {
     expect(await publicPollBlock(hidden.tripId, hidden.pageId)).toEqual({ status: "not-shared" });
   });
 });
+
+// Stored by the version before totals were split by currency, and not edited since (KI-2026-09-24-p).
+describe("publicViewOf, a trip stored with its currencies added together", () => {
+  it("prints a sum per currency", async () => {
+    const tripId = randomUUID();
+    const pageId = randomUUID();
+    const dayId = randomUUID();
+    const run = async (command: object) => expect((await executeTripCommand({ tripId, ...command }, OWNER)).ok).toBe(true);
+    await run({ type: "CreateTrip", name: "Mixed" });
+    await run({ type: "AddDay", dayId });
+    await run({ type: "AddActivity", activityId: randomUUID(), dayId, title: "Hotel", cost: { amountMinor: 2000, currency: "USD" } });
+    await run({ type: "AddActivity", activityId: randomUUID(), dayId, title: "Tour", cost: { amountMinor: 5000, currency: "EUR" } });
+    const rows = { type: "macro", attrs: { name: "day.rows", params: { dayId } } };
+    const created = await executePageCommand(
+      { type: "CreatePage", tripId, pageId, title: "Costs", context: { tripId }, content: newPageDoc([rows as unknown as PageNode]) },
+      OWNER,
+    );
+    expect(created.ok).toBe(true);
+    const { otherCosts: _trip, ...detail } = (await getTripDetail(tripId))!;
+    const old = { ...detail, tripCostTotal: 7000, days: detail.days.map(({ otherCosts: _day, ...day }) => ({ ...day, costSubtotal: 7000 })) };
+
+    const shown = JSON.stringify((await publicViewOf(old, (await getPage(pageId))!)).content);
+    expect(shown).toContain("$20.00 + €50.00");
+    expect(shown).not.toContain("$70.00");
+  });
+});

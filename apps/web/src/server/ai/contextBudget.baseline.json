@@ -8,10 +8,10 @@
         "ask_user",
         "hand_off"
       ],
-      "toolChars": 4944,
+      "toolChars": 4951,
       "instructionChars": 2809,
-      "totalChars": 7753,
-      "approxTokens": 2342
+      "totalChars": 7760,
+      "approxTokens": 2344
     },
     "trip · question": {
       "tools": [
@@ -25,10 +25,10 @@
         "request_change_tools",
         "switch_persona"
       ],
-      "toolChars": 9045,
+      "toolChars": 9052,
       "instructionChars": 3434,
-      "totalChars": 12479,
-      "approxTokens": 3770
+      "totalChars": 12486,
+      "approxTokens": 3772
     },
     "trip · question · under way": {
       "tools": [
@@ -42,10 +42,10 @@
         "request_change_tools",
         "switch_persona"
       ],
-      "toolChars": 9045,
+      "toolChars": 9052,
       "instructionChars": 3849,
-      "totalChars": 12894,
-      "approxTokens": 3895
+      "totalChars": 12901,
+      "approxTokens": 3898
     },
     "trip · edit": {
       "tools": [
@@ -70,10 +70,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 24132,
+      "toolChars": 24139,
       "instructionChars": 4672,
-      "totalChars": 28804,
-      "approxTokens": 8702
+      "totalChars": 28811,
+      "approxTokens": 8704
     },
     "trip · plan": {
       "tools": [
@@ -99,10 +99,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 26865,
+      "toolChars": 26872,
       "instructionChars": 6709,
-      "totalChars": 33574,
-      "approxTokens": 10143
+      "totalChars": 33581,
+      "approxTokens": 10145
     },
     "trip · unsure": {
       "tools": [
@@ -128,10 +128,10 @@
         "hand_off",
         "switch_persona"
       ],
-      "toolChars": 25380,
+      "toolChars": 25387,
       "instructionChars": 4672,
-      "totalChars": 30052,
-      "approxTokens": 9079
+      "totalChars": 30059,
+      "approxTokens": 9081
     },
     "trip · question · switched to discover": {
       "tools": [
@@ -147,10 +147,10 @@
         "hand_off",
         "request_change_tools"
       ],
-      "toolChars": 11003,
+      "toolChars": 11010,
       "instructionChars": 3514,
-      "totalChars": 14517,
-      "approxTokens": 4386
+      "totalChars": 14524,
+      "approxTokens": 4388
     },
     "trip · edit · switched to discover": {
       "tools": [
@@ -178,10 +178,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 26676,
+      "toolChars": 26683,
       "instructionChars": 4944,
-      "totalChars": 31620,
-      "approxTokens": 9553
+      "totalChars": 31627,
+      "approxTokens": 9555
     },
     "page · compose": {
       "tools": [
@@ -196,10 +196,10 @@
         "ask_user",
         "hand_off"
       ],
-      "toolChars": 8794,
+      "toolChars": 8801,
       "instructionChars": 4310,
-      "totalChars": 13104,
-      "approxTokens": 3959
+      "totalChars": 13111,
+      "approxTokens": 3961
     },
     "page · question": {
       "tools": [
@@ -215,10 +215,10 @@
         "show_options",
         "hand_off"
       ],
-      "toolChars": 10429,
+      "toolChars": 10436,
       "instructionChars": 2500,
-      "totalChars": 12929,
-      "approxTokens": 3906
+      "totalChars": 12936,
+      "approxTokens": 3908
     },
     "account · question": {
       "tools": [
@@ -318,8 +318,8 @@
       "approxTokens": 263
     },
     "read_trip": {
-      "chars": 857,
-      "approxTokens": 259
+      "chars": 864,
+      "approxTokens": 261
     },
     "add_playbook_to_trip": {
       "chars": 854,
