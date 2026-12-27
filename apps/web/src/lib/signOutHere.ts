@@ -14,8 +14,9 @@ const ANSWER_WAIT_MS = 10_000;
 /**
  * Signs this browser out: the account menu's Sign out, and the installed app's
  * lock screen, which is the only Sign out on offer while the menu is under it.
- * Resolves `false`, with nothing on this device touched, when the server could
- * not be reached.
+ * Resolves `false`, with nothing on this device touched, when the server did not
+ * say the session is over. An answer that comes after that still finishes the
+ * sign-out: the cookie is gone by then, and the copy must not outlive it.
  *
  * **The server first** (KI-2026-12-25): the session cookie is the server's to
  * clear, so a wipe with no answer would lose the saved trips and leave the
@@ -33,38 +34,54 @@ const ANSWER_WAIT_MS = 10_000;
  * whatever this answer is, so the device is emptied regardless.
  */
 export async function signOutHere(userId: string | null | undefined, { ended = false } = {}): Promise<boolean> {
-  const answered = await reachedServer();
-  if (!answered && !ended) return false;
+  if (navigator.onLine === false && !ended) return false;
+  const asked = endSession();
+  const over = await Promise.race([asked, after(ANSWER_WAIT_MS)]);
+  if (over !== true && !ended) {
+    if (over === "late") void asked.then((late) => (late ? leaveDevice(userId) : undefined));
+    return false;
+  }
+  await leaveDevice(userId);
+  return true;
+}
+
+/** Everything this account left in this browser goes, then the page is left. Only once the server has ended the session. */
+async function leaveDevice(userId: string | null | undefined): Promise<void> {
   if (userId) forgetAskConversationsOf(userId);
   forgetActivity();
   clearSignedInHint();
   // Wiped whether or not THIS page attached the copy: `/signin/verify` has no AppShell, so
   // its Sign out never has one, yet the account it signs out may have left trips on disk.
-  const wipe = withinWait(wipeDeviceStore(), WIPE_WAIT_MS);
+  const wipe = withinWait(wipeDeviceStore());
   // Nothing may be answered from the copy from here on, wiped yet or not.
   detachAccount();
   // Only now: a tab told earlier would go to sign in while the session still stood, and open the copy again.
   announceAccount(null);
   await wipe;
   location.assign("/");
-  return true;
 }
 
-/** Asks the server to end the session; whether it answered. `redirect: false`, because this page has a wipe to finish. */
-async function reachedServer(): Promise<boolean> {
-  if (navigator.onLine === false) return false;
-  let answered = false;
-  const asked = signOut({ redirect: false, callbackUrl: "/" }).then(() => {
-    answered = true;
-  });
-  await withinWait(asked, ANSWER_WAIT_MS);
-  return answered;
+/**
+ * Whether the server ended the session. next-auth's `signOut` resolves on any JSON: a refusal
+ * (`url` carrying an `error`) and a server fault (no `url`) clear no cookie. `redirect: false`,
+ * because this page has a wipe to finish.
+ */
+async function endSession(): Promise<boolean> {
+  try {
+    const answer = (await signOut({ redirect: false, callbackUrl: "/" })) as { url?: unknown } | undefined;
+    if (typeof answer?.url !== "string") return false;
+    return !new URL(answer.url, "http://localhost").searchParams.has("error");
+  } catch {
+    return false;
+  }
 }
+
+const after = (ms: number) => new Promise<"late">((resolve) => setTimeout(() => resolve("late"), ms));
 
 /** Settles when `work` does, fails or not, or when the wait runs out. */
-function withinWait(work: Promise<unknown>, wait: number): Promise<void> {
+function withinWait(work: Promise<unknown>): Promise<void> {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, wait);
+    const timer = setTimeout(resolve, WIPE_WAIT_MS);
     const done = () => {
       clearTimeout(timer);
       resolve();

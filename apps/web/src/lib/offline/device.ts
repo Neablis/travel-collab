@@ -99,7 +99,7 @@ export function announceAccount(account: string | null): void {
 
 /**
  * A tab left on an account that another tab signed out of, or signed over, lets go of the copy and
- * goes to sign in, which hands a signed-in browser on (KI-2026-12-21). Left as it was, it would show
+ * goes to sign in (KI-2026-12-21). Left as it was, it would show
  * one account's page to whoever signed in next.
  */
 function listenForAccounts(): void {

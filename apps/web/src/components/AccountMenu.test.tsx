@@ -11,7 +11,7 @@ import { ownedAskName } from "@/lib/askOwnership";
 
 vi.mock("next-auth/react", () => ({
   getSession: vi.fn(),
-  signOut: vi.fn(async () => {}),
+  signOut: vi.fn(async () => ({ url: "/" })),
 }));
 
 // Where the signed-out header's two doors come back to.

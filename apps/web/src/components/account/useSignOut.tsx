@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { countUnsentChanges } from "@/lib/offline/outbox";
 import { defaultAdapter } from "@/lib/offline/store";
@@ -24,6 +24,9 @@ export function atRiskSentence(risk: number | "unknown", wiper: string): string 
   return `${changes} been saved: not sent yet, or waiting on you. ${wiper} deletes ${them} from this device.`;
 }
 
+/** How long a sign-out runs before it says so: most are over sooner. */
+const SAY_AFTER_MS = 600;
+
 /**
  * Sign out that asks first while this device holds changes not yet saved, which signing out wipes
  * (ADR-098 decision 6), and says so when it needs a connection, with nothing wiped (KI-2026-12-25).
@@ -32,39 +35,56 @@ export function atRiskSentence(risk: number | "unknown", wiper: string): string 
 export function useSignOut(userId: string | null) {
   // Why it is asking: so many changes are unsaved, or the device could not say.
   const [asking, setAsking] = useState<AtRisk>(null);
-  const [unreached, setUnreached] = useState(false);
+  // `"again"` once Try again has found no signal either.
+  const [unreached, setUnreached] = useState<"first" | "again" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
+  // The ref, not the state: a second press can come before a render.
+  const leaving = useRef(false);
   const leave = async () => {
+    if (leaving.current) return;
+    leaving.current = true;
     setBusy(true);
+    const timer = setTimeout(() => setSlow(true), SAY_AFTER_MS);
     const left = await signOutHere(userId);
+    clearTimeout(timer);
     // Busy to the end when it worked: the page is on its way out.
     if (left) return;
+    leaving.current = false;
     setBusy(false);
+    setSlow(false);
     setAsking(null);
-    setUnreached(true);
+    setUnreached("first");
   };
   const signOut = async () => {
     // Before the question about unsent changes: with no signal the answer could not be acted on.
-    if (navigator.onLine === false) return setUnreached(true);
+    if (navigator.onLine === false) return setUnreached((was) => (was === null ? "first" : "again"));
+    setUnreached(null);
     // A device that cannot be read must not keep a person signed in, nor be wiped unasked: it may
     // answer the wipe a moment later.
     const risk = await countAtRisk();
     if (risk !== null) setAsking(risk);
     else await leave();
   };
-  const dialog = unreached ? (
+  const dialog = slow && asking === null ? (
+    <ConfirmDialog
+      title="Signing out"
+      body="Waiting for Caesura to answer."
+      cancelLabel="Stay"
+      confirmLabel="Sign out"
+      busy
+      onOpenChange={() => undefined}
+      onConfirm={() => undefined}
+    />
+  ) : unreached !== null ? (
     <ConfirmDialog
       title="You need a connection to sign out"
-      body="You are still signed in, and nothing on this device has changed. Try again when you have signal."
+      body={`${unreached === "again" ? "Still no connection. " : ""}You are still signed in, and nothing on this device has changed. Try again when you have signal.`}
       cancelLabel="Stay"
       confirmLabel="Try again"
       busy={busy}
-      onOpenChange={(open) => !open && setUnreached(false)}
-      onConfirm={() => {
-        if (navigator.onLine === false) return;
-        setUnreached(false);
-        void signOut();
-      }}
+      onOpenChange={(open) => !open && setUnreached(null)}
+      onConfirm={() => void signOut()}
     />
   ) : asking !== null ? (
     <ConfirmDialog

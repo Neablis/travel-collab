@@ -13,7 +13,7 @@ vi.mock("@/lib/pwaLock", async (original) => ({
   ...(await original<typeof import("@/lib/pwaLock")>()),
   unlockWithPasskey: () => unlock(),
 }));
-const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => undefined);
+const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ url: "/" }));
 vi.mock("next-auth/react", () => ({
   signOut: (...args: unknown[]) => signOutMock(...args),
   getCsrfToken: async () => "csrf",
@@ -67,7 +67,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   unlock.mockReset();
-  signOutMock.mockReset().mockResolvedValue(undefined);
+  signOutMock.mockReset().mockResolvedValue({ url: "/" });
   window.localStorage.clear();
   kept.keys = [];
   document.documentElement.removeAttribute("data-pwa-locked");

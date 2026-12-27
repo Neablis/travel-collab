@@ -82,7 +82,7 @@ that MSW does not answer.
 ## The assistant's model — the AI gateway
 
 **Depends on:** the model provider behind `AI_GATEWAY_API_KEY`, reached by
-`/api/trips/[tripId]/ask` when `AI_LIVE` is on.
+`/api/trips/[tripId]/ask` when `FLAG_AI_LIVE` is `true`.
 
 **What the automated tests do instead:** unit and e2e run the simulated model
 (`AI_LIVE: "false"` in the e2e server env). `route.int.test.ts` makes the
@@ -97,7 +97,7 @@ lists the SDK error types that count as the provider's.
 
 **Manual check:**
 
-1. On a preview with `AI_LIVE` on, ask the assistant something small about a
+1. On a preview with `FLAG_AI_LIVE=true` (`AI_LIVE=true` is ignored there), ask the assistant something small about a
    trip. Confirm a real answer streams in.
 2. The failure path is not something to force on a shared preview (it means
    breaking the key). If a real failure happens during a walk, confirm the rail

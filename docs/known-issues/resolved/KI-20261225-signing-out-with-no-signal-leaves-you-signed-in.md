@@ -5,4 +5,4 @@
 - **Why not fixed here:** predates M70 (same on `main`). Mitchell chose to file it, not fix it.
 - **Suggested fix:** refuse, or queue, the sign-out with no signal and say so before anything is wiped.
 - **First noted:** 2026-12-25.
-- **Resolved:** 2026-12-27. Sign-out asks the server first and touches nothing on the device until it answers; with no signal, or a network that leads nowhere, it says "You need a connection to sign out" and offers *Try again*. An account the server has already closed is still wiped. `signOutHere.test.ts` and `useSignOut.test.tsx`, red first, and `e2e/sign-out-tabs.spec.ts`.
+- **Resolved:** 2026-12-27. Sign-out asks the server first and touches nothing on the device until it says the session is over (a refusal or a fault is not that, and a late answer still finishes the job); with no signal, or a network that leads nowhere, it says "You need a connection to sign out" and offers *Try again*. An account the server has already closed is still wiped. `signOutHere.test.ts` and `useSignOut.test.tsx`, red first, and `e2e/sign-out-tabs.spec.ts`.

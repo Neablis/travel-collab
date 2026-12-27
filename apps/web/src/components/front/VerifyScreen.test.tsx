@@ -10,7 +10,7 @@ import type { CodeCheck, PasskeyCheck } from "@/lib/mfaClient";
 
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
-const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => undefined);
+const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ url: "/" }));
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
 
 // Sign-out must go through `signOutHere`, which wipes the device copy first
@@ -35,7 +35,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   replace.mockReset();
-  signOutMock.mockReset().mockResolvedValue(undefined);
+  signOutMock.mockReset().mockResolvedValue({ url: "/" });
   check.mockReset();
   checkCode.mockReset();
 });

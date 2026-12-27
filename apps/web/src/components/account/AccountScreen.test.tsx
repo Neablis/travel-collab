@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("./useSessionUser", () => ({ useSessionUser: () => ({ id: "user-a", email: "sam@example.com" }) }));
 
-const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => undefined);
+const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ url: "/" }));
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
 
 // Sign-out must go through `signOutHere`, which wipes the device copy first

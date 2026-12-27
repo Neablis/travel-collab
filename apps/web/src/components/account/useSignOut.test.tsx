@@ -65,4 +65,24 @@ describe("useSignOut", () => {
     fireEvent.click(screen.getByRole("button", { name: "Leave" }));
     expect(await screen.findByText("You need a connection to sign out")).toBeTruthy();
   });
+
+  it("says it is signing out while the server is slow, and asks once however often it is pressed", async () => {
+    unsent.mockResolvedValue(0);
+    signOutHere.mockClear();
+    signOutHere.mockReturnValueOnce(new Promise<boolean>(() => {}));
+    render(<Button />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    expect(await screen.findByText("Signing out", undefined, { timeout: 3_000 })).toBeTruthy();
+    expect(signOutHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when Try again finds no signal either", async () => {
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(<Button />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/^Still no connection/)).toBeTruthy();
+    onLine.mockRestore();
+  });
 });

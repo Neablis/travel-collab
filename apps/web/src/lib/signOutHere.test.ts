@@ -15,7 +15,7 @@ const TRIP = "11111111-1111-4111-8111-111111111111";
 const signedOutWith: { keys: string[]; account: string | null }[] = [];
 let adapter: StoreAdapter;
 
-const signOut = vi.hoisted(() => vi.fn(async () => undefined));
+const signOut = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ url: "http://localhost/" })));
 vi.mock("next-auth/react", () => ({ signOut }));
 vi.mock("@/lib/askOwnership", () => ({ forgetAskConversationsOf: vi.fn() }));
 vi.mock("@/lib/pwaLock", () => ({ forgetActivity: vi.fn() }));
@@ -32,7 +32,7 @@ beforeEach(() => {
   // The page keeps one connection per factory: a fresh one, so a test that stubs `open` is asked to open.
   globalThis.indexedDB = new IDBFactory();
   signedOutWith.length = 0;
-  signOut.mockReset().mockResolvedValue(undefined);
+  signOut.mockReset().mockResolvedValue({ url: "http://localhost/" });
   vi.stubGlobal("location", {
     assign: async () => {
       signedOutWith.push({ keys: await adapter.keys(), account: await adapter.account() });
@@ -124,6 +124,32 @@ describe("signOutHere and the device copy", () => {
       expect(await signOutHere("u1")).toBe(false);
       expect(signedOutWith).toHaveLength(0);
       await kept();
+    });
+
+    // Auth.js answers both of these, and clears no cookie: next-auth's `signOut` resolves.
+    it.each([
+      { url: "http://localhost/signin?error=MissingCSRF" },
+      { message: "There was a problem with the server configuration." },
+    ])("touches nothing when the answer is a refusal: %o", async (answer) => {
+      attachDeviceStore(await keepATrip());
+      signOut.mockResolvedValue(answer);
+      expect(await signOutHere("u1")).toBe(false);
+      expect(signedOutWith).toHaveLength(0);
+      await kept();
+    });
+
+    it("finishes the sign-out when the answer comes after it stopped waiting", async () => {
+      attachDeviceStore(await keepATrip());
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let answer = (_: unknown) => {};
+      signOut.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const left = signOutHere("u1");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await left).toBe(false);
+      vi.useRealTimers();
+      await kept();
+      answer({ url: "http://localhost/" });
+      await vi.waitFor(() => expect(signedOutWith).toEqual([{ keys: [], account: null }]));
     });
 
     it("still empties the device of an account the server has closed", async () => {

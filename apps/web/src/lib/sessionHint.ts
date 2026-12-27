@@ -53,7 +53,7 @@ export const SIGNED_IN_HINT_COOKIE = "tc_signed_in";
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
 /**
- * Deletes the hint from the browser. Called before every sign-out and by Home
+ * Deletes the hint from the browser. Called by every sign-out, once the server has ended the session, and by Home
  * when its session has lapsed, so the landing does not send the visitor
  * straight back.
  */
@@ -64,7 +64,7 @@ export function clearSignedInHint(doc: Pick<Document, "cookie"> = document): voi
 
 // Set by `clearSignedInHint`, read by `setSignedInHint`: once this document has
 // started signing out, nothing in it may put the hint back. Every sign-out
-// clears the hint, then POSTs, then navigates away, and a render in that window
+// clears the hint, then wipes, then navigates away, and a render in that window
 // that re-set it would send the signed-out visitor from the landing to `/home`
 // and on to sign in. The shell's setter is keyed on the user id, which does not
 // change in that window, so this is the second lock, not the only one; and with
