@@ -1,4 +1,4 @@
-### KI-24 — `AI_LIVE` on Vercel is warned-about, not prevented
+### KI-24 — `AI_LIVE` on Vercel is warned-about, not prevented — RESOLVED
 - **Severity:** cleanup (defense-in-depth, not a live bypass)
 - **Area:** `apps/web/src/server/ai/modelSelection.ts`
 - "Never set `AI_LIVE` in a Vercel environment" is documented in
@@ -51,3 +51,4 @@
 - **Why the entry is still open regardless.** Its headline claim is unchanged: `AI_LIVE=true` on Vercel still fully overrides the `ai-live` flag. Better evidence of the override is not prevention of it. This entry says of itself that it is *"an open decision rather than a bug"*, to be revisited if `AI_LIVE` is ever set on Vercel by accident **or if Mitchell decides the escape hatch isn't worth the risk** — and that decision has not been made. It is also marked **owned by M9** (assigned 2026-09-01), the current milestone, which puts it outside backlog-sweep scope in the first place.
 - **What would actually close it:** either Mitchell giving up the escape hatch (making `AI_LIVE` able to force only *simulated* on Vercel, never *live*), or a platform-level control outside this codebase — Vercel environment-variable protection — so the variable cannot be set there by accident. Neither is a code change a sweep agent should make alone.
 - **Re-verified 2026-09-25 (overnight sweep):** STILL TRUE. `server/ai/modelSelection.ts:54-56` still returns `{ live: process.env.AI_LIVE === "true", source: "env" }` whenever `AI_LIVE` is set, on Vercel or not; the only Vercel-specific behaviour is `warnIfVercelOverride()` (line 97). `vitest run -c vitest.unit.config.ts src/server/ai/modelSelection.test.ts` → 21/21 pass, including the KI-24 warning block (line 128). The decision (keep or drop the escape hatch) is still Mitchell's and unmade.
+- **Resolved:** 2026-12-27. Mitchell gave up the escape hatch: in a deployment (`deployEnv()` set and not `development`) `AI_LIVE=true` is ignored and `FLAG_AI_LIVE` decides; `AI_LIVE=false` still turns the real model off. `modelSelection.test.ts` covers production and preview, red first (`expected { live: true, source: 'env' } to deeply equal { live: false, source: 'flag' }`).
