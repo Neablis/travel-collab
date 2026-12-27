@@ -110,7 +110,7 @@ sets take part. No screen and no data handler carries offline code of its own.
 
    *Amended 2026-12-27 (KI-2026-12-21):* an open tab is covered. The tab that signs out, or opens
    another account's copy, says so on a `BroadcastChannel`, and a tab left on the earlier account lets
-   go of its copy and goes to sign in. A tab that never hears it still reads nothing: a read checks
+   go of its copy and goes to Home, which is sign-in when nobody is signed in. A tab that never hears it still reads nothing: a read checks
    whose copy it is. A tab holding a suggestion not yet sent asks before it leaves, so its author can
    keep it open; it has let go of the copy either way.
 7. **The unload flush stays outside the outbox.** The board's `pagehide` keepalive batch and the

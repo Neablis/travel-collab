@@ -198,13 +198,13 @@ describe("a tab left on an account another tab replaced", () => {
     expect(await mine.read(tripKeys.detail(TRIP))).toBeNull();
   });
 
-  it.each([null, "acct-b"])("lets go of its copy and goes to sign in when told of %s", async (account) => {
+  it.each([null, "acct-b"])("lets go of its copy and goes to Home when told of %s", async (account) => {
     const assign = vi.fn();
     vi.stubGlobal("location", { assign });
     attachAccount("acct-a", (key) => openDeviceStore(key, memoryAdapter()));
     const tab = other();
     tab.postMessage({ account });
-    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/signin"));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/home"));
     expect(await deviceStore()).toBeNull();
     tab.close();
   });

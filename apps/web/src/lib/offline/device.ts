@@ -1,6 +1,7 @@
 import { defaultAdapter, openDeviceStore, sweepExpired, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore } from "@/lib/queryCache";
+import { HOME_PATH } from "@/lib/homePath";
 
 /**
  * **Whose copy this browser holds**, once the signed-in account is known
@@ -99,8 +100,8 @@ export function announceAccount(account: string | null): void {
 
 /**
  * A tab left on an account that another tab signed out of, or signed over, lets go of the copy and
- * goes to sign in (KI-2026-12-21). Left as it was, it would show
- * one account's page to whoever signed in next.
+ * goes to Home: the new account's own, or sign-in when nobody is signed in (KI-2026-12-21). Left as
+ * it was, it would show one account's page to whoever signed in next.
  */
 function listenForAccounts(): void {
   const open = accountChannel();
@@ -108,7 +109,7 @@ function listenForAccounts(): void {
   open.onmessage = ({ data }: MessageEvent<AccountMessage>) => {
     if (attachedFor === null || data.account === attachedFor) return;
     detachAccount();
-    location.assign("/signin");
+    location.assign(HOME_PATH);
   };
 }
 

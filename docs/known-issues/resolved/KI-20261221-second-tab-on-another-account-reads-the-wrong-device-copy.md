@@ -6,4 +6,4 @@
 - **Suggested fix:** on sign-out or attach, post the account key on a `BroadcastChannel`; a tab holding another account's store detaches and reloads to the sign-in. Prove it with two tabs in one browser context in e2e.
 - **Cross-reference:** ADR-098 decision 6; the Opus review of M69 parts 7 and 8 (finding 9).
 - **First noted:** 2026-12-21, M69 part 8 review.
-- **Resolved:** 2026-12-27. A tab that signs out or opens another account's copy announces it (`device.ts`), and a tab left on the earlier account detaches and goes to `/signin`. A read also checks the copy's owner (`store.ts`), so a tab that missed the message reads nothing. `device.test.ts`, red first, and `e2e/sign-out-tabs.spec.ts` with two tabs in one browser.
+- **Resolved:** 2026-12-27. A tab that signs out or opens another account's copy announces it (`device.ts`), and a tab left on the earlier account detaches and goes to `/home` (which sends a signed-out browser to sign in). A read also checks the copy's owner (`store.ts`), so a tab that missed the message reads nothing. `device.test.ts`, red first, and `e2e/sign-out-tabs.spec.ts` with two tabs in one browser.

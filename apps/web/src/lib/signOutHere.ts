@@ -55,7 +55,7 @@ async function leaveDevice(userId: string | null | undefined): Promise<void> {
   const wipe = withinWait(wipeDeviceStore());
   // Nothing may be answered from the copy from here on, wiped yet or not.
   detachAccount();
-  // Only now: a tab told earlier would go to sign in while the session still stood, and open the copy again.
+  // Only now: a tab told earlier would open Home while the session still stood, and open the copy again.
   announceAccount(null);
   await wipe;
   location.assign("/");
