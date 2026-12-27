@@ -596,6 +596,13 @@
       "when": 1798404029141,
       "tag": "0084_relabel_prices_after_currency_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1798410682590,
+      "tag": "0085_relabel_prices_edited_during_deploy",
+      "breakpoints": true
     }
   ]
 }
