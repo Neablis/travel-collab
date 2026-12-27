@@ -27,6 +27,7 @@ export const { GET, POST } = route({
   },
   POST: {
     summary: "Make a Notebook page public: a link anyone can read, showing the page as it stands",
+    errors: [422],
     description:
       "Answers 422 for the seeded Bookings & confirmations, Money and During-the-trip notebooks, and for a deleted trip. " +
       "A page that is already public is answered with its live link.",

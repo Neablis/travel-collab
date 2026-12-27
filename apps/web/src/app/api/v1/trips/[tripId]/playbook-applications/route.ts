@@ -131,6 +131,7 @@ function reject(logged: Logged, reason: string, error: PublicApiError): never {
 export const { POST } = route({
   POST: {
     summary: "Apply a Playbook's days and stops to a trip, appended or merged, as one undoable change",
+    operationId: "applyPlaybookToTrip",
     // `insertCommands` (savedDays.ts) appends one `AddActivity` per stop, then
     // `placeByTime` moves each merged stop into place with `MoveActivity`.
     description:

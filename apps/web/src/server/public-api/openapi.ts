@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { API_SCOPES, PageNode, SCOPE_CATALOGUE, scopeRequiresPremium } from "@tc/contracts";
+import { API_SCOPES, ApiError, PageNode, SCOPE_CATALOGUE, scopeRequiresPremium, type ApiErrorCode } from "@tc/contracts";
 import { DECLARED, MAX_PAGE_LIMIT, type DeclaredHandler, type MethodDef } from "./route";
 import { SAMPLE_ORIGIN, codeSamplesFor } from "./codeSamples";
 import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
@@ -40,8 +40,8 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * fingerprint the failure printed into `API_FINGERPRINT`, and add a line to
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
-export const API_VERSION = "2.16.0";
-export const API_FINGERPRINT = "b6471ac2a3d0434bf738705ad7ba1e47f86caf46a564a065fb557a6810f3fc64";
+export const API_VERSION = "2.17.0";
+export const API_FINGERPRINT = "8799a6c2d6c84dd664ba326e9dfc9f9b4ffe2adb2dca2ece9d58d71c1ed90ed3";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every
@@ -90,11 +90,12 @@ export function urlOf(v1Dir: string, file: string): string {
 
 type JsonSchema = Record<string, unknown>;
 
-// **The document's one named component.** `PageNode` (`@tc/contracts`
+// **The recursive named component.** `PageNode` (`@tc/contracts`
 // `pageDoc.ts`) is the tree's knot: list items, blockquotes and the like hold
 // `content: PageNode[]`, tied with `z.lazy`. It is the only recursive schema
-// in the contracts, so it is the only one that cannot be inlined — and the
-// only one lifted to a shared `$ref`.
+// in the contracts, so it is the only one that cannot be inlined. The error
+// envelope's components (`errorComponentSchemas` below) are the other named
+// schemas, lifted so 68 operations reference them instead of inlining them.
 const PAGE_NODE_COMPONENT = "PageNode";
 const PAGE_NODE_REF = `#/components/schemas/${PAGE_NODE_COMPONENT}`;
 
@@ -339,6 +340,262 @@ export interface OpenApiDocument {
   security: { bearerAuth: string[] }[];
 }
 
+// **The error contract, per status.** The document used to answer every
+// operation with one schema-less `4XX`, so a generated client could type the
+// success and nothing else — while every failure on the wire is the one
+// `ApiError` envelope (`@tc/contracts`), with a closed code enum whose members
+// each belong to exactly one status (the catalogue in `publicApi.ts` says
+// which). This table is that mapping, published as one named component per
+// status with the code enum narrowed to the codes that status carries, so a
+// client can switch on `code` per status instead of on the whole enum.
+//
+// Two statuses carry a second code because the wire does today: some 409s
+// answer `invalid-request` (pages, a published saved day, an unexportable
+// Playbook) and the seeded-notebook share refusal is a 422 `invalid-request`.
+// The document describes the wire as it is; normalizing those codes is a wire
+// change with its own decision, not a documentation edit.
+const ERROR_BY_STATUS: Record<
+  number,
+  { readonly label: string; readonly codes: readonly ApiErrorCode[]; readonly description: string; readonly headers?: Record<string, string> }
+> = {
+  400: {
+    label: "Bad request.",
+    codes: ["invalid-request"],
+    description:
+      "The request did not parse: a body or query that fails the declared schema, a body over its ceiling, " +
+      "a `limit` outside 1 to 200, or a refused Idempotency-Key. `error.details` carries the field-level half where there is one.",
+  },
+  401: {
+    label: "Unauthenticated.",
+    codes: ["unauthenticated", "token-expired", "token-revoked"],
+    description:
+      "No credential, or one that does not resolve: missing, malformed, expired or revoked. " +
+      "`token-expired` and `token-revoked` say which, so a scheduled expiry is not read as a security incident.",
+    headers: { "WWW-Authenticate": "The bearer challenge; on a scope refusal it names the scope wanted." },
+  },
+  402: {
+    label: "Premium scope not entitled.",
+    codes: ["not-entitled"],
+    description:
+      "This scope is Premium and the account's plan does not grant it. `error.details.premiumScope` names the " +
+      "scope and `error.details.upgradeUrl` the plans page. Reading is free, so only a Premium scope answers this.",
+  },
+  403: {
+    label: "Forbidden.",
+    codes: ["insufficient-scope", "trip-out-of-scope", "forbidden"],
+    description:
+      "The credential or the account may not do this: the token lacks the scope (`insufficient-scope`, with " +
+      "`error.details.required` naming it), the token is confined to other trips (`trip-out-of-scope`), or the " +
+      "account lacks the role on the trip (`forbidden`).",
+    headers: { "WWW-Authenticate": "On `insufficient-scope`, the challenge naming the scope wanted." },
+  },
+  404: {
+    label: "Not found.",
+    codes: ["not-found"],
+    description:
+      "No such resource, or one this account may not know exists. A trip a stranger names and a trip that " +
+      "does not exist answer identically, so ids cannot be probed.",
+  },
+  409: {
+    label: "Conflict.",
+    codes: ["conflict", "invalid-request"],
+    description:
+      "The resource moved under the request: a lost append race, a stale version or sequence pin, an " +
+      "Idempotency-Key still in progress, or a state that must change first (a published Playbook's days). " +
+      "Read again and retry against what is there now.",
+  },
+  422: {
+    label: "Unprocessable content.",
+    codes: ["cover-url-rejected", "invalid-request"],
+    description:
+      "Understood and refused on its content: a cover URL that failed the set-time check " +
+      "(`cover-url-rejected`, with `error.details.reason` naming the check), or a seeded notebook that " +
+      "cannot be shared. Nothing was saved.",
+  },
+  429: {
+    label: "Rate limited.",
+    codes: ["rate-limited"],
+    description: "Rate limited. Wait `Retry-After` seconds and retry unchanged.",
+    headers: { "Retry-After": "Seconds to wait before retrying." },
+  },
+  500: {
+    label: "Server error.",
+    codes: ["server-error"],
+    description: "Our fault, caught and logged. The message never carries a stack or SQL.",
+  },
+  503: {
+    label: "Service unavailable.",
+    codes: ["service-unavailable"],
+    description:
+      "A dependency we fail closed on is unavailable, including the rate-limit counter store. Retry shortly.",
+    headers: { "Retry-After": "Seconds to wait before retrying, where the refusal names one." },
+  },
+};
+
+/** The component name a status's narrowed envelope is published under. */
+function errorComponentName(status: number): string {
+  return `ApiError${status}`;
+}
+
+/**
+ * The `ApiError` envelope as a named component, and one narrowed copy per
+ * status. Generated from the contracts schema itself, so the published
+ * envelope is the one `route()` renders; only the `code` enum narrows.
+ */
+function errorComponentSchemas(): Record<string, JsonSchema> {
+  const envelope = schemaOf(ApiError);
+  const out: Record<string, JsonSchema> = { ApiError: envelope };
+  for (const [status, { codes, description }] of Object.entries(ERROR_BY_STATUS)) {
+    const narrowed = JSON.parse(JSON.stringify(envelope)) as {
+      description?: string;
+      properties: { error: { properties: { code: { enum?: unknown; description?: string } } } };
+    };
+    narrowed.description = description;
+    narrowed.properties.error.properties.code.enum = [...codes];
+    out[errorComponentName(Number(status))] = narrowed as JsonSchema;
+  }
+  return out;
+}
+
+/**
+ * The error statuses one operation can answer, derived from its declaration.
+ *
+ * The wrapper's own refusals reach every operation — a bad `limit` is a 400
+ * even on a resource read, a dead credential a 401, a scope or trip-confinement
+ * refusal a 403, the rate limit a 429 with its fail-closed 503, and a caught
+ * fault a 500 — so those are not the declaration's to repeat. A Premium scope
+ * adds 402; a named trip (in the path or the body) or any path id adds 404; an
+ * idempotent POST adds the in-flight 409. What remains is the handler's own
+ * refusal, declared in `errors` beside the handler that throws it.
+ *
+ * The wrapper set is a superset on some operations: every operation
+ * documents 400/401/403/429/500/503 whether or not that operation can
+ * actually reach each one (a public read cannot 403 on scope, say). That
+ * over-documenting is deliberate — the wrapper's refusals are uniform, and
+ * narrowing per operation would need the generator to model auth paths it
+ * does not own — but a reader should not infer every documented status is
+ * reachable on every operation.
+ */
+function errorStatusesFor(url: string, def: MethodDef, declared: { scope?: string; orScope?: string; trip?: unknown }): number[] {
+  const statuses = new Set<number>([400, 401, 403, 429, 500, 503]);
+  const premium = [declared.scope, declared.orScope].some(
+    (scope) => scope !== undefined && scopeRequiresPremium(scope as Parameters<typeof scopeRequiresPremium>[0]),
+  );
+  if (premium) statuses.add(402);
+  if (declared.trip !== undefined || /\{\w+\}/.test(url)) statuses.add(404);
+  if (def.idempotent !== undefined) statuses.add(409);
+  for (const status of def.errors ?? []) statuses.add(status);
+  return [...statuses].sort((a, b) => a - b);
+}
+
+/** One status's published response: the narrowed envelope, and its headers. */
+function errorResponse(status: number): Record<string, unknown> {
+  const { label, headers } = ERROR_BY_STATUS[status]!;
+  return {
+    // The short label here; the full account of the status lives once, on
+    // its component, instead of repeated under all 68 operations.
+    description: label,
+    ...(headers === undefined
+      ? {}
+      : {
+          headers: Object.fromEntries(
+            Object.entries(headers).map(([name, text]) => [name, { description: text, schema: { type: "string" } }]),
+          ),
+        }),
+    content: { "application/json": { schema: { $ref: `#/components/schemas/${errorComponentName(status)}` } } },
+  };
+}
+
+// **Operation names a generated client can keep.** The document published no
+// `operationId` at all, so every generator invented its own from method+path
+// and a route rename silently renamed the client's methods. The name is
+// derived here, once, from the method and the route nouns — `listTrips`,
+// `getTrip`, `deleteTripShare` — stable exactly as long as the route is,
+// which is the same stability the URL itself offers. A declaration overrides
+// it (`operationId` in `route.ts`) only where the route noun is not the verb:
+// `GET /v1/geocode` is `searchPlaces`, not a "get geocode".
+const UNCOUNTABLE = new Set(["account", "cover", "discover", "export", "geocode", "globals", "history", "library", "today"]);
+
+function singular(word: string): string {
+  if (UNCOUNTABLE.has(word)) return word;
+  if (word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  if (word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
+  return word;
+}
+
+function camel(words: readonly string[]): string {
+  return words
+    .map((word, i) => {
+      const parts = word.split("-").filter(Boolean);
+      return parts
+        .map((part, j) => (i === 0 && j === 0 ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+        .join("");
+    })
+    .join("");
+}
+
+/**
+ * The derived `operationId` for an operation that declares none: a verb from
+ * the method (`list` for a collection read, `get`, `create`, `set`, `update`,
+ * `delete`) over the route's nouns, parent nouns singular and the last noun
+ * plural only on a collection read. A trailing path id names its resource
+ * (`/library/{savedDayId}` is a saved day), deduplicated against a parent
+ * noun that already says it (`/trips/{tripId}` is a trip, not a trip trip).
+ */
+export function operationIdOf(method: string, url: string, def: MethodDef): string {
+  if (def.operationId !== undefined) return def.operationId;
+  const segments = url.split("/").filter(Boolean).slice(1); // drop "v1"
+  const nouns: string[] = [];
+  segments.forEach((segment, i) => {
+    const last = i === segments.length - 1;
+    if (segment.startsWith("{")) {
+      if (!last) return;
+      const base = segment.slice(1, -1).replace(/Id$/, "");
+      if (nouns.length === 0 || singular(nouns[nouns.length - 1]!) !== base.toLowerCase()) nouns.push(base);
+      return;
+    }
+    nouns.push(segment);
+  });
+  const collection = "collection" in def;
+  const verb =
+    method === "GET" ? (collection ? "list" : "get") : method === "POST" ? "create" : method === "PUT" ? "set" : method === "PATCH" ? "update" : "delete";
+  const shaped = nouns.map((noun, i) => {
+    const last = i === nouns.length - 1;
+    if (last && collection && method === "GET") return noun;
+    // A param-derived noun (`savedDay`) is already singular and camelCase.
+    return /^[a-z]+$/.test(noun) || noun.includes("-") ? singular(noun) : noun;
+  });
+  return camel([verb, ...shaped]);
+}
+
+/**
+ * A path parameter's published type. Most `*Id`s on this surface are uuids —
+ * the contracts spell them `z.string().guid()` — except `guestId`, minted
+ * `guest_<uuid>` so the guest namespace cannot collide with a user id (the
+ * contracts pin it `z.string().regex(/^guest_/)`), `conflictId`, an opaque
+ * string, and `seq`, the history position, an integer from 1. Bare
+ * `{ type: "string" }` told a generated client none of that; a blanket
+ * `format: uuid` told it something false about guests.
+ */
+function pathParameter(name: string): Record<string, unknown> {
+  const schema =
+    name === "seq"
+      ? { type: "integer", minimum: 1 }
+      : name === "guestId"
+        ? { type: "string", pattern: "^guest_" }
+        : name === "conflictId"
+          ? { type: "string", minLength: 1 }
+          : { type: "string", format: "uuid" };
+  const words = name.replace(/Id$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return {
+    name,
+    in: "path",
+    required: true,
+    description: name === "seq" ? "The history sequence to read the trip at." : `Id of the ${words}.`,
+    schema,
+  };
+}
+
 /**
  * Build the document from the declarations themselves.
  *
@@ -349,6 +606,7 @@ export function buildOpenApi(
   entries: { url: string; module: Record<string, unknown> }[],
 ): OpenApiDocument {
   const paths: Record<string, Record<string, unknown>> = {};
+  const operationIds = new Map<string, string>();
 
   for (const { url, module } of entries) {
     for (const method of HTTP_METHODS) {
@@ -363,12 +621,7 @@ export function buildOpenApi(
 
       const parameters: unknown[] = [];
       for (const segment of url.matchAll(/\{(\w+)\}/g)) {
-        parameters.push({
-          name: segment[1],
-          in: "path",
-          required: true,
-          schema: { type: "string" },
-        });
+        parameters.push(pathParameter(segment[1]!));
       }
       if ("collection" in def) {
         parameters.push({
@@ -445,8 +698,18 @@ export function buildOpenApi(
           : declared.orScope === undefined
             ? [{ bearerAuth: [declared.scope] }]
             : [{ bearerAuth: [declared.scope] }, { bearerAuth: [declared.orScope] }];
+      const operationId = operationIdOf(method, url, def);
+      const clash = operationIds.get(operationId);
+      if (clash !== undefined) {
+        throw new Error(
+          `openapi: operationId "${operationId}" names both ${clash} and ${method} ${url} — ` +
+            `declare an explicit operationId on one of them`,
+        );
+      }
+      operationIds.set(operationId, `${method} ${url}`);
       paths[url] ??= {};
       paths[url]![method.toLowerCase()] = {
+        operationId,
         summary: def.summary,
         // Generated, never typed: Scalar draws these in place of its own snippet.
         "x-codeSamples": codeSamplesFor({
@@ -495,11 +758,12 @@ export function buildOpenApi(
                 }),
             content: { "application/json": { schema: responseSchema } },
           },
-          "4XX": {
-            description:
-              "One envelope for every failure: `{ error: { code, message, details? } }`. " +
-              "401 carries `WWW-Authenticate: Bearer`; 429 carries `Retry-After`.",
-          },
+          // Every failure this operation can answer, each with the envelope
+          // narrowed to that status's codes — derived from the declaration
+          // plus the handler's declared `errors`, never a schema-less `4XX`.
+          ...Object.fromEntries(
+            errorStatusesFor(url, def, declared).map((errorStatus) => [String(errorStatus), errorResponse(errorStatus)]),
+          ),
         },
       };
     }
@@ -521,6 +785,10 @@ export function buildOpenApi(
         "without Premium those answer 402 `not-entitled`, with `error.details.premiumScope` naming the",
         "scope and `error.details.upgradeUrl` naming the plans page.",
         "",
+        "Every failure answers one envelope, `{ error: { code, message, details? } }`, and each operation",
+        "documents the statuses it can answer, with `code` narrowed to the codes that status carries",
+        "(`ApiError400` and its siblings in `components.schemas`). Switch on `code`, not on the message.",
+        "",
         "Scopes:",
         ...API_SCOPES.map(
           (scope) =>
@@ -534,10 +802,12 @@ export function buildOpenApi(
       securitySchemes: {
         bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "tc_<base64url>" },
       },
-      // The document's named schemas. Today this is one entry — the recursive
-      // page tree — generated once by `pageNodeComponentSchema` and referenced
-      // from every route that carries page content.
-      schemas: { [PAGE_NODE_COMPONENT]: pageNodeComponentSchema() },
+      // The document's named schemas: the recursive page tree — generated
+      // once by `pageNodeComponentSchema` and referenced from every route
+      // that carries page content — and the error envelope with its
+      // per-status narrowings, referenced by every operation's failures
+      // instead of inlined into each of them.
+      schemas: { [PAGE_NODE_COMPONENT]: pageNodeComponentSchema(), ...errorComponentSchemas() },
     },
     security: [{ bearerAuth: [] }],
   };

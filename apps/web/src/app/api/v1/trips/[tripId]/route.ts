@@ -52,6 +52,7 @@ export const { GET, PATCH, DELETE } = route({
   // `tripDatesCommand` so `POST /v1/trips` means the same thing by a date.
   PATCH: {
     summary: "Change a trip's name, dates, currency or budget, in any combination, as one change",
+    errors: [409],
     scope: "trips:write",
     trip: "path",
     role: "editor",
@@ -95,6 +96,7 @@ export const { GET, PATCH, DELETE } = route({
   // 204 — its `status` is now `"deleted"` and a caller can see that.
   DELETE: {
     summary: "Delete a trip (a soft delete; the owner can undo it with restore)",
+    errors: [409],
     scope: "trips:write",
     trip: "path",
     role: "owner",

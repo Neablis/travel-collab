@@ -9,6 +9,8 @@ import { route } from "@/server/public-api/route";
 export const { POST } = route({
   POST: {
     summary: "Bring back a trip you deleted",
+    operationId: "restoreTrip",
+    errors: [409],
     scope: "trips:write",
     trip: "path",
     role: "owner",

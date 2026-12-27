@@ -29,6 +29,7 @@ export const { GET, POST } = route({
   GET: savedDayCollection("List the days you have saved to your library, newest first", { item: LibraryDay }),
   POST: {
     summary: "Save one day of a trip you can see into your library",
+    operationId: "saveDayToLibrary",
     description:
       "A saved day has no dates, so a stop's calendar-date (`dateRange`) anchor is removed on the way in and named in `warnings` (`date-anchor-removed`), as `POST /v1/playbooks` does. Weekday, time-of-day and public-holiday anchors are kept. `warnings` is on this answer only; the stored day does not carry it.",
     scope: "library:write",

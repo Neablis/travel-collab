@@ -10,6 +10,7 @@ import { route } from "@/server/public-api/route";
 export const { POST } = route({
   POST: {
     summary: "Unclaim a guest record",
+    operationId: "unlinkTripGuest",
     scope: "sharing:write",
     trip: "path",
     role: "owner",

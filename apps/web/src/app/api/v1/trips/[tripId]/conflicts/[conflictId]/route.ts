@@ -7,6 +7,7 @@ import { route } from "@/server/public-api/route";
 export const { DELETE } = route({
   DELETE: {
     summary: "Dismiss a scheduling conflict warning on a trip",
+    errors: [409],
     scope: "trips:write",
     trip: "path",
     role: "editor",

@@ -13,6 +13,14 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-27 — OpenAPI names every operation and documents its errors (public API 2.17.0)
+- Every operation in `openapi.json` now carries a stable `operationId`, derived from its method and route (`listTrips`, `deleteTripShare`) with a declared override where the route noun would mislead (`searchPlaces`, `applyPlaybookToTrip`). A duplicate id fails generation.
+- The schema-less `4XX` on every operation is replaced by the statuses that operation can answer, each referencing a named `ApiError<status>` component: the `ApiError` envelope with `code` narrowed to the codes that status carries. Wrapper statuses (400, 401, 403, 429, 500, 503) are derived for all operations, 402 from a Premium scope, 404 from a named trip or path id, the in-flight 409 from `idempotent`; a handler's own 409/422 is declared in the new `errors` field beside the handler. 401 documents `WWW-Authenticate`, 429 and 503 `Retry-After`.
+- Path parameters are typed: uuid `*Id` parameters publish `format: uuid`, `guestId` publishes `pattern: ^guest_` (guest ids are minted `guest_<uuid>`, not bare uuids), `seq` an integer from 1, `conflictId` a non-empty string.
+- Why: the Dec 27, 2026 API review — 0/68 operations had an `operationId` or an error schema, so generated clients invented unstable names and could not type a failure.
+- Consumers updated: `apps/web` (`server/public-api/openapi.ts` and `route.ts`, route declarations carrying overrides or `errors`, `openapi.json` regenerated, `API_VERSION` 2.17.0 with a new `API_FINGERPRINT`). `packages/contracts` is untouched; the envelope and codes already existed there.
+- Breaking? no: documentation only, additive in the document. Nothing on the wire changes — including the 409s and the one 422 that answer `invalid-request` today, which the narrowed enums now say out loud.
+
 ## 2026-12-27 — totals are per currency; a trip's prices follow its currency (public API 2.16.0)
 - `costSubtotal`, `unscheduledCostSubtotal`, `tripCostTotal` and `budgetRemaining` count the trip's own currency only. They added every price as if it were in it.
 - New optional `otherCosts: Money[]` (one sum per other currency, absent when there is none) on `TripDetail`, its days, `SharedTripView` and its days, `TripPreview`, `TripGlobalsDay` and `ListedTripSummary.spend`; `unscheduledOtherCosts` on `TripDetail` and `SharedTripView`.

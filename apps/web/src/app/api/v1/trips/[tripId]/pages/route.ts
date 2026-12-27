@@ -47,6 +47,7 @@ export const { GET, POST } = route({
   },
   POST: {
     summary: "Create a Notebook page on a trip",
+    errors: [409],
     scope: "notebook:write",
     trip: "path",
     role: "editor",

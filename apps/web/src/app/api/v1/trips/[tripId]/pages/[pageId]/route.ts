@@ -36,6 +36,7 @@ export const { GET, PATCH, DELETE } = route({
   },
   PATCH: {
     summary: "Edit a Notebook page on a trip",
+    errors: [409],
     scope: "notebook:write",
     trip: "path",
     role: "editor",
@@ -89,6 +90,7 @@ export const { GET, PATCH, DELETE } = route({
   },
   DELETE: {
     summary: "Delete a Notebook page from a trip",
+    errors: [409],
     scope: "notebook:write",
     trip: "path",
     role: "editor",
