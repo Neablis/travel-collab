@@ -8,24 +8,33 @@
 # real secret in one of these files under a different rule still fails,
 # and a new false positive elsewhere fails loudly instead of being
 # pre-forgiven. Do not widen these to whole directories or drop the
-# targetRules; add a named entry with a reason instead.
+# rule they sit under; add a named entry with a reason instead.
 
 title = "caesura gitleaks config"
 
 [extend]
 useDefault = true
 
+# Each allowlist sits under its rule. The version CI runs (gitleaks-action
+# v3 installs 8.24.3) does not read a top-level `[[allowlists]]` with
+# `targetRules`, and says nothing about skipping it.
+
+[[rules]]
+id = "curl-auth-header"
+
 # Generated OpenAPI document: every operation carries a curl example with
 # a placeholder Authorization header. The file is generated from
 # apps/web/src/server/public-api, so inline `gitleaks:allow` comments
 # cannot live in it.
-[[allowlists]]
+[[rules.allowlists]]
 description = "curl examples with placeholder tokens in generated openapi.json"
 paths = ['''apps/web/src/app/api/v1/openapi\.json''']
-targetRules = ["curl-auth-header"]
+
+[[rules]]
+id = "generic-api-key"
 
 # Test fixtures: fake token ids and throwaway secrets, named per file.
-[[allowlists]]
+[[rules.allowlists]]
 description = "fake token ids / throwaway secrets in named test fixtures"
 paths = [
   '''apps/web/src/components/account/AccountScreen\.security\.test\.tsx''',
@@ -35,18 +44,18 @@ paths = [
   '''apps/web/src/server/secrets/keyedDigest\.test\.ts''',
   '''packages/contracts/test/publicApi\.test\.ts''',
 ]
-targetRules = ["generic-api-key"]
 
 # The API fingerprint is a content hash of the public API surface, not a
-# credential; it changes whenever the API does.
-[[allowlists]]
+# credential; it changes whenever the API does. That line only: anything
+# else in the file still fails.
+[[rules.allowlists]]
 description = "API_FINGERPRINT content hash in openapi.ts"
+condition = "AND"
 paths = ['''apps/web/src/server/public-api/openapi\.ts''']
+regexTarget = "line"
 regexes = ['''API_FINGERPRINT\s*=\s*"[0-9a-f]+"''']
-targetRules = ["generic-api-key"]
 
 # Content bundle: a playbook stop's "key" field, not a credential.
-[[allowlists]]
+[[rules.allowlists]]
 description = "content bundle key field in Bologna playbook"
 paths = ['''content/playbooks/3-days-in-bologna-tortellini-mortadella-market-mornings\.json''']
-targetRules = ["generic-api-key"]
