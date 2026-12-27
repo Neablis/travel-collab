@@ -188,6 +188,7 @@ import {
   type TripPace,
   type ActivityTagDescribed,
 } from "@tc/contracts";
+import * as Sentry from "@sentry/nextjs";
 import type { LanguageModel, ModelMessage } from "ai";
 import type { Geocoder } from "@/server/geocoding";
 import {
@@ -210,6 +211,22 @@ import { newIntentLatch, type AskPivot } from "@/server/assistant/intents";
 import { DEFAULT_STEP_BUDGET, planStepBudget, REASONING_FOR, type TaskClass } from "@/server/assistant/taskClass";
 import { continueDaysOf, formatDays, keptFreeDaysOf, requestedDaysOf } from "@/lib/planDays";
 import { missingDays, PLAN_NOTE_PREFIX, planScope, tightTransfers } from "@/server/ai/planCoverage";
+
+// The production `ai.ask` sink, wrapped the way `ai.grant` is in
+// `admissionPorts.ts` and for its reason: Sentry's `Console` integration
+// copies every `console.info` into a breadcrumb on the current isolation
+// scope, and this record carries the question text and the actor's id, so
+// unwrapped it rides the next event or transaction of the same request to
+// Sentry. It used to escape only because the line was written after the
+// request's transaction was captured — timing, not a rule. The wrap lives
+// here, in the adapter layer, so the assistant kernel that defines
+// `logAskAnalytics` stays free of the Sentry vendor import. The metrics
+// beside it stay outside: they are Sentry's own, with id-free attributes.
+const logAskAnalyticsIsolated: AskAnalyticsSink = (record) => {
+  Sentry.withIsolationScope(() => {
+    logAskAnalytics(record);
+  });
+};
 
 // The admission pipeline's public names, re-exported so that the one door has
 // one module to import: `route.ts`, the client-facing refusal codes and the two
@@ -762,7 +779,7 @@ export async function handleAskRequest(
       // The ledger goes to the injected sink too: a test asserting what a turn
       // cost should read the same value production settles against, not a
       // reconstruction of it.
-      (sink ?? logAskAnalytics)(record, ledger);
+      (sink ?? logAskAnalyticsIsolated)(record, ledger);
       recordAskMetrics(record, ledger);
       // **The fifth reader of the same latch: M20 link 9's durable row.**
       //
@@ -1737,7 +1754,7 @@ export async function handleBeyondTripAskRequest(
     planVersionRef: grant.entitlements.planVersionRef,
     meter,
     sink: (record, ledger) => {
-      (sink ?? logAskAnalytics)(record, ledger);
+      (sink ?? logAskAnalyticsIsolated)(record, ledger);
       recordAskMetrics(record, ledger);
       settled = Promise.all([
         settled,
@@ -2269,9 +2286,14 @@ export type ProposalApplySink = (record: ProposalApplyRecord) => void;
 
 // The log line and the counters, from the one record. Same shape, and the same
 // reasoning, as the `/ask` sink above: one writer, two consumers, and an
-// injected sink in a test still reads the record instead of the console.
+// injected sink in a test still reads the record instead of the console. The
+// log line is written inside a forked isolation scope, as `ai.grant` and
+// `ai.ask` are, so Sentry's console breadcrumb never carries the record's
+// ids; the counters stay outside, being Sentry's own with id-free attributes.
 const defaultApplySink: ProposalApplySink = (record) => {
-  console.info(record.event, record);
+  Sentry.withIsolationScope(() => {
+    console.info(record.event, record);
+  });
   recordProposalApplyMetrics(record);
 };
 
