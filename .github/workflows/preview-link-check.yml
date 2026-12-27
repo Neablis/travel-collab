@@ -45,9 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     # Room for the preview's run (it can queue behind another PR's, then installs,
     # migrates, builds and deploys: up to 30 min of waiting) plus a preview that
-    # answers nothing: the script's per-request timeout is sized to finish
-    # inside this and still name every href.
-    timeout-minutes: 40
+    # answers nothing (about 12 min): the script's per-request timeout is sized
+    # to finish inside this and still name every href.
+    timeout-minutes: 45
     env:
       PREVIEW_URL: https://preview.caesura.today
       # `github.sha` is the merge commit on `pull_request`; the preview is built from the head.
@@ -79,7 +79,7 @@ jobs:
         run: |
           # The credential goes to curl as a header in a 0600 config file (`-K`),
           # never as `-u`: argv is readable by every process on the runner for
-          # all 180 iterations. `previewAuthHeaders` (the same code the scripts
+          # every poll. `previewAuthHeaders` (the same code the scripts
           # use) writes nothing when the secret is unset or malformed, and
           # checks the host, so this step behaves as they do. A secret is masked
           # in logs already; the encoded form is masked here too.
@@ -96,7 +96,9 @@ jobs:
           ' "$cfg"
           body=$(mktemp)
           trap 'rm -f "$cfg" "$body"' EXIT
-          for _ in $(seq 1 180); do
+          # By the clock, not a count of polls: a poll that hangs takes 20 s, not 10.
+          deadline=$((SECONDS + 1800))
+          while [ "$SECONDS" -lt "$deadline" ]; do
             code=$(curl -sS --max-time 10 -K "$cfg" -o "$body" -w '%{http_code}' "$PREVIEW_URL/api/health" 2>/dev/null) || code=000
             if [ "$code" = 401 ]; then
               msg="$PREVIEW_URL answered 401: the preview is gated and PREVIEW_BASIC_AUTH is unset or wrong; the app was not reached and sea links not checked"
