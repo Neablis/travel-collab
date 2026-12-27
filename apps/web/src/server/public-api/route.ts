@@ -1010,8 +1010,14 @@ async function declareCollection(
   ctx: HandlerContext,
 ): Promise<{ items: unknown[]; nextCursor: string | null }> {
   const page = await def.handle(ctx);
-  const items = Array.isArray(page) ? page : page.items;
-  for (const item of items) def.collection.item.parse(item);
+  const raw = Array.isArray(page) ? page : page.items;
+  // **The parse output is what ships, as on the resource path.** Validating
+  // and then sending the handler's object left every collection one DTO
+  // column away from publishing a field its schema never declared — two
+  // endpoints hand-stripped fields for exactly that reason — and left
+  // defaulted fields unfilled. Parsing once and returning the result makes
+  // the schema the wire shape, not just a check on it.
+  const items = raw.map((item) => def.collection.item.parse(item));
   if (!Array.isArray(page)) return { items, nextCursor: page.nextCursor };
   // **A full page means there may be more; a short one is the end.** The
   // handler is asked for `limit` items and the cursor is the last one's key, so

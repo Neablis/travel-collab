@@ -15,12 +15,12 @@ import type { CollectionDef } from "./route";
 //
 // **Minus the owner's name.** `DiscoverDay.ownerDisplayName` is the app's
 // ("Dana R.", Mitchell 2026-10-02) and the API does not publish it: the item
-// schema omits it and the handler drops it, both, because `route()` validates
-// an item against the schema but sends the handler's object — an `.omit` alone
-// would document the field away and still ship it. `discover.int.test.ts`
-// pins its absence from the wire. `namedTags` (M42 part 5) goes the same way:
-// it says which of the app's tag chips link to a page, which the API has none
-// of.
+// schema omits it and the handler drops it, both. The handler drop was
+// load-bearing while `route()` validated collection items but sent the
+// handler's object; it now sends the parse output, so the `.omit` strips on
+// its own and the drop is belt-and-braces. `discover.int.test.ts` pins its
+// absence from the wire. `namedTags` (M42 part 5) goes the same way: it says
+// which of the app's tag chips link to a page, which the API has none of.
 //
 // **Published only, whoever asks.** The app's `everyone` scope also shows the
 // reader their own private days; an API listing called "discover" that
