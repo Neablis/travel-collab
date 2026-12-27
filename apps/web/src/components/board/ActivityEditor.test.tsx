@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, cleanup } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { NearbyStop, type ActivityView, type Anchor } from "@tc/contracts";
@@ -467,6 +467,34 @@ describe("ActivityEditor attribution (M13 link 5)", () => {
     expect(screen.getByTestId("activity-cost-total").textContent).toBe("× 2 people = €60.00");
     save();
     expect(onSave.mock.calls[0]![0].cost).toBeUndefined();
+  });
+
+  it("forgets a changed price once the stop has it, and sends the next change to it", () => {
+    vi.useFakeTimers();
+    try {
+      const onSave = vi.fn();
+      const editor = (amountMinor: number, currency: string) => (
+        <ActivityEditor initial={stop({ cost: { amountMinor, currency } })} mode="edit" days={[]} members={MEMBERS} onSave={onSave} onCancel={vi.fn()} />
+      );
+      const type = (value: string) => {
+        fireEvent.change(screen.getByLabelText("Cost per person"), { target: { value } });
+        fireEvent.blur(screen.getByLabelText("Cost per person"));
+        act(() => void vi.advanceTimersByTime(700));
+      };
+      const { rerender } = render(editor(30_00, "USD"));
+      type("40");
+      expect(onSave.mock.lastCall![0].cost).toEqual({ amountMinor: 40_00, currency: "USD" });
+      rerender(editor(40_00, "USD"));
+      act(() => void vi.advanceTimersByTime(700));
+      expect(onSave).toHaveBeenCalledTimes(1);
+      rerender(editor(40_00, "EUR"));
+      save();
+      expect(onSave.mock.lastCall![0].cost).toBeUndefined();
+      type("30");
+      expect(onSave.mock.lastCall![0].cost).toEqual({ amountMinor: 30_00, currency: "EUR" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The line's room is kept with no cost to show. MoneyInput commits on blur,

@@ -144,7 +144,9 @@ them as one number (KI-2026-09-24-p). Decided by Mitchell, 2026-12-27:
   Trips that had already switched get one such event from migration `0084`, for the
   prices that were set in the trip's currency and left behind. It is an ordinary
   entry in the trip's history, by `system`, and can be undone. A trip copied from
-  one of those is not touched: its log does not say which prices were its own.
+  one of those is not touched: its log does not say which prices were its own. A
+  share link pinned before the event shows the trip as its log had it then, in the
+  old currency.
 - **A total is in one currency.** The trip's own is the total, and the only thing
   the budget is held against; each other currency is a sum of its own beside it
   ("$20.00 + €50.00"), as `otherCosts`. `stopTotals` in `packages/contracts` is

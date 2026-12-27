@@ -276,12 +276,24 @@ export function ActivityEditor({
   const [tags, setTags] = useState<ActivityTag[]>(initial?.tags ?? []);
   const [bookedBy, setBookedBy] = useState<string | null>(initial?.bookedBy ?? null);
   const [participants, setParticipants] = useState<string[]>(initial?.participants ?? []);
-  // Undefined until the price is changed here, and the stop's own, as it is now, until then.
+  // Undefined unless the price was changed here and the stop does not have it yet; the stop's own is
+  // shown then. `lastTypedCost` outlives it, so the stop getting the price is not itself a change to save.
   const [typedCost, setTypedCost] = useState<Money | null>();
   const cost = typedCost === undefined ? (initial?.cost ?? null) : typedCost;
   const setCost = (next: Money | null) => {
-    if (next?.amountMinor !== cost?.amountMinor || next?.currency !== cost?.currency) setTypedCost(next);
+    if (next?.amountMinor !== cost?.amountMinor || next?.currency !== cost?.currency) {
+      setTypedCost(next);
+      setLastTypedCost(next);
+    }
   };
+  const [lastTypedCost, setLastTypedCost] = useState<Money | null>(initial?.cost ?? null);
+  const costKey = (money: Money | null) => (money === null ? "" : `${money.amountMinor} ${money.currency}`);
+  const storedCost = costKey(initial?.cost ?? null);
+  const [seenCost, setSeenCost] = useState(storedCost);
+  if (seenCost !== storedCost) {
+    setSeenCost(storedCost);
+    if (typedCost !== undefined && costKey(typedCost) === storedCost) setTypedCost(undefined);
+  }
   // Nobody picked is every traveller (travellers spec D1); with no traveller
   // (or a caller that passes no members) that is nobody, and the line reads
   // "× 0 people" (2026-10-25, KI-2026-10-05-e). Guests ride the same set through `travellerIds`'s
@@ -568,7 +580,7 @@ export function ActivityEditor({
   // no Save to forget. An invalid form (empty title, half a time window) is
   // simply not sent until it is valid. The first render's value is the baseline.
   const built = build();
-  const builtKey = typeof built === "string" ? null : JSON.stringify(built);
+  const builtKey = typeof built === "string" ? null : JSON.stringify({ ...built, cost: lastTypedCost });
   const savedKey = useRef(builtKey);
   const latest = useRef({ built, onSave });
   latest.current = { built, onSave };
