@@ -494,6 +494,36 @@ describe("the trip and Notebook tools", () => {
     expect(listed.json().items.map((p: { title: string }) => p.title)).toContain("Ideas");
   });
 
+  // The derived key dedupes a true retry, but an application the caller has
+  // since undone is no longer true: replaying its kept answer would report
+  // days the trip no longer has, for ADR-051's 24 hours.
+  it("applies again after the first application was undone, and still dedupes a retry", async () => {
+    const call = await connect(WRITE);
+    const playbookId = (await call("create_playbook", TWO_DAYS)).json().playbook.playbookId as string;
+    const tripId = (await call("create_trip", { name: "Applied, undone, applied" })).json().tripId as string;
+    const dayCount = async () => ((await call("get_trip", { tripId })).json().days as unknown[]).length;
+    const before = await dayCount();
+
+    const first = await call("apply_playbook_to_trip", { tripId, playbookId });
+    expect(first.isError, first.text).toBe(false);
+    expect(await dayCount()).toBe(before + 2);
+
+    // A retry of the same call replays: same days, nothing appended twice.
+    const retry = await call("apply_playbook_to_trip", { tripId, playbookId });
+    expect(retry.isError, retry.text).toBe(false);
+    expect(retry.json().dayIds).toEqual(first.json().dayIds);
+    expect(await dayCount()).toBe(before + 2);
+
+    const undone = await call("undo_trip_change", { tripId });
+    expect(undone.isError, undone.text).toBe(false);
+    expect(await dayCount()).toBe(before);
+
+    const again = await call("apply_playbook_to_trip", { tripId, playbookId });
+    expect(again.isError, again.text).toBe(false);
+    expect(again.json().dayIds).not.toEqual(first.json().dayIds);
+    expect(await dayCount()).toBe(before + 2);
+  });
+
   // The tools are the scope the handler declares: a caller who may only read is
   // refused each write, naming the scope to grant.
   it.each([

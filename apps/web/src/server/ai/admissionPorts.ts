@@ -49,10 +49,10 @@ import type { HandOffTo } from "@tc/contracts";
  * in `sentry.shared.ts` would not have satisfied it; the leak has to be closed
  * where the line is written.
  *
- * `ai.ask` and `ai.proposal.apply` have the same shape and are not wrapped:
- * both are written after the request's transaction is captured, or through a
- * sink a test replaced. That is timing, not a rule — see the report filed with
- * this change.
+ * `ai.ask` and `ai.proposal.apply` have the same shape and are wrapped the
+ * same way, in `handleAskRequest.ts` where their production sinks are
+ * defined. They used to escape only on timing — written after the request's
+ * transaction was captured — which is not a rule.
  */
 export const logAiGrant: AiGrantSink = (record: AiGrantRecord) => {
   Sentry.withIsolationScope(() => {

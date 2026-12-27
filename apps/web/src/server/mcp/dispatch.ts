@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { tripAccessFor } from "@/server/access/trip-access";
+import { getTripHistory } from "@/server/history";
 import { runInMcpDispatch } from "@/server/oauth/dispatchContext";
 import { forgetKey, REPLAYED_HEADER, requestHash } from "@/server/public-api/idempotency";
 import { DECLARED, NO_SUCH_TRIP, SERVER_FAILED, type DeclaredHandler } from "@/server/public-api/route";
@@ -70,8 +71,9 @@ export async function callTool(tool: McpTool, input: Record<string, unknown>, ca
   const sentAt = new Date();
   let response = await send();
   // A REST caller whose kept answer stopped being true mints a new key; a
-  // model cannot, since its key is its input. So a replayed refusal, or a
-  // replayed Playbook since deleted, is forgotten and the call runs once more.
+  // model cannot, since its key is its input. So a replayed refusal, a
+  // replayed Playbook since deleted, or a replayed application since undone
+  // is forgotten and the call runs once more.
   if (key !== null && response.headers.has(REPLAYED_HEADER) && !(await stillTrue(response.clone(), userId))) {
     await forgetKey(userId, key, sentAt);
     response = await send();
@@ -99,12 +101,31 @@ export async function callTool(tool: McpTool, input: Record<string, unknown>, ca
 /**
  * Whether a replayed answer still holds. A kept 4xx may not (the trip the
  * caller has since joined); a kept 5xx came after the handler's writes
- * (ADR-051), so running again could write them twice and it stands.
+ * (ADR-051), so running again could write them twice and it stands. A kept
+ * application whose history entry has since been undone no longer holds
+ * either: its days are gone, so the same call is a new application, not a
+ * retry. The entry is matched on the `historySeq` the answer itself
+ * carries, so later unrelated edits — and a redo, which un-undones it —
+ * leave the replay standing.
  */
 async function stillTrue(replayed: Response, userId: string): Promise<boolean> {
   if (replayed.status >= 400 && replayed.status < 500) return false;
-  const made = ((await replayed.json().catch(() => null)) as { playbook?: { playbookId?: unknown } } | null)?.playbook;
-  return typeof made?.playbookId !== "string" || (await readableSavedDay(made.playbookId, userId)) !== null;
+  const answer = (await replayed.json().catch(() => null)) as {
+    playbook?: { playbookId?: unknown };
+    tripId?: unknown;
+    dayIds?: unknown;
+    historySeq?: unknown;
+  } | null;
+  const made = answer?.playbook;
+  if (typeof made?.playbookId === "string") return (await readableSavedDay(made.playbookId, userId)) !== null;
+  if (typeof answer?.tripId === "string" && Array.isArray(answer.dayIds) && typeof answer.historySeq === "number") {
+    const history = await getTripHistory(answer.tripId);
+    const entry = history?.entries.find((e) => e.toSeq === answer.historySeq);
+    // No entry found stands: the replay is the only evidence the write
+    // landed, and running again on a guess could write it twice.
+    return entry === undefined || !entry.undone;
+  }
+  return true;
 }
 
 /** v1's refusal of the bearer itself, which carries the challenge that restarts OAuth. */
