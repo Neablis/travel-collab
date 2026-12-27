@@ -446,11 +446,17 @@ function queueDevice(work: () => Promise<void>): void {
 }
 
 /** As `queueDevice`, for a caller that must learn how `work` went (the warm step): resolves, or rejects, with it. */
-export function inDeviceOrder<T>(work: () => Promise<T>): Promise<T> {
+export function inDeviceOrder<T>(tripId: string | null, work: () => Promise<T>): Promise<T> {
+  noteAsked(tripId);
   const done = deviceWork.then(work);
   deviceWork = done.then(() => undefined, () => undefined);
   return done;
 }
+
+/** Per trip, how many times its copy has been asked to change. An answer that comes late is only used if none was since. */
+const asked = new Map<string | null, number>();
+const askedFor = (tripId: string | null): number => asked.get(tripId) ?? 0;
+const noteAsked = (tripId: string | null): number => asked.set(tripId, askedFor(tripId) + 1).get(tripId)!;
 
 /** The longest the copy waits for a write's answer to be read: every later change to it is behind. */
 const ANSWER_WAIT_MS = 5_000;
@@ -462,6 +468,7 @@ export function deviceWorkDone(): Promise<void> {
 
 /** Drops a whole trip from the copy, and what the offline bar was told about it. */
 function forgetTrip(store: DeviceStore, tripId: string): void {
+  noteAsked(tripId);
   offlineStatus.forget(tripId);
   queueDevice(async () => {
     await store.dropTrip(tripId);
@@ -509,6 +516,7 @@ function keepOnDevice(key: CacheKey, value: unknown): void {
     if (detail !== undefined && policyFor(tripKeys.detail(tripId))?.gone?.(detail)) return;
     if (!offlineStatus.keeps(tripId)) return;
   }
+  noteAsked(tripId);
   queueDevice(() => write(store, tripId, key, value));
 }
 
@@ -583,7 +591,8 @@ function forgetOnDevice(key: CacheKey, status: number): void {
  * copy stays readable, "as last seen", and is rewritten where the policy table finds its new value in
  * the write's answer: nothing is dropped that nothing would put back. It refills and never starts a
  * copy, so which trip is kept was already decided when the copy was made. Call it before the answer's
- * body is read. A body that does not come in time refills nothing: the copy stays as last seen.
+ * body is read. A body that does not come in time is used when it does, unless the trip's copy
+ * has been asked to change since: until then the copy stays as last seen.
  */
 export function refillFromWrite(prefix: string, response: Response, removed: readonly string[] = []): void {
   const store = device;
@@ -595,9 +604,19 @@ export function refillFromWrite(prefix: string, response: Response, removed: rea
   } catch {
     answer = Promise.resolve(undefined);
   }
+  const tripId = tripIdOf(prefix);
+  const turn = noteAsked(tripId);
   queueDevice(async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ANSWER_WAIT_MS)));
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        void answer.then((came) => {
+          if (came === undefined || askedFor(tripId) !== turn) return;
+          queueDevice(() => applyToDevice(store, prefix, { answer: came, removed: [] }));
+        });
+        resolve(undefined);
+      }, ANSWER_WAIT_MS);
+    });
     const read = await Promise.race([answer, late]).finally(() => clearTimeout(timer));
     await applyToDevice(store, prefix, { answer: read, removed });
   });

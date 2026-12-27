@@ -131,7 +131,7 @@ async function warmOnce(tripId: string, device: DeviceStore, { store }: WarmOpti
       keepWith: async (value) => {
         if (written.has(key) || state.abort !== null) return;
         // Behind the changes a screen has already asked of the copy, or an older one still waiting lands over this.
-        await inDeviceOrder(async () => {
+        await inDeviceOrder(tripId, async () => {
           // Asked once its turn has come: a refusal or a sign-out can overtake the read, or the wait. An
           // older answer can also still be in memory.
           if (isTripRefused(tripId) || policyFor(key)?.gone?.(value)) {
@@ -249,7 +249,7 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
   const list = await cachedRead(accountKeys.trips, () => fetchTrips(), {
     authoritative: true,
     keepWith: (value) =>
-      inDeviceOrder(async () => void (attached() && (await device.write(accountKeys.trips, value).catch(() => false)))),
+      inDeviceOrder(null, async () => void (attached() && (await device.write(accountKeys.trips, value).catch(() => false)))),
   });
   // `onLine` is true on a weak signal and behind a captive portal.
   if (!list.ok) return recheck();

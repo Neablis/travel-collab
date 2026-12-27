@@ -211,10 +211,12 @@ const READ_METHODS = new Set(["GET", "HEAD"]);
 const READ_WAIT_MS = 30_000;
 
 /**
- * The longest a write that others wait behind may take: an optimistic one, a board unit, or one sent
- * off the device. Its server knows the key it carries, so sent again it lands once. Long enough that
- * the server is done with it, one way or the other, before a later write goes past. No other write is
- * bounded: the assistant streams and uploads are legitimately slow, and most routes keep no key.
+ * The longest a write that others wait behind may take, answer included: an optimistic one, one with a
+ * place in the queue, a board unit, or one sent off the device. Sent again it changes nothing twice: its
+ * route keeps the key it carries, or sets a plain value (which can still go over somebody's newer one,
+ * KI-2026-12-27-c). Long enough that the server is all but surely done with it before a later write
+ * goes past. No other write is bounded: the assistant streams and uploads are legitimately slow, and
+ * most other routes keep no key.
  */
 const WRITE_WAIT_MS = 60_000;
 
@@ -424,7 +426,10 @@ export function retryFailedSends(): void {
 export function discardStuckSends(): void {
   const gone = failed.filter((entry) => entry.discards !== undefined);
   setFailed(failed.filter((entry) => !gone.includes(entry)));
-  for (const entry of gone) pressed.delete(entry.stuck!);
+  for (const entry of gone) {
+    pressed.delete(entry.stuck!);
+    inLossOrder(() => dropLoss(entry.stuck!));
+  }
   void Promise.all(gone.map((entry) => outbox.drop(entry.stuck!))).then(() => replayOutbox());
 }
 
@@ -455,6 +460,8 @@ export function clearSendFailures(): void {
   queued.clear();
   unanswered.clear();
   pressed.clear();
+  recordedLosses.clear();
+  heldLosses.clear();
   setFailed([]);
 }
 
@@ -573,7 +580,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     );
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
-  // Missing before iOS 16, where a read waits as long as the browser does.
   // The board's units carry the queue's own key (ADR-066), and `apiClient` mints one for a command sent outside it.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
@@ -630,7 +636,7 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   try {
     if (turn?.before !== undefined) await turn.before;
     // Counted from here, not from its place in the queue, and kept off `init`: a Retry gets its own.
-    const waitedOn = affects.length > 0 || options.family === "units" || options.replay === true;
+    const waitedOn = turn !== null || affects.length > 0 || options.family === "units" || options.replay === true;
     const wait = !isWrite ? READ_WAIT_MS : waitedOn && options.keepalive === undefined ? WRITE_WAIT_MS : null;
     // Missing before iOS 16, where a request waits as long as the browser does.
     const bounded = wait !== null && init.signal === undefined && typeof AbortSignal.timeout === "function";
@@ -787,7 +793,10 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     );
     if (res.ok) {
       const sent = await res.json().catch(() => null);
-      if (isUnitKey(entry.key)) unitLanded(entry.scope);
+      if (isUnitKey(entry.key)) {
+        inLossOrder(() => dropLoss(entry.key));
+        unitLanded(entry.scope);
+      }
       return { kind: "sent", body: sent };
     }
     // Signed out between the two, or too many requests: everything waits, as for no signal.
@@ -798,7 +807,10 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     }
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
     // A board unit that changes nothing is already there: it landed.
-    if (isUnitKey(entry.key) && data.code === "no-op") return { kind: "sent", body: null };
+    if (isUnitKey(entry.key) && data.code === "no-op") {
+      inLossOrder(() => dropLoss(entry.key));
+      return { kind: "sent", body: null };
+    }
     if (res.status === 409) {
       // A 409 with no code is the trip moving under the request: the route asks for another try.
       if (!movedUnder(entry, data.code)) return { kind: "retry", only: "key" };
@@ -894,7 +906,9 @@ export async function unitsAhead(tripId: string, unitId: string): Promise<boolea
   return left;
 }
 
-// The refused units a board on screen still has, with its own Retry: said by it, not listed a second time.
+// The refused units whose record was written here, and of those the ones their board still shows with its
+// own Retry: said by it, not listed a second time.
+const recordedLosses = new Set<string>();
 const heldLosses = new Set<string>();
 // Changes to those records, in the order asked for: a Retry right after a refusal must not be written over.
 let lossWork: Promise<unknown> = Promise.resolve();
@@ -909,35 +923,56 @@ function lossMessage(label: string | undefined, behind: number, reason: string):
 }
 
 /**
- * Records on the device a unit the server refused while its board is on screen, so a reload does not
- * lose it in silence. The board has it still, so the light does not list it until `leaveLoss`.
+ * Records on the device a unit the server refused, so a page that goes does not lose it in silence. Its
+ * board has it still, so the light does not list it until `leaveLosses`.
  */
 export function holdLoss(
   entry: Pick<OutboxEntry, "id" | "request" | "queuedAt" | "account" | "label">,
   behind: number,
   reason: string,
 ): void {
-  heldLosses.add(entry.id);
+  const mark = () => {
+    recordedLosses.add(entry.id);
+    heldLosses.add(entry.id);
+  };
+  mark();
   inLossOrder(async () => {
+    // Again: a removal asked for before this one may have unmarked it since.
+    mark();
     if (entry.account === attachedAccount()) await outbox.keepLost(entry, lossMessage(entry.label, behind, reason));
   });
 }
 
-/** The board is sending the unit again: its record goes. A second refusal records it anew. */
-export function forgetLoss(id: string): void {
+/** Takes a unit's record away: it landed, or the person threw it away. The light stops saying it too. */
+async function dropLoss(id: string): Promise<void> {
+  await outbox.forgetLost(id);
+  recordedLosses.delete(id);
   heldLosses.delete(id);
-  inLossOrder(() => outbox.forgetLost(id));
+  if (failed.some((f) => f.lost === id)) setFailed(failed.filter((f) => f.lost !== id));
 }
 
-/** The board has gone with the unit still refused: the light says it from here. */
-export function leaveLoss(id: string): void {
-  heldLosses.delete(id);
-  inLossOrder(sayLost);
+/** As `dropLoss`, for a board whose unit is no longer unsaved. Nothing to do for one never refused. */
+export function forgetLoss(id: string): void {
+  if (recordedLosses.has(id)) inLossOrder(() => dropLoss(id));
+}
+
+/** The board of the units under `prefix` has gone: the light says what is still refused from here. */
+export function leaveLosses(prefix: string): void {
+  inLossOrder(async () => {
+    const left = [...heldLosses].filter((id) => id.startsWith(prefix));
+    for (const id of left) heldLosses.delete(id);
+    if (left.length > 0) await sayLost();
+  });
 }
 
 /** Lists the board units the device says were refused: the save light says what was lost, and its press lets it go. */
 async function sayLost(): Promise<void> {
-  const unsaid = (await outbox.losses()).filter((loss) => !heldLosses.has(loss.id) && !failed.some((f) => f.lost === loss.id));
+  const losses = await outbox.losses();
+  // One retried and still waiting to be sent is not lost yet; its record goes when it lands.
+  const { pending } = outbox.getSnapshot();
+  const unsaid = losses.filter(
+    ({ id }) => !heldLosses.has(id) && !pending.includes(id) && !failed.some((f) => f.lost === id),
+  );
   if (unsaid.length === 0) return;
   setFailed([
     ...failed,
@@ -960,6 +995,8 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
   if (isUnitKey(entry.key)) {
     if (entry.account !== attachedAccount()) return false;
     if (!(await outbox.keepLost(entry, lossMessage(entry.label, behind, refused.message)))) return false;
+    // An earlier refusal of it, heard by its board, is this same loss.
+    await dropLoss(entry.key).catch(() => undefined);
     await sayLost();
     return true;
   }

@@ -18,6 +18,7 @@ import {
   writesSettled,
   attachDeviceStore,
   deviceWorkDone,
+  inDeviceOrder,
   refillFromWrite,
 } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
@@ -821,6 +822,36 @@ describe("the device copy", () => {
         expect(done).toHaveBeenCalled();
         expect(await read(tripKeys.page(TRIP, GONE))).toBeUndefined();
         expect(await read(tripKeys.page(TRIP, PAGE))).toMatchObject({ title: "Before" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ["is used when it does come", false, "Renamed"],
+      ["is not used over a change asked for since", true, "Newer"],
+    ])("a late body %s", async (_name, newer, expected) => {
+      await kept();
+      vi.useFakeTimers();
+      try {
+        let answer!: () => void;
+        const slow = new Response(
+          new ReadableStream({
+            start: (out) => {
+              answer = () => {
+                out.enqueue(new TextEncoder().encode(JSON.stringify({ detail: { ...underway(), name: "Renamed" } })));
+                out.close();
+              };
+            },
+          }),
+        );
+        refillFromWrite(tripKeys.all(TRIP), slow);
+        await vi.advanceTimersByTimeAsync(10_000);
+        if (newer) await inDeviceOrder(TRIP, () => store.write(tripKeys.detail(TRIP), { ...underway(), name: "Newer" }));
+        answer();
+        await vi.advanceTimersByTimeAsync(100);
+        await deviceWorkDone();
+        expect(await read(tripKeys.detail(TRIP))).toMatchObject({ name: expected });
       } finally {
         vi.useRealTimers();
       }

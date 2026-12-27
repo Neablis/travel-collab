@@ -50,7 +50,7 @@ import { writeModeFor } from "@/lib/offline/policy";
 import { useOnline } from "@/lib/useOnline";
 import { headSeqOf, useTripBroadcast } from "./broadcast";
 import { draftStops, enqueueDraft } from "./draftQueue";
-import { answered, behindStranded, drainAfter, dropKeptUnits, endRefusal, keepUnit, keepUnits, recordRefusal, releaseUnits, sendUnit, type RefusedHead } from "./queueDrain";
+import { answered, behindStranded, drainAfter, dropKeptUnits, keepUnit, keepUnits, leaveRefusals, recordRefusal, releaseUnits, sayRefused, sendUnit, type RefusedHead } from "./queueDrain";
 import { unloadFlushAfterHead } from "./unloadFlush";
 import { useTripSuggestions } from "./useTripSuggestions";
 import { TripSeedContext } from "./tripSeed";
@@ -467,7 +467,7 @@ export function TripProvider({
         const behind = (optimisticRef.current?.pending ?? []).filter((u) => u.id !== head.id);
         recordRefusal(tripId, headRefused.current, behind.length, madeBy.current);
         dropKeptUnits(tripId, behind);
-      }
+      } else if (!result.ok && result.error.code !== "no-op" && answered(result)) sayRefused(tripId, head, result.error.message, madeBy.current);
       // Built out here, not inside the updater below: `new Date()` is a
       // wall-clock read and updaters must stay pure (React may invoke them
       // more than once), which is the same reason setError is decided out
@@ -591,8 +591,9 @@ export function TripProvider({
     setError(null);
     setOptimistic(result.state);
     // On the device before it is sent (ADR-100). Never a draft: only its author sends one.
+    if (mode === "suggest") return { ok: true };
     if (headRefused.current) recordRefusal(tripId, headRefused.current, result.state.pending.length - 1, madeBy.current);
-    else if (mode !== "suggest") keepUnit(tripId, result.state.pending.at(-1)!, madeBy.current);
+    else keepUnit(tripId, result.state.pending.at(-1)!, madeBy.current);
     return { ok: true };
   }, [mode, refusal, offline, tripId]);
 
@@ -892,17 +893,20 @@ export function TripProvider({
         (u) => u !== onWire && !units.includes(u) && !handed.has(u.id),
       );
       releaseUnits(tripId, rest);
-      if (headRefused.current) endRefusal(tripId, headRefused.current, "left");
+      leaveRefusals(tripId);
       if (units.length === 0 && onWire === null) return;
       for (const unit of units) handed.add(unit.id);
-      void drainAfter(tripId, inFlightSend.current && { send: inFlightSend.current, unit: onWire }, units);
+      void drainAfter(tripId, inFlightSend.current && { send: inFlightSend.current, unit: onWire }, units, madeBy.current);
     };
   }, [flushOnPageHide, unsentUnits, tripId]);
 
   // Units made before the device copy attached, or dropped at a refusal the person is retrying.
   const keepPending = useCallback(() => {
-    if (suggesting.current || headRefused.current) return;
-    keepUnits(tripId, optimisticRef.current?.pending ?? [], madeBy.current);
+    if (suggesting.current) return;
+    const pending = optimisticRef.current?.pending ?? [];
+    // Refused before the account was known: recorded now that it is.
+    if (headRefused.current) recordRefusal(tripId, headRefused.current, pending.length - 1, madeBy.current);
+    else keepUnits(tripId, pending, madeBy.current);
   }, [tripId]);
   const copy = useSyncExternalStore(deviceCopy.subscribe, deviceCopy.getVersion, () => 0);
   useEffect(() => keepPending(), [copy, keepPending]);
@@ -911,13 +915,12 @@ export function TripProvider({
   // sequential sender's effect re-runs on the new state and picks the retained
   // head back up. No re-enqueue, no re-prediction: the queue never left.
   const retry = useCallback(() => {
-    const refused = headRefused.current;
+    // Its record stays until the server has it: this send may get no answer either.
     headRefused.current = null;
     keepPending();
-    if (refused) endRefusal(tripId, refused, "retried");
     setError(null);
     setOptimistic((prev) => (prev ? clearFailure(prev) : prev));
-  }, [keepPending, tripId]);
+  }, [keepPending]);
 
   const dispatchBatch = useCallback(
     async (commands: BatchableCommand[]) => runDispatch(commands),
@@ -932,6 +935,7 @@ export function TripProvider({
   // nothing (ADR-064).
   const dropUnits = useCallback((ids: ReadonlySet<string>) => {
     dropKeptUnits(tripId, (optimisticRef.current?.pending ?? []).filter((u) => ids.has(u.id)));
+    if (headRefused.current && ids.has(headRefused.current.unit.id)) headRefused.current = null;
     setOptimistic((prev) =>
       prev ? adoptOutcome({ ...prev, pending: prev.pending.filter((u) => !ids.has(u.id)) }, prev.confirmed) : prev,
     );

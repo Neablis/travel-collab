@@ -97,6 +97,18 @@ describe("send", () => {
     timeout.mockRestore();
   });
 
+  // A pasted cover link is not optimistic, and takes a place in the queue all the same.
+  it("gives up on a write that only supersedes a cached read", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock.mockImplementation(async () => new Response("{}"));
+    await send(
+      { path: "/api/c", method: "PUT" },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK, supersedes: [{ key: coverKeys.trip("hung") }] },
+    );
+    expect(timeout.mock.calls).toEqual([[60_000]]);
+    timeout.mockRestore();
+  });
+
   it("bounds a board unit and leaves an unload flush and an unkeyed write alone", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     fetchMock.mockImplementation(async () => new Response("{}"));

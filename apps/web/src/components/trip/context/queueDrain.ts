@@ -5,7 +5,7 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { forgetLoss, holdLoss, leaveLoss, replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
+import { forgetLoss, holdLoss, leaveLosses, replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
 import { attachedAccount } from "@/lib/offline/device";
 import { outbox, unitKey } from "@/lib/offline/outbox";
 import { keepsUnsent } from "@/lib/offline/rules";
@@ -59,7 +59,7 @@ export function keepUnits(tripId: string, units: readonly PendingUnit[], madeBy:
   const first = units.findIndex((unit) => !outbox.holds(unitKey(tripId, unit.id)));
   if (first === -1) return;
   const rest = units.slice(first);
-  dropKeptUnits(tripId, rest);
+  for (const unit of rest) void outbox.drop(unitKey(tripId, unit.id));
   for (const unit of rest) keepUnit(tripId, unit, madeBy);
 }
 
@@ -72,11 +72,15 @@ export function recordRefusal(tripId: string, { unit, reason, at }: RefusedHead,
   if (madeBy !== null) holdLoss({ ...entry, account: madeBy }, behind, reason);
 }
 
-/** Takes that record away, as the unit is sent again; or, with the board gone, has the save light say it. */
-export function endRefusal(tripId: string, { unit }: RefusedHead, how: "retried" | "left"): void {
-  const id = unitKey(tripId, unit.id);
-  if (how === "retried") forgetLoss(id);
-  else leaveLoss(id);
+/** The board has gone: the save light says what it was refused. */
+export function leaveRefusals(tripId: string): void {
+  leaveLosses(unitKey(tripId, ""));
+}
+
+/** A refusal with no board left to show it. */
+export function sayRefused(tripId: string, unit: PendingUnit, reason: string, madeBy: string | null): void {
+  recordRefusal(tripId, { unit, reason, at: Date.now() }, 0, madeBy);
+  leaveRefusals(tripId);
 }
 
 /** Whether a unit must not be sent from here: an earlier one of its trip waits with no sender. */
@@ -84,9 +88,16 @@ export function behindStranded(tripId: string, unit: PendingUnit): boolean {
   return unitsUnseen(tripId) || outbox.strandedAhead(tripId, unitKey(tripId, unit.id));
 }
 
-/** Takes units' kept copies away: the server answered them, or they were undone. */
+/**
+ * Takes units off the device: the server answered them, or they were undone. The record of an earlier
+ * refusal goes too; for a new refusal, record it after this.
+ */
 export function dropKeptUnits(tripId: string, units: readonly PendingUnit[]): void {
-  for (const unit of units) void outbox.drop(unitKey(tripId, unit.id));
+  for (const unit of units) {
+    const key = unitKey(tripId, unit.id);
+    void outbox.drop(key);
+    forgetLoss(key);
+  }
 }
 
 /** This page stops sending these units: the outbox's replay sends the kept ones. */
@@ -209,6 +220,7 @@ export function drainAfter(
   tripId: string,
   inFlight: { send: Promise<unknown>; unit: PendingUnit | null } | null,
   units: readonly PendingUnit[],
+  madeBy: string | null = attachedAccount(),
 ): Promise<void> {
   const scope = tripKeys.all(tripId);
   beginWrite(scope);
@@ -240,8 +252,10 @@ export function drainAfter(
           // `sendUnit` resolves rather than rejects (apiClient's invariant); the
           // catch keeps one bad unit from ending the drain if that ever breaks.
           const result = await sendUnit(tripId, unit).catch(() => null);
-          if (result !== null && answered(result)) dropKeptUnits(tripId, [unit]);
-          else if (outbox.holds(unitKey(tripId, unit.id))) {
+          if (result !== null && answered(result)) {
+            dropKeptUnits(tripId, [unit]);
+            if (!result.ok && result.error.code !== "no-op") sayRefused(tripId, unit, result.error.message, madeBy);
+          } else if (outbox.holds(unitKey(tripId, unit.id))) {
             stranded = true;
             left.push(unit);
           }

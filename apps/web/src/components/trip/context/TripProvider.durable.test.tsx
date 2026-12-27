@@ -94,6 +94,7 @@ function Probe() {
     <>
       <output>{`${boardMode} ${draft?.count ?? 0}`}</output>
       <button onClick={sync.retry}>retry</button>
+      <button onClick={() => draft?.discard()}>discard</button>
       <button
         onClick={() => {
           const dayId = crypto.randomUUID();
@@ -123,6 +124,24 @@ function held() {
   let answer!: (res: Response) => void;
   single = () => new Promise<Response>((resolve) => (answer = resolve));
   return (res: Response) => act(async () => answer(res));
+}
+
+/** The board is live, then turns out to be a suggester's at the next access read. */
+function demoteLater() {
+  // Unreadable at first, so the board is live (W21); read again when a replayed unit lands. Only the
+  // access read is the suggester's: the command routes stay this file's.
+  const access = makeTripHandlers(detail, { myRole: "suggester" }).filter((h) => String(h.info.header).endsWith("/access"));
+  server.use(...access);
+  server.use(http.get("/api/trips/:tripId/access", () => HttpResponse.error(), { once: true }));
+}
+/** A unit an earlier page left lands, which has the board read its trip and role again. */
+async function leaveBehindAndLand() {
+  await outbox.enqueue(
+    `unit:${tripId}:other`,
+    { path: `/api/trips/${tripId}/commands/batch`, method: "POST", headers: {}, body: JSON.stringify({ units: [{ key: "other", commands: [] }] }) },
+    { account: "acct", family: "units", scope: tripKeys.all(tripId) },
+  );
+  act(() => void window.dispatchEvent(new Event("online")));
 }
 
 describe("a board edit on its way", () => {
@@ -282,6 +301,47 @@ describe("a board edit on its way", () => {
       await waitFor(() => expect(getSendFailures().map((f) => f.message)).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
     });
 
+    it("is said when the refusal comes after the board has gone", async () => {
+      const answer = held();
+      const view = await board();
+      await add();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      view.unmount();
+      await answer(refuse());
+      await waitFor(() => expect(getSendFailures().map((f) => f.message)).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
+    });
+
+    it("stays while a Retry the device could not keep has no answer, and goes once it lands", async () => {
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      const put = adapter.put;
+      adapter.put = async (entry, account) => (entry.key.startsWith("outbox:") ? false : put(entry, account));
+      const answer = held();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      expect(await keptUnits()).toEqual([]);
+      expect(await lost()).toHaveLength(1);
+      await answer(HttpResponse.json(outcome as unknown as JsonBodyType));
+      await waitFor(async () => expect(await lost()).toEqual([]));
+    });
+
+    it("goes when the edit is thrown away, a draft by then", async () => {
+      demoteLater();
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      await leaveBehindAndLand();
+      await waitFor(() => expect(screen.getByRole("status").textContent).toBe("suggest 1"));
+      await add();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "discard" })));
+      view.unmount();
+      expect(await said()).toEqual([]);
+      expect(await lost()).toEqual([]);
+    });
+
     it("is forgotten when Retry sends it", async () => {
       single = refuse;
       const view = await board();
@@ -333,21 +393,12 @@ describe("a board edit on its way", () => {
   });
 
   it("drops what was kept when the role turns out to be a suggester's", async () => {
-    // Unreadable at first, so the board is live (W21); read again when a replayed unit lands. Only the
-    // access read is the suggester's: the command routes stay this file's.
-    const access = makeTripHandlers(detail, { myRole: "suggester" }).filter((h) => String(h.info.header).endsWith("/access"));
-    server.use(...access);
-    server.use(http.get("/api/trips/:tripId/access", () => HttpResponse.error(), { once: true }));
+    demoteLater();
     held();
     await board();
     await add();
     await waitFor(async () => expect(await keptUnits()).toHaveLength(1));
-    await outbox.enqueue(
-      `unit:${tripId}:other`,
-      { path: `/api/trips/${tripId}/commands/batch`, method: "POST", headers: {}, body: JSON.stringify({ units: [{ key: "other", commands: [] }] }) },
-      { account: "acct", family: "units", scope: tripKeys.all(tripId) },
-    );
-    act(() => void window.dispatchEvent(new Event("online")));
+    await leaveBehindAndLand();
     await waitFor(async () => expect(await keptUnits()).toEqual([]));
   });
 
