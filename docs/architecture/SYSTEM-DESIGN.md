@@ -168,7 +168,7 @@ components that fetch their own data; public playbook pages, admin, sitemap and 
 
 ### 5.3 An assistant turn
 
-One entry point, `POST /api/trips/:id/ask` → `src/server/ai/handleAskRequest.ts` → kernel in
+One entry point, `POST /api/trips/:id/ask` → `src/server/ai/handleAskRequest.ts` (a re-export facade over `src/server/ai/ask/`) → kernel in
 `src/server/assistant/` (ADR-033, ADR-043).
 
 1. **Admission** (`admission.ts`): nine ordered stages, any of which can refuse: demo trip, identify actor, cap

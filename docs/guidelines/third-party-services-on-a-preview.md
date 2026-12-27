@@ -92,7 +92,7 @@ now. Try again in a moment."*, and never the provider's own text. The real
 cause goes to the `ai.ask` log record. The rail tests assert that same constant.
 A failure in our own code gets `ASK_INTERNAL_ERROR_MESSAGE` instead, *"The
 assistant hit a problem on our side, and it has been logged."*, because telling
-someone to retry a bug is false. `isModelSideFailure` in `handleAskRequest.ts`
+someone to retry a bug is false. `isModelSideFailure` in `src/server/ai/ask/streaming.ts`
 lists the SDK error types that count as the provider's.
 
 **Manual check:**
