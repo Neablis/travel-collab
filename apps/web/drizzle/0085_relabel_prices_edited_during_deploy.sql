@@ -1,7 +1,8 @@
--- Migration 0084 again, word for word (KI-2026-12-27-b). It ran before the code that reads its event was
+-- Migration 0084 again (KI-2026-12-27-b). It ran before the code that reads its event was
 -- live, so an edit made by the old code in between wrote a stop's price back in the old currency, and a
 -- switch made then left every price behind. This finds and moves those by the same rule, with one more
 -- event for each such trip. A trip that 0084 settled, and nobody edited that way since, gets nothing.
+-- The one difference from 0084: a trip where somebody used Undo on its event is left as they put it.
 --
 -- The lock is 0084's: it holds other writers off the log, so no command takes the number this gives its event.
 LOCK TABLE events IN SHARE ROW EXCLUSIVE MODE;--> statement-breakpoint
@@ -19,7 +20,12 @@ DECLARE
   left_behind text[];
   head integer;
 BEGIN
-  FOR trip IN SELECT DISTINCT stream_id FROM events WHERE type = 'TripCurrencySet' LOOP
+  FOR trip IN
+    SELECT DISTINCT stream_id FROM events AS s WHERE type = 'TripCurrencySet' AND NOT EXISTS (
+      SELECT 1 FROM events AS repair JOIN events AS undo
+        ON undo.stream_id = repair.stream_id AND undo.origin ->> 'undoesBatchId' = repair.batch_id::text
+      WHERE repair.stream_id = s.stream_id AND repair.type = 'TripCurrencySet' AND repair.actor_id = 'system')
+  LOOP
     current_currency := 'USD';
     costs := '{}';
     follows := '{}';

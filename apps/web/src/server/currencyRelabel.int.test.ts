@@ -125,4 +125,19 @@ describe("migration 0085", () => {
     expect((await settled.stored()).cost(other)).toEqual(eur(2000));
     expect((await late.stored()).cost(priced)).toEqual(eur(900));
   });
+
+  it("leaves a trip as it is where somebody undid what 0084 did", async () => {
+    const t = await trip();
+    const hotel = await t.stop(usd(2000));
+    await t.oldSwitch("EUR");
+    await migrate();
+    await t.run({ type: "UndoLastChange" });
+    expect((await t.stored()).cost(hotel)).toEqual(usd(2000));
+    const before = await t.log();
+
+    await db.execute(sql.raw(again));
+
+    expect(await t.log()).toEqual(before);
+    expect((await t.stored()).cost(hotel)).toEqual(usd(2000));
+  });
 });
