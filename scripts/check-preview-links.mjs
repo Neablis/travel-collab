@@ -41,9 +41,10 @@ async function status(url, timeoutMs, headers) {
 
 /**
  * The failure reason for one href, or `null` when it answered 200. A request
- * with no response is retried once; a 502, 503 or 504 after each of `swapWaitsMs`.
+ * with no response is retried once; a 502, 503 or 504 after each of
+ * `swapWaitsMs`, until `retryUntil`.
  */
-async function check(href, base, { timeoutMs, headers, swapWaitsMs }) {
+async function check(href, base, { timeoutMs, headers, swapWaitsMs, retryUntil }) {
   // The check stays on the preview's own host. The sea's hrefs are
   // root-relative; an absolute one, or a protocol-relative `//host`, is a bug
   // in the sea.
@@ -52,7 +53,7 @@ async function check(href, base, { timeoutMs, headers, swapWaitsMs }) {
   const ask = async () => (await status(url, timeoutMs, headers)) ?? (await status(url, timeoutMs, headers));
   let answer = await ask();
   for (const wait of swapWaitsMs) {
-    if (!SWAPPING.has(answer)) break;
+    if (!SWAPPING.has(answer) || Date.now() >= retryUntil) break;
     await new Promise((resolve) => setTimeout(resolve, wait));
     answer = await ask();
   }
@@ -65,16 +66,18 @@ async function check(href, base, { timeoutMs, headers, swapWaitsMs }) {
  * `[{ href, reason }]` for every href that did not answer 200. The 15 s
  * default keeps a preview that answers nothing (186 hrefs, 8 at a time, two
  * tries each: about 12 min) inside what the job has left after its 30 min wait,
- * so the hrefs still get named. `headers` go to the preview only: the host check above keeps them off any other.
+ * so the hrefs still get named. A 502, 503 or 504 is asked again only in the first
+ * `retryForMs`, for the same reason: slow ones could take 26 min. `headers` go to the preview only: the host check above keeps them off any other.
  */
-export async function checkLinks({ baseUrl, hrefs, timeoutMs = 15_000, headers = {}, swapWaitsMs = [5_000, 15_000] }) {
+export async function checkLinks({ baseUrl, hrefs, timeoutMs = 15_000, headers = {}, swapWaitsMs = [5_000, 15_000], retryForMs = 10 * 60_000 }) {
   const base = new URL(baseUrl);
+  const retryUntil = Date.now() + retryForMs;
   const reasons = new Array(hrefs.length);
   let next = 0;
   async function worker() {
     while (next < hrefs.length) {
       const index = next++;
-      reasons[index] = await check(hrefs[index], base, { timeoutMs, headers, swapWaitsMs });
+      reasons[index] = await check(hrefs[index], base, { timeoutMs, headers, swapWaitsMs, retryUntil });
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, hrefs.length) }, worker));

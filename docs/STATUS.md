@@ -49,7 +49,7 @@ general setup.
 Open follow-ups from M43: KI-2026-11-01-s, -t, -u and -v; PR 660's hand-listed plural test (kept, his decision); part 5's
 untested undated trip (his call). Hand tasks for Mitchell from M56: delete the stray remote branch `claude/m56-part5-ask-show-hand-off`
 (`1449913`), and, in the old container only, the empty `/tc-orchestrator` at the filesystem root.
-Open follow-ups from M56: KI-2026-10-30-a, -b, -c, -m and -p, KI-2026-10-28-e, whether
+Open follow-ups from M56: KI-2026-10-30-b, -c, -m and -p, KI-2026-10-28-e, whether
 LocationIQ's `/v1/search` returns `name`, PR 655's unresolved CodeQL thread, and the live eval
 (his call). Open follow-ups from M55: KI-2026-10-27-e to -i, and the candidate *Claude can search
 for a cover photo* in `docs/candidates.md`. Open follow-ups from M54: KI-20261027-a to -c,

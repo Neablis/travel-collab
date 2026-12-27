@@ -20,10 +20,11 @@ const evalKey = process.env.TRAVEL_COLLAB_EVAL_KEY ?? "";
 const openrouterEvalKey = process.env.OPENROUTER_EVAL_KEY ?? "";
 // Every positional filter must name the recall eval: vitest ORs filters, so
 // `eval -- live planRetrieval.recall` would otherwise slip past without a key.
-// `-c <file>` and `--exclude <glob>` are skipped with their values, which are not filters.
+// These flags are skipped with their values, which are not filters.
+const VALUED = ["-c", "--config", "--exclude", "-t", "--testNamePattern", "--reporter"];
 const filters = process.argv.slice(2).filter((arg, i, all) => {
   if (arg.startsWith("-") || arg === "run" || arg === "list") return false;
-  return !["-c", "--config", "--exclude"].includes(all[i - 1] ?? "");
+  return !VALUED.includes(all[i - 1] ?? "");
 });
 const recallOnly = filters.length > 0 && filters.every((arg) => arg.includes("planRetrieval.recall"));
 // The live set alone unless a file is named: the two retrieval gates refuse to run
@@ -32,8 +33,9 @@ const recallOnly = filters.length > 0 && filters.every((arg) => arg.includes("pl
 // as in `pnpm --filter web eval -- live.eval`, for no filter at all.
 const named = filters.length > 0 ? filters : ["src/server/ai/eval/live.eval.ts"];
 const evalFiles = globSync("src/**/*.eval.ts", { cwd: __dirname }).filter((file) =>
-  named.some((filter) => path.resolve(__dirname, file).includes(filter)),
+  named.some((filter) => path.resolve(__dirname, file).includes(filter.replace(/^\.\//, ""))),
 );
+if (evalFiles.length === 0) throw new Error(`No eval file matches ${named.join(", ")}.`);
 if (process.env.EVAL_BAKEOFF === "1" && !openrouterEvalKey) {
   throw new Error("OPENROUTER_EVAL_KEY is not set. The bake-off spends on OpenRouter and uses its own key, never the app's.");
 }

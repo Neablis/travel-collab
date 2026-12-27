@@ -62,6 +62,13 @@ test("asks again when the box is still swapping the app in (502, 503, 504), and 
   assert.deepEqual(Object.fromEntries(preview.hits), { "/swap": 3, "/down": 3, "/broken": 1 });
 });
 
+test("stops asking again once its time for that is spent, so a slow swap still names every href", async (t) => {
+  const preview = await stubPreview({ "/swap": [503, 200] });
+  t.after(preview.close);
+  const failures = await checkLinks({ baseUrl: preview.baseUrl, hrefs: ["/swap"], swapWaitsMs: [1], retryForMs: 0 });
+  assert.deepEqual(failures, [{ href: "/swap", reason: "HTTP 503" }]);
+});
+
 test("counts a redirect as a failure, even one that ends on a 200", async (t) => {
   // A redirect to a sign-in page is a 302, so a followed one could read as a pass.
   const preview = await stubPreview({ "/ok": 200, "/moved": 302 });

@@ -6,4 +6,4 @@
 - **Suggested fix:** print the plan (candidates, cases, repeats, estimated dollars against `EVAL_MAX_USD`) on every run and gate only the sending on `EVAL_CONFIRM`, so the approval Mitchell gives names what will run.
 - **Cross-reference:** M68 part 8 (PR 855), part 12 (PR 860); decision 18 (every paid eval run is asked of Mitchell first).
 - **First noted:** 2026-12-13, M68 part 0 close-prep.
-- **Resolved:** 2026-12-27, found already fixed in PR 868: `live.eval.ts` prints the plan before any guard, and an unconfirmed run always collects one free test, without which vitest skipped the file and printed nothing. Checked by reading; the eval was not run.
+- **Resolved:** 2026-12-27, found already fixed in PR 868: `live.eval.ts` prints the plan before any of its own guards (a missing key still stops the run in `vitest.eval.config.ts`, with no plan), and an unconfirmed run always collects one free test, without which vitest skipped the file and printed nothing. Checked by reading; the eval was not run.

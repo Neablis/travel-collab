@@ -104,7 +104,8 @@ revalidated with `If-Modified-Since`; a `304` moves `expires_at` to the new `Exp
 keeps the payload. A failed call **serves the expired row** if one exists, with its own
 older as-of (decision 7 makes that honest), and only answers `unavailable` when there is no
 row at all. Rows are overwritten, never swept: the count is bounded by distinct rounded
-points across all trips. Two instances missing the same key at once both fetch; at this
+points across all trips. (World place search, added later, has a key per typed query, so
+its ended rows are swept: KI-2026-10-30-a.) Two instances missing the same key at once both fetch; at this
 scale that is cheaper than a lease. **Not event-sourced** — Invariant 1 scopes the log to
 planning.
 
