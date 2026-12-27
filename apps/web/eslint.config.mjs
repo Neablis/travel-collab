@@ -672,6 +672,15 @@ export default [
     },
   },
   {
+    // THE `.well-known` ROUTES. They read `src/server`, as the comment on the wall
+    // above says, and like every other exempt file outside `src/server` and
+    // `src/app/api` they still may not reach the domain or build Auth.js.
+    files: ["src/app/.well-known/**/route.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: exemptWallPatterns }],
+    },
+  },
+  {
     // THE ELEMENT WALL (design-system.md): text, controls, and tables render
     // through components/ui primitives; no inline styles. Enumerated inline-
     // style exceptions (drag opacity, map container, computed timeline/calendar

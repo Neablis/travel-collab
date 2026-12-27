@@ -248,6 +248,23 @@ expectRejectedBy(
   "another route under src/app/m gets no exemption (the glob must not widen to m/**)",
 );
 
+// The `.well-known` routes: the same shell, and the same two refusals (KI-2026-11-30-e).
+const WELL_KNOWN = "src/app/.well-known/api-catalog/route.ts";
+expectClean(
+  await lintFixture("well_known_server", `import "@/server/oauth/metadata";${FIXTURE_BODY}`, { file: WELL_KNOWN }),
+  "a .well-known route may import @/server/* (the exemption is open)",
+);
+expectRejectedBy(
+  await lintFixture("well_known_domain", `import "@tc/domain";${FIXTURE_BODY}`, { file: WELL_KNOWN }),
+  "no-restricted-imports",
+  "a .well-known route still may not import @tc/domain",
+);
+expectRejectedBy(
+  await lintFixture("well_known_authconfig", `import "@/lib/authConfig";${FIXTURE_BODY}`, { file: WELL_KNOWN }),
+  "no-restricted-imports",
+  "a .well-known route still may not build an Auth.js instance",
+);
+
 // THE PLAYBOOKS PAGE EXEMPTION (SEO pass, D5), proven to be exactly the page
 // files under `app/playbooks` (`(app)/playbooks` until the live/cached split).
 // Open for a page; shut for the domain and authConfig; shut for a non-page

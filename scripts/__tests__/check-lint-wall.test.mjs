@@ -175,9 +175,9 @@ test("passes against the checked-in config, and every rejection names the rule t
   // w.fetch`, a cast `(window as X).fetch`, an aliased `sendBeacon`, `window.XMLHttpRequest`,
   // `globalThis.WebSocket`), which the receiver-named rule it replaced could not see.
   //
-  // **100 → 101 on 2026-12-22**: the fetch wall's `lib/linkPreview.ts` exemption now
+  // **100 → 104 on 2026-12-22**: the fetch wall's `lib/linkPreview.ts` exemption now
   // checks the `server-only` import it rests on (PR 896 review).
-  assert.equal(stdout.trim().split("\n").length, 101,`the wall's assertion count changed:\n${stdout}`);
+  assert.equal(stdout.trim().split("\n").length, 104,`the wall's assertion count changed:\n${stdout}`);
 });
 
 // THE REGRESSION THIS ENTRY EXISTS FOR. Both fixtures below trip a second, unrelated rule
