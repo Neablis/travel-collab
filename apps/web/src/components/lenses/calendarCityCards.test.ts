@@ -51,6 +51,15 @@ const crew = (n: number): TripDetail["members"] =>
 const SOLO = crew(1);
 
 describe("calendarCityCards", () => {
+  it("sums a card's stops per currency, never two in one number", () => {
+    const euro = { ...stop("b", "Tokyo", null, 500), cost: { amountMinor: 500, currency: "EUR" } };
+    const { day, activities } = dayOf([stop("a", "Tokyo", null, 1000), euro]);
+    expect(calendarCityCards(day, activities, crew(2))[0]!.costs).toEqual([
+      { amountMinor: 1000, currency: "EUR" },
+      { amountMinor: 2000, currency: "USD" },
+    ]);
+  });
+
   it("summarises a single-city day as one card", () => {
     const { day, activities } = dayOf([
       stop("a", "Tokyo", { start: "09:00", end: "11:00" }, 1000),
@@ -63,7 +72,7 @@ describe("calendarCityCards", () => {
         stops: 2,
         // What a drag of the card moves (M41 D2), in the day's order.
         activityIds: ["a", "b"],
-        costMinor: 1500,
+        costs: [{ amountMinor: 1500, currency: "USD" }],
         window: { start: "09:00", end: "14:30" },
         span: { from: expect.closeTo(0.125, 3), to: expect.closeTo(0.469, 3) },
         firstStart: "09:00",
@@ -257,7 +266,7 @@ describe("calendarCityCards", () => {
     // Zero and "unpriced" are different answers; a card showing $0.00 for a day
     // nobody has costed would be a fabricated one.
     const { day, activities } = dayOf([stop("a", "Tokyo", { start: "09:00", end: "10:00" })]);
-    expect(calendarCityCards(day, activities, SOLO)[0]!.costMinor).toBeNull();
+    expect(calendarCityCards(day, activities, SOLO)[0]!.costs).toBeNull();
   });
 
   it("sums only the priced stops when a group is partly costed", () => {
@@ -265,7 +274,7 @@ describe("calendarCityCards", () => {
       stop("a", "Tokyo", { start: "09:00", end: "10:00" }, 700),
       stop("b", "Tokyo", { start: "11:00", end: "12:00" }),
     ]);
-    expect(calendarCityCards(day, activities, SOLO)[0]!.costMinor).toBe(700);
+    expect(calendarCityCards(day, activities, SOLO)[0]!.costs).toEqual([{ amountMinor: 700, currency: "USD" }]);
   });
 
   it("prices each stop per person — times who is in it, or times everyone when nobody is (ADR-060)", () => {
@@ -273,14 +282,14 @@ describe("calendarCityCards", () => {
     const two = { ...stop("b", "Tokyo", { start: "11:00", end: "12:00" }, 300), participants: ["u1", "u2"] };
     const { day, activities } = dayOf([everyone, two]);
     // 700 × 3 members + 300 × 2 picked. The raw prices would be 1000.
-    expect(calendarCityCards(day, activities, crew(3))[0]!.costMinor).toBe(2_700);
+    expect(calendarCityCards(day, activities, crew(3))[0]!.costs).toEqual([{ amountMinor: 2_700, currency: "USD" }]);
   });
 
   it("prices a stop nobody picked for the travellers, not every member (travellers spec D1)", () => {
     const everyone = stop("a", "Tokyo", { start: "09:00", end: "10:00" }, 700);
     const { day, activities } = dayOf([everyone]);
     const adviser = crew(3).map((m) => (m.userId === "u3" ? { ...m, travelling: false } : m));
-    expect(calendarCityCards(day, activities, adviser)[0]!.costMinor).toBe(1_400);
+    expect(calendarCityCards(day, activities, adviser)[0]!.costs).toEqual([{ amountMinor: 1_400, currency: "USD" }]);
   });
 
   // Round the houses three times now, so the whole arc is worth keeping.
@@ -316,13 +325,13 @@ describe("calendarCityCards", () => {
 
     const cards = calendarCityCards(day, activities, SOLO);
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toMatchObject({ city: "Rome", stops: 2, costMinor: 1500 });
+    expect(cards[0]).toMatchObject({ city: "Rome", stops: 2, costs: [{ amountMinor: 1500, currency: "USD" }] });
     // The bucket keeps its own count, cost and window rather than donating them
     // to a city it was never in.
     expect(cards[1]).toMatchObject({
       city: null,
       stops: 1,
-      costMinor: 250,
+      costs: [{ amountMinor: 250, currency: "USD" }],
       window: { start: "17:00", end: "17:30" },
     });
   });

@@ -98,6 +98,16 @@ describe("previewContext — the fixed widget set (D5) reads the preview", () =>
     expect(inlineText("cost")).toBe("$1,234.50");
   });
 
+  it("cost: what is priced in other currencies beside it, and alone when nothing is in the trip's own", () => {
+    const costOf = (over: Partial<TripPreview>) => {
+      const out = rendered(renderMacro(previewContext({ ...preview, ...over }, TODAY), "cost", {}));
+      return out.kind === "inline" ? textOf(out.segs) : out.kind;
+    };
+    const otherCosts = [{ amountMinor: 5000, currency: "EUR" }];
+    expect(costOf({ otherCosts })).toBe("$1,234.50 + €50.00");
+    expect(costOf({ otherCosts, total: { amountMinor: 0, currency: "USD" } })).toBe("€50.00");
+  });
+
   it("names the people by the preview's names, in join order, with no user id", () => {
     expect(ctx.trip?.members.map((m) => m.userId)).toEqual(["p0", "p1", "p2"]);
     expect(ctx.people).toEqual({ p0: "Mitchell", p1: "Priya", p2: "Sam" });

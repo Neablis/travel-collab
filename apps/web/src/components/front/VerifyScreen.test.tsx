@@ -10,7 +10,7 @@ import type { CodeCheck, PasskeyCheck } from "@/lib/mfaClient";
 
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
-const signOutMock = vi.fn();
+const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ url: "/" }));
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
 
 // Sign-out must go through `signOutHere`, which wipes the device copy first
@@ -35,7 +35,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   replace.mockReset();
-  signOutMock.mockReset();
+  signOutMock.mockReset().mockResolvedValue({ url: "/" });
   check.mockReset();
   checkCode.mockReset();
 });
@@ -125,19 +125,15 @@ describe("VerifyScreen", () => {
     check.mockResolvedValue("cancelled");
     render(<VerifyScreen callbackUrl="/home" />);
     await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    await waitFor(() => expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" }));
+    await waitFor(() => expect(signOutMock).toHaveBeenCalledWith({ redirect: false, callbackUrl: "/" }));
   });
 
-  it("empties the trips kept on this device before it signs out", async () => {
+  it("empties the trips kept on this device as it signs out", async () => {
     const adapter = await keepATripOnDevice();
-    let keptAtSignOut: string[] | null = null;
-    signOutMock.mockImplementation(async () => {
-      keptAtSignOut = await adapter.keys();
-    });
     check.mockResolvedValue("cancelled");
     render(<VerifyScreen callbackUrl="/home" />);
     await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    await waitFor(() => expect(keptAtSignOut).toEqual([]));
+    await waitFor(async () => expect(await adapter.keys()).toEqual([]));
   });
 
   describe("with a code", () => {

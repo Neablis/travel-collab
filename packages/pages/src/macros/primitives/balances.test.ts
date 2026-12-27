@@ -110,7 +110,8 @@ describe("cost.balances — Who owes what", () => {
     const trip = tripOf();
     expect(renderMacro(ctx(trip), "cost.balances", {}).status).toBe("empty");
     price(trip, 0, 0, { amountMinor: 5000, currency: "EUR" }, [], "u-ana");
-    expect(renderMacro(ctx(trip), "cost.balances", {})).toEqual({ status: "empty", because: "only priced in other currencies: €50.00" });
+    // €50 for each of the three going, as every total counts it.
+    expect(renderMacro(ctx(trip), "cost.balances", {})).toEqual({ status: "empty", because: "only priced in other currencies: €150.00" });
   });
 
   it("narrows to the stops its filters select, as every cost widget does", () => {

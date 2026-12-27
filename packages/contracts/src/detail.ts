@@ -89,6 +89,12 @@ export type ActivityViewCoversSnapshot = AssertTrue<
   Exact<keyof ActivitySnapshot, Exclude<keyof ActivityView, "activityId" | "addedBy">>
 >;
 
+/**
+ * What a total leaves out: the sum in each currency other than the trip's (`splitByCurrency`), never
+ * converted. Absent when there is none, so a stored document from before it reads the same.
+ */
+export const OtherCosts = z.array(Money).optional().describe("What is priced in other currencies, one sum each. Not part of the total beside it.");
+
 // The board read model: one document per trip, conflicts included.
 export const TripDetail = z.object({
   tripId: z.string().guid(),
@@ -118,7 +124,8 @@ export const TripDetail = z.object({
       dayId: z.string().guid(),
       activityIds: z.array(z.string().guid()),
       date: z.string().nullable(),        // M3
-      costSubtotal: z.number().int(),     // M4 (minor units)
+      costSubtotal: z.number().int(),     // M4 (minor units), of the trip's currency only
+      otherCosts: OtherCosts,
     }),
   ),
   backlog: z.array(z.string().guid()),
@@ -132,8 +139,11 @@ export const TripDetail = z.object({
   conflicts: z.array(Conflict),
   dismissedConflictIds: z.array(z.string()), // sorted; ids are content-derived
   createdAt: z.string(), // ISO 8601, from the first envelope
+  // Of the trip's currency only, as `costSubtotal` is; the budget is held against `tripCostTotal`.
   unscheduledCostSubtotal: z.number().int(),
+  unscheduledOtherCosts: OtherCosts,
   tripCostTotal: z.number().int(),
+  otherCosts: OtherCosts,
   budgetRemaining: z.number().int().nullable(), // budget − total, null if no budget (may be negative)
 });
 export type TripDetail = z.infer<typeof TripDetail>;

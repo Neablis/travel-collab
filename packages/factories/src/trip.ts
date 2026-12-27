@@ -200,6 +200,7 @@ export const tripDetailFactory = Factory.define<TripDetail, TripTransient>(
 
     afterBuild((trip) => {
       const { dayCostSubtotals, unscheduledCostSubtotal, tripCostTotal } = rollupCosts(trip, travellerIds(trip.members).length);
+      // One currency for every stop it builds, so there is nothing in another to list.
       trip.days = trip.days.map((day, i) => ({ ...day, costSubtotal: dayCostSubtotals[i] ?? 0 }));
       trip.unscheduledCostSubtotal = unscheduledCostSubtotal;
       trip.tripCostTotal = tripCostTotal;

@@ -368,8 +368,9 @@ clearing the column.** The Vercel `admin-console` flag that once gave a
 no-deploy switch went with the Flags service.
 
 **`AI_LIVE` must never be set in a deployment.** It is a local/CI-only escape
-hatch inside `aiLive()` that short-circuits the flag entirely, and it logs a
-warning every time it decides a turn in a deployment. In Coolify leave it unset
+hatch inside `aiLive()` that short-circuits the flag. In a deployment it can
+only turn the real model off: `true` is ignored there, and either value logs a
+warning on every turn (KI-24). In Coolify leave it unset
 so `FLAG_AI_LIVE` stays the sole source of truth.
 
 ## Which models the assistant runs, and paying for them

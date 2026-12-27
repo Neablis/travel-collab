@@ -183,3 +183,41 @@ describe("attachAccount: the retention sweep (D3)", () => {
     await deviceStore();
   });
 });
+
+// KI-2026-12-21: two tabs of one browser share the copy, and each keeps its own idea of whose it is.
+describe("a tab left on an account another tab replaced", () => {
+  const other = () => new BroadcastChannel("tc-device-account");
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("never answers from the next account's copy, told or not", async () => {
+    const adapter = memoryAdapter();
+    const mine = await openDeviceStore("acct-a", adapter);
+    const theirs = await openDeviceStore("acct-b", adapter);
+    await theirs.write(tripKeys.detail(TRIP), endingOn(TRIP));
+    expect(await theirs.read(tripKeys.detail(TRIP))).not.toBeNull();
+    expect(await mine.read(tripKeys.detail(TRIP))).toBeNull();
+  });
+
+  it.each([null, "acct-b"])("lets go of its copy and goes to Home when told of %s", async (account) => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { assign });
+    attachAccount("acct-a", (key) => openDeviceStore(key, memoryAdapter()));
+    const tab = other();
+    tab.postMessage({ account });
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/home"));
+    expect(await deviceStore()).toBeNull();
+    tab.close();
+  });
+
+  it("stays when another tab opens the same account", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { assign });
+    attachAccount("acct-a", (key) => openDeviceStore(key, memoryAdapter()));
+    const tab = other();
+    tab.postMessage({ account: "acct-a" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(assign).not.toHaveBeenCalled();
+    expect(await deviceStore()).not.toBeNull();
+    tab.close();
+  });
+});

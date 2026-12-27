@@ -326,6 +326,13 @@ let nextOrder = 0;
 // Per key and part, the latest-sent write that has landed: a write that fails after
 // one sent later than it landed is already out of date, however late it answers.
 const confirmedOrder = new Map<CacheKey, Map<string, number>>();
+// Per target and field, the write made last, sent or held.
+const newest = new Map<string, number>();
+/** What a queueable write changes, as `newest` names it; the revision it was typed on is not a change. */
+const changes = (key: string, body: unknown): string[] =>
+  Object.keys((typeof body === "string" && parseBody(body)) || {})
+    .filter((field) => field !== "expectedUpdatedAt")
+    .map((field) => `${key} ${field}`);
 const failureListeners = new Set<() => void>();
 // The optimistic writes still waiting for their answer, by `order`: the save light counts them as saving.
 const unanswered = new Set<number>();
@@ -511,11 +518,14 @@ function mergeSent(current: unknown, sent: unknown): unknown {
 }
 
 const IDEMPOTENCY_KEY = "Idempotency-Key";
+/** Whose words a replayed write carries: the server refuses them under any other session (`wrongAccount`). */
+const EXPECTED_ACCOUNT = "X-Expected-Account";
 
 // `crypto.randomUUID` exists only in a secure context, and a preview opened by a LAN
 // address over plain http is not one: there a write that threw here would never be sent.
 // `getRandomValues` is available everywhere, so it is the fallback.
-function mint(): string {
+/** A new `Idempotency-Key`, in the shape a board unit's key must have (`CommandUnitKey`). */
+export function mint(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -558,10 +568,16 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
   // Missing before iOS 16, where a read waits as long as the browser does.
   if (!isWrite && init.signal === undefined && typeof AbortSignal.timeout === "function") init.signal = AbortSignal.timeout(READ_WAIT_MS);
-  // The board's units carry the queue's own key (ADR-066), or none by design.
+  // The board's units carry the queue's own key (ADR-066), and `apiClient` mints one for a command sent outside it.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
   const holdable = isWrite && options.keepalive === undefined && !options.replay;
+  // Taken before the write can be held: one held is newer than one still on its way.
+  const order = ++nextOrder;
+  const madeBy = attachedAccount();
+  const key = options.target?.[0];
+  const changed = isWrite && key !== undefined ? changes(key, init.body) : [];
+  for (const change of changed) newest.set(change, order);
   let mode = holdable ? heldBy(options) : null;
   // Until the queue has been read from the device, "nothing is waiting" is not known.
   let unread = false;
@@ -574,7 +590,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   }
   if (mode !== null) await hold({ path, ...init }, options, mode, unread);
   // An unload flush goes past whatever is queued: the queued words are told, so they are not sent over it.
-  const key = options.target?.[0];
   if (options.keepalive !== undefined && key !== undefined && options.lineage !== undefined && typeof init.body === "string") {
     void outbox.passed(key, options.lineage, init.body);
   }
@@ -583,7 +598,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   // anything to roll back that would need one.
   const optimistic = isWrite && options.optimistic !== false && affects.length > 0 && options.keepalive !== true;
   const sent = optimistic ? sentFields(init.body) : undefined;
-  const order = ++nextOrder;
   // Applied BEFORE the scope opens: `beginWrite` clears the scope's entries, and
   // an entry with a layer on it is kept (and cleared once the layer settles), so
   // the layer must exist first.
@@ -622,6 +636,14 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     write?.rollback();
     if (write) {
       recordFailure({ path, ...init }, options, networkError(err).error.message, order, null);
+    }
+    // Nothing reached the server, or its answer was lost: a dead or captive Wi-Fi, which the browser calls
+    // online, or a signal that went meanwhile. A write the table queues waits as if sent with no signal, unless a newer one has changed the same thing since:
+    // that one stands, and this would be sent over it. It may have landed with its answer lost, which
+    // sending it again is safe for: the server knows its key, or its words name their revision.
+    if (holdable && attachedAccount() === madeBy && changed.every((change) => newest.get(change) === order)) {
+      const queueing = writeModeFor(options.family, options.target ?? []);
+      if (queueing?.mode === "queue") await hold({ path, ...init }, options, queueing);
     }
     throw err;
   } finally {
@@ -747,7 +769,7 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     const account = await sessionAccount();
     if (account === null || account !== entry.account) return { kind: "retry" };
     const res = await send(
-      { path, method, headers, body },
+      { path, method, headers: { ...headers, [EXPECTED_ACCOUNT]: account }, body },
       // The key is already on `headers` and is kept: a write that did land before the signal dropped is not made twice.
       { family: entry.family as Family, optimistic: false, reason: OPT_OUT_REASON.NO_CACHED_READ, scope: entry.scope, replay: true },
     );

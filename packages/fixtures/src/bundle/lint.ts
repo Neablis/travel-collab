@@ -237,7 +237,8 @@ function lintTrip(bundleId: string, trip: BundleTrip): Finding[] {
   }
 
   const all = [...trip.days.flatMap((d) => d.stops), ...trip.backlog];
-  const { total } = totalMinor(all);
+  // Only what is in the budget's currency counts against it, as on the board.
+  const { total } = totalMinor(all.filter((stop) => stop.cost?.currency === trip.budget?.currency));
   if (trip.budget && total > trip.budget.amountMinor) {
     // Not an error either — an over-budget trip is a real state the board is
     // built to show, and `@tc/factories` has a scenario for it. Said out loud

@@ -6,9 +6,8 @@ import { blockOf } from "../../registry-types";
 import type { SpendBreakdownBy, SpendBreakdownPayload, SpendBreakdownSlice } from "../../chartPayloads";
 import { ok, empty, needsTrip, type MacroResult } from "../../result";
 import { filterInputs, filterParams, withoutWithheld } from "../../filters";
-import { costOfStops, datesLabel, narrow, type Narrowed, type SelectedStop } from "../../select";
+import { costOfStops, datesLabel, narrow, otherCostText, type Narrowed, type SelectedStop } from "../../select";
 import { dayLabel, formatMoney } from "../../format";
-import { collapseKind } from "../../kinds";
 import { KIND_LABEL, TAG_LABEL } from "../../enumLabels";
 import { SPEND_SERIES, SPEND_SERIES_LABEL, seriesOf } from "./spendSeries";
 import { apportionPercents, shareLabel } from "../../shares";
@@ -109,11 +108,10 @@ function slicesOf<K extends string>(
   label: (key: K) => string,
   belongs: (stop: SelectedStop, key: K) => boolean,
   charted: readonly SelectedStop[],
-  currency: string,
-  members: TripDetail["members"],
+  trip: TripDetail,
   guests: readonly Guest[],
 ): SpendBreakdownSlice<K>[] {
-  const amounts = keys.map((key) => costOfStops(charted.filter((s) => belongs(s, key)), members, guests));
+  const amounts = keys.map((key) => costOfStops(charted.filter((s) => belongs(s, key)), trip, guests));
   // The caller returns `empty()` before a zero total reaches here.
   const percents = apportionPercents(amounts)!;
   return keys.map((key, i) => {
@@ -122,7 +120,7 @@ function slicesOf<K extends string>(
       key,
       label: label(key),
       amountMinor,
-      amount: amountMinor === 0 ? null : formatMoney(amountMinor, currency),
+      amount: amountMinor === 0 ? null : formatMoney(amountMinor, trip.currency),
       share: shareLabel(amountMinor, percents[i]!),
     };
   });
@@ -167,12 +165,9 @@ export const costBreakdown: MacroDef<CostBreakdownParams, SpendBreakdownPayload>
     const { stops } = selection.value;
 
     const charted = stops.filter((s) => s.activity.cost?.currency === trip.currency);
-    const otherCurrencies = stops.flatMap((s) =>
-      s.activity.cost && s.activity.cost.currency !== trip.currency ? [s.activity.cost] : [],
-    );
-    const others = collapseKind("money", otherCurrencies, { currency: trip.currency });
+    const others = otherCostText(stops, trip, guests ?? []);
 
-    const total = costOfStops(charted, trip.members, guests ?? []);
+    const total = costOfStops(charted, trip, guests ?? []);
     if (total === 0) return others === null ? empty() : empty(`only priced in other currencies: ${others}`);
 
     const title = titleOf(by, selection.value);
@@ -189,10 +184,10 @@ export const costBreakdown: MacroDef<CostBreakdownParams, SpendBreakdownPayload>
       slices.filter((s) => s.amount !== null).map((s) => `${s.label} ${s.amount} (${s.share})`).join(", ") + ".";
 
     if (by === "tag") {
-      const slices = slicesOf(SPEND_SERIES, (key) => SPEND_SERIES_LABEL[key], (s, key) => seriesOf(s) === key, charted, trip.currency, trip.members, guests ?? []);
+      const slices = slicesOf(SPEND_SERIES, (key) => SPEND_SERIES_LABEL[key], (s, key) => seriesOf(s) === key, charted, trip, guests ?? []);
       return ok({ ...common, by, slices, summary: sentence(slices) });
     }
-    const slices = slicesOf(ActivityKind.options, (key) => KIND_LABEL[key], (s, key) => s.activity.kind === key, charted, trip.currency, trip.members, guests ?? []);
+    const slices = slicesOf(ActivityKind.options, (key) => KIND_LABEL[key], (s, key) => s.activity.kind === key, charted, trip, guests ?? []);
     return ok({ ...common, by, slices, summary: sentence(slices) });
   },
   render: blockOf,

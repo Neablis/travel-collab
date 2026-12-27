@@ -330,7 +330,6 @@
   "packages/domain/src/trip/conflicts.ts::detectConflicts",
   "packages/domain/src/trip/conflicts.ts::haversineKm",
   "packages/domain/src/trip/conflicts.ts::windowsOverlap",
-  "packages/domain/src/trip/costs.ts::rollupCosts",
   "packages/domain/src/trip/dates.ts::daySpan",
   "packages/domain/src/trip/dates.ts::deriveDayDates",
   "packages/domain/src/trip/decide.ts::decideCreateTrip",

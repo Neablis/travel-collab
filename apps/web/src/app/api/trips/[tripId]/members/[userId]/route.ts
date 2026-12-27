@@ -7,6 +7,7 @@ import { listInvites, type AccessError } from "@/server/access/invites";
 import { changeRole, setTravelling } from "@/server/access/travellers";
 import { getTripDetail } from "@/server/projections";
 import { db } from "@/server/db/client";
+import { writeOnce } from "@/server/repeatedWrite";
 import { accountCan } from "@/server/entitlements/resolver";
 
 /**
@@ -21,7 +22,7 @@ import { accountCan } from "@/server/entitlements/resolver";
  * `packages/contracts` moved for it (AGENTS.md invariant 5).
  */
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ tripId: string; userId: string }> },
 ) {
   const { tripId, userId } = await params;
@@ -40,25 +41,31 @@ export async function DELETE(
     return Response.json({ error: "not-found" }, { status: 404 });
   }
 
-  const outcome = await removeMember(tripId, userId, projected.members);
-  if (outcome === "owner") {
-    // 409, not 403: the caller IS allowed to manage this trip's members — this
-    // particular member is the one that cannot be expressed as a membership
-    // row at all (it comes from the planning log). A 403 would read as "you
-    // are not allowed", which would send an owner looking for a permission
-    // they can grant themselves.
-    return Response.json({ error: "The trip's owner cannot be removed." }, { status: 409 });
-  }
-  if (outcome === "not-a-member") {
-    // Deliberately NOT idempotent-200, where the sibling invite revoke is.
-    // Revoking an invite twice still has a row to report back; removing a
-    // member who was never here has nothing to describe, and reporting success
-    // for it would make a typo'd user id look like a completed removal —
-    // exactly the false confidence that lets a stray row survive.
-    return Response.json({ error: "That person is not a member of this trip." }, { status: 404 });
-  }
+  // Asked for again on a repeat rather than kept: the people are shown as they are now, and an owner's
+  // answer carries invite tokens, which have no business in a store of old answers.
+  const people = async () => Response.json({ access: await accessView(tripId, access, projected.members) });
+  const remove = async () => {
+    const outcome = await removeMember(tripId, userId, projected.members);
+    if (outcome === "owner") {
+      // 409, not 403: the caller IS allowed to manage this trip's members — this
+      // particular member is the one that cannot be expressed as a membership
+      // row at all (it comes from the planning log). A 403 would read as "you
+      // are not allowed", which would send an owner looking for a permission
+      // they can grant themselves.
+      return Response.json({ error: "The trip's owner cannot be removed." }, { status: 409 });
+    }
+    if (outcome === "not-a-member") {
+      // Deliberately NOT idempotent-200, where the sibling invite revoke is.
+      // Revoking an invite twice still has a row to report back; removing a
+      // member who was never here has nothing to describe, and reporting success
+      // for it would make a typo'd user id look like a completed removal —
+      // exactly the false confidence that lets a stray row survive.
+      return Response.json({ error: "That person is not a member of this trip." }, { status: 404 });
+    }
 
-  return Response.json({ access: await accessView(tripId, access, projected.members) });
+    return null;
+  };
+  return writeOnce(request, access.userId, null, remove, people);
 }
 
 // Both strict, so a body naming both fields matches neither and is a 400.
@@ -92,20 +99,27 @@ export async function PATCH(
   const body = PatchBody.safeParse(await request.json().catch(() => null));
   if (!body.success) return Response.json({ error: "invalid-member-change" }, { status: 400 });
 
-  const result =
-    "travelling" in body.data
-      ? await setTravelling(tripId, access.userId, userId, body.data.travelling)
-      : await changeRole(tripId, access.userId, userId, body.data.role);
-  if (!result.ok) {
-    return Response.json(
-      { error: result.error.message, code: result.error.code },
-      { status: REFUSAL_STATUS[result.error.code] },
-    );
-  }
-
-  const projected = await getTripDetail(tripId);
-  if (projected === null) return Response.json({ error: "not-found" }, { status: 404 });
-  return Response.json({ access: await accessView(tripId, access, projected.members) });
+  const change = body.data;
+  // As in DELETE: never kept, always the people as they are now.
+  const people = async () => {
+    const projected = await getTripDetail(tripId);
+    if (projected === null) return Response.json({ error: "not-found" }, { status: 404 });
+    return Response.json({ access: await accessView(tripId, access, projected.members) });
+  };
+  const apply = async () => {
+    const result =
+      "travelling" in change
+        ? await setTravelling(tripId, access.userId, userId, change.travelling)
+        : await changeRole(tripId, access.userId, userId, change.role);
+    if (!result.ok) {
+      return Response.json(
+        { error: result.error.message, code: result.error.code },
+        { status: REFUSAL_STATUS[result.error.code] },
+      );
+    }
+    return null;
+  };
+  return writeOnce(request, access.userId, change, apply, people);
 }
 
 /**

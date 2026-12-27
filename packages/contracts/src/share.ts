@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ActivityView } from "./detail.ts";
+import { ActivityView, OtherCosts } from "./detail.ts";
 import { Money } from "./money.ts";
 
 // Pinned read-only shares (M11 link 4, ADR-027).
@@ -68,12 +68,16 @@ export const SharedTripView = z.object({
       activityIds: z.array(z.string().guid()),
       date: z.string().nullable(),
       costSubtotal: z.number().int(),
+      otherCosts: OtherCosts,
     }),
   ),
   backlog: z.array(z.string().guid()),
   activities: z.record(z.string(), ActivityView),
   unscheduledCostSubtotal: z.number().int(),
   tripCostTotal: z.number().int(),
+  // As on `TripDetail`: what is priced in other currencies.
+  unscheduledOtherCosts: OtherCosts,
+  otherCosts: OtherCosts,
   // 0 is real: the owner can be not travelling (travellers spec D5). A stop
   // nobody picked is then priced at zero (2026-10-25) — the page says so.
   travellerCount: z.number().int().nonnegative(),

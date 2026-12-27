@@ -98,6 +98,14 @@ describe("SharedTripScreen", () => {
     expect(screen.getByText("2 days")).toBeTruthy();
   });
 
+  it("says what other currencies come to beside the trip's and the day's total", async () => {
+    const otherCosts = [{ amountMinor: 5000, currency: "EUR" }];
+    const [first, second] = view().days as [SharedTripView["days"][number], SharedTripView["days"][number]];
+    fetchSharedTripMock.mockResolvedValue({ ok: true, value: view({ otherCosts, days: [{ ...first, otherCosts }, second] }) });
+    render(<SharedTripScreen token="tok" />);
+    expect(await screen.findAllByText("$45.00 + €50.00")).toHaveLength(2);
+  });
+
   // Travellers spec D5 and W14: the owner can be not travelling, and since
   // 2026-10-25 (KI-2026-10-05-e) a stop nobody picked is then priced at zero.
   // A bare "0 travellers" would leave a board of zeros unexplained.

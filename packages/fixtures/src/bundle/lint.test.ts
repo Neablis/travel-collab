@@ -176,6 +176,18 @@ describe("lintBundle", () => {
     expect(unpriced.every((m) => m.startsWith("warning"))).toBe(true);
   });
 
+  it("holds a budget against the stops in its own currency only", () => {
+    const opening = (currency: string) =>
+      messages(bundleWith({
+        trips: [{
+          key: "mixed", name: "Mixed", budget: { amountMinor: 1_000, currency: "USD" }, backlog: [],
+          days: [{ stops: [stop({ cost: { amountMinor: 900, currency: "USD" } }), stop({ title: "Later", timeWindow: { start: "20:00", end: "21:00" }, cost: { amountMinor: 900, currency } })] }],
+        }],
+      }));
+    expect(opening("USD")).toContainEqual(expect.stringContaining("over budget"));
+    expect(opening("EUR")).not.toContainEqual(expect.stringContaining("over budget"));
+  });
+
   it("refuses a backlog item with a time window, and warns about an empty day", () => {
     const trip = {
       key: "a-trip",

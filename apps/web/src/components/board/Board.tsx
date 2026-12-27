@@ -1051,7 +1051,6 @@ export function Board({
               overlaps={overlapsByActivity}
               overlapPartners={overlapPartners}
               axis={axis}
-              currency={trip.currency}
               accent={accents[index]?.tint ?? "neutral"}
               onEditActivity={openEdit}
               onRemoveActivity={callbacks.onRemoveActivity}
@@ -1156,7 +1155,6 @@ export function Board({
                 day={day}
                 suggestions={suggestions}
                 axis={axis}
-                currency={trip.currency}
                 fullWidth={oneDay}
               />
             );

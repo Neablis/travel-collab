@@ -33,7 +33,10 @@ export async function aiLive(): Promise<boolean> {
 // can tell an explicit `AI_LIVE=false` from a flag that merely defaulted.
 export type AiLiveMode = { live: boolean; source: "env" | "flag" };
 
-// AI_LIVE short-circuits the flag entirely.
+// AI_LIVE short-circuits the flag, except that in a deployment it can only turn
+// the real model OFF: `true` there is ignored and the flag decides (KI-24,
+// Mitchell, 2026-12-27). A deployment is any `deployEnv()` that is set and is
+// not "development": it is unset locally and in CI.
 //
 // Strictly "true" and nothing else: a typo must fail toward not spending money.
 //
@@ -41,8 +44,18 @@ export type AiLiveMode = { live: boolean; source: "env" | "flag" };
 // is the sole source of truth. See .env.example.
 export async function aiLiveMode(): Promise<AiLiveMode> {
   if (process.env.AI_LIVE !== undefined) {
-    warnIfDeployedOverride();
-    return { live: process.env.AI_LIVE === "true", source: "env" };
+    const asked = process.env.AI_LIVE === "true";
+    const env = deployEnv();
+    const deployed = env !== undefined && env !== "development";
+    // On every resolution rather than at import: a container lives long enough
+    // for one line at start-up to have left the logs by the time anyone looks.
+    if (deployed) {
+      console.warn(
+        `AI_LIVE is set in a deployed environment and ${asked ? "is ignored: the ai-live flag decides" : "turns the real model off"}. ` +
+          "Set FLAG_AI_LIVE instead. See .env.example.",
+      );
+    }
+    if (!(deployed && asked)) return { live: asked, source: "env" };
   }
   // Never throws today, but a flag read must not be the thing that turns a
   // request into an opaque 500: off is the answer to every question it cannot
@@ -52,36 +65,6 @@ export async function aiLiveMode(): Promise<AiLiveMode> {
   } catch {
     // ⇒ simulated, never spending.
     return { live: false, source: "flag" };
-  }
-}
-
-// Warn every time AI_LIVE decides the outcome in a deployment — this escape
-// hatch is local/CI-only (see aiLive()'s doc comment above and .env.example);
-// in a deployment it silently makes `FLAG_AI_LIVE` inert, which is easy to miss
-// without a loud signal. A deployment is any `deployEnv()` that is set and is
-// not "development": it is unset locally and in CI.
-//
-// KI-24: this used to be a module-load check, which fires at most once per
-// cold start. A long-lived container (and, before M59, a warm Vercel
-// function) serves many invocations after that: a single
-// import-time line is exactly the kind of evidence that has usually scrolled
-// out of log retention by the time anyone investigates a spend spike this
-// override caused — it could go on serving live traffic for hours with
-// nothing further logged.
-// Called from `aiLiveMode()` instead, so every resolution the override
-// actually decides leaves its own line, tied to the request that used it.
-// Deliberately still a warning, not a throw: turning this into a hard
-// failure would take down startup for an emergency escape hatch the project
-// owner may still want (see this file's module doc and KI-24's own record of
-// that decision) — this only makes the existing warning survive as long as
-// the override does, it does not change what the override is allowed to do.
-function warnIfDeployedOverride(): void {
-  const env = deployEnv();
-  if (env !== undefined && env !== "development") {
-    console.warn(
-      "AI_LIVE is set in a deployed environment — this overrides the ai-live flag entirely. " +
-        "This should never happen outside local dev/CI. See .env.example.",
-    );
   }
 }
 

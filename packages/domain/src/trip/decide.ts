@@ -76,6 +76,14 @@ function normalizeBooking(booking: ActivityState["booking"] | undefined): Activi
   };
 }
 
+/** What moves with the trip's currency: the budget and prices now in it. A price in any other was set so on purpose. */
+function followers(state: TripState): { budget: boolean; activityIds: string[] } {
+  return {
+    budget: state.budget?.currency === state.currency,
+    activityIds: Object.keys(state.activities).filter((id) => state.activities[id]!.cost?.currency === state.currency),
+  };
+}
+
 function okUnlessNoOp(state: TripState, events: TripEvent[]): Decision {
   let next = state;
   for (const event of events) next = evolveTrip(next, event);
@@ -273,7 +281,7 @@ function decideCommand(
     }
     case "SetTripCurrency":
       return okUnlessNoOp(state, [
-        { type: "TripCurrencySet", version: 1, payload: { tripId: command.tripId, currency: command.currency } },
+        { type: "TripCurrencySet", version: 1, payload: { tripId: command.tripId, currency: command.currency, repriced: followers(state) } },
       ]);
     case "SetTripBudget":
       return okUnlessNoOp(state, [

@@ -4,8 +4,8 @@ import type { MacroDef, WidgetContext } from "../../registry-types";
 import { chip, ghost, inlineOf, text } from "../../registry-types";
 import { ok, empty, needsTrip, type MacroResult } from "../../result";
 import { filterInputs, filterParams } from "../../filters";
-import { costOfStops, narrow, stopsInCity, type Narrowed } from "../../select";
-import { formatMoney, formatDate } from "../../format";
+import { costText, narrow, stopsInCity, type Narrowed } from "../../select";
+import { formatDate } from "../../format";
 import { readerClock, toClockRange } from "../../clockLabel";
 
 // The `single` primitives (ADR-039 decision 1): a shape that **collapses** its
@@ -35,7 +35,7 @@ type CostParams = z.infer<typeof CostParams>;
  *
  * Wide it is the trip's total, the backlog included, which is `cost.trip`
  * exactly; bound to a day it is that day's subtotal, which is `cost.day`
- * exactly. Not a coincidence and not a reimplementation: `costOfStops` sums the
+ * exactly. Not a coincidence and not a reimplementation: `costText` sums the
  * same stops `rollupCosts` sums in `@tc/domain`, so there is one number and one
  * implementation of it (ADR-039's *"no second answer that can drift from the
  * board's"*), proved in `select.test.ts` against totals the domain computed.
@@ -56,20 +56,20 @@ export const cost: MacroDef<CostParams, string> = {
     const selection = narrow(trip, globals, params, item);
     if (selection.status !== "ok") return selection;
     const { stops } = selection.value;
-    const total = costOfStops(stops, trip.members, guests ?? []);
-    // Zero is `empty()` rather than "$0.00", which is what `cost.trip` and
+    const total = costText(stops, trip, guests ?? []);
+    // Nothing is `empty()` rather than "$0.00", which is what `cost.trip` and
     // `cost.day` both already answer: a trip nobody has priced yet has no
     // total, and printing a currency-formatted zero into a sentence reads as a
     // priced answer.
-    if (total === 0) return empty();
+    if (total === null) return empty();
     // Committed vs estimate is the stop's kind (ADR-060 decision 5). A
     // selection with nothing pending reads as one number, as it always did;
     // only a guess in the sum earns the split, so the reader can tell the two
     // apart where it matters.
-    const estimated = costOfStops(stops.filter((s) => !isCommittedCost(s.activity.kind)), trip.members, guests ?? []);
-    if (estimated === 0) return ok(formatMoney(total, trip.currency));
-    const estimate = `${formatMoney(estimated, trip.currency)} estimated`;
-    return ok(estimated === total ? estimate : `${formatMoney(total - estimated, trip.currency)} committed · ${estimate}`);
+    const estimated = costText(stops.filter((s) => !isCommittedCost(s.activity.kind)), trip, guests ?? []);
+    if (estimated === null) return ok(total);
+    const committed = costText(stops.filter((s) => isCommittedCost(s.activity.kind)), trip, guests ?? []);
+    return ok(`${committed === null ? "" : `${committed} committed · `}${estimated} estimated`);
   },
   render: (value) => inlineOf(chip("value", value)),
 };

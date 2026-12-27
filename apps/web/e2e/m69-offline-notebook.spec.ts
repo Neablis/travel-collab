@@ -68,6 +68,23 @@ test("typing with no signal is kept on the device and saved when it returns", as
   await expect(page.getByTestId("conflict-bar")).toHaveCount(0);
 });
 
+// A hotel's or a train's Wi-Fi: the browser says it is online, and nothing reaches the server.
+test("typing on Wi-Fi with no internet is kept on the device and saved when it works again", async ({ page }) => {
+  test.slow();
+  const { tripId, pageId } = await openPage(page);
+
+  await page.route("**/api/**", (route) => route.abort("internetdisconnected"));
+  await typeOnPage(page, " And boots.");
+  await expect(saveState(page)).toHaveText("Saved on this device");
+  expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+
+  await page.unroute("**/api/**");
+  // No `online` event is coming: the queue tries again on its own.
+  await expect(saveState(page)).toHaveText("Saved", { timeout: 30_000 });
+  await expect.poll(() => serverText(page.request, tripId, pageId)).toContain("Bring a coat. And boots.");
+  await expect(page.getByTestId("conflict-bar")).toHaveCount(0);
+});
+
 for (const [choice, kept] of [
   ["Keep mine", "Bring a coat. And boots."],
   ["Keep theirs", "Pack light."],

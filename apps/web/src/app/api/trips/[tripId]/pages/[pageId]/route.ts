@@ -4,6 +4,7 @@ import { isUuid } from "@/server/ids";
 import { MAX_PAGE_BODY_BYTES, getPage } from "@/server/pages";
 import { executePageCommand } from "@/server/pageCommands";
 import { readBody } from "@/server/readBody";
+import { writeOnce, wrongAccount } from "@/server/repeatedWrite";
 import { tripPageView } from "@/server/tripViews";
 
 // `pages.id` is a uuid column, so `getPage("not-a-uuid")` is not a miss — it is
@@ -29,6 +30,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ tripId:
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ tripId: string; pageId: string }> }) {
   const { tripId, pageId } = await params;
+  const wrong = await wrongAccount(req);
+  if (wrong !== null) return wrong;
   const g = await guard(tripId, "editor");
   if ("error" in g) return g.error;
   if (!isUuid(pageId)) return notFound();
@@ -38,6 +41,26 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tripId
   if ("error" in body) return body.error;
   if (body.data.context && body.data.context.tripId !== tripId) return Response.json({ error: "context tripId mismatch" }, { status: 400 });
 
+  const { title, content, expectedUpdatedAt } = body.data;
+  const save = () => editPage(tripId, pageId, body.data, g.userId);
+  // Words that name the revision they were typed on are safe to send twice: the repeat is refused as
+  // `page-changed`, and the sender works out whether they were its own. A title names none.
+  if (title === undefined && expectedUpdatedAt !== undefined) return save();
+  // A kept answer is a copy of the whole page. Words need it: the sender's next words are typed on the
+  // revision it names. A title does not, so its repeat is shown the page as it is now.
+  if (content !== undefined) return writeOnce(req, g.userId, body.data, save);
+  const now = async () => {
+    const page = await getPage(pageId);
+    return page === null ? notFound() : Response.json({ page });
+  };
+  return writeOnce(req, g.userId, body.data, async () => {
+    const saved = await save();
+    return saved.ok ? null : saved;
+  }, now);
+}
+
+/** Makes the edit PATCH has checked, and says what came of it. */
+async function editPage(tripId: string, pageId: string, edit: UpdatePageInput, userId: string): Promise<Response> {
   // **A command now, not a table write.** The edit goes through the same
   // pipeline a trip command does, so it lands in the trip's log — which is
   // what moves `headSeq` and wakes a co-traveller's poll, and what puts the
@@ -59,11 +82,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tripId
       type: "EditPage",
       tripId,
       pageId,
-      ...(body.data.title === undefined ? {} : { title: body.data.title }),
-      ...(body.data.content === undefined ? {} : { content: serializePageDoc(body.data.content) }),
-      ...(body.data.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: body.data.expectedUpdatedAt }),
+      ...(edit.title === undefined ? {} : { title: edit.title }),
+      ...(edit.content === undefined ? {} : { content: serializePageDoc(edit.content) }),
+      ...(edit.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: edit.expectedUpdatedAt }),
     },
-    g.userId,
+    userId,
   );
 
   if (!result.ok) {

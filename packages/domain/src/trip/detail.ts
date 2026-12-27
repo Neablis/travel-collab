@@ -2,10 +2,31 @@ import { TripEvent, type EventEnvelope, type TripDetail,
   isPageEventType, travellerIds,
 } from "@tc/contracts";
 import { detectConflicts, DEFAULT_CONFLICT_CONTEXT, overBudgetConflicts, sortConflicts, type ConflictContext } from "./conflicts";
-import { rollupCosts } from "./costs";
+import { rollupCosts, type CostRollups } from "./costs";
 import { deriveDayDates } from "./dates";
 import { evolveTripEnvelope } from "./evolve";
 import type { TripState } from "./state";
+
+// A list of other-currency sums is written only when it holds something, as `parkedFrom` is optional:
+// a document with none reads the same as one stored before the lists existed.
+function dayCosts(costs: CostRollups, i: number): Pick<TripDetail["days"][number], "costSubtotal" | "otherCosts"> {
+  const others = costs.dayOtherCosts[i]!;
+  return { costSubtotal: costs.dayCostSubtotals[i]!, ...(others.length > 0 ? { otherCosts: others } : {}) };
+}
+
+function tripCosts(
+  costs: CostRollups,
+  budget: TripDetail["budget"],
+): Pick<TripDetail, "unscheduledCostSubtotal" | "unscheduledOtherCosts" | "tripCostTotal" | "otherCosts" | "budgetRemaining"> {
+  const { unscheduledCostSubtotal, unscheduledOtherCosts, tripCostTotal, tripOtherCosts } = costs;
+  return {
+    unscheduledCostSubtotal,
+    ...(unscheduledOtherCosts.length > 0 ? { unscheduledOtherCosts } : {}),
+    tripCostTotal,
+    ...(tripOtherCosts.length > 0 ? { otherCosts: tripOtherCosts } : {}),
+    budgetRemaining: budget ? budget.amountMinor - tripCostTotal : null,
+  };
+}
 
 // The single state → document definition. The live pipeline and the rebuild
 // both call this, so "rebuild equals stored" holds by construction.
@@ -17,7 +38,7 @@ export function tripDetailFromState(
   const dayDates = deriveDayDates(state.startDate, state.days.length);
   // The log's members carry no `travelling`, so this is all of them — see
   // `budgetRule`, which must read the same count.
-  const { dayCostSubtotals, unscheduledCostSubtotal, tripCostTotal } = rollupCosts(state, travellerIds(state.members).length);
+  const costs = rollupCosts(state, travellerIds(state.members).length);
   return {
     tripId: state.tripId,
     name: state.name,
@@ -33,7 +54,7 @@ export function tripDetailFromState(
       dayId: d.dayId,
       activityIds: [...d.activityIds],
       date: dayDates[i]!,
-      costSubtotal: dayCostSubtotals[i]!,
+      ...dayCosts(costs, i),
     })),
     backlog: [...state.backlog],
     parkedFrom: { ...(state.parkedFrom ?? {}) },
@@ -64,16 +85,15 @@ export function tripDetailFromState(
     conflicts: detectConflicts(state, ctx),
     dismissedConflictIds: [...state.dismissedConflictIds],
     createdAt,
-    unscheduledCostSubtotal,
-    tripCostTotal,
-    budgetRemaining: state.budget ? state.budget.amountMinor - tripCostTotal : null,
+    ...tripCosts(costs, state.budget),
   };
 }
 
 /**
  * The same detail with every cost rollup recomputed for `travellerCount`
  * people: each day's `costSubtotal`, `unscheduledCostSubtotal`,
- * `tripCostTotal`, `budgetRemaining`, and the over-budget conflict that reads
+ * `tripCostTotal`, what each leaves out in other currencies, `budgetRemaining`,
+ * and the over-budget conflict that reads
  * them.
  *
  * For the read boundary (ADR-060 decision 4). Who is on a trip, and which of
@@ -85,16 +105,18 @@ export function tripDetailFromState(
  * every other conflict is kept as stored.
  */
 export function recostDetail(detail: TripDetail, travellerCount: number): TripDetail {
-  const { dayCostSubtotals, unscheduledCostSubtotal, tripCostTotal } = rollupCosts(detail, travellerCount);
+  const costs = rollupCosts(detail, travellerCount);
+  // Dropped first: what was in another currency may not be now, and an absent list is not written.
+  const { otherCosts: _others, unscheduledOtherCosts: _unscheduled, ...rest } = detail;
+  void _others;
+  void _unscheduled;
   return {
-    ...detail,
-    days: detail.days.map((day, i) => ({ ...day, costSubtotal: dayCostSubtotals[i]! })),
-    unscheduledCostSubtotal,
-    tripCostTotal,
-    budgetRemaining: detail.budget ? detail.budget.amountMinor - tripCostTotal : null,
+    ...rest,
+    days: detail.days.map(({ dayId, activityIds, date }, i) => ({ dayId, activityIds, date, ...dayCosts(costs, i) })),
+    ...tripCosts(costs, detail.budget),
     conflicts: sortConflicts([
       ...detail.conflicts.filter((c) => c.kind !== "over-budget"),
-      ...overBudgetConflicts(detail, tripCostTotal),
+      ...overBudgetConflicts(detail, costs.tripCostTotal),
     ]),
   };
 }

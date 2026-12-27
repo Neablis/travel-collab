@@ -244,7 +244,7 @@ describe("costOfStops — one number, one implementation", () => {
     // `rollupCosts` inside `tripDetailFactory`, so this compares against the
     // board's arithmetic rather than against this file's.
     const { trip, globals } = selectionTrip();
-    expect(costOfStops(selected(trip, globals, {}).stops, trip.members)).toBe(trip.tripCostTotal);
+    expect(costOfStops(selected(trip, globals, {}).stops, trip)).toBe(trip.tripCostTotal);
     expect(trip.tripCostTotal).toBeGreaterThan(0);
   });
 
@@ -252,14 +252,14 @@ describe("costOfStops — one number, one implementation", () => {
     const { trip, globals } = selectionTrip();
     for (const index of [0, 1, 2]) {
       const day = selected(trip, globals, { day: { kind: "index", index } });
-      expect(costOfStops(day.stops, trip.members), `day ${index + 1}`).toBe(trip.days[index]!.costSubtotal);
+      expect(costOfStops(day.stops, trip), `day ${index + 1}`).toBe(trip.days[index]!.costSubtotal);
     }
   });
 
   it("leaves the unscheduled subtotal as the difference between the two", () => {
     const { trip, globals } = selectionTrip();
     const scheduled = trip.days.reduce((sum, day) => sum + day.costSubtotal, 0);
-    expect(costOfStops(selected(trip, globals, {}).stops, trip.members) - scheduled).toBe(trip.unscheduledCostSubtotal);
+    expect(costOfStops(selected(trip, globals, {}).stops, trip) - scheduled).toBe(trip.unscheduledCostSubtotal);
     expect(trip.unscheduledCostSubtotal).toBeGreaterThan(0);
   });
 
@@ -271,7 +271,7 @@ describe("costOfStops — one number, one implementation", () => {
       ...base,
       members: [base.members[0]!, { userId: "u-adviser", role: "suggester", travelling: false }],
     });
-    expect(costOfStops(selected(trip, globals, {}).stops, trip.members)).toBe(trip.tripCostTotal);
+    expect(costOfStops(selected(trip, globals, {}).stops, trip)).toBe(trip.tripCostTotal);
   });
 });
 

@@ -72,5 +72,10 @@ export function listedSpend(
     return null;
   }
   const spend = tripSpend(parsed.data);
-  return { totalMinor: spend.total, budgetMinor: spend.budget, currency: parsed.data.currency };
+  return {
+    totalMinor: spend.total,
+    budgetMinor: spend.budget,
+    currency: parsed.data.currency,
+    ...(spend.others ? { otherCosts: spend.others } : {}),
+  };
 }

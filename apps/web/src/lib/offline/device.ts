@@ -1,6 +1,7 @@
 import { defaultAdapter, openDeviceStore, sweepExpired, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlineStatus } from "@/lib/offline/status";
 import { attachDeviceStore } from "@/lib/queryCache";
+import { HOME_PATH } from "@/lib/homePath";
 
 /**
  * **Whose copy this browser holds**, once the signed-in account is known
@@ -50,6 +51,8 @@ export function attachAccount(accountKey: string, open: Open = (key) => openDevi
   if (attachedFor === accountKey) return;
   attachedFor = accountKey;
   attachDeviceStore(null);
+  listenForAccounts();
+  announceAccount(accountKey);
   attempt(accountKey, open, ++generation, RETRY_FIRST_MS);
 }
 
@@ -74,6 +77,40 @@ function attempt(accountKey: string, open: Open, mine: number, delay: number): v
       return null;
     },
   );
+}
+
+type AccountMessage = { account: string | null };
+
+let channel: BroadcastChannel | null = null;
+
+/** Opens the channel this browser's tabs tell each other on. A browser without one still never answers from another account's copy (`openDeviceStore`'s `read`). */
+function accountChannel(): BroadcastChannel | null {
+  try {
+    channel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("tc-device-account");
+  } catch {
+    channel = null;
+  }
+  return channel;
+}
+
+/** Tells the other tabs whose copy this browser now holds: `null` once a sign-out has landed. */
+export function announceAccount(account: string | null): void {
+  accountChannel()?.postMessage({ account } satisfies AccountMessage);
+}
+
+/**
+ * A tab left on an account that another tab signed out of, or signed over, lets go of the copy and
+ * goes to Home: the new account's own, or sign-in when nobody is signed in (KI-2026-12-21). Left as
+ * it was, it would show one account's page to whoever signed in next.
+ */
+function listenForAccounts(): void {
+  const open = accountChannel();
+  if (open === null || open.onmessage !== null) return;
+  open.onmessage = ({ data }: MessageEvent<AccountMessage>) => {
+    if (attachedFor === null || data.account === attachedFor) return;
+    detachAccount();
+    location.assign(HOME_PATH);
+  };
 }
 
 /** Nobody is signed in, or sign-out is under way: nothing is read from or written to the copy any more. */

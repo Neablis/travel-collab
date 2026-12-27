@@ -80,7 +80,8 @@ function withAssistant(page: React.ReactNode) {
  */
 function plannedOfBudgetOf(trip: ListedTripSummary): string | undefined {
   if (trip.spend === null) return undefined;
-  return plannedOfBudgetLine({ total: trip.spend.totalMinor, budget: trip.spend.budgetMinor }, trip.spend.currency);
+  const { totalMinor: total, budgetMinor: budget, otherCosts: others, currency } = trip.spend;
+  return plannedOfBudgetLine({ total, budget, others }, currency);
 }
 
 // Today's calendar date as YYYY-MM-DD in local time, so formatTripDateLong

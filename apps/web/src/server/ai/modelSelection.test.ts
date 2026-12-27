@@ -113,27 +113,32 @@ describe("aiLiveMode", () => {
   });
 });
 
-// KI-24: AI_LIVE overriding the ai-live flag on a deployment is a deliberately kept
-// escape hatch (see modelSelection.ts's module doc) — this only guards the
-// EVIDENCE trail for it, not the override itself. The bug this closes: the
-// warning used to live at module load, so it fired at most once per cold
-// start and then said nothing for however long that container stayed warm,
-// even while every request through it kept using the override. Moved into
-// `aiLiveMode()`, it now fires on every resolution the override decides.
-describe("deployed AI_LIVE override warning (KI-24)", () => {
-  it("warns on every resolution AI_LIVE decides in a deployment, not just the first", async () => {
-    vi.stubEnv("APP_ENV", "production");
+// KI-24: in a deployment AI_LIVE may only turn the real model off. Each
+// resolution says so, because one line at start-up is gone from the logs by the
+// time anyone asks why.
+describe("AI_LIVE in a deployment (KI-24)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["production", "preview"])("cannot force the real model on in %s: the flag decides", async (env) => {
+    vi.stubEnv("APP_ENV", env);
     process.env.AI_LIVE = "true";
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await aiLiveMode();
-      await aiLiveMode();
-      expect(warnSpy).toHaveBeenCalledTimes(2);
-      expect(warnSpy.mock.calls[0]?.[0]).toMatch(/AI_LIVE is set in a deployed environment/);
-    } finally {
-      warnSpy.mockRestore();
-      vi.unstubAllEnvs();
-    }
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    aiLiveFlag.mockResolvedValue(false);
+    await expect(aiLiveMode()).resolves.toEqual({ live: false, source: "flag" });
+    await aiLiveMode();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]?.[0]).toMatch(/is ignored/);
+  });
+
+  it("can still turn it off over a flag that is on", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    process.env.AI_LIVE = "false";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    aiLiveFlag.mockResolvedValue(true);
+    await expect(aiLiveMode()).resolves.toEqual({ live: false, source: "env" });
   });
 
   // The escape hatch is LOCAL/CI ONLY by design (see aiLiveMode()'s own doc

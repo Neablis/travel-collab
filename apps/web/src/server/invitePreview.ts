@@ -89,6 +89,7 @@ export async function readInvitePreview(
         travelling: travellers.has(p.userId),
       })),
       total: { amountMinor: costed.tripCostTotal, currency: costed.currency },
+      ...(costed.otherCosts ? { otherCosts: costed.otherCosts } : {}),
       // Every activity, the backlog's too, as the home card describes it
       // (`listTripSummariesVisibleTo`): what the trip is about, not only what
       // is on a day yet. The words say nothing of who planned what.

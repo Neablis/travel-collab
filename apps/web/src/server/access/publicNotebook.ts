@@ -5,6 +5,7 @@ import { getPage, listPageEntries } from "../pages";
 import { getTripDetail } from "../projections";
 import { buildTripGlobals } from "../tripGlobals";
 import { pollToday, tallyFor } from "../polls/votes";
+import { overlayMembers } from "./overlay";
 import { isPublishable, liveShareTokensFor } from "./pageShares";
 import { toPublicNotebookView, type PublicNotebookView } from "./publicView";
 
@@ -14,8 +15,10 @@ import { toPublicNotebookView, type PublicNotebookView } from "./publicView";
  * the publish dialog's preview both call it, so what the publisher is shown is
  * what the link will serve (M58 decision 5), never a second reading of it.
  */
-export async function publicViewOf(trip: TripDetail, page: Page): Promise<PublicNotebookView> {
-  const [publicTokenFor, notebooks] = await Promise.all([liveShareTokensFor(trip.tripId), listPageEntries(trip.tripId)]);
+export async function publicViewOf(stored: TripDetail, page: Page): Promise<PublicNotebookView> {
+  const [publicTokenFor, notebooks] = await Promise.all([liveShareTokensFor(stored.tripId), listPageEntries(stored.tripId)]);
+  // A trip last edited before totals were split by currency is stored with one sum over all of them.
+  const trip = overlayMembers(stored, stored.members);
   const now = new Date();
   // A stranger is handed each shown poll's counts and nothing else of its
   // votes (M58 decision 8). A hidden poll's are not even read.

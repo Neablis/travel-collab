@@ -1,7 +1,8 @@
-### KI-2026-12-22-b — a write whose answer was lost can be made again on a route that ignores the idempotency key
+### KI-2026-12-22-b — a write whose answer was lost can be made again on a route that ignores the idempotency key — RESOLVED
 - **Severity:** correctness, narrow (the first answer has to be lost after the server committed).
 - **Area:** `apps/web/src/lib/net.ts` (outbox replay and the save light's Retry); the pages PATCH, cover and member routes.
 - **Symptom / What happens:** a queued notebook rename names no revision, so replaying one that had landed puts the older title back over a title somebody else set since. The routes do not read `Idempotency-Key`, which `send()` sends again. A retried DELETE answered 404 is already treated as landed.
 - **Why not fixed here:** the fix is server-side idempotency on those routes. Naming a revision on a rename would turn every rename beside another edit into a choice to make.
 - **Suggested fix:** honour `Idempotency-Key` on those routes, or compare the title the rename replaced.
 - **First noted:** 2026-12-22, reviewing M69 parts 6 and 10 (PR 897, PR 902).
+- **Resolved:** 2026-12-27. The notebook page edit, the cover routes and the member routes honour `Idempotency-Key` through `writeOnce` (`apps/web/src/server/repeatedWrite.ts`), on the store `v1` uses. A repeat writes nothing and is answered as the first was, or, for members, with the people as they are now, so no invite token is stored. `repeatedWrite.int.test.ts`, red first ("expected 'editor' to be 'suggester'"). Left as they are: a key is forgotten after 24 hours, so a rename that landed unseen and is replayed later than that still goes over a newer title; deleting a notebook page does not read the key; and a rename that landed unseen, then waits joined to newer words, is KI-2026-12-27.

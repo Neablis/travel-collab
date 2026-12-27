@@ -1,4 +1,4 @@
-### KI-2026-09-24-o — the app now sends rounded stop locations to weather providers, and no page tells the reader so
+### KI-2026-09-24-o — the app now sends rounded stop locations to weather providers, and no page tells the reader so — RESOLVED
 
 - **Severity:** minor (disclosure) — wider since 2026-09-26, see the last entry. ADR-052's Consequences ask for a line saying that the Weather widget sends a rounded location (2 decimals, about 1 km) to MET Norway and NASA POWER. The app has no privacy page to put it on.
 - **Milestone:** M14, carried rather than gating. Filed on PR #221 with T24.
@@ -34,3 +34,4 @@
   results and the classifier step go to the same hosts. Weather providers
   (MET Norway, NASA POWER) are still not stated anywhere, so this stays open.
 - **Narrowed 2026-12-27:** `/privacy` now exists and names MET Norway and NASA POWER "for weather on trip days" (`PrivacyScreen.tsx`, `ce6f889`). Still missing is what ADR-052 asked for: that what they receive is a location rounded to about 1 km. One sentence, and the wording is Mitchell's.
+- **Resolved:** 2026-12-27. `/privacy` now says of MET Norway and NASA POWER: "We send them a stop's location, rounded to about 1 km." Mitchell approved the wording. `roundForExport` (2 decimals) is what makes it true.

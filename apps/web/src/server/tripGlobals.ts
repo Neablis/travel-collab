@@ -29,6 +29,7 @@ export function buildTripGlobals(
     cities: citiesOfDay(detail, index),
     activityCount: day.activityIds.length,
     costSubtotal: day.costSubtotal,
+    ...(day.otherCosts ? { otherCosts: day.otherCosts } : {}),
     ...placeOfDay(detail, day.activityIds),
     weatherPlace: weatherPlaceOf(detail, index),
   }));

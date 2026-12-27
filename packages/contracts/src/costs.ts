@@ -76,6 +76,44 @@ export function stopTotal(
   return activity.cost.amountMinor * stopHeadcount(activity, travellerCount);
 }
 
+/** Money by currency: what is in the trip's own, and what is in each other one. */
+export interface CurrencyTotals {
+  /** Minor units of the trip's own currency. */
+  own: number;
+  /** One sum per other currency, by code. Empty when everything is in the trip's own. */
+  others: Money[];
+}
+
+/**
+ * A sum per currency. There is no exchange rate anywhere in the app (ADR-008), so yen and dollars are
+ * never one number: the trip's own currency is the total a budget is held against, and every other is
+ * said beside it. An amount of zero names no currency.
+ */
+export function splitByCurrency(amounts: Iterable<Money>, currency: string): CurrencyTotals {
+  const sums = new Map<string, number>();
+  for (const { amountMinor, currency: code } of amounts) sums.set(code, (sums.get(code) ?? 0) + amountMinor);
+  const own = sums.get(currency) ?? 0;
+  sums.delete(currency);
+  const others = [...sums]
+    .filter(([, amountMinor]) => amountMinor !== 0)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([code, amountMinor]) => ({ amountMinor, currency: code }));
+  return { own, others };
+}
+
+/** What stops come to, by currency, each at its whole price (`stopTotal`). */
+export function stopTotals(
+  activities: Iterable<{ cost?: Money | null; participants: readonly string[] }>,
+  travellerCount: number,
+  currency: string,
+): CurrencyTotals {
+  const amounts: Money[] = [];
+  for (const activity of activities) {
+    if (activity.cost) amounts.push({ amountMinor: stopTotal(activity, travellerCount), currency: activity.cost.currency });
+  }
+  return splitByCurrency(amounts, currency);
+}
+
 /**
  * Whether a stop's cost is committed or still an estimate. It is the stop's
  * kind and nothing else (ADR-060 decision 5): a `pending` stop is not decided,

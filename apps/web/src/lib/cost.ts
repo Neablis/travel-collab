@@ -1,9 +1,9 @@
-import { isCommittedCost, stopHeadcount, stopTotal, travellerIds, type ActivityView, type TripDetail } from "@tc/contracts";
+import { isCommittedCost, stopHeadcount, stopTotal, stopTotals, travellerIds, type ActivityView, type Money, type TripDetail } from "@tc/contracts";
 import { formatMoney } from "@/lib/formatMoney";
 
-// Currency is trip-level, never per-event (decision, 2026-08-14), so every
-// amount here shares detail.currency and callers format once with it. No
-// per-amount currency branching.
+// Every amount here but `others` is in the trip's own currency, which is what a
+// budget is held against. What stops cost in another is a sum of its own per
+// currency (ADR-008: there is no rate to add it by), said beside the total.
 //
 // `total` and `remaining` are READ from the projection, not recomputed, in
 // BOTH functions below: TripDetail.tripCostTotal/.budgetRemaining and each
@@ -15,7 +15,7 @@ import { formatMoney } from "@/lib/formatMoney";
 // field to read (nothing counts "activities with no cost" for us) — that
 // one is legitimately derived here by iterating activities. So is `estimated`
 // (ADR-060 decision 5): the part of the total that is a pending stop's guess.
-// It sums `stopTotal`, the one per-person rule the server's total is built
+// It sums `stopTotals`, the one per-person rule the server's total is built
 // from, over the travellers among `detail.members` — the effective list the
 // server has already recosted that total for — so the two cannot be priced for
 // different people.
@@ -27,6 +27,8 @@ export type TripSpend = {
   budget: number | null;
   remaining: number | null;
   over: boolean;
+  /** What the total leaves out: a sum per currency that is not the trip's. Absent when there is none. */
+  others?: Money[];
 };
 
 // ActivityView.cost (packages/contracts/src/detail.ts:14) is Money.nullable() —
@@ -41,10 +43,8 @@ function isUnpriced(cost: { amountMinor: number } | null | undefined): cost is n
 export function tripSpend(detail: TripDetail): TripSpend {
   const activities = Object.values(detail.activities);
   const unpriced = activities.filter((a) => isUnpriced(a.cost)).length;
-  const travellerCount = travellerIds(detail.members).length;
-  const estimated = activities
-    .filter((a) => !isCommittedCost(a.kind))
-    .reduce((sum, a) => sum + stopTotal(a, travellerCount), 0);
+  const pending = activities.filter((a) => !isCommittedCost(a.kind));
+  const estimated = stopTotals(pending, travellerIds(detail.members).length, detail.currency).own;
   return {
     total: detail.tripCostTotal,
     estimated,
@@ -52,7 +52,21 @@ export function tripSpend(detail: TripDetail): TripSpend {
     budget: detail.budget?.amountMinor ?? null,
     remaining: detail.budgetRemaining,
     over: detail.budgetRemaining !== null && detail.budgetRemaining < 0,
+    ...(detail.otherCosts ? { others: detail.otherCosts } : {}),
   };
+}
+
+/** A total and what it leaves out, a sum per currency: "$20.00 + €50.00". */
+export function totalText(own: number, others: readonly Money[] | undefined, currency: string): string {
+  const said = others ?? [];
+  return [...(own === 0 && said.length > 0 ? [] : [{ amountMinor: own, currency }]), ...said]
+    .map((money) => formatMoney(money.amountMinor, money.currency))
+    .join(" + ");
+}
+
+/** ", plus €50.00" after a line about the budget, which only the trip's own currency counts against. */
+export function plusOthers(others: readonly Money[] | undefined, currency: string): string {
+  return others === undefined || others.length === 0 ? "" : `, plus ${totalText(0, others, currency)}`;
 }
 
 // "{planned} planned of {budget}" (or the honest "No budget yet") — the one
@@ -60,10 +74,10 @@ export function tripSpend(detail: TripDetail): TripSpend {
 // and page.tsx passes each grid trip's `ListedTripSummary.spend` figures, which
 // the server computed with tripSpend() (Task 4.1/M10 Phase 4). Takes only the
 // two numbers it reads, so both callers fit without a TripDetail.
-export function plannedOfBudgetLine(spend: Pick<TripSpend, "total" | "budget">, currency: string): string {
+export function plannedOfBudgetLine(spend: Pick<TripSpend, "total" | "budget" | "others">, currency: string): string {
   return spend.budget === null
     ? "No budget yet"
-    : `${formatMoney(spend.total, currency)} planned of ${formatMoney(spend.budget, currency)}`;
+    : `${formatMoney(spend.total, currency)} planned of ${formatMoney(spend.budget, currency)}${plusOthers(spend.others, currency)}`;
 }
 
 /**
@@ -98,9 +112,8 @@ export function daySpend(detail: TripDetail, dayId: string): { total: number; un
 export function stopTotalLine(
   stop: Pick<ActivityView, "cost" | "participants">,
   travellerCount: number,
-  currency: string,
 ): string | null {
   if (stop.cost === null) return null;
   const people = stopHeadcount(stop, travellerCount);
-  return `× ${people} ${people === 1 ? "person" : "people"} = ${formatMoney(stopTotal(stop, travellerCount), currency)}`;
+  return `× ${people} ${people === 1 ? "person" : "people"} = ${formatMoney(stopTotal(stop, travellerCount), stop.cost.currency)}`;
 }

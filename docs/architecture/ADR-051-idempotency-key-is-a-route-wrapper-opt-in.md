@@ -55,6 +55,9 @@ and nothing about one is specific to Playbooks.
    stored. The in-flight 409 is answered before this request reserves
    anything, so it stores nothing. Validation and gate refusals happen before
    the reservation, so they spend no key.
+   *Amended 2026-12-27:* the app's own routes share this table (`server/repeatedWrite.ts`) and keep
+   successes only: a refusal wrote nothing, and its sender may be allowed later. Theirs answers a
+   repeat still in flight with a 503, which the browser's senders already try again.
 6. **No sweep.** Expiry is resolved on read; an old row is overwritten the next
    time its key is used, and otherwise just sits there.
 7. **Completion is matched on the reservation's own `created_at`**, so a request

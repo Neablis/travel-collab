@@ -129,7 +129,7 @@ export function SessionUserProvider({
   //
   // Here, in the one place under `(app)` that already holds the answer.
   //
-  // **Keyed on the id, not the user.** Sign-out clears the hint, then POSTs,
+  // **Keyed on the id, not the user.** Sign-out clears the hint, then wipes,
   // then navigates away, and the id does not change in that window, so this
   // cannot run in it; `setSignedInHint` also refuses once the document has
   // cleared the hint, should anything remount.

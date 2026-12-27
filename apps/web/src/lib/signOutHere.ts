@@ -3,31 +3,50 @@ import { forgetAskConversationsOf } from "@/lib/askOwnership";
 import { forgetActivity } from "@/lib/pwaLock";
 import { clearSignedInHint } from "@/lib/sessionHint";
 import { wipeDeviceStore } from "@/lib/offline/store";
-import { detachAccount } from "@/lib/offline/device";
+import { announceAccount, detachAccount } from "@/lib/offline/device";
 
 /** The longest sign-out waits on the device copy being emptied. A blocked database must not keep a person signed in. */
 const WIPE_WAIT_MS = 2_000;
 
+/** The longest a sign-out waits for the server's answer before it is taken as no connection. */
+const ANSWER_WAIT_MS = 10_000;
+
 /**
  * Signs this browser out: the account menu's Sign out, and the installed app's
  * lock screen, which is the only Sign out on offer while the menu is under it.
+ * Resolves `false`, with nothing on this device touched, when the server did not
+ * say the session is over. An answer that comes after that still finishes the
+ * sign-out: the cookie is gone by then, and the copy must not outlive it.
  *
- * What this account asked on this browser goes with it (PR 426 review), and so
- * does its last activity for the installed app's lock (`forgetActivity`). Then to
- * the landing at `/`. This used to be `/welcome`, because `/` was Home for a
- * signed-in request and `signOut`'s navigation could outrun the Set-Cookie that
- * clears the session (`GET /` answered Home in 4 of 16 runs of
- * e2e/m15-front-door.spec.ts on Next 16). Since ADR-078 `/` is a static page
- * with no session check, so there is nothing left to race, provided the
- * signed-in hint goes first, or the landing's script would send the visitor to
- * `/home`, and from there to sign in.
+ * **The server first** (KI-2026-12-25): the session cookie is the server's to
+ * clear, so a wipe with no answer would lose the saved trips and leave the
+ * person signed in once signal returned. `navigator.onLine` alone cannot say:
+ * it is `true` on a Wi-Fi with no way out.
  *
- * **The copy of the trips kept on this device goes first** (ADR-098 decision 6),
- * and `signOut` waits for it: its navigation unloads the page, and a wipe still
- * running then may never finish. Never for long, and never on a failure: the
- * person asked to sign out.
+ * Then what this account left here: what it asked (PR 426 review), its last
+ * activity for the installed app's lock (`forgetActivity`), the signed-in hint
+ * (or the landing's script would send the visitor back to `/home`), and the
+ * copy of its trips (ADR-098 decision 6). The page is left only once that wipe
+ * has finished, since leaving would cut it short; never for long, and a wipe
+ * that fails does not hold it.
+ *
+ * `ended` is for an account the server has already closed: its session is dead
+ * whatever this answer is, so the device is emptied regardless.
  */
-export function signOutHere(userId: string | null | undefined): void {
+export async function signOutHere(userId: string | null | undefined, { ended = false } = {}): Promise<boolean> {
+  if (navigator.onLine === false && !ended) return false;
+  const asked = endSession();
+  const over = await Promise.race([asked, after(ANSWER_WAIT_MS)]);
+  if (over !== true && !ended) {
+    if (over === "late") void asked.then((late) => (late ? leaveDevice(userId) : undefined));
+    return false;
+  }
+  await leaveDevice(userId);
+  return true;
+}
+
+/** Everything this account left in this browser goes, then the page is left. Only once the server has ended the session. */
+async function leaveDevice(userId: string | null | undefined): Promise<void> {
   if (userId) forgetAskConversationsOf(userId);
   forgetActivity();
   clearSignedInHint();
@@ -36,8 +55,28 @@ export function signOutHere(userId: string | null | undefined): void {
   const wipe = withinWait(wipeDeviceStore());
   // Nothing may be answered from the copy from here on, wiped yet or not.
   detachAccount();
-  void wipe.then(() => signOut({ callbackUrl: "/" }));
+  // Only now: a tab told earlier would open Home while the session still stood, and open the copy again.
+  announceAccount(null);
+  await wipe;
+  location.assign("/");
 }
+
+/**
+ * Whether the server ended the session. next-auth's `signOut` resolves on any JSON: a refusal
+ * (`url` carrying an `error`) and a server fault (no `url`) clear no cookie. `redirect: false`,
+ * because this page has a wipe to finish.
+ */
+async function endSession(): Promise<boolean> {
+  try {
+    const answer = (await signOut({ redirect: false, callbackUrl: "/" })) as { url?: unknown } | undefined;
+    if (typeof answer?.url !== "string") return false;
+    return !new URL(answer.url, "http://localhost").searchParams.has("error");
+  } catch {
+    return false;
+  }
+}
+
+const after = (ms: number) => new Promise<"late">((resolve) => setTimeout(() => resolve("late"), ms));
 
 /** Settles when `work` does, fails or not, or when the wait runs out. */
 function withinWait(work: Promise<unknown>): Promise<void> {

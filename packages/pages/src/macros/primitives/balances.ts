@@ -4,9 +4,8 @@ import type { MacroDef, RepeatPayload, RepeatRow, Seg, WidgetContext, WidgetInpu
 import { chip, ghost, inlineOf, rowLabel, rowValue, text } from "../../registry-types";
 import { ok, empty, needsTrip, unbound, type MacroResult } from "../../result";
 import { filterInputs, filterParams } from "../../filters";
-import { narrow, type SelectedStop } from "../../select";
+import { narrow, otherCostText, type SelectedStop } from "../../select";
 import { formatMoney } from "../../format";
-import { collapseKind } from "../../kinds";
 import { renderRows } from "./rows";
 
 // Who owes what (M19 part 2, ADR-060 decision 6) — two widgets over ONE
@@ -25,17 +24,18 @@ import { renderRows } from "./rows";
 // sums.
 //
 // **Currency is `cost.chart`'s rule**: only the trip's currency is counted, and
-// anything priced in another is named rather than added in (KI-2026-09-24-p).
+// anything priced in another is named rather than added in (ADR-008).
 // A balance of yen and dollars is a wrong balance.
 const BALANCE_FILTERS = ["day", "city", "tag", "kind", "dates"] as const satisfies readonly FilterDimension[];
 
 /** The selection's stops that are priced in the trip's currency, and the rest named. */
-function inTripCurrency(trip: TripDetail, stops: readonly SelectedStop[]): { counted: SelectedStop[]; others: string | null } {
+function inTripCurrency(
+  trip: TripDetail,
+  stops: readonly SelectedStop[],
+  guests: readonly Guest[] | null | undefined,
+): { counted: SelectedStop[]; others: string | null } {
   const counted = stops.filter((s) => s.activity.cost?.currency === trip.currency);
-  const otherCurrencies = stops.flatMap((s) =>
-    s.activity.cost && s.activity.cost.currency !== trip.currency ? [s.activity.cost] : [],
-  );
-  return { counted, others: collapseKind("money", otherCurrencies, { currency: trip.currency }) };
+  return { counted, others: otherCostText(stops, trip, guests ?? []) };
 }
 
 const memberIdsOf = (trip: TripDetail): string[] => trip.members.map((m) => m.userId);
@@ -165,7 +165,7 @@ export const costBalances: MacroDef<BalancesParams, RepeatPayload> = {
     if (!trip) return needsTrip();
     const selection = narrow(trip, globals, params, item);
     if (selection.status !== "ok") return selection;
-    const { counted, others } = inTripCurrency(trip, selection.value.stops);
+    const { counted, others } = inTripCurrency(trip, selection.value.stops, guests);
 
     // Guests spec P2: the nobody-picked headcount is `travellerIds(members,
     // guests)` — the same divisor the board's overlay uses — and every guest
@@ -251,7 +251,7 @@ export const personShare: MacroDef<ShareParams, PersonSharePayload> = {
     const who = params.who;
     const selection = narrow(trip, globals, params, item);
     if (selection.status !== "ok") return selection;
-    const { counted, others } = inTripCurrency(trip, selection.value.stops);
+    const { counted, others } = inTripCurrency(trip, selection.value.stops, guests);
 
     // A stop nobody picked is the travellers' (travellers spec D1); `who` may
     // still be any member or any guest — a non-traveller is in what they were

@@ -56,7 +56,6 @@ function riverElement(
       conflictIds={new Set()}
       overlaps={new Map()}
       overlapPartners={new Map()}
-      currency="EUR"
       onEditActivity={onEditActivity}
       onRemoveActivity={onRemoveActivity}
       onDismissOverlap={vi.fn()}

@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("./useSessionUser", () => ({ useSessionUser: () => ({ id: "user-a", email: "sam@example.com" }) }));
 
-const signOutMock = vi.fn();
+const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ url: "/" }));
 vi.mock("next-auth/react", () => ({ signOut: (...args: unknown[]) => signOutMock(...args) }));
 
 // Sign-out must go through `signOutHere`, which wipes the device copy first
@@ -274,19 +274,15 @@ describe("AccountScreen", () => {
     fireEvent.click(screen.getByTestId("account-sign-out"));
     // With the hint left behind, the landing's script would send the visitor
     // straight back to Home (ADR-078).
-    await waitFor(() => expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" }));
-    expect(document.cookie).not.toContain("tc_signed_in");
+    await waitFor(() => expect(signOutMock).toHaveBeenCalledWith({ redirect: false, callbackUrl: "/" }));
+    await waitFor(() => expect(document.cookie).not.toContain("tc_signed_in"));
   });
 
-  it("empties the trips kept on this device before it signs out", async () => {
+  it("empties the trips kept on this device as it signs out", async () => {
     const adapter = await keepATripOnDevice();
-    let keptAtSignOut: string[] | null = null;
-    signOutMock.mockImplementation(async () => {
-      keptAtSignOut = await adapter.keys();
-    });
     mount();
     fireEvent.click(screen.getByTestId("account-sign-out"));
-    await waitFor(() => expect(keptAtSignOut).toEqual([]));
+    await waitFor(async () => expect(await adapter.keys()).toEqual([]));
   });
 
   // PR 426 review, finding 1: a shared browser keeps nothing this account

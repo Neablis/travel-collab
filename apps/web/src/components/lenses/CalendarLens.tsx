@@ -5,7 +5,7 @@ import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import { draggable, dropTargetForElements, monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { autoScrollWindowForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { TimeFormat, TripDetail } from "@tc/contracts";
+import { splitByCurrency, type Money, type TimeFormat, type TripDetail } from "@tc/contracts";
 import { Text } from "../ui/text";
 import { DataText } from "../ui/data-text";
 import { Button } from "../ui/button";
@@ -14,7 +14,7 @@ import { useDaySync, useFocus, useFollowFocusedDay } from "../trip/context/Focus
 import { ACCENT_INK_TEXT, dayAccents, type AccentFamily } from "@/lib/dayAccent";
 import { CALENDAR_DIM_OPACITY } from "@/lib/activityTags";
 import { calendarCityCards, type CityCard } from "./calendarCityCards";
-import { formatMoney } from "@/lib/formatMoney";
+import { totalText } from "@/lib/cost";
 import { formatTripDate, ordinalDayOfMonth } from "@/lib/formatDate";
 import { toClockLabel, toClockRange } from "@/lib/time";
 import { useTimeFormat } from "@/components/account/PreferencesProvider";
@@ -270,6 +270,12 @@ function MonthBlock({ label, note, children }: { label: string; note?: string; c
   );
 }
 
+/** What a card's stops cost, the trip's own currency first. */
+function cardCost(costs: readonly Money[], currency: string): string {
+  const { own, others } = splitByCurrency(costs, currency);
+  return totalText(own, others, currency);
+}
+
 /**
  * The cell's accessible name.
  *
@@ -291,7 +297,7 @@ function cellLabel(ordinal: number, date: string, cards: CityCard[], currency: s
     const bits = [
       card.city ?? "No place set",
       `${card.stops} stop${card.stops === 1 ? "" : "s"}`,
-      card.costMinor !== null ? formatMoney(card.costMinor, currency) : null,
+      card.costs !== null ? cardCost(card.costs, currency) : null,
       card.window ? `${toClockLabel(card.window.start, clock)} to ${toClockLabel(card.window.end, clock)}` : null,
       // Same reason every other line is in here: `aria-label` REPLACES the
       // button's content, so a match count only rendered visually would be
@@ -650,7 +656,7 @@ export function CalendarLens({
                   style={MORE_STYLE}
                 >
                   {card.stops} stop{card.stops === 1 ? "" : "s"}
-                  {card.costMinor !== null && ` · ${formatMoney(card.costMinor, detail.currency)}`}
+                  {card.costs !== null && ` · ${cardCost(card.costs, detail.currency)}`}
                 </DataText>
 
                 {card.window && (

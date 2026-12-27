@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LocationPrecision } from "./activity.ts";
+import { OtherCosts } from "./detail.ts";
 import { AvatarKey, PersonColor } from "./identity.ts";
 import { Money } from "./money.ts";
 import type { SavedStop } from "./saved.ts";
@@ -98,9 +99,10 @@ export const TripPreview = z
     days: z.array(PreviewDay),
     people: z.array(PreviewPerson).min(1),
     // The trip's total in its currency: `TripDetail.tripCostTotal`, recosted
-    // for the effective travellers exactly as the board shows it. The ONLY
-    // amount in this object (D4).
+    // for the effective travellers exactly as the board shows it. With what is
+    // priced in other currencies, the ONLY amounts in this object (D4).
     total: Money,
+    otherCosts: OtherCosts,
     // What kind of trip it is, by the rule the home cards use (M42 D8): words
     // about the trip's stops, never about a person or a price. Null when too
     // few stops are tagged to say.

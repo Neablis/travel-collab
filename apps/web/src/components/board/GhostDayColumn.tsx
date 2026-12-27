@@ -31,7 +31,6 @@ export function GhostDayColumn({
   day,
   suggestions,
   axis,
-  currency,
   fullWidth = false,
 }: {
   /** "Day 15 · suggested", with the trip's date when it has one. */
@@ -40,7 +39,6 @@ export function GhostDayColumn({
   day: Ghost;
   suggestions: BoardSuggestions;
   axis: RiverAxis;
-  currency: string;
   /** One day at a time, at the phone's width, as `Column`'s `fullWidth`. */
   fullWidth?: boolean;
 }) {
@@ -75,7 +73,6 @@ export function GhostDayColumn({
         conflictIds={NO_CONFLICTS}
         overlaps={NO_OVERLAPS}
         overlapPartners={NO_PARTNERS}
-        currency={currency}
         onEditActivity={nothing}
         onRemoveActivity={nothing}
         onDismissOverlap={nothing}

@@ -44,7 +44,9 @@ export type ActivityFormValue = {
   anchors: Anchor[];
   kind: ActivityKind;
   tags: ActivityTag[];
-  cost: Money | null;
+  // Absent from an edit that never changed it: the trip's currency can change while the form is open,
+  // and sending back the price it opened with would undo that for this stop.
+  cost?: Money | null;
   // M13 link 5. Two relations, not one (Mitchell, 2026-09-03): who BOOKED a
   // stop is not who is GOING to it, and M19's splits need the participants.
   bookedBy: string | null;
@@ -274,14 +276,37 @@ export function ActivityEditor({
   const [tags, setTags] = useState<ActivityTag[]>(initial?.tags ?? []);
   const [bookedBy, setBookedBy] = useState<string | null>(initial?.bookedBy ?? null);
   const [participants, setParticipants] = useState<string[]>(initial?.participants ?? []);
-  const [cost, setCost] = useState<Money | null>(initial?.cost ?? null);
+  // Undefined unless the price was changed here and the stop does not have it yet: the stop's own, as it
+  // is now, is shown then, and a save leaves the price out.
+  const [typedCost, setTypedCost] = useState<Money | null>();
+  const typedCostSent = useRef(false);
+  // What autosave watches: how often it was typed, since the same price can be typed again after the stop lost it.
+  const [costEdits, setCostEdits] = useState(0);
+  const cost = typedCost === undefined ? (initial?.cost ?? null) : typedCost;
+  const costKey = (money: Money | null) => (money === null ? "" : `${money.amountMinor} ${money.currency}`);
+  const storedCost = costKey(initial?.cost ?? null);
+  const setCost = (next: Money | null) => {
+    if (costKey(next) === costKey(cost)) return;
+    // Put back before it was sent, it was never changed. Once sent, the stop may be about to have it.
+    const putBack = costKey(next) === storedCost && !typedCostSent.current;
+    setTypedCost(putBack ? undefined : next);
+    setCostEdits((edits) => edits + 1);
+  };
+  useEffect(() => {
+    typedCostSent.current = false;
+  }, [storedCost]);
+  const [seenCost, setSeenCost] = useState(storedCost);
+  if (seenCost !== storedCost) {
+    setSeenCost(storedCost);
+    if (typedCost !== undefined && costKey(typedCost) === storedCost) setTypedCost(undefined);
+  }
   // Nobody picked is every traveller (travellers spec D1); with no traveller
   // (or a caller that passes no members) that is nobody, and the line reads
   // "× 0 people" (2026-10-25, KI-2026-10-05-e). Guests ride the same set through `travellerIds`'s
   // second argument: a claimed guest counts as their member, so the picker
   // and the line below price exactly what the server's overlay does.
   const travelling = new Set(travellerIds(members, guests));
-  const stopLine = stopTotalLine({ cost, participants }, travelling.size, tripCurrency);
+  const stopLine = stopTotalLine({ cost, participants }, travelling.size);
   // Who is in offers the travellers first and everyone else after them, under
   // "Not travelling" (D6): a non-traveller may still join one dinner, and once
   // picked they count, so the chip says so — the line above just went up.
@@ -527,7 +552,7 @@ export function ActivityEditor({
       // Always the complete list, for the same reason `tags` is: the command
       // replaces the array wholesale rather than adding to it.
       participants,
-      cost,
+      cost: mode === "edit" ? typedCost : cost,
       mode: kind === "transit" ? travelMode : null,
       endLocation: kind === "transit" ? endLocation : null,
       pendingReason: kind === "pending" ? pendingReason : null,
@@ -554,6 +579,7 @@ export function ActivityEditor({
       if (built === BOOKING_LINK_ERROR) setBookingOpen(true);
       return setError(built);
     }
+    if (built.cost !== undefined) typedCostSent.current = true;
     void onSave(built);
   }
 
@@ -561,7 +587,7 @@ export function ActivityEditor({
   // no Save to forget. An invalid form (empty title, half a time window) is
   // simply not sent until it is valid. The first render's value is the baseline.
   const built = build();
-  const builtKey = typeof built === "string" ? null : JSON.stringify(built);
+  const builtKey = typeof built === "string" ? null : JSON.stringify({ ...built, cost: costEdits });
   const savedKey = useRef(builtKey);
   const latest = useRef({ built, onSave });
   latest.current = { built, onSave };
@@ -570,6 +596,7 @@ export function ActivityEditor({
     const timer = setTimeout(() => {
       savedKey.current = builtKey;
       const { built: value, onSave: save } = latest.current;
+      if (typeof value !== "string" && value.cost !== undefined) typedCostSent.current = true;
       if (typeof value !== "string") void save(value, { stay: true });
     }, 600);
     return () => clearTimeout(timer);
@@ -765,7 +792,7 @@ export function ActivityEditor({
           id="activity-cost"
           label="Cost per person"
         >
-          <MoneyInput id="activity-cost" value={cost} currency={tripCurrency} onChange={setCost} placeholder="e.g. 120" />
+          <MoneyInput id="activity-cost" value={cost} currency={cost?.currency ?? tripCurrency} onChange={setCost} placeholder="e.g. 120" />
         </FormField>
         {/* Always rendered, a no-break space holding its line when there is
             no cost. MoneyInput commits on blur, so a line that only appeared

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Caesura API",
-    "version": "2.15.0",
+    "version": "2.16.0",
     "description": "The public REST API. Every endpoint takes an account API token as\n`Authorization: Bearer tc_...`, minted in Account settings, or an OAuth access token.\nThe endpoints marked with an empty security requirement are public reads, which a Personal Agent\nmay also call signed out, with a `Poppy-Session` header and no token, including one nobody has\nallowed. Past its per-address share of lookups the answer is 429 with `Retry-After`, not a refused Session.\n\nReading is free on any plan. Every write scope, and `places:read`, is Premium: on an account\nwithout Premium those answer 402 `not-entitled`, with `error.details.premiumScope` naming the\nscope and `error.details.upgradeUrl` naming the plans page.\n\nScopes:\n- `trips:read` (free): See your trips, their days and stops, costs, history, and existing share links. Reading or listing your trips needs this scope, though current:read also reads the trips under way now or starting within three days; without either, your trips stay hidden, though public Discover playbooks can still be browsed.\n- `trips:write` (Premium): Create, change and delete trips, days and stops; undo, redo and revert. Creating or changing a trip needs this scope, though current:write also changes the days and stops of a trip under way now or starting within three days; without either, trips can only be read.\n- `notebook:read` (free): Read the Notebook pages on a trip. Opening a Notebook page needs this scope, though current:read also opens the pages on a trip under way now or starting within three days; without either, trip tasks still work but Notebook content stays hidden.\n- `notebook:write` (Premium): Create, change and delete the Notebook pages on a trip. Writing a Notebook page needs this scope; without it, Notebook pages can only be read.\n- `library:read` (free): Read your saved-days library and your Playbooks (a Playbook is a view over saved days), and browse published Playbooks. Reading your saved days or your Playbooks needs this scope or current:read; without either, trip tasks still work, and only published Playbooks can be browsed.\n- `library:write` (Premium): Create, edit, import and delete saved days and Playbooks, and publish or unpublish them to Discover. Changing the library needs this scope; without it, saved days and Playbooks can only be read.\n- `sharing:write` (Premium): Invite people to a trip and revoke invites, and create or revoke share links. Inviting someone or sharing a trip needs this scope; without it, trips can be managed but not shared.\n- `account:read` (free): See who you are and what plan you hold. Checking your account or plan needs this scope or current:read; without either, trip and library tasks still work.\n- `places:read` (Premium): Look up real places by name, outside any trip. Searching places is on the Premium plan, because every search counts against your daily geocoding allowance (the one the app's own place search uses) and a daily budget shared by every account; one token may make at most 100 a day. Finding a place by name outside a trip needs this scope, while a trip's own place search takes trips:write instead; without either, stops can still be added with coordinates, but not found by name.\n- `current:read` (free): See the trips under way now or starting within three days, with their days and stops, costs, history and share links, and the Notebook pages on those trips, plus your saved-days library, Playbooks and account. Reading a current trip needs this scope or trips:read; without either, your trips stay hidden, though public Discover playbooks can still be browsed.\n- `current:write` (Premium): Change the days and stops of the trips under way now or starting within three days, and undo, redo or revert those changes. Those changes need this scope or trips:write, while editing the trip itself (its name, dates or cover, or deleting or restoring it) still needs trips:write; without either, current trips can only be read."
   },
   "servers": [
@@ -12049,6 +12049,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -12628,8 +12650,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -12871,6 +12937,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -13450,8 +13538,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -14207,6 +14339,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -14786,8 +14940,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -15026,6 +15224,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -15605,8 +15825,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -16729,6 +16993,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -17308,8 +17594,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -17545,6 +17875,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -18124,8 +18476,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -19590,6 +19986,28 @@
                             "type": "integer",
                             "description": "What this day costs"
                           },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                          },
                           "place": {
                             "type": "object",
                             "properties": {
@@ -20736,6 +21154,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -21315,8 +21755,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -21552,6 +22036,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -22131,8 +22637,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -22389,6 +22939,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -22968,8 +23540,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -23509,6 +24125,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -24088,8 +24726,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -26454,6 +27136,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -27033,8 +27737,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -27270,6 +28018,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -27849,8 +28619,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -28129,6 +28943,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -28708,8 +29544,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -28938,6 +29818,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -29517,8 +30419,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -31750,6 +32696,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -32329,8 +33297,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",
@@ -32908,6 +33920,28 @@
                           },
                           "costSubtotal": {
                             "type": "integer"
+                          },
+                          "otherCosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "amountMinor": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z]{3}$"
+                                }
+                              },
+                              "required": [
+                                "amountMinor",
+                                "currency"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                           }
                         },
                         "required": [
@@ -33487,8 +34521,52 @@
                     "unscheduledCostSubtotal": {
                       "type": "integer"
                     },
+                    "unscheduledOtherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
+                    },
                     "tripCostTotal": {
                       "type": "integer"
+                    },
+                    "otherCosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is priced in other currencies, one sum each. Not part of the total beside it."
                     },
                     "budgetRemaining": {
                       "type": "integer",

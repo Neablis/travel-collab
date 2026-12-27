@@ -64,7 +64,7 @@ export function InvitePlanCard({ preview, context }: { preview: TripPreview; con
       <Section>
         {/* An unpriced trip has no total, as on the board — and a sentence
             around "nothing priced yet" would read as a total of nothing. */}
-        {preview.total.amountMinor !== 0 && (
+        {(preview.total.amountMinor !== 0 || preview.otherCosts) && (
           <Text className="text-md">
             The trip so far comes to <PreviewWidget context={context} name="cost" />.
           </Text>

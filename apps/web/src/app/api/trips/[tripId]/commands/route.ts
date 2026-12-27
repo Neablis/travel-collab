@@ -2,6 +2,7 @@ import { CommandUnitKey, TripCommand } from "@tc/contracts";
 import { auth } from "@/server/auth";
 import { executeTripCommand } from "@/server/commands";
 import { readBody } from "@/server/readBody";
+import { wrongAccount } from "@/server/repeatedWrite";
 
 const STATUS: Record<string, number> = {
   "invalid-command": 400,
@@ -19,6 +20,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ tri
   if (!session?.user?.id) {
     return Response.json({ error: "unauthenticated" }, { status: 401 });
   }
+  const wrong = await wrongAccount(request);
+  if (wrong !== null) return wrong;
   const { tripId } = await params;
   const body = await readBody(request, TripCommand, "malformed command");
   if ("error" in body) return body.error;

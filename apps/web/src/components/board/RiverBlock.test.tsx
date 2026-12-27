@@ -34,7 +34,6 @@ function renderBlock(booking: ActivityView["booking"], role: string | null = "ow
         hasConflict={false}
         overlap={null}
         overlapPartners={[]}
-        currency="USD"
         onEdit={vi.fn()}
         onRemove={vi.fn()}
         onDismissOverlap={vi.fn()}

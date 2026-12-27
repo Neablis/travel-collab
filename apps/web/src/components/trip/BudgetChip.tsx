@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/formatMoney";
-import type { TripSpend } from "@/lib/cost";
+import { totalText, type TripSpend } from "@/lib/cost";
 
 // Handoff `current/…dc.html:255-296`: a bordered pill, left column a headline
 // spend total over "of <budget>", a slim moss track showing spend-vs-budget,
@@ -42,6 +42,7 @@ export function BudgetChip({
         <div className="flex items-baseline gap-1.5">
           <span className="font-mono text-sm text-ink">{formatMoney(spend.total, currency)}</span>
           <span className="font-mono text-xs text-slate">of {formatMoney(spend.budget, currency)}</span>
+          {spend.others && <span className="font-mono text-xs text-slate">+ {totalText(0, spend.others, currency)}</span>}
         </div>
         <div
           // Mitchell, reviewing the preview: "Budget bar should be full

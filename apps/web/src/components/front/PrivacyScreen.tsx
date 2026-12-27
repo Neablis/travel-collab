@@ -182,7 +182,8 @@ const sections = (hosts: InferenceHosts): readonly LegalSection[] => [
               {hosts.inChina.length > 0 ? ` ${joinNames(hosts.inChina)} are companies in China.` : ""}
             </>,
             <>
-              <strong>MET Norway and NASA POWER</strong> for weather on trip days.
+              <strong>MET Norway and NASA POWER</strong> for weather on trip days. We send them a stop&rsquo;s
+              location, rounded to about 1 km.
             </>,
             <>
               <strong>Unsplash</strong> for cover photo search.

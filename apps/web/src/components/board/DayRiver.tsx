@@ -183,7 +183,6 @@ export function DayRiver({
   conflictIds,
   overlaps,
   overlapPartners,
-  currency,
   onEditActivity,
   onRemoveActivity,
   onDismissOverlap,
@@ -202,7 +201,6 @@ export function DayRiver({
   conflictIds: ReadonlySet<string>;
   overlaps: ReadonlyMap<string, Overlap>;
   overlapPartners: ReadonlyMap<string, readonly string[]>;
-  currency: string;
   onEditActivity: (activityId: string) => void;
   onRemoveActivity: (activityId: string) => void;
   onDismissOverlap: (conflictId: string) => void;
@@ -726,7 +724,6 @@ export function DayRiver({
               hasConflict={conflictIds.has(id)}
               overlap={overlaps.get(id) ?? null}
               overlapPartners={overlapPartners.get(id) ?? []}
-              currency={currency}
               onEdit={() => onEditActivity(id)}
               onRemove={() => onRemoveActivity(id)}
               onDismissOverlap={onDismissOverlap}

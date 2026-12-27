@@ -873,6 +873,123 @@ describe("send with no signal", () => {
     expect(outbox.getSnapshot().pending).toEqual([pageKey]);
   });
 
+  // A dead or captive Wi-Fi says it is online, so only the failed request tells (KI-2026-12-22-c).
+  describe("with a network that does not reach the server", () => {
+    const dead = () => fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body)) as object;
+    const keyOf = (call: unknown[]) => new Headers((call[1] as RequestInit).headers).get("Idempotency-Key");
+    beforeEach(() => setOnline(true));
+
+    it("keeps the write on the device, and sends it again under its first key", async () => {
+      dead();
+      const err = await caught(patch({ title: "Renamed" }));
+      expect(networkError(err).error.code).toBe(QUEUED_CODE);
+      expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+      const first = keyOf(writes()[0]!);
+
+      answer(() => new Response(JSON.stringify({ page })));
+      await replayOutbox();
+      expect(outbox.getSnapshot().pending).toEqual([]);
+      expect(keyOf(writes().at(-1)!)).toBe(first);
+    });
+
+    it("keeps a write whose signal went while it was on its way", async () => {
+      fetchMock.mockImplementation(async () => {
+        setOnline(false);
+        throw new TypeError("Failed to fetch");
+      });
+      expect(networkError(await caught(patch({ title: "Renamed" }))).error.code).toBe(QUEUED_CODE);
+      expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+    });
+
+    it("takes words that had landed as its own, not as somebody else's change", async () => {
+      dead();
+      await caught(patch({ content: "mine", expectedUpdatedAt: "rev-1" }, { lineage: "tab-a", was: "old" }));
+      expect(outbox.getSnapshot().pending).toEqual([pageKey]);
+      fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
+        if (String(url).includes("/api/auth/session")) return new Response(JSON.stringify({ user: { id: "acct" } }));
+        if (init?.method !== "PATCH") return new Response(JSON.stringify({ page: { ...page, content: "mine", updatedAt: "rev-2" } }));
+        const { expectedUpdatedAt } = JSON.parse(String(init.body)) as { expectedUpdatedAt: string };
+        return expectedUpdatedAt === "rev-2"
+          ? new Response(JSON.stringify({ page }))
+          : new Response(JSON.stringify({ error: "This page changed", code: "page-changed" }), { status: 409 });
+      });
+      await replayOutbox();
+      expect(conflicts.getSnapshot()).toEqual([]);
+      expect(outbox.getSnapshot().pending).toEqual([]);
+    });
+
+    it("does not queue an older write whose newer one was already sent", async () => {
+      let failOlder!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (failOlder = reject)));
+      const older = caught(patch({ title: "Older" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      answer(() => new Response(JSON.stringify({ page })));
+      await patch({ title: "Newer" });
+      failOlder(new TypeError("Failed to fetch"));
+      expect(networkError(await older).error.code).toBeUndefined();
+      expect(outbox.getSnapshot().pending).toEqual([]);
+      expect(writes().map(bodyOf)).toEqual([{ title: "Older" }, { title: "Newer" }]);
+    });
+
+    it("does not keep one account's write in the queue of another that attached while it was in flight", async () => {
+      let fail!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+      const mine = caught(patch({ title: "Mine" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      const other = memoryAdapter();
+      attachAccount("other", (key) => openDeviceStore(key, other));
+      fail(new TypeError("Failed to fetch"));
+      expect(networkError(await mine).error.code).toBeUndefined();
+      expect(outbox.getSnapshot().pending).toEqual([]);
+    });
+
+    it("does not put an older rename over a newer one that is waiting on the device", async () => {
+      let failOlder!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (failOlder = reject)));
+      const older = caught(patch({ title: "Older" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      setOnline(false);
+      await caught(patch({ title: "Newer" }));
+      failOlder(new TypeError("Failed to fetch"));
+      await older;
+
+      answer(() => new Response(JSON.stringify({ page })));
+      setOnline(true);
+      await replayOutbox();
+      expect(writes().slice(1).map(bodyOf)).toEqual([{ title: "Newer" }]);
+    });
+
+    it("keeps a rename though words were sent after it: they say nothing of the title", async () => {
+      let failRename!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (failRename = reject)));
+      const rename = caught(patch({ title: "Renamed" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      dead();
+      await caught(typed({ content: "typed", expectedUpdatedAt: "rev-1" }));
+      failRename(new TypeError("Failed to fetch"));
+      expect(networkError(await rename).error.code).toBe(QUEUED_CODE);
+
+      answer(() => new Response(JSON.stringify({ page })));
+      await replayOutbox();
+      expect(bodyOf(writes().at(-1)!)).toEqual({ title: "Renamed", content: "typed", expectedUpdatedAt: "rev-1" });
+    });
+
+    it("fails as before when the device cannot keep it", async () => {
+      detachAccount();
+      dead();
+      expect(networkError(await caught(patch({ title: "Renamed" }))).error.code).toBeUndefined();
+    });
+  });
+
+  it("names the account whose words it sends, so the server can refuse them to another", async () => {
+    await caught(patch({ content: "typed" }));
+    answer(() => new Response(JSON.stringify({ page })));
+    setOnline(true);
+    await replayOutbox();
+    expect(new Headers((writes()[0]![1] as RequestInit).headers).get("X-Expected-Account")).toBe("acct");
+  });
+
   it("turns a 409 page-changed on replay into one conflict record holding what was typed", async () => {
     await caught(patch({ content: "mine", expectedUpdatedAt: "rev-1" }));
     answer(() => new Response(JSON.stringify({ error: "This page changed", code: "page-changed" }), { status: 409 }));
