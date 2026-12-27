@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NearbyStop, type ActivityView, type Anchor } from "@tc/contracts";
 import { locationFactory } from "@tc/factories";
 import { accessibleNames } from "@/test-support/accessibleNames";
@@ -469,32 +469,73 @@ describe("ActivityEditor attribution (M13 link 5)", () => {
     expect(onSave.mock.calls[0]![0].cost).toBeUndefined();
   });
 
-  it("forgets a changed price once the stop has it, and sends the next change to it", () => {
-    vi.useFakeTimers();
-    try {
+  describe("autosaving a price", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    const open = (amountMinor: number, currency = "USD") => {
       const onSave = vi.fn();
-      const editor = (amountMinor: number, currency: string) => (
-        <ActivityEditor initial={stop({ cost: { amountMinor, currency } })} mode="edit" days={[]} members={MEMBERS} onSave={onSave} onCancel={vi.fn()} />
+      const editor = (amount: number, code: string) => (
+        <ActivityEditor initial={stop({ cost: { amountMinor: amount, currency: code } })} mode="edit" days={[]} members={MEMBERS} onSave={onSave} onCancel={vi.fn()} />
       );
-      const type = (value: string) => {
-        fireEvent.change(screen.getByLabelText("Cost per person"), { target: { value } });
-        fireEvent.blur(screen.getByLabelText("Cost per person"));
-        act(() => void vi.advanceTimersByTime(700));
-      };
-      const { rerender } = render(editor(30_00, "USD"));
+      const { rerender } = render(editor(amountMinor, currency));
+      return { onSave, stored: (amount: number, code = "USD") => rerender(editor(amount, code)), sent: () => onSave.mock.calls.map(([value]) => value.cost) };
+    };
+    const pause = () => act(() => void vi.advanceTimersByTime(700));
+    const type = (value: string) => {
+      fireEvent.change(screen.getByLabelText("Cost per person"), { target: { value } });
+      fireEvent.blur(screen.getByLabelText("Cost per person"));
+    };
+    const usd = (amountMinor: number) => ({ amountMinor, currency: "USD" });
+
+    it("forgets a changed price once the stop has it, and sends the next change to it", () => {
+      const { stored, sent } = open(30_00);
       type("40");
-      expect(onSave.mock.lastCall![0].cost).toEqual({ amountMinor: 40_00, currency: "USD" });
-      rerender(editor(40_00, "USD"));
-      act(() => void vi.advanceTimersByTime(700));
-      expect(onSave).toHaveBeenCalledTimes(1);
-      rerender(editor(40_00, "EUR"));
+      pause();
+      stored(40_00);
+      pause();
+      expect(sent()).toEqual([usd(40_00)]);
+      stored(40_00, "EUR");
       save();
-      expect(onSave.mock.lastCall![0].cost).toBeUndefined();
       type("30");
-      expect(onSave.mock.lastCall![0].cost).toEqual({ amountMinor: 30_00, currency: "EUR" });
-    } finally {
-      vi.useRealTimers();
-    }
+      pause();
+      expect(sent()).toEqual([usd(40_00), undefined, { amountMinor: 30_00, currency: "EUR" }]);
+    });
+
+    it("sends a price typed again after the stop went back to another", () => {
+      const { stored, sent } = open(30_00);
+      type("40");
+      pause();
+      stored(40_00);
+      stored(30_00);
+      type("40");
+      pause();
+      stored(40_00);
+      stored(50_00);
+      type("30");
+      pause();
+      expect(sent()).toEqual([usd(40_00), usd(40_00), usd(30_00)]);
+    });
+
+    it("sends a price typed back while the first change is still on its way", () => {
+      const { sent } = open(30_00);
+      type("40");
+      pause();
+      type("50");
+      type("30");
+      pause();
+      expect(sent()).toEqual([usd(40_00), usd(30_00)]);
+    });
+
+    it("forgets a price typed and put back before it was sent", () => {
+      const { stored, sent } = open(30_00);
+      type("40");
+      type("30");
+      pause();
+      stored(30_00, "EUR");
+      save();
+      expect(sent().filter((cost) => cost !== undefined)).toEqual([]);
+    });
   });
 
   // The line's room is kept with no cost to show. MoneyInput commits on blur,

@@ -276,19 +276,25 @@ export function ActivityEditor({
   const [tags, setTags] = useState<ActivityTag[]>(initial?.tags ?? []);
   const [bookedBy, setBookedBy] = useState<string | null>(initial?.bookedBy ?? null);
   const [participants, setParticipants] = useState<string[]>(initial?.participants ?? []);
-  // Undefined unless the price was changed here and the stop does not have it yet; the stop's own is
-  // shown then. `lastTypedCost` outlives it, so the stop getting the price is not itself a change to save.
+  // Undefined unless the price was changed here and the stop does not have it yet: the stop's own, as it
+  // is now, is shown then, and a save leaves the price out.
   const [typedCost, setTypedCost] = useState<Money | null>();
+  const typedCostSent = useRef(false);
+  // What autosave watches: how often it was typed, since the same price can be typed again after the stop lost it.
+  const [costEdits, setCostEdits] = useState(0);
   const cost = typedCost === undefined ? (initial?.cost ?? null) : typedCost;
-  const setCost = (next: Money | null) => {
-    if (next?.amountMinor !== cost?.amountMinor || next?.currency !== cost?.currency) {
-      setTypedCost(next);
-      setLastTypedCost(next);
-    }
-  };
-  const [lastTypedCost, setLastTypedCost] = useState<Money | null>(initial?.cost ?? null);
   const costKey = (money: Money | null) => (money === null ? "" : `${money.amountMinor} ${money.currency}`);
   const storedCost = costKey(initial?.cost ?? null);
+  const setCost = (next: Money | null) => {
+    if (costKey(next) === costKey(cost)) return;
+    // Put back before it was sent, it was never changed. Once sent, the stop may be about to have it.
+    const putBack = costKey(next) === storedCost && !typedCostSent.current;
+    setTypedCost(putBack ? undefined : next);
+    setCostEdits((edits) => edits + (putBack ? -1 : 1));
+  };
+  useEffect(() => {
+    typedCostSent.current = false;
+  }, [storedCost]);
   const [seenCost, setSeenCost] = useState(storedCost);
   if (seenCost !== storedCost) {
     setSeenCost(storedCost);
@@ -573,6 +579,7 @@ export function ActivityEditor({
       if (built === BOOKING_LINK_ERROR) setBookingOpen(true);
       return setError(built);
     }
+    typedCostSent.current = true;
     void onSave(built);
   }
 
@@ -580,7 +587,7 @@ export function ActivityEditor({
   // no Save to forget. An invalid form (empty title, half a time window) is
   // simply not sent until it is valid. The first render's value is the baseline.
   const built = build();
-  const builtKey = typeof built === "string" ? null : JSON.stringify({ ...built, cost: lastTypedCost });
+  const builtKey = typeof built === "string" ? null : JSON.stringify({ ...built, cost: costEdits });
   const savedKey = useRef(builtKey);
   const latest = useRef({ built, onSave });
   latest.current = { built, onSave };
@@ -588,6 +595,7 @@ export function ActivityEditor({
     if (mode !== "edit" || submitDisabled || builtKey === null || builtKey === savedKey.current) return;
     const timer = setTimeout(() => {
       savedKey.current = builtKey;
+      typedCostSent.current = true;
       const { built: value, onSave: save } = latest.current;
       if (typeof value !== "string") void save(value, { stay: true });
     }, 600);
