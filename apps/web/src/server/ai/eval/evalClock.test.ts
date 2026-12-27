@@ -4,8 +4,9 @@ import { pinClock, type EvalClock } from "./evalClock";
 import { evalInstant } from "./trips";
 
 const RealDate = Date;
-// `performance` is not faked by any clock here, so it is the real one to measure against.
-const realMs = () => performance.now();
+// What the pinned clock promises to track. Not `performance.now()`: a runner that
+// corrects its wall clock mid-test moves the two apart (KI-2026-11-28-c).
+const realMs = () => RealDate.now();
 const spin = (ms: number) => {
   const until = realMs() + ms;
   while (realMs() < until);

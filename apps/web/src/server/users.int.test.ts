@@ -41,7 +41,10 @@ const signInAs = (
 
 async function readUser(id: string) {
   const [row] = await db.select().from(users).where(eq(users.id, id));
-  return row ?? null;
+  if (row === undefined) return null;
+  // As instants: the driver returns the string Postgres wrote in the session's
+  // time zone, which is UTC in CI and not on every machine (KI-2026-11-30-a).
+  return { ...row, createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString() };
 }
 
 // M11a: `recordSignIn` reads its admission credential from the
@@ -134,8 +137,8 @@ describe("users repository", () => {
       stripeTestMode: false,
       // M50's column: a sign-in that brought no channel is direct (ADR-079).
       signupRef: null,
-      createdAt: "2026-08-27 10:00:00+00",
-      updatedAt: "2026-08-27 10:00:00+00",
+      createdAt: "2026-08-27T10:00:00.000Z",
+      updatedAt: "2026-08-27T10:00:00.000Z",
     });
   });
 
@@ -148,8 +151,8 @@ describe("users repository", () => {
     expect(row).toMatchObject({
       name: "Ana Lee",
       image: "https://img.test/new.png",
-      createdAt: "2026-08-27 10:00:00+00",
-      updatedAt: "2026-09-01 09:30:00+00",
+      createdAt: "2026-08-27T10:00:00.000Z",
+      updatedAt: "2026-09-01T09:30:00.000Z",
     });
     expect(await db.select().from(users).where(eq(users.id, id))).toHaveLength(1);
   });
@@ -268,7 +271,7 @@ describe("account preferences (M17)", () => {
     await upsertUser({ id, email: "p@example.com", name: "P", image: null }, "2026-08-27T10:00:00.000Z");
     await writePreferences(id, { distanceUnit: "mi" }, "2026-09-02T08:00:00.000Z");
 
-    expect((await readUser(id))?.updatedAt).toBe("2026-09-02 08:00:00+00");
+    expect((await readUser(id))?.updatedAt).toBe("2026-09-02T08:00:00.000Z");
   });
 
   // THE reason `display_name` is a column of its own rather than a better-used
