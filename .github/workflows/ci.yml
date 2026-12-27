@@ -242,9 +242,17 @@ jobs:
         # extension preinstalled: the same image, one extra extension, for
         # the plan-retrieval RAG migration (0054). Same Docker Hub auth.
         image: pgvector/pgvector:pg17
-        credentials:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+        # One expression, not a username/password mapping: fork PRs get no
+        # secrets, and the workflow schema types both fields as non-empty
+        # strings, so empty values fail job setup ("The template is not
+        # valid ... Unexpected value ''") before any step runs — and this
+        # job gates ci-ok, so a fork PR could never go green. When either
+        # secret is absent the expression yields an empty mapping and the
+        # image pulls anonymously (rate-limited per runner IP, the cost
+        # the authenticated pull exists to avoid — but only forks pay it).
+        # toJSON() quotes/escapes the values into the JSON format() builds,
+        # so a password containing quotes or braces cannot break it.
+        credentials: ${{ secrets.DOCKER_USERNAME && secrets.DOCKER_PASSWORD && fromJSON(format('{{"username":{0},"password":{1}}}', toJSON(secrets.DOCKER_USERNAME), toJSON(secrets.DOCKER_PASSWORD))) || fromJSON('{}') }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: travel
@@ -298,9 +306,17 @@ jobs:
         # extension preinstalled: the same image, one extra extension, for
         # the plan-retrieval RAG migration (0054). Same Docker Hub auth.
         image: pgvector/pgvector:pg17
-        credentials:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+        # One expression, not a username/password mapping: fork PRs get no
+        # secrets, and the workflow schema types both fields as non-empty
+        # strings, so empty values fail job setup ("The template is not
+        # valid ... Unexpected value ''") before any step runs — and this
+        # job gates ci-ok, so a fork PR could never go green. When either
+        # secret is absent the expression yields an empty mapping and the
+        # image pulls anonymously (rate-limited per runner IP, the cost
+        # the authenticated pull exists to avoid — but only forks pay it).
+        # toJSON() quotes/escapes the values into the JSON format() builds,
+        # so a password containing quotes or braces cannot break it.
+        credentials: ${{ secrets.DOCKER_USERNAME && secrets.DOCKER_PASSWORD && fromJSON(format('{{"username":{0},"password":{1}}}', toJSON(secrets.DOCKER_USERNAME), toJSON(secrets.DOCKER_PASSWORD))) || fromJSON('{}') }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: travel
