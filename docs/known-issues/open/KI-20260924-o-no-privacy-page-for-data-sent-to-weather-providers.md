@@ -33,3 +33,4 @@
   from the config, so it follows it), and says that trip text, messages, tool
   results and the classifier step go to the same hosts. Weather providers
   (MET Norway, NASA POWER) are still not stated anywhere, so this stays open.
+- **Narrowed 2026-12-27:** `/privacy` now exists and names MET Norway and NASA POWER "for weather on trip days" (`PrivacyScreen.tsx`, `ce6f889`). Still missing is what ADR-052 asked for: that what they receive is a location rounded to about 1 km. One sentence, and the wording is Mitchell's.

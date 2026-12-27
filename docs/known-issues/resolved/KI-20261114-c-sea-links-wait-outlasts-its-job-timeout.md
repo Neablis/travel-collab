@@ -1,4 +1,4 @@
-### KI-2026-11-14-c — `sea-links` is cancelled at its 25 min limit before checking any link, and checks links the moment the wait ends, when they can still answer 502/503
+### KI-2026-11-14-c — `sea-links` is cancelled at its 25 min limit before checking any link, and checks links the moment the wait ends, when they can still answer 502/503 — RESOLVED
 - **Severity:** reliability — not a required check (`ci-ok` is unaffected), but a red or cancelled `sea-links` on a ready PR says nothing about the links.
 - **Area:** `.github/workflows/preview-link-check.yml` (the `Wait for the preview to be of the head` step, `timeout-minutes`), `scripts/check-preview-links.mjs`
 - **Symptom / What happens:**
@@ -9,3 +9,4 @@
 - **Why not fixed here:** filed from a triage, with no workflow change in this PR. Intended fix: make the wait fit under the limit (fewer polls or shorter sleeps, or raise `timeout-minutes` above 30 plus the link run), and add a short warm-up and a retry on 5xx in the script before failing an href. Fix the 15-minute comment and the 148 count in the same change.
 - **Cross-reference:** M51 ("The links stay real"); `docs/guidelines/environments-and-deploys.md` (previews).
 - **First noted:** 2026-11-14, from a 2026-11-12 triage of PR 722, PR 727 and PR 732.
+- **Resolved:** 2026-12-27. The job limit had already gone to 40 min and the wait to 180 polls (M64 part 4), which could still take 60 min when each poll hung; the wait is now 30 min by the clock under a 45 min limit. The script asks again after 5 s and 15 s on a 502, 503 or 504, and the counts in its comments are right. Proof: `check-preview-links.test.mjs`, "asks again when the box is still swapping the app in", red first. Not seen on a real preview.

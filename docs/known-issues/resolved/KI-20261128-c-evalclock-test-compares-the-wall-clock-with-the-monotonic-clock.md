@@ -1,4 +1,4 @@
-### KI-2026-11-28-c — `evalClock.test.ts` fails when the runner's wall clock and its monotonic clock disagree by more than 10 ms
+### KI-2026-11-28-c — `evalClock.test.ts` fails when the runner's wall clock and its monotonic clock disagree by more than 10 ms — RESOLVED
 
 - **Severity:** reliability (flaky unit test). It turned `test / unit` red on Dependabot PR 793, a dev-dependency bump that touches nothing it imports. A re-run passed.
 - **Area:** `apps/web/src/server/ai/eval/evalClock.test.ts` (*advances at real speed, across a busy stretch and a real await*), `apps/web/src/server/ai/eval/evalClock.ts`.
@@ -6,3 +6,4 @@
 - **Why not fixed here:** the cause is inferred, not reproduced. `pinClock()`'s `Date.now()` is `RealDate.now() + offset`, with the offset fixed for the turn, so it advances exactly as the real wall clock does. The test measures it against `performance.now()`, the monotonic clock. The two can diverge when the VM's wall clock is corrected (NTP or chrony step or slew) inside the window. If that is right, the code is correct and the test compares the wrong two clocks. **Intended fix:** measure the faked delta against `RealDate.now()` (captured before `pinClock`), which is what the module promises to track. It still fails for the regression the test exists for, a fake that ticks from a timer and falls behind (PR 545, finding 1). Prove it red by restoring a 20 ms ticking fake, then green, per `docs/guidelines/testing.md`. Before that, confirm the inference: log both deltas on CI, or reproduce with a forced clock step (`faketime`, or `date -s` in a throwaway container).
 - **Cross-reference:** KI-2026-10-14-c (the previous lone `test / unit` flake, fast-check's seed), PR 545 review finding 1.
 - **First noted:** 2026-11-28, PR 793's first CI run (run 45085019154, attempt 1).
+- **Resolved:** 2026-12-27. The test measures the pinned clock against the real `Date.now()`, which is what `evalClock.ts` promises to track. A fake that ticks from a 20 ms timer still turns it red ("expected 100 to be greater than or equal to 390"). The wall-clock step on the runner stays an inference; it was not reproduced.

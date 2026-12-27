@@ -1,4 +1,4 @@
-### KI-2026-10-30-a — world place search adds an `external_data_cache` row per distinct query, and nothing sweeps them
+### KI-2026-10-30-a — world place search adds an `external_data_cache` row per distinct query, and nothing sweeps them — RESOLVED
 
 - **Severity:** slow table growth; no user-visible effect. Each row is about 1 KB.
 - **Area:** `apps/web/src/server/places.ts` (`worldPlaces`, the `locationiq:autocomplete:<sha256>`
@@ -18,3 +18,4 @@
   Tripwire: the table passes 100k rows.
 - **Cross-reference:** ADR-052 (the external data cache); review of PR 639, finding 6.
 - **First noted:** 2026-10-30, review of PR 639.
+- **Resolved:** 2026-12-27. A world search that spent a vendor call sweeps the ended `locationiq:autocomplete:` rows one time in a hundred, after its response (`sweepExpiredRows` in `external/cache.ts`, so the table keeps one writer). That is the pattern the IP-keyed counters use, so it needs no scheduled job. The cost: a swept row can no longer be served stale while LocationIQ is down. Proof: `external/cache.int.test.ts` and `api/places/route.int.test.ts`, both red first.

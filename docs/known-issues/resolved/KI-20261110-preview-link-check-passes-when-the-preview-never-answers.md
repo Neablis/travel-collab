@@ -1,4 +1,4 @@
-### KI-2026-11-10 — preview-link-check concludes success when the preview never answers
+### KI-2026-11-10 — preview-link-check concludes success when the preview never answers — RESOLVED
 
 - **Severity:** reliability (a missing preview reads as a green check, so nobody is told to look).
 - **Area:** `.github/workflows/preview-link-check.yml` (the `wait` step, lines 55-66), `scripts/check-preview-links.mjs`.
@@ -9,3 +9,4 @@
 - **How long the green check hid it:** the "Request every sea link on the preview" step last succeeded on 2026-11-05 (`claude/m58-part5-poll`, the Vercel era). Every run since the M59 Coolify cutover (first 2026-11-09T03:56, `claude/m59-part5-off-vercel`) skipped it, so no PR has had a preview since the cutover. The check concluded `success` on all of them: five-plus PRs went without a preview and nothing turned red.
 - **First noted:** 2026-11-10, M60 close.
 - **Update 2026-11-30 (preview basic auth):** the one new way a preview answers without being the app, a 401 from the gate, now fails the `wait` step at once ("preview is gated"), so that case is red. The no-answer case above is unchanged and still open.
+- **Resolved:** 2026-12-27, found already fixed: since M64 part 4 (`dec0058`) the `wait` step ends in `exit 1` when the preview never reports the head sha, unless the `preview` label has left the PR. Checked by reading `preview-link-check.yml`; no run was forced.

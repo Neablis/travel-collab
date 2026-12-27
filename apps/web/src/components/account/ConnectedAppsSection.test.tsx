@@ -137,6 +137,13 @@ describe("ConnectedAppsSection", () => {
     expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
   });
 
+  it("says the app disconnected itself when it revoked its own token", async () => {
+    serve([app({ revokedAt: new Date().toISOString(), revokedReason: "client" })]);
+    render(<ConnectedAppsSection />);
+    await userEvent.click(await screen.findByTestId("apps-show-all"));
+    expect(screen.getByText("The app disconnected itself. Connect it again to restore it.")).toBeTruthy();
+  });
+
   // A Personal Agent signs in as itself (Poppy 4.1), so its row says what it is
   // and shows the logo its own document named; Disconnect is the same one.
   describe("a Personal Agent", () => {

@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 // **The eval lane** (M33): the live set against a REAL model, through the real
@@ -20,12 +20,22 @@ const evalKey = process.env.TRAVEL_COLLAB_EVAL_KEY ?? "";
 const openrouterEvalKey = process.env.OPENROUTER_EVAL_KEY ?? "";
 // Every positional filter must name the recall eval: vitest ORs filters, so
 // `eval -- live planRetrieval.recall` would otherwise slip past without a key.
-// `-c <file>` and `--exclude <glob>` are skipped with their values, which are not filters.
+// These flags are skipped with their values, which are not filters.
+const VALUED = ["-c", "--config", "--exclude", "-t", "--testNamePattern", "--reporter"];
 const filters = process.argv.slice(2).filter((arg, i, all) => {
-  if (arg.startsWith("-") || arg === "run") return false;
-  return !["-c", "--config", "--exclude"].includes(all[i - 1] ?? "");
+  if (arg.startsWith("-") || arg === "run" || arg === "list") return false;
+  return !VALUED.includes(all[i - 1] ?? "");
 });
 const recallOnly = filters.length > 0 && filters.every((arg) => arg.includes("planRetrieval.recall"));
+// The live set alone unless a file is named: the two retrieval gates refuse to run
+// without their own confirmation, which failed every run that never asked for them
+// (KI-2026-12-13-f). Chosen here, not left to vitest: it takes what follows `--`,
+// as in `pnpm --filter web eval -- live.eval`, for no filter at all.
+const named = filters.length > 0 ? filters : ["src/server/ai/eval/live.eval.ts"];
+const evalFiles = globSync("src/**/*.eval.ts", { cwd: __dirname }).filter((file) =>
+  named.some((filter) => path.resolve(__dirname, file).includes(filter.replace(/^\.\//, ""))),
+);
+if (evalFiles.length === 0) throw new Error(`No eval file matches ${named.join(", ")}.`);
 if (process.env.EVAL_BAKEOFF === "1" && !openrouterEvalKey) {
   throw new Error("OPENROUTER_EVAL_KEY is not set. The bake-off spends on OpenRouter and uses its own key, never the app's.");
 }
@@ -53,7 +63,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["src/**/*.eval.ts"],
+    include: evalFiles,
     fileParallelism: false,
     setupFiles: ["./src/test-support/evalNetworkGuard.setup.ts"],
     // A whole-trip plan on the strong tier is allowed four minutes; the run

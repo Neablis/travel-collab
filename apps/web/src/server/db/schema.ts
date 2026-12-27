@@ -502,9 +502,10 @@ export const oauthGrants = pgTable(
     // `created_at` + 365 days. No refresh outlives it.
     expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
-    // `owner` disconnected it; `code-reuse` and `refresh-reuse` are the server
+    // `owner` disconnected it; `client` is the app revoking its own refresh token
+    // (RFC 7009); `code-reuse` and `refresh-reuse` are the server
     // cutting off a grant whose secret was presented twice (ADR-083 §4).
-    revokedReason: text("revoked_reason").$type<"owner" | "code-reuse" | "refresh-reuse">(),
+    revokedReason: text("revoked_reason").$type<"owner" | "client" | "code-reuse" | "refresh-reuse">(),
     // How the client authenticated at the token endpoint when this was allowed:
     // `private_key_jwt` is a Personal Agent (Poppy 4.1). Stored on the grant, not
     // read from the client's document or a cache, so a public client's refresh and
@@ -516,7 +517,7 @@ export const oauthGrants = pgTable(
     check("oauth_grants_auth_method", sql`${t.tokenEndpointAuthMethod} in ('none', 'private_key_jwt')`),
     check(
       "oauth_grants_revoked_reason",
-      sql`${t.revokedReason} is null or (${t.revokedAt} is not null and ${t.revokedReason} in ('owner', 'code-reuse', 'refresh-reuse'))`,
+      sql`${t.revokedReason} is null or (${t.revokedAt} is not null and ${t.revokedReason} in ('owner', 'client', 'code-reuse', 'refresh-reuse'))`,
     ),
     // Account → Security → Connected apps lists one person's grants.
     index("oauth_grants_owner").on(t.ownerId),
@@ -2026,6 +2027,10 @@ export const rateLimitCounters = pgTable(
     index("rate_limit_counters_public_library_window")
       .on(t.windowStart)
       .where(sql`starts_with(${t.bucket}, 'public-library-minute:')`),
+    // And for client registration, IP-keyed too (`oauthRegisterQuota`, ADR-083 §6).
+    index("rate_limit_counters_oauth_register_window")
+      .on(t.windowStart)
+      .where(sql`starts_with(${t.bucket}, 'oauth-register-hourly:')`),
   ],
 );
 
@@ -2038,12 +2043,12 @@ export const rateLimitCounters = pgTable(
 // Keyed by point and not by date: one call returns a point's whole forecast
 // series or all twelve months, so a date in the key would multiply calls by the
 // trip's length for the same bytes. The key holds only the rounded point, so
-// the table cannot say whose trip asked. Rows are overwritten, never swept.
+// the table cannot say whose trip asked. These rows are overwritten, never swept.
 //
 // World place search (M56 D3) adds a second family: one row per distinct
 // typed query, keyed `locationiq:autocomplete:<sha256 of the query>` so the
 // key holds no text anyone typed. Those keys rarely recur, so expired rows are
-// not overwritten either, and nothing sweeps them yet (KI-2026-10-30-a).
+// not overwritten, and `sweepExpiredRows` deletes them instead.
 //
 // **One writer**: `server/external/cache.ts`. `external.soleWriter.test.ts`
 // sweeps the tree for a second.

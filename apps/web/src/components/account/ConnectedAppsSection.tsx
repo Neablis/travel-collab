@@ -34,9 +34,9 @@ const STATE_BADGE = { live: "success", expired: "warning", disconnected: "neutra
 /** The row's last column: when it was used while live, and why it stopped once dead. */
 function statusLine(app: ConnectedApp, state: AppState): string {
   if (state === "disconnected") {
-    return app.revokedReason === "owner"
-      ? "Disconnected. It stopped working immediately."
-      : "Cut off: one of its keys was used twice. Connect it again to restore it.";
+    if (app.revokedReason === "owner") return "Disconnected. It stopped working immediately.";
+    if (app.revokedReason === "client") return "The app disconnected itself. Connect it again to restore it.";
+    return "Cut off: one of its keys was used twice. Connect it again to restore it.";
   }
   if (state === "expired") return `Expired ${relativeDays(app.expiresAt)}. Connect it again to restore it.`;
   const connected = `Connected ${relativeDays(app.createdAt)}`;

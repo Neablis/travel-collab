@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { db as defaultDb, type Db } from "../db/client";
 import { externalDataCache } from "../db/schema";
@@ -72,6 +72,22 @@ export function pgCacheStore(database: Db = defaultDb): CacheStore {
         });
     },
   };
+}
+
+/**
+ * Delete one key family's rows whose expiry, and any back-off, has passed. For
+ * a family whose keys rarely recur (world place search), where nothing
+ * overwrites an expired row; a recurring key is not swept, because its expired
+ * row is what a failed call serves and what a 304 revalidates.
+ */
+export async function sweepExpiredRows(keyPrefix: string, now: Date, database: Db = defaultDb): Promise<void> {
+  await database.delete(externalDataCache).where(
+    and(
+      sql`starts_with(${externalDataCache.key}, ${keyPrefix})`,
+      lte(externalDataCache.expiresAt, now),
+      or(isNull(externalDataCache.backoffUntil), lte(externalDataCache.backoffUntil, now)),
+    ),
+  );
 }
 
 /** What the cache answered: the value, and whether it is past its `Expires`. */

@@ -437,6 +437,6 @@ export async function revokeSecret(
     .update(oauthTokens)
     .set({ revokedAt: now })
     .where(and(eq(oauthTokens.id, token.id), isNull(oauthTokens.revokedAt)));
-  if (token.kind === "refresh") await cutOffGrant(token.grantId, "owner", now);
+  if (token.kind === "refresh") await cutOffGrant(token.grantId, "client", now);
   return { ok: true };
 }

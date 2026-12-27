@@ -7,8 +7,9 @@ import { countryName } from "@/lib/place";
 import { searchCities } from "./cities";
 import { db } from "./db/client";
 import { savedDays } from "./db/schema";
-import { pgCacheStore, readThrough, type CacheStore } from "./external/cache";
+import { pgCacheStore, readThrough, sweepExpiredRows, type CacheStore } from "./external/cache";
 import { geocoderConfigured, getGeocoder, type PlaceSuggestion } from "./geocoding";
+import { scheduleSweep } from "./og/limit";
 import { consumeQuota, worldPlaceSearchQuota } from "./quota";
 
 // The place index behind `GET /api/places?q=` (M12 link 7): the city index
@@ -182,6 +183,13 @@ const WORLD_MIN_QUERY = 3;
 const WORLD_MAX_QUERY = 80;
 const WORLD_LIMIT = 5;
 const WorldPlaces = z.array(WorldPlaceMatch);
+/** This search's rows in `external_data_cache`. */
+export const WORLD_CACHE_PREFIX = "locationiq:autocomplete:";
+// One row per distinct query and few recur, so ended rows are swept rather than
+// overwritten (KI-2026-10-30-a). Only a search that spent a call may start one,
+// as only an allowed request may in `publicLibraryLimit.ts`: at the global
+// ceiling of 1,000 calls a day, about ten sweeps.
+const SWEEP_PROBABILITY = 0.01;
 
 /** What the world branch is given: the vendor call, the account's charge, and the cache. */
 export interface WorldSearch {
@@ -200,7 +208,11 @@ export function worldSearchFor(readerId: string): WorldSearch | null {
   if (autocomplete === undefined) return null;
   return {
     autocomplete: (q) => autocomplete(q, { limit: WORLD_LIMIT }),
-    charge: async () => (await consumeQuota(worldPlaceSearchQuota(), readerId)).allowed,
+    charge: async () => {
+      const { allowed } = await consumeQuota(worldPlaceSearchQuota(), readerId);
+      if (allowed && Math.random() < SWEEP_PROBABILITY) scheduleSweep(() => sweepExpiredRows(WORLD_CACHE_PREFIX, new Date()));
+      return allowed;
+    },
     store: pgCacheStore(),
     now: new Date(),
   };
@@ -224,7 +236,7 @@ async function worldPlaces(q: string, library: LibraryMatch[], world: WorldSearc
   const cached = await readThrough({
     // Hashed, because `readThrough` logs the key on a failed call and the table
     // keeps it: what a searcher typed belongs in neither.
-    key: `locationiq:autocomplete:${createHash("sha256").update(query.toLowerCase()).digest("hex")}`,
+    key: `${WORLD_CACHE_PREFIX}${createHash("sha256").update(query.toLowerCase()).digest("hex")}`,
     schema: WorldPlaces,
     store: world.store,
     now: world.now,
