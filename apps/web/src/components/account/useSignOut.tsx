@@ -26,27 +26,55 @@ export function atRiskSentence(risk: number | "unknown", wiper: string): string 
 
 /**
  * Sign out that asks first while this device holds changes not yet saved, which signing out wipes
- * (ADR-098 decision 6). `dialog` is the question, or nothing: render it beside the button.
+ * (ADR-098 decision 6), and says so when it needs a connection, with nothing wiped (KI-2026-12-25).
+ * `dialog` is the question, or nothing: render it beside the button.
  */
 export function useSignOut(userId: string | null) {
   // Why it is asking: so many changes are unsaved, or the device could not say.
   const [asking, setAsking] = useState<AtRisk>(null);
+  const [unreached, setUnreached] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const leave = async () => {
+    setBusy(true);
+    const left = await signOutHere(userId);
+    // Busy to the end when it worked: the page is on its way out.
+    if (left) return;
+    setBusy(false);
+    setAsking(null);
+    setUnreached(true);
+  };
   const signOut = async () => {
+    // Before the question about unsent changes: with no signal the answer could not be acted on.
+    if (navigator.onLine === false) return setUnreached(true);
     // A device that cannot be read must not keep a person signed in, nor be wiped unasked: it may
     // answer the wipe a moment later.
     const risk = await countAtRisk();
     if (risk !== null) setAsking(risk);
-    else signOutHere(userId);
+    else await leave();
   };
-  const dialog = asking !== null ? (
+  const dialog = unreached ? (
+    <ConfirmDialog
+      title="You need a connection to sign out"
+      body="You are still signed in, and nothing on this device has changed. Try again when you have signal."
+      cancelLabel="Stay"
+      confirmLabel="Try again"
+      busy={busy}
+      onOpenChange={(open) => !open && setUnreached(false)}
+      onConfirm={() => {
+        if (navigator.onLine === false) return;
+        setUnreached(false);
+        void signOut();
+      }}
+    />
+  ) : asking !== null ? (
     <ConfirmDialog
       title="Sign out and lose unsent changes?"
       body={atRiskSentence(asking, "Signing out")}
       cancelLabel="Stay"
       confirmLabel="Sign out"
-      busy={false}
+      busy={busy}
       onOpenChange={(open) => !open && setAsking(null)}
-      onConfirm={() => signOutHere(userId)}
+      onConfirm={() => void leave()}
     />
   ) : null;
   return { signOut: () => void signOut(), dialog };

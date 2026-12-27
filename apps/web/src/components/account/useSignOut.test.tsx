@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const unsent = vi.hoisted(() => vi.fn());
-const signOutHere = vi.hoisted(() => vi.fn());
+const signOutHere = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/offline/outbox", () => ({ countUnsentChanges: unsent }));
 vi.mock("@/lib/offline/store", () => ({ defaultAdapter: () => ({}) }));
 vi.mock("@/lib/signOutHere", () => ({ signOutHere }));
@@ -43,5 +43,26 @@ describe("useSignOut", () => {
     expect(await screen.findByText(/^2 changes haven't been saved/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stay" }));
     expect(signOutHere).not.toHaveBeenCalled();
+  });
+
+  it("says a connection is needed, and wipes nothing, with no signal", async () => {
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    unsent.mockResolvedValue(2);
+    render(<Button />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    expect(await screen.findByText("You need a connection to sign out")).toBeTruthy();
+    expect(signOutHere).not.toHaveBeenCalled();
+    onLine.mockRestore();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    // Back to the question it had not asked yet.
+    expect(await screen.findByText(/^2 changes haven't been saved/)).toBeTruthy();
+  });
+
+  it("says the same when the server did not answer", async () => {
+    unsent.mockResolvedValue(0);
+    signOutHere.mockResolvedValueOnce(false);
+    render(<Button />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    expect(await screen.findByText("You need a connection to sign out")).toBeTruthy();
   });
 });

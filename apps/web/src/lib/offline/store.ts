@@ -308,7 +308,9 @@ export async function openDeviceStore(
     async read(key) {
       const row = policyFor(key);
       const entry = row?.persist ? await adapter.get(key) : undefined;
-      if (entry === undefined) return null;
+      // Another tab may have signed someone else in since this was opened: their copy is not ours to read.
+      // The owner is asked after the entry, so an entry read just before a change of hands is refused too.
+      if (entry === undefined || (await adapter.account()) !== accountKey) return null;
       if (row === null || entry.schemaVersion !== SCHEMA_VERSION) return forget(adapter, key);
       try {
         return { value: row.parse(entry.value), savedAt: entry.savedAt };

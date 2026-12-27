@@ -356,10 +356,10 @@ describe("HeaderSessionChrome's account menu", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
     // It asks the device for unsent changes first, so the leaving is a moment later.
-    await waitFor(() => expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/" }));
+    await waitFor(() => expect(signOut).toHaveBeenCalledWith({ redirect: false, callbackUrl: "/" }));
     // To the static landing, with the signed-in hint gone first so its script
     // does not send the visitor back to Home (ADR-078).
-    expect(document.cookie).not.toContain("tc_signed_in");
+    await waitFor(() => expect(document.cookie).not.toContain("tc_signed_in"));
     expect(loadAskThread(ownedAskName("user-a", "account"))).toEqual([]);
     expect(loadAskDraft(ownedAskName("user-a", "account"))).toBeNull();
     expect(loadAskDraft(ownedAskName("user-b", "account"))).toBe("where next?");

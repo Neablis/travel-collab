@@ -69,17 +69,13 @@ describe("CloseAccountSection", () => {
     await adapter.remove(["conflict:one"]);
   });
 
-  it("empties the trips kept on this device before it signs out", async () => {
+  it("empties the trips kept on this device as it signs out", async () => {
     const adapter = await keepATripOnDevice();
-    let keptAtSignOut: string[] | null = null;
-    signOut.mockImplementationOnce(async () => {
-      keptAtSignOut = await adapter.keys();
-    });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ closed: true }), { status: 200 })));
     render(<CloseAccountSection />);
     fireEvent.click(screen.getByRole("button", { name: "Close account" }));
     fireEvent.click(await screen.findByRole("button", { name: "Close my account" }));
-    await waitFor(() => expect(keptAtSignOut).toEqual([]));
+    await waitFor(async () => expect(await adapter.keys()).toEqual([]));
   });
 
   // PR 898 review: sign-out waits on the wipe, and a second press got a 401 and said it was still open.

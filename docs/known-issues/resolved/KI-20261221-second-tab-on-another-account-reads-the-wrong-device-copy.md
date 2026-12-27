@@ -1,4 +1,4 @@
-### KI-2026-12-21 — a second tab left on one account keeps answering from the device copy after another account signs in
+### KI-2026-12-21 — a second tab left on one account keeps answering from the device copy after another account signs in — RESOLVED
 - **Severity:** correctness (one account's trips shown in a page drawn as another's, and only without signal).
 - **Area:** `apps/web/src/lib/offline/device.ts`, `apps/web/src/lib/offline/store.ts`, `apps/web/src/lib/queryCache.ts` (the attached store is module state, one per tab).
 - **Symptom / What happens:** Tab 1 is signed in as A with A's copy attached. In tab 2, A signs out (which wipes the copy) and B signs in; B's copy is claimed and filled. Tab 1 still holds the store it opened for A: its status-0 reads now answer from B's copy inside a page drawn as A's, and a warm in tab 1 can write A-era in-memory values into B's copy. The wipe and the attach in one tab are invisible to every other tab.
@@ -6,3 +6,4 @@
 - **Suggested fix:** on sign-out or attach, post the account key on a `BroadcastChannel`; a tab holding another account's store detaches and reloads to the sign-in. Prove it with two tabs in one browser context in e2e.
 - **Cross-reference:** ADR-098 decision 6; the Opus review of M69 parts 7 and 8 (finding 9).
 - **First noted:** 2026-12-21, M69 part 8 review.
+- **Resolved:** 2026-12-27. A tab that signs out or opens another account's copy announces it (`device.ts`), and a tab left on the earlier account detaches and goes to `/signin`. A read also checks the copy's owner (`store.ts`), so a tab that missed the message reads nothing. `device.test.ts`, red first, and `e2e/sign-out-tabs.spec.ts` with two tabs in one browser.

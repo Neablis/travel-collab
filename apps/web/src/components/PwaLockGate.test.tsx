@@ -13,7 +13,7 @@ vi.mock("@/lib/pwaLock", async (original) => ({
   ...(await original<typeof import("@/lib/pwaLock")>()),
   unlockWithPasskey: () => unlock(),
 }));
-const signOutMock = vi.fn();
+const signOutMock = vi.fn(async (..._: unknown[]): Promise<unknown> => undefined);
 vi.mock("next-auth/react", () => ({
   signOut: (...args: unknown[]) => signOutMock(...args),
   getCsrfToken: async () => "csrf",
@@ -67,7 +67,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   unlock.mockReset();
-  signOutMock.mockReset();
+  signOutMock.mockReset().mockResolvedValue(undefined);
   window.localStorage.clear();
   kept.keys = [];
   document.documentElement.removeAttribute("data-pwa-locked");
@@ -177,8 +177,8 @@ describe("PwaLockGate", () => {
     window.localStorage.setItem("ask_thread_v1:u1:home", "[]");
     app();
     await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect(signOutMock).toHaveBeenCalledWith({ callbackUrl: "/" });
-    expect(window.localStorage.getItem("ask_thread_v1:u1:home")).toBeNull();
+    expect(signOutMock).toHaveBeenCalledWith({ redirect: false, callbackUrl: "/" });
+    await waitFor(() => expect(window.localStorage.getItem("ask_thread_v1:u1:home")).toBeNull());
     // The next account to sign in here must not inherit this one's idle time.
     expect(window.localStorage.getItem("caesura_last_active")).toBeNull();
   });

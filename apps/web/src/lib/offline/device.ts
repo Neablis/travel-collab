@@ -50,6 +50,8 @@ export function attachAccount(accountKey: string, open: Open = (key) => openDevi
   if (attachedFor === accountKey) return;
   attachedFor = accountKey;
   attachDeviceStore(null);
+  listenForAccounts();
+  announceAccount(accountKey);
   attempt(accountKey, open, ++generation, RETRY_FIRST_MS);
 }
 
@@ -74,6 +76,40 @@ function attempt(accountKey: string, open: Open, mine: number, delay: number): v
       return null;
     },
   );
+}
+
+type AccountMessage = { account: string | null };
+
+let channel: BroadcastChannel | null = null;
+
+/** Opens the channel this browser's tabs tell each other on. A browser without one still never answers from another account's copy (`openDeviceStore`'s `read`). */
+function accountChannel(): BroadcastChannel | null {
+  try {
+    channel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("tc-device-account");
+  } catch {
+    channel = null;
+  }
+  return channel;
+}
+
+/** Tells the other tabs whose copy this browser now holds: `null` once a sign-out has landed. */
+export function announceAccount(account: string | null): void {
+  accountChannel()?.postMessage({ account } satisfies AccountMessage);
+}
+
+/**
+ * A tab left on an account that another tab signed out of, or signed over, lets go of the copy and
+ * goes to sign in, which hands a signed-in browser on (KI-2026-12-21). Left as it was, it would show
+ * one account's page to whoever signed in next.
+ */
+function listenForAccounts(): void {
+  const open = accountChannel();
+  if (open === null || open.onmessage !== null) return;
+  open.onmessage = ({ data }: MessageEvent<AccountMessage>) => {
+    if (attachedFor === null || data.account === attachedFor) return;
+    detachAccount();
+    location.assign("/signin");
+  };
 }
 
 /** Nobody is signed in, or sign-out is under way: nothing is read from or written to the copy any more. */

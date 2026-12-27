@@ -98,7 +98,9 @@ sets take part. No screen and no data handler carries offline code of its own.
    or 404 on a read drops at once what the row's `refusal` names, and a write that deletes, leaves
    or revokes something removes it. The store is marked with the signed-in account. Cover photos
    and map tiles are not kept. When the store is emptied:
-   - **An explicit sign-out** wipes it, whether or not the page had the copy attached.
+   - **An explicit sign-out** wipes it, whether or not the page had the copy attached. *Amended
+     2026-12-27 (KI-2026-12-25):* only once the server has ended the session. With no answer from the
+     server nothing is wiped, and the app says it needs a connection.
    - **Another account taking the device** wipes it, when that account's copy is opened.
    - **A session confirmed ended while online** (expired, or ended from elsewhere) removes
      everything that was read, but keeps unsent writes and conflict records, which are sent only
@@ -106,7 +108,10 @@ sets take part. No screen and no data handler carries offline code of its own.
      store is wiped.
    - **Offline, or while the session is not yet known**, nothing is wiped.
 
-   A second tab that is still open is not covered: the wipe does not detach that tab's copy.
+   *Amended 2026-12-27 (KI-2026-12-21):* every open tab is covered. The tab that signs out, or opens
+   another account's copy, says so on a `BroadcastChannel`, and a tab left on the earlier account lets
+   go of its copy and goes to sign in. A tab that never hears it still reads nothing: a read checks
+   whose copy it is.
 7. **The unload flush stays outside the outbox.** The board's `pagehide` keepalive batch and the
    notebook's keepalive PATCH keep their own paths (KI-20261009-e), and there is still no fetch
    listener.

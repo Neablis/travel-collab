@@ -69,7 +69,7 @@ export function CloseAccountSection({ userId }: { userId?: string }) {
       // device copy of this account's trips.
       // Sign-out waits on the wipe before it leaves the page: the dialog stays busy until it does.
       leaving = true;
-      signOutHere(userId);
+      await signOutHere(userId, { ended: true });
     } catch {
       setFailed(true);
     } finally {
