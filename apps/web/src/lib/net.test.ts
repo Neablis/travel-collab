@@ -932,6 +932,37 @@ describe("send with no signal", () => {
       expect(writes().map(bodyOf)).toEqual([{ title: "Older" }, { title: "Newer" }]);
     });
 
+    it("does not put an older rename over a newer one that is waiting on the device", async () => {
+      let failOlder!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (failOlder = reject)));
+      const older = caught(patch({ title: "Older" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      setOnline(false);
+      await caught(patch({ title: "Newer" }));
+      failOlder(new TypeError("Failed to fetch"));
+      await older;
+
+      answer(() => new Response(JSON.stringify({ page })));
+      setOnline(true);
+      await replayOutbox();
+      expect(writes().slice(1).map(bodyOf)).toEqual([{ title: "Newer" }]);
+    });
+
+    it("keeps a rename though words were sent after it: they say nothing of the title", async () => {
+      let failRename!: (err: Error) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => (failRename = reject)));
+      const rename = caught(patch({ title: "Renamed" }));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      dead();
+      await caught(typed({ content: "typed", expectedUpdatedAt: "rev-1" }));
+      failRename(new TypeError("Failed to fetch"));
+      expect(networkError(await rename).error.code).toBe(QUEUED_CODE);
+
+      answer(() => new Response(JSON.stringify({ page })));
+      await replayOutbox();
+      expect(bodyOf(writes().at(-1)!)).toEqual({ title: "Renamed", content: "typed", expectedUpdatedAt: "rev-1" });
+    });
+
     it("fails as before when the device cannot keep it", async () => {
       detachAccount();
       dead();

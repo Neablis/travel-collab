@@ -63,7 +63,7 @@ export async function DELETE(
       return Response.json({ error: "That person is not a member of this trip." }, { status: 404 });
     }
 
-    return people();
+    return null;
   };
   return writeOnce(request, access.userId, null, remove, people);
 }
@@ -117,7 +117,7 @@ export async function PATCH(
         { status: REFUSAL_STATUS[result.error.code] },
       );
     }
-    return people();
+    return null;
   };
   return writeOnce(request, access.userId, change, apply, people);
 }

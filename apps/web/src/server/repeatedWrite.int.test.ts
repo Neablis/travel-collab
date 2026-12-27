@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { newPageDoc } from "@tc/contracts";
 import { executeTripCommand } from "@/server/commands";
 import { executePageCommand } from "@/server/pageCommands";
 import { getPage } from "@/server/pages";
 import { acceptInvite, createInvite } from "@/server/access/invites";
+import { db } from "@/server/db/client";
+import { apiIdempotencyKeys } from "@/server/db/schema";
+import { requestHash, reserveKey } from "@/server/public-api/idempotency";
 import { getTripCover } from "@/server/tripCovers";
 import { getTripDetail } from "@/server/projections";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -15,6 +19,12 @@ import { entitleAccounts } from "@/server/test-support/entitledAccount";
 process.env.EXTERNAL_DATA_OFFLINE = "true";
 let me = "";
 vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => ({ user: { id: me } })) }));
+const listInvites = vi.hoisted(() => vi.fn());
+vi.mock("@/server/access/invites", async (original) => {
+  const real = await original<typeof import("@/server/access/invites")>();
+  listInvites.mockImplementation(real.listInvites);
+  return { ...real, listInvites };
+});
 // The Unsplash ping runs after the response, which needs a Next request scope.
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: () => undefined }));
 
@@ -66,16 +76,19 @@ describe("a notebook rename sent twice", () => {
 
     expect(await title()).toBe("Somebody else's");
     expect(again.status).toBe(200);
-    expect(await again.json()).toEqual(await first.json());
+    // The page as it is now, and no copy of it kept for the answer.
+    expect(await first.json()).toMatchObject({ page: { title: "Mine" } });
+    expect(await again.json()).toMatchObject({ page: { title: "Somebody else's" } });
+    const [row] = await db.select().from(apiIdempotencyKeys).where(eq(apiIdempotencyKeys.key, key));
+    expect(row).toMatchObject({ statusCode: 200, response: null });
   });
 
-  it("sends one of two at once and asks the other to try again", async () => {
+  it("asks a repeat to try again while the first is still being saved, and writes nothing", async () => {
     const key = randomUUID();
-    const answers = await Promise.all([rename("Mine", key), rename("Mine", key)]);
-    const statuses = answers.map((a) => a.status).sort();
-    // Whichever lost the key either waited for a try later or, coming after the first finished, replayed it.
-    expect([[200, 200], [200, 503]]).toContainEqual(statuses);
-    expect((await rename("Mine", key)).status).toBe(200);
+    const path = "/api/write";
+    await reserveKey(owner, key, { method: "PATCH", path, requestHash: requestHash({ title: "Mine" }) }, new Date());
+    expect((await rename("Mine", key)).status).toBe(503);
+    expect(await title()).toBe("First");
   });
 
   it("refuses a key already used for another change, and changes nothing", async () => {
@@ -106,6 +119,16 @@ describe("a member change sent twice", () => {
 
     expect(again.status).toBe(200);
     expect(roleIn((await again.json()) as Access)).toBe("suggester");
+  });
+
+  it("counts a change as made though its answer could not be built", async () => {
+    await join();
+    const key = randomUUID();
+    listInvites.mockRejectedValueOnce(new Error("the list broke"));
+    await expect(role("editor", key)).rejects.toThrow("the list broke");
+    await role("suggester", randomUUID());
+
+    expect(roleIn((await (await role("editor", key)).json()) as Access)).toBe("suggester");
   });
 
   it("does not remove somebody who has joined again since", async () => {

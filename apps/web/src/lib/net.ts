@@ -326,8 +326,13 @@ let nextOrder = 0;
 // Per key and part, the latest-sent write that has landed: a write that fails after
 // one sent later than it landed is already out of date, however late it answers.
 const confirmedOrder = new Map<CacheKey, Map<string, number>>();
-// Per target, the write sent to it last.
+// Per target and field, the write made last, sent or held.
 const newest = new Map<string, number>();
+/** What a queueable write changes, as `newest` names it; the revision it was typed on is not a change. */
+const changes = (key: string, body: unknown): string[] =>
+  Object.keys((typeof body === "string" && parseBody(body)) || {})
+    .filter((field) => field !== "expectedUpdatedAt")
+    .map((field) => `${key} ${field}`);
 const failureListeners = new Set<() => void>();
 // The optimistic writes still waiting for their answer, by `order`: the save light counts them as saving.
 const unanswered = new Set<number>();
@@ -567,6 +572,12 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
   const holdable = isWrite && options.keepalive === undefined && !options.replay;
+  // Taken before the write can be held: one held is newer than one still on its way.
+  const order = ++nextOrder;
+  const madeBy = attachedAccount();
+  const key = options.target?.[0];
+  const changed = isWrite && key !== undefined ? changes(key, init.body) : [];
+  for (const change of changed) newest.set(change, order);
   let mode = holdable ? heldBy(options) : null;
   // Until the queue has been read from the device, "nothing is waiting" is not known.
   let unread = false;
@@ -579,7 +590,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   }
   if (mode !== null) await hold({ path, ...init }, options, mode, unread);
   // An unload flush goes past whatever is queued: the queued words are told, so they are not sent over it.
-  const key = options.target?.[0];
   if (options.keepalive !== undefined && key !== undefined && options.lineage !== undefined && typeof init.body === "string") {
     void outbox.passed(key, options.lineage, init.body);
   }
@@ -588,8 +598,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   // anything to roll back that would need one.
   const optimistic = isWrite && options.optimistic !== false && affects.length > 0 && options.keepalive !== true;
   const sent = optimistic ? sentFields(init.body) : undefined;
-  const order = ++nextOrder;
-  if (isWrite && key !== undefined) newest.set(key, order);
   // Applied BEFORE the scope opens: `beginWrite` clears the scope's entries, and
   // an entry with a layer on it is kept (and cleared once the layer settles), so
   // the layer must exist first.
@@ -630,10 +638,10 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
       recordFailure({ path, ...init }, options, networkError(err).error.message, order, null);
     }
     // Nothing reached the server, or its answer was lost: a dead or captive Wi-Fi, which the browser calls
-    // online, or a signal that went meanwhile. A write the table queues waits as if sent with no signal, unless a newer one to the same thing has gone since:
+    // online, or a signal that went meanwhile. A write the table queues waits as if sent with no signal, unless a newer one has changed the same thing since:
     // that one stands, and this would be sent over it. It may have landed with its answer lost, which
     // sending it again is safe for: the server knows its key, or its words name their revision.
-    if (holdable && key !== undefined && newest.get(key) === order) {
+    if (holdable && attachedAccount() === madeBy && changed.every((change) => newest.get(change) === order)) {
       const queueing = writeModeFor(options.family, options.target ?? []);
       if (queueing?.mode === "queue") await hold({ path, ...init }, options, queueing);
     }

@@ -41,12 +41,22 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tripId
   if ("error" in body) return body.error;
   if (body.data.context && body.data.context.tripId !== tripId) return Response.json({ error: "context tripId mismatch" }, { status: 400 });
 
+  const { title, content, expectedUpdatedAt } = body.data;
   const save = () => editPage(tripId, pageId, body.data, g.userId);
   // Words that name the revision they were typed on are safe to send twice: the repeat is refused as
-  // `page-changed`, and the sender works out whether they were its own. A title names none. Autosaved
-  // documents are left out because a kept answer is a copy of the whole page.
-  const { title, expectedUpdatedAt } = body.data;
-  return title === undefined && expectedUpdatedAt !== undefined ? save() : writeOnce(req, g.userId, body.data, save);
+  // `page-changed`, and the sender works out whether they were its own. A title names none.
+  if (title === undefined && expectedUpdatedAt !== undefined) return save();
+  // A kept answer is a copy of the whole page. Words need it: the sender's next words are typed on the
+  // revision it names. A title does not, so its repeat is shown the page as it is now.
+  if (content !== undefined) return writeOnce(req, g.userId, body.data, save);
+  const now = async () => {
+    const page = await getPage(pageId);
+    return page === null ? notFound() : Response.json({ page });
+  };
+  return writeOnce(req, g.userId, body.data, async () => {
+    const saved = await save();
+    return saved.ok ? null : saved;
+  }, now);
 }
 
 /** Makes the edit PATCH has checked, and says what came of it. */
