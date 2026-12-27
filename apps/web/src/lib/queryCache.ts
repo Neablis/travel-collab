@@ -453,7 +453,8 @@ export function inDeviceOrder<T>(tripId: string | null, work: () => Promise<T>):
   return done;
 }
 
-/** Per trip, how many times its copy has been asked to change. An answer that comes late is only used if none was since. */
+/** Per trip, how many times its copy has been asked to change. An answer that comes late is only used if none
+ * was since, whatever part of the trip it was for: the next read brings what is passed over. */
 const asked = new Map<string | null, number>();
 const askedFor = (tripId: string | null): number => asked.get(tripId) ?? 0;
 const noteAsked = (tripId: string | null): number => asked.set(tripId, askedFor(tripId) + 1).get(tripId)!;
@@ -578,6 +579,7 @@ function forgetOnDevice(key: CacheKey, status: number): void {
   const row = policyFor(key);
   if (row?.refusal === "key" && status === 404) {
     const gone = row.goneWith?.(key) ?? [key];
+    noteAsked(tripId);
     queueDevice(() => applyToDevice(store, tripKeys.all(tripId), { answer: undefined, removed: gone }));
   } else {
     refusedTrips.set(tripId, ++clock);

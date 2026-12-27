@@ -80,7 +80,8 @@ export function leaveRefusals(tripId: string): void {
 /** A refusal with no board left to show it. */
 export function sayRefused(tripId: string, unit: PendingUnit, reason: string, madeBy: string | null): void {
   recordRefusal(tripId, { unit, reason, at: Date.now() }, 0, madeBy);
-  leaveRefusals(tripId);
+  // This one alone: a board opened again meanwhile may be showing another.
+  leaveLosses(unitKey(tripId, unit.id));
 }
 
 /** Whether a unit must not be sent from here: an earlier one of its trip waits with no sender. */

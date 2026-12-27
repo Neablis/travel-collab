@@ -956,7 +956,7 @@ export function forgetLoss(id: string): void {
   if (recordedLosses.has(id)) inLossOrder(() => dropLoss(id));
 }
 
-/** The board of the units under `prefix` has gone: the light says what is still refused from here. */
+/** The board of the units under `prefix` (or of the one unit it names) has gone: the light says what is still refused from here. */
 export function leaveLosses(prefix: string): void {
   inLossOrder(async () => {
     const left = [...heldLosses].filter((id) => id.startsWith(prefix));

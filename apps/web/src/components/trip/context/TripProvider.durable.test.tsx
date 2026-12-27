@@ -311,6 +311,59 @@ describe("a board edit on its way", () => {
       await waitFor(() => expect(getSendFailures().map((f) => f.message)).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
     });
 
+    it("is said for each edit the server refuses after the board has gone, and leaves a new board's own to it", async () => {
+      const first = held();
+      const view = await board();
+      await add();
+      await add();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      view.unmount();
+      const second = held();
+      await first(HttpResponse.json(outcome as unknown as JsonBodyType));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      await second(refuse());
+      await waitFor(() => expect(getSendFailures()).toHaveLength(1));
+      await settle();
+      expect(await lost()).toHaveLength(2);
+      expect(getSendFailures()).toHaveLength(1);
+    });
+
+    it("is not said while a Retry waits on the device, and goes when the outbox lands it", async () => {
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      single = () => HttpResponse.error();
+      batchDown = true;
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      view.unmount();
+      await waitFor(() => expect(writes.length).toBeGreaterThan(2));
+      await settle();
+      expect(await lost()).toHaveLength(1);
+      expect(getSendFailures().filter((f) => f.message.includes("Not a member"))).toEqual([]);
+      batchDown = false;
+      await act(async () => replayOutbox());
+      await waitFor(async () => expect(await lost()).toEqual([]));
+      expect(getSendFailures()).toEqual([]);
+    });
+
+    it("is recorded once the account is known, when it was refused before", async () => {
+      detachAccount();
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      await settle();
+      expect(await lost()).toEqual([]);
+      await act(async () => attachAccount("acct", (key) => openDeviceStore(key, adapter)));
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+    });
+
     it("stays while a Retry the device could not keep has no answer, and goes once it lands", async () => {
       single = refuse;
       await board();

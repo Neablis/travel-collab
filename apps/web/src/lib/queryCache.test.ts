@@ -857,6 +857,27 @@ describe("the device copy", () => {
       }
     });
 
+    it("does not list a page again that was found gone while a late body was on its way", async () => {
+      await kept();
+      vi.useFakeTimers();
+      try {
+        let answer!: () => void;
+        const listed = JSON.stringify({ pages: [page, gone], viewerId: null, page });
+        const slow = new Response(
+          new ReadableStream({ start: (out) => void (answer = () => (out.enqueue(new TextEncoder().encode(listed)), out.close())) }),
+        );
+        refillFromWrite(tripKeys.all(TRIP), slow);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await cachedRead(tripKeys.page(TRIP, GONE), async () => ({ ok: false, error: { status: 404, message: "gone" } }));
+        answer();
+        await vi.advanceTimersByTimeAsync(100);
+        await deviceWorkDone();
+        expect(await titles()).toEqual(["Before"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("drops what the write deleted, from the notebook list too, and nothing else", async () => {
       await kept();
       await write({ ok: true }, { method: "DELETE", removes: [tripKeys.page(TRIP, GONE), tripKeys.pageView(TRIP, GONE)] });
