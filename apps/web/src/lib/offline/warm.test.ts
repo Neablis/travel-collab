@@ -6,7 +6,7 @@ import type { ApiResult } from "@/lib/net";
 import { memoryAdapter, openDeviceStore, type DeviceStore, type StoreAdapter } from "@/lib/offline/store";
 import { offlinePolicy } from "@/lib/offline/policy";
 import { offlineStatus, readSavedRecord, writeSavedRecord } from "@/lib/offline/status";
-import { attachDeviceStore, beginWrite, cachedRead, clearQueryCache, endWrite, peekCached } from "@/lib/queryCache";
+import { attachDeviceStore, beginWrite, cachedRead, clearQueryCache, endWrite, peekCached, refillFromWrite } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import { attachAccount, detachAccount, deviceStore } from "@/lib/offline/device";
 import { keepSavedTrip, keepSavedTripAfresh, warmSteps, warmTrip } from "@/lib/offline/warm";
@@ -226,6 +226,34 @@ describe("a warm with a copy attached", () => {
     await settle();
     expect(puts.filter((key, at) => puts.indexOf(key) !== at)).toEqual([]);
     expect(puts).toContain(tripKeys.pages(TRIP));
+  });
+
+  // KI-2026-12-21-d: an older answer still waiting its turn landed over the one just saved.
+  it("takes its turn behind the changes already asked of the copy", async () => {
+    today("2027-06-11");
+    const { page } = ((await fetchPageViewMock(TRIP, FIRST_DATA_OVERVIEW_ID)) as { value: { page: { title: string } } }).value;
+    const fresh = ((await fetchPagesMock()) as { value: { pages: object[] } }).value;
+    await store.write(tripKeys.pages(TRIP), fresh);
+    let answer!: () => void;
+    const slow = new Response(
+      new ReadableStream({
+        start: (out) => {
+          answer = () => {
+            out.enqueue(new TextEncoder().encode(JSON.stringify({ page: { ...page, title: "Older" } })));
+            out.close();
+          };
+        },
+      }),
+    );
+    refillFromWrite(tripKeys.all(TRIP), slow);
+    fetchPagesMock.mockClear();
+    const warming = warmTrip(TRIP, { store });
+    await vi.waitFor(() => expect(fetchPagesMock).toHaveBeenCalled());
+    await settle();
+    answer();
+    expect(await warming).toBe("warmed");
+    await settle();
+    expect((await store.read(tripKeys.pages(TRIP)))?.value).toEqual(fresh);
   });
 
   it("writes nothing after the copy is detached, as a sign-out does mid-warm", async () => {

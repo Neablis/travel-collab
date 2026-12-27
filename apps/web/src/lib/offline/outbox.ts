@@ -29,8 +29,8 @@ import { SCHEMA_VERSION, type StoreAdapter, type StoredEntry } from "@/lib/offli
  * - **Never drops silently.** An entry leaves the outbox only when the server
  *   took it, or when the server refused it for good AND the refusal is kept
  *   (`onRefused`: a conflict record, or for a board unit a lost record, `keepLost`). If keeping the
- *   refusal fails the entry stays. The person's own Discard of a stuck unit is the exception (`net.ts`), and
- *   a refusal a mounted board hears itself keeps no record (KI-2026-12-24).
+ *   refusal fails the entry stays. The person's own Discard of a stuck unit is the exception (`net.ts`).
+ *   A board on screen that is refused keeps its own lost record (`holdLoss`) and offers Retry itself.
  *
  * It knows nothing of pages or of `fetch`: what is sent, and what a refusal
  * means, are `deliver` and `onRefused`, given by `net.ts`, the one place a
@@ -301,7 +301,7 @@ export function createOutbox(source: Source, page: string = Math.random().toStri
     },
 
     /** Keeps what a refused unit said, so a page that goes before it is read still says it. */
-    async keepLost(entry: OutboxEntry, message: string, at: string = new Date().toISOString()): Promise<boolean> {
+    async keepLost(entry: Pick<OutboxEntry, "id" | "request" | "queuedAt" | "account">, message: string, at: string = new Date().toISOString()): Promise<boolean> {
       const adapter = await source();
       if (adapter === null) return false;
       const value: Lost = { id: entry.id, message, at, request: entry.request };

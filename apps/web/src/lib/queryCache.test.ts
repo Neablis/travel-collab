@@ -17,6 +17,8 @@ import {
   subscribeQueryCache,
   writesSettled,
   attachDeviceStore,
+  deviceWorkDone,
+  refillFromWrite,
 } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import type { ApiResult } from "@/lib/apiClient";
@@ -804,6 +806,24 @@ describe("the device copy", () => {
       expect(await read(tripKeys.pageView(TRIP, PAGE))).toMatchObject({ publishable: true, page: { title: "After" } });
       expect(await read(tripKeys.page(TRIP, GONE))).toMatchObject({ title: "Doomed" });
       expect(await titles()).toEqual(["After", "Doomed"]);
+    });
+
+    // KI-2026-12-21-d: one body that never came held every later change to the copy.
+    it("does not hold the copy for an answer whose body never comes", async () => {
+      await kept();
+      vi.useFakeTimers();
+      try {
+        const stalled = new Response(new ReadableStream({ start: () => undefined }), { status: 200 });
+        refillFromWrite(tripKeys.all(TRIP), stalled, [tripKeys.page(TRIP, GONE)]);
+        const done = vi.fn();
+        void deviceWorkDone().then(done);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(done).toHaveBeenCalled();
+        expect(await read(tripKeys.page(TRIP, GONE))).toBeUndefined();
+        expect(await read(tripKeys.page(TRIP, PAGE))).toMatchObject({ title: "Before" });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("drops what the write deleted, from the notebook list too, and nothing else", async () => {

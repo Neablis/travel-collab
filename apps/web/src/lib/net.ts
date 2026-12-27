@@ -206,10 +206,17 @@ const READ_METHODS = new Set(["GET", "HEAD"]);
 
 /**
  * The longest a read waits, body included. A weak signal can leave a request with no answer for
- * minutes, and a screen waiting on it draws placeholders all that time. Writes are not bounded: the
- * assistant streams and uploads are legitimately slow.
+ * minutes, and a screen waiting on it draws placeholders all that time.
  */
 const READ_WAIT_MS = 30_000;
+
+/**
+ * The longest a write that others wait behind may take: an optimistic one, a board unit, or one sent
+ * off the device. Its server knows the key it carries, so sent again it lands once. Long enough that
+ * the server is done with it, one way or the other, before a later write goes past. No other write is
+ * bounded: the assistant streams and uploads are legitimately slow, and most routes keep no key.
+ */
+const WRITE_WAIT_MS = 60_000;
 
 // Browsers resolve relative URLs against the page; Node's fetch (jsdom tests)
 // rejects them. Resolve explicitly against the window origin, falling back to
@@ -567,7 +574,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
   // Missing before iOS 16, where a read waits as long as the browser does.
-  if (!isWrite && init.signal === undefined && typeof AbortSignal.timeout === "function") init.signal = AbortSignal.timeout(READ_WAIT_MS);
   // The board's units carry the queue's own key (ADR-066), and `apiClient` mints one for a command sent outside it.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
@@ -623,8 +629,14 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   let landed: boolean;
   try {
     if (turn?.before !== undefined) await turn.before;
+    // Counted from here, not from its place in the queue, and kept off `init`: a Retry gets its own.
+    const waitedOn = affects.length > 0 || options.family === "units" || options.replay === true;
+    const wait = !isWrite ? READ_WAIT_MS : waitedOn && options.keepalive === undefined ? WRITE_WAIT_MS : null;
+    // Missing before iOS 16, where a request waits as long as the browser does.
+    const bounded = wait !== null && init.signal === undefined && typeof AbortSignal.timeout === "function";
+    const sending = bounded ? { ...init, signal: AbortSignal.timeout(wait) } : init;
     // One argument where there is nothing to pass: a read before iOS 16, which gets no signal.
-    res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
+    res = await (Object.keys(sending).length > 0 ? fetch(apiUrl(path), sending) : fetch(apiUrl(path)));
     // A retried DELETE answered 404: the first one committed and its answer was lost.
     landed = res.ok || (res.status === 404 && options.inOrder === true && method === "DELETE");
     // Settled before the scope closes, so the entries it clears are the ones the
@@ -882,9 +894,50 @@ export async function unitsAhead(tripId: string, unitId: string): Promise<boolea
   return left;
 }
 
+// The refused units a board on screen still has, with its own Retry: said by it, not listed a second time.
+const heldLosses = new Set<string>();
+// Changes to those records, in the order asked for: a Retry right after a refusal must not be written over.
+let lossWork: Promise<unknown> = Promise.resolve();
+
+function inLossOrder(work: () => Promise<unknown>): void {
+  lossWork = lossWork.then(work).catch(() => undefined);
+}
+
+function lossMessage(label: string | undefined, behind: number, reason: string): string {
+  const after = behind === 0 ? "" : ` (nor ${behind === 1 ? "the edit" : `the ${behind} edits`} made after it)`;
+  return `“${label ?? "An edit"}” was not saved${after}: ${reason}`;
+}
+
+/**
+ * Records on the device a unit the server refused while its board is on screen, so a reload does not
+ * lose it in silence. The board has it still, so the light does not list it until `leaveLoss`.
+ */
+export function holdLoss(
+  entry: Pick<OutboxEntry, "id" | "request" | "queuedAt" | "account" | "label">,
+  behind: number,
+  reason: string,
+): void {
+  heldLosses.add(entry.id);
+  inLossOrder(async () => {
+    if (entry.account === attachedAccount()) await outbox.keepLost(entry, lossMessage(entry.label, behind, reason));
+  });
+}
+
+/** The board is sending the unit again: its record goes. A second refusal records it anew. */
+export function forgetLoss(id: string): void {
+  heldLosses.delete(id);
+  inLossOrder(() => outbox.forgetLost(id));
+}
+
+/** The board has gone with the unit still refused: the light says it from here. */
+export function leaveLoss(id: string): void {
+  heldLosses.delete(id);
+  inLossOrder(sayLost);
+}
+
 /** Lists the board units the device says were refused: the save light says what was lost, and its press lets it go. */
 async function sayLost(): Promise<void> {
-  const unsaid = (await outbox.losses()).filter((loss) => !failed.some((f) => f.lost === loss.id));
+  const unsaid = (await outbox.losses()).filter((loss) => !heldLosses.has(loss.id) && !failed.some((f) => f.lost === loss.id));
   if (unsaid.length === 0) return;
   setFailed([
     ...failed,
@@ -906,8 +959,7 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
   // A board edit is not words to choose between, so it is no conflict record (ADR-100).
   if (isUnitKey(entry.key)) {
     if (entry.account !== attachedAccount()) return false;
-    const after = behind === 0 ? "" : ` (nor ${behind === 1 ? "the edit" : `the ${behind} edits`} made after it)`;
-    if (!(await outbox.keepLost(entry, `“${entry.label ?? "An edit"}” was not saved${after}: ${refused.message}`))) return false;
+    if (!(await outbox.keepLost(entry, lossMessage(entry.label, behind, refused.message)))) return false;
     await sayLost();
     return true;
   }

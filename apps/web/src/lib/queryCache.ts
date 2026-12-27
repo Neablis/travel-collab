@@ -445,6 +445,16 @@ function queueDevice(work: () => Promise<void>): void {
   deviceWork = deviceWork.then(() => quietly(work));
 }
 
+/** As `queueDevice`, for a caller that must learn how `work` went (the warm step): resolves, or rejects, with it. */
+export function inDeviceOrder<T>(work: () => Promise<T>): Promise<T> {
+  const done = deviceWork.then(work);
+  deviceWork = done.then(() => undefined, () => undefined);
+  return done;
+}
+
+/** The longest the copy waits for a write's answer to be read: every later change to it is behind. */
+const ANSWER_WAIT_MS = 5_000;
+
 /** Resolves once every change asked of the device copy so far has been made. For tests. */
 export function deviceWorkDone(): Promise<void> {
   return deviceWork;
@@ -573,7 +583,7 @@ function forgetOnDevice(key: CacheKey, status: number): void {
  * copy stays readable, "as last seen", and is rewritten where the policy table finds its new value in
  * the write's answer: nothing is dropped that nothing would put back. It refills and never starts a
  * copy, so which trip is kept was already decided when the copy was made. Call it before the answer's
- * body is read.
+ * body is read. A body that does not come in time refills nothing: the copy stays as last seen.
  */
 export function refillFromWrite(prefix: string, response: Response, removed: readonly string[] = []): void {
   const store = device;
@@ -585,7 +595,12 @@ export function refillFromWrite(prefix: string, response: Response, removed: rea
   } catch {
     answer = Promise.resolve(undefined);
   }
-  queueDevice(async () => applyToDevice(store, prefix, { answer: await answer, removed }));
+  queueDevice(async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ANSWER_WAIT_MS)));
+    const read = await Promise.race([answer, late]).finally(() => clearTimeout(timer));
+    await applyToDevice(store, prefix, { answer: read, removed });
+  });
 }
 
 /** Drops what `removed` names, then refills what is kept under `prefix` from the answer. */

@@ -4,7 +4,7 @@ import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { historyFixture, tripDetailFixture } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
-import { clearSendFailures } from "@/lib/net";
+import { clearSendFailures, getSendFailures, replayOutbox } from "@/lib/net";
 import * as device from "@/lib/offline/device";
 import { attachAccount, deviceStore, detachAccount } from "@/lib/offline/device";
 import { outbox } from "@/lib/offline/outbox";
@@ -246,6 +246,54 @@ describe("a board edit on its way", () => {
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
     await waitFor(async () => expect(await keptUnits()).toHaveLength(4));
     expect(await keptOrder()).toEqual(days);
+  });
+
+  describe("refused while the board is up", () => {
+    const lost = async () => {
+      const rows = await Promise.all((await adapter.keys()).filter((key) => key.startsWith("lost:")).map((key) => adapter.get(key)));
+      return rows.map((row) => (row!.value as { message: string }).message);
+    };
+    const refuse = () => HttpResponse.json({ error: "Not a member of this trip.", code: "forbidden" }, { status: 403 });
+    /** A page opened again, or another screen: nothing in memory, the outbox read off the device. */
+    const said = async () => {
+      await act(async () => replayOutbox());
+      return getSendFailures().map((f) => f.message);
+    };
+
+    // KI-2026-12-24: held in memory only, a reload lost it with nothing said.
+    it("is recorded on the device with what waits behind it, and said once by the board", async () => {
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
+      await add();
+      await add();
+      await waitFor(async () => expect(await lost()).toEqual(["“Added Day 1” was not saved (nor the 2 edits made after it): Not a member of this trip."]));
+      // The board is saying it, with its Retry: the light does not list it a second time.
+      expect(await said()).toEqual([]);
+    });
+
+    it("is said by the light once the board has gone", async () => {
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      view.unmount();
+      await waitFor(() => expect(getSendFailures().map((f) => f.message)).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
+    });
+
+    it("is forgotten when Retry sends it", async () => {
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      single = () => HttpResponse.json(outcome as unknown as JsonBodyType);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      await waitFor(async () => expect(await lost()).toEqual([]));
+      view.unmount();
+      expect(await said()).toEqual([]);
+    });
   });
 
   it("keeps an edit made before the copy attached, ahead of the ones made after", async () => {

@@ -5,7 +5,7 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
+import { forgetLoss, holdLoss, leaveLoss, replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
 import { attachedAccount } from "@/lib/offline/device";
 import { outbox, unitKey } from "@/lib/offline/outbox";
 import { keepsUnsent } from "@/lib/offline/rules";
@@ -27,6 +27,13 @@ export function sendUnit(tripId: string, unit: PendingUnit): Promise<ApiResult<C
     : sendTripUnits(tripId, [{ key: unit.id, commands: unit.commands }]);
 }
 
+const batchRequest = (tripId: string, unit: PendingUnit) => ({
+  path: `/api/trips/${tripId}/commands/batch`,
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ units: [{ key: unit.id, commands: unit.commands }] }),
+});
+
 /**
  * Keeps a unit on the device until the server answers it (ADR-100 decision 1), as the request the
  * outbox will send if this page never gets that answer. With no device copy it does nothing, nor
@@ -38,12 +45,7 @@ export function keepUnit(tripId: string, unit: PendingUnit, madeBy: string | nul
   if (account === null || account !== madeBy || !keepsUnsent("units") || outbox.holds(key)) return;
   void outbox.keep(
     key,
-    {
-      path: `/api/trips/${tripId}/commands/batch`,
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ units: [{ key: unit.id, commands: unit.commands }] }),
-    },
+    batchRequest(tripId, unit),
     { account, family: "units", scope: tripKeys.all(tripId), group: unitKey(tripId, ""), label: unit.description },
   );
 }
@@ -59,6 +61,22 @@ export function keepUnits(tripId: string, units: readonly PendingUnit[], madeBy:
   const rest = units.slice(first);
   dropKeptUnits(tripId, rest);
   for (const unit of rest) keepUnit(tripId, unit, madeBy);
+}
+
+/** The refusal a board on screen is showing: the unit refused, which stays at the head of its queue. */
+export type RefusedHead = { unit: PendingUnit; reason: string; at: number };
+
+/** Says on the device what was refused and how many edits wait behind it (KI-2026-12-24). Asked again as more are made. */
+export function recordRefusal(tripId: string, { unit, reason, at }: RefusedHead, behind: number, madeBy: string | null): void {
+  const entry = { id: unitKey(tripId, unit.id), request: batchRequest(tripId, unit), queuedAt: at, label: unit.description };
+  if (madeBy !== null) holdLoss({ ...entry, account: madeBy }, behind, reason);
+}
+
+/** Takes that record away, as the unit is sent again; or, with the board gone, has the save light say it. */
+export function endRefusal(tripId: string, { unit }: RefusedHead, how: "retried" | "left"): void {
+  const id = unitKey(tripId, unit.id);
+  if (how === "retried") forgetLoss(id);
+  else leaveLoss(id);
 }
 
 /** Whether a unit must not be sent from here: an earlier one of its trip waits with no sender. */
