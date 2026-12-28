@@ -11,11 +11,11 @@ import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mcpResource, oauthIssuer } from "@/server/oauth/metadata";
 import { revokeSecret } from "@/server/oauth/tokens";
 import { connectForTest } from "@/server/test-support/oauthConnection";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 // A session must never reach a tool, so the cookie path is armed with a real user.
 let sessionUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (sessionUserId === null ? null : { user: { id: sessionUserId } })),
 }));
 

@@ -16,7 +16,7 @@
 // the page surface, and the `pages` domain being absent from the planning one.
 import type { TripRole } from "@tc/contracts";
 import type { TripPhase } from "@tc/pages";
-import { roleAtLeast } from "@/server/accessPolicy";
+import { roleAtLeast } from "@/server/platform/accessPolicy";
 import { EFFECT_LEVEL, type AnyAssistantTool, type EffectLevel, type ToolDomain, type TurnOrigin } from "./defineTool";
 import type { TaskClass } from "./taskClass";
 import type { AskScope } from "./context";

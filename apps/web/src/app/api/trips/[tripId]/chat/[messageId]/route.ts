@@ -1,5 +1,5 @@
 import { ChatMessage, EditChatMessage } from "@tc/contracts";
-import { readBody } from "@/server/readBody";
+import { readBody } from "@/server/platform/readBody";
 import { chatAccess, chatReadOnly } from "@/server/chat/access";
 import { deleteMessage, editMessage, type MessageOutcome } from "@/server/chat/messages";
 

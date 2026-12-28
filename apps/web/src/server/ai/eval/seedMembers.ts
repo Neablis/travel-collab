@@ -11,7 +11,7 @@ import type { TripDetail } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { effectiveMembers, grantMembership } from "@/server/access/members";
 import { setTravelling } from "@/server/access/travellers";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 /** The member who stays home. A name, as the demo's ids are, so a turn that names him reads as a person. */
 export const NON_TRAVELLER_ID = "eval-kenji";

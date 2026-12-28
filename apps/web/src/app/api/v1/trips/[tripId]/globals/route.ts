@@ -1,8 +1,8 @@
 import { TripGlobals } from "@tc/contracts";
-import { buildTripGlobals } from "@/server/tripGlobals";
+import { buildTripGlobals } from "@/server/platform/tripGlobals";
 import { actorHasScope, type Actor } from "@/server/public-api/actor";
 import { route } from "@/server/public-api/route";
-import { readPreferences } from "@/server/users";
+import { readPreferences } from "@/server/identity/users";
 
 // The trip's addressable collections. Derived entirely from `TripDetail`, so
 // anyone who may read the trip may read this — which is why the declaration is

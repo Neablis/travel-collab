@@ -36,11 +36,11 @@ import {
   type TripHistory,
 } from "@tc/contracts";
 import { getGeocoder, type Geocoder } from "@/server/geocoding";
-import { insertCommands, readableSavedDay } from "@/server/savedDays";
-import { addCounts, recordAdd } from "@/server/savedDayAdds";
+import { insertCommands, readableSavedDay } from "@/server/library/savedDays";
+import { addCounts, recordAdd } from "@/server/library/savedDayAdds";
 import { resolveBatch, type RawToolIntent } from "@/server/assistant/batchResolver";
-import { executeTripCommandBatch } from "@/server/commands";
-import { invalidateDayRead } from "@/server/libraryCache";
+import { executeTripCommandBatch } from "@/server/planning/commands";
+import { invalidateDayRead } from "@/server/platform/libraryCache";
 import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 import {
   enrichCommandLocations,
@@ -49,7 +49,7 @@ import {
   type GeocodeCharge,
   type LocationEnrichmentReport,
 } from "@/server/ai/geocodeEnrichment";
-import { consumeQuota, geocodeQuota } from "@/server/quota";
+import { consumeQuota, geocodeQuota } from "@/server/entitlements/quota";
 import { tripCountriesOf, tripRegionOf } from "@/server/geocoding/region";
 import { describeCommand, summarizeBatch } from "@/server/ai/planSummary";
 import { REF_PARAM_NAMES } from "@/server/assistant/idFields";

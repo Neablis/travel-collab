@@ -1,4 +1,4 @@
-import { guard } from "@/server/pages-guard";
+import { guard } from "@/server/planning/pages-guard";
 import { publishPreviewFor } from "@/server/access/publicNotebook";
 
 /**

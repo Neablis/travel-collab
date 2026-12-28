@@ -1,5 +1,5 @@
 import type { MfaStatusResponse } from "@/lib/mfaWire";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { listFactors, recoveryCodesLeft } from "@/server/mfa/factors";
 import { mfaStateFor } from "@/server/mfa/state";
 

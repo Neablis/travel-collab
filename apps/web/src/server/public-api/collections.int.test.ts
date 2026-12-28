@@ -7,23 +7,23 @@
 // caller only sees it on page two, as a row that arrives twice or never.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
-import { listSavedDays } from "@/server/savedDays";
+import { listSavedDays } from "@/server/library/savedDays";
 import { db } from "@/server/db/client";
 import { savedDays } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { grantMembership } from "@/server/access/members";
 import { createShare } from "@/server/access/shares";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // The city index is the fixture here: what is under test is the cursor over its
 // ordering, not the SQL that produces it (`searchCities` has its own tests).
 const searchCities = vi.fn();
-vi.mock("@/server/cities", () => ({ searchCities: (q: string) => searchCities(q) }));
+vi.mock("@/server/library/cities", () => ({ searchCities: (q: string) => searchCities(q) }));
 
 const { GET: LIST_CITIES } = await import("@/app/api/v1/cities/route");
 const { GET: LIST_LIBRARY } = await import("@/app/api/v1/library/route");

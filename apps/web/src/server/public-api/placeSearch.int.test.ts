@@ -8,15 +8,15 @@
 // that the per-token ceiling refuses on its own.
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
 import { runInMcpDispatch } from "@/server/oauth/dispatchContext";
 import { connectForTest } from "@/server/test-support/oauthConnection";
-import { dailyPolicy, geocodeQuota, peekQuota, placeSearchTokenQuota } from "@/server/quota";
+import { dailyPolicy, geocodeQuota, peekQuota, placeSearchTokenQuota } from "@/server/entitlements/quota";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // The vendor seam (ADR-007), replaced wholesale — never the real LocationIQ.
 const forward = vi.fn(async () => [] as unknown[]);

@@ -10,7 +10,7 @@ import {
   storeSavedDay,
   withoutDateAnchors,
   type RemovedDateAnchor,
-} from "@/server/savedDays";
+} from "@/server/library/savedDays";
 import { PublicApiError } from "./commands";
 import { foldToSlug } from "@/lib/playbookUrls";
 import {

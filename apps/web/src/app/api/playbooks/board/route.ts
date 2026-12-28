@@ -1,12 +1,12 @@
 import { LeaderboardResponse } from "@/lib/playbooks";
-import { leaderboard } from "@/server/playbooks";
-import { withDeprecatedLeaderboardAlias } from "@/server/playbookWireAliases";
-import { publicLibraryReader } from "@/server/publicLibraryLimit";
+import { leaderboard } from "@/server/library/playbooks";
+import { withDeprecatedLeaderboardAlias } from "@/server/library/playbookWireAliases";
+import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
 
 export const runtime = "nodejs";
 
 // The leaderboard (M11b link 7). Ranks on the adds ledger and nothing else —
-// not ratings, not post volume. `server/playbooks.ts`'s `leaderboard` carries
+// not ratings, not post volume. `server/library/playbooks.ts`'s `leaderboard` carries
 // the reasoning for counting the ledger rather than the denormalised counter.
 //
 // `meUserId` rides along because the page has to tint and badge YOUR row

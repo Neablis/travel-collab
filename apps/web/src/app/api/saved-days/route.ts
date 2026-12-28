@@ -1,7 +1,7 @@
 import { CreateSavedDayInput, SavedDay } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { listSavedDays, saveDay } from "@/server/savedDays";
+import { listSavedDays, saveDay } from "@/server/library/savedDays";
 
 export async function GET() {
   const session = await auth();

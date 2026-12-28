@@ -6,12 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, ChatPage } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { tripMessages } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { grantMembership } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

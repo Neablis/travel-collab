@@ -1,8 +1,8 @@
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { SessionWithMfa } from "@/lib/authConfig";
-import { auth } from "@/server/auth";
-import { isUniqueViolation } from "@/server/eventStore";
+import { auth } from "@/server/identity/auth";
+import { isUniqueViolation } from "@/server/planning/eventStore";
 import type { DevicePasskeysResponse } from "@/lib/mfaWire";
 import { addPasskey, passkeysOf } from "@/server/mfa/factors";
 import { devicePasskeyOf, registrationOptions, verifyRegistration } from "@/server/mfa/passkey";

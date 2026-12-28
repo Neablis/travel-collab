@@ -2,7 +2,7 @@ import { API_SCOPES, API_TOKEN_PREFIX, SCOPE_CATALOGUE, scopeRequiresPremium } f
 import { TOOLS } from "./tools";
 import { mcpToolScopes } from "@/server/mcp/toolScopes";
 import { API_TOKEN_QUOTA } from "@/server/public-api/route";
-import { placeSearchTokenQuota } from "@/server/quota";
+import { placeSearchTokenQuota } from "@/server/entitlements/quota";
 
 // **The body of `GET /agents.md` — the instructions for an agent that acts on Caesura for a
 // person** (M63 D2). `/llms.txt` says what Caesura is; this says how to behave

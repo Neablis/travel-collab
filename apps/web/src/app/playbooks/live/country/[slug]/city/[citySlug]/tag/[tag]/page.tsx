@@ -3,7 +3,7 @@ import { PlaceDaysList } from "@/components/playbooks/PlaceDaysList";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { breadcrumbJsonLd, placeItemListJsonLd } from "@/lib/jsonLd";
 import { placeIndexable } from "@/lib/playbookUrls";
-import { countryTagListing, countryTagMetadata, type CountryTagRouteProps } from "@/server/tagPage";
+import { countryTagListing, countryTagMetadata, type CountryTagRouteProps } from "@/server/library/tagPage";
 import { libraryProps, type LibraryRoute } from "@/lib/playbooksPageReader";
 
 /** Metadata for `/playbooks/country/<slug>/city/<city>/tag/<tag>`: the pair and tag's title and description, self-canonical per page. */

@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BatchableCommand } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
-import { getTripDetail } from "@/server/projections";
-import { getTripHistory } from "@/server/history";
-import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
+import { executeTripCommand } from "@/server/planning/commands";
+import { getTripDetail } from "@/server/planning/projections";
+import { getTripHistory } from "@/server/planning/history";
+import { saveDay, setSavedDayVisibility } from "@/server/library/savedDays";
 import { db } from "@/server/db/client";
 import { aiTurnOutcomes, aiUsage, rateLimitCounters, savedDayAdds, savedDays, tripMemberships, tripMessages } from "@/server/db/schema";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -21,7 +21,7 @@ const OUTSIDER_ID = "apply-outsider";
 
 let currentUserId = ACTOR_ID;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

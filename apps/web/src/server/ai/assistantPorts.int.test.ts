@@ -6,9 +6,9 @@ import { PLACE_PAGE_SIZE, slugify } from "@/lib/playbookUrls";
 import type { PlaybookDiscoverSearch } from "@/server/assistant/admission";
 import { db } from "@/server/db/client";
 import { savedDayRanks, savedDays } from "@/server/db/schema";
-import { newSavedDayRow } from "@/server/savedDays";
-import { executeTripCommand } from "@/server/commands";
-import { getTripDetail, listTripSummariesVisibleTo } from "@/server/projections";
+import { newSavedDayRow } from "@/server/library/savedDays";
+import { executeTripCommand } from "@/server/planning/commands";
+import { getTripDetail, listTripSummariesVisibleTo } from "@/server/planning/projections";
 import { withEffectiveMembersByTrip } from "@/server/access/members";
 import { playbookLibrary, readAccountTrips, readPlaybookList } from "./assistantPorts";
 

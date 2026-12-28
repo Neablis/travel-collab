@@ -20,7 +20,7 @@ import { AnalyticsTab } from "@/components/admin/AnalyticsTab";
 import SearchPerformance from "@/components/admin/SearchPerformance";
 import { boardShareUrls } from "@/server/analytics/boards";
 import { searchPerformance } from "@/server/searchConsole/report";
-import { RANK_CONSTANTS, topDiscoverRanks } from "@/server/discoverRank";
+import { RANK_CONSTANTS, topDiscoverRanks } from "@/server/library/discoverRank";
 import { Panel } from "@/components/ui/panel";
 import { Text } from "@/components/ui/text";
 import { adminAccountDetail } from "@/server/admin/accountDetail";
@@ -36,8 +36,8 @@ import { ASSISTANT_TOOLS } from "@/server/assistant/registry";
 import { adminUserId } from "@/server/entitlements/requireAdmin";
 import { priceConsistencyReport } from "@/server/billing/prices";
 import { testModeFor } from "@/server/billing/testMode";
-import { listReports } from "@/server/reports";
-import { adminNotebooks } from "@/server/savedNotebooks";
+import { listReports } from "@/server/library/reports";
+import { adminNotebooks } from "@/server/planning/savedNotebooks";
 
 // **The console, read-only over plans and granting as its only write**
 // (M20 link 7, and the 2026-09-02 amendment).

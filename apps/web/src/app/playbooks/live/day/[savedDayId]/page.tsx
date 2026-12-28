@@ -12,9 +12,9 @@ import { NOINDEX, pageMetadata } from "@/lib/siteMetadata";
 import type { SharedDayView } from "@/lib/sharedDayView";
 import { type PlaybooksReader } from "@/lib/playbooksReader";
 import { queryFor, readerOf } from "@/lib/playbooksPageReader";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { CITIES_SHOWN } from "@/server/og/playbooks";
-import { dayPageView, publishedCountryCityPages, publishedDaysInCity, publishedDaysPage } from "@/server/publicLibrary";
+import { dayPageView, publishedCountryCityPages, publishedDaysInCity, publishedDaysPage } from "@/server/library/publicLibrary";
 
 type Params = { params: Promise<{ copy?: string; savedDayId: string }> };
 

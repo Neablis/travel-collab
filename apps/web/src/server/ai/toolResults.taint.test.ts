@@ -21,13 +21,13 @@
 //
 // It lives beside `readTools.test.ts` in `server/ai` rather than next to the
 // tools it tests, for the same reason that file does: it needs
-// `demoTripDetail(DEMO_TRIP_ID)` — the canonical fixture, ADR-030 — and `@/server/demoTrip`
+// `demoTripDetail(DEMO_TRIP_ID)` — the canonical fixture, ADR-030 — and `@/server/planning/demoTrip`
 // is not on the kernel's import allowlist. The wall covers test files too,
 // which is right (a test is an importer) and is worth knowing before writing
 // one inside `src/server/assistant/**`.
 import { describe, expect, it } from "vitest";
 import type { SavedDay, TripDetail } from "@tc/contracts";
-import { demoTripDetail } from "@/server/demoTrip";
+import { demoTripDetail } from "@/server/planning/demoTrip";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 import { newDayReadBudget, newProposalBuffer, type AssistantDeps } from "@/server/assistant/deps";
 import { UNTRUSTED_CLOSE, UNTRUSTED_OPEN, plain } from "@/server/assistant/prompt";

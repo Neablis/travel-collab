@@ -9,9 +9,9 @@ import {
   isStepCount,
   safeValidateUIMessages,
 } from "ai";
-import { settleAiSteps } from "@/server/quota";
+import { settleAiSteps } from "@/server/entitlements/quota";
 import { OFF_TOPIC } from "@/server/ai/askIntent";
-import { readPreferences } from "@/server/users";
+import { readPreferences } from "@/server/identity/users";
 import { retractTextBesideTools } from "@/server/ai/finalStepText";
 import {
   readAccountTrips,

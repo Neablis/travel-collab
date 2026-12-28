@@ -4,14 +4,14 @@
 // this is only who gets through the door and what the door answers.
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { grantMembership } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
-import { listPages } from "@/server/pages";
+import { listPages } from "@/server/planning/pages";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

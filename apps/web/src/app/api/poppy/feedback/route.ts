@@ -1,7 +1,7 @@
 import { BODY_MAX_BYTES, FeedbackBody, feedbackLimit, recordFeedback } from "@/server/poppy/feedback";
 import { poppyError } from "@/server/poppy/errors";
 import { poppyGate } from "@/server/poppy/sessions";
-import { TOO_LARGE, readCapped } from "@/server/readBody";
+import { TOO_LARGE, readCapped } from "@/server/platform/readBody";
 
 export const runtime = "nodejs";
 

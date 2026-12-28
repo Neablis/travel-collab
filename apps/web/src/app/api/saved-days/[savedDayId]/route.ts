@@ -1,8 +1,8 @@
 import { SavedDay, SavedDayModeration, TripCover } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { publicLibraryReader } from "@/server/publicLibraryLimit";
-import { deleteSavedDay } from "@/server/savedDays";
-import { sharedDayRead } from "@/server/sharedDayView";
+import { auth } from "@/server/identity/auth";
+import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
+import { deleteSavedDay } from "@/server/library/savedDays";
+import { sharedDayRead } from "@/server/library/sharedDayView";
 
 // Read one saved day: your own, or anybody's published one (M11b link 3).
 // The rule and its reasoning live in the seam, not here — see
@@ -14,7 +14,7 @@ import { sharedDayRead } from "@/server/sharedDayView";
 // signed-in id is not something the browser is handed to compare against.
 //
 // `pinning` says a pass is putting this day's stops on its map after the
-// response (M27 link 10, `server/savedDayPins.ts`), so the page shows the map
+// response (M27 link 10, `server/library/savedDayPins.ts`), so the page shows the map
 // frame loading and reads again. On the envelope rather than the `SavedDay`
 // contract: it is a fact about this read, not about the day.
 //

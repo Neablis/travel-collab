@@ -3,7 +3,7 @@ import { z } from "zod";
 import { TripDetail, TripMember, TripSummary } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { withEffectiveMembersByTrip } from "@/server/access/members";
-import { listTripSummariesPage } from "@/server/projections";
+import { listTripSummariesPage } from "@/server/planning/projections";
 import { activeTripsPage, currentTripsPage, tripKeyOf } from "@/server/public-api/activeTrips";
 import { actorIsCurrentOnly } from "@/server/public-api/current";
 import { orThrow, runCreation, tripDatesCommand } from "@/server/public-api/commands";

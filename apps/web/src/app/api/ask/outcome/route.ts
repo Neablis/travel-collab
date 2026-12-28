@@ -4,10 +4,10 @@
 // The approval and the accept are recorded by the server where they happen.
 import { z } from "zod";
 import { CLIENT_OUTCOME_KINDS } from "@/lib/turnOutcomeKinds";
-import { auth } from "@/server/auth";
-import { recordTurnOutcome } from "@/server/turnOutcomes";
-import { consumeQuota, quotaRefusal, turnOutcomeQuota } from "@/server/quota";
-import { readBody } from "@/server/readBody";
+import { auth } from "@/server/identity/auth";
+import { recordTurnOutcome } from "@/server/ai/turnOutcomes";
+import { consumeQuota, quotaRefusal, turnOutcomeQuota } from "@/server/entitlements/quota";
+import { readBody } from "@/server/platform/readBody";
 
 const OutcomeInput = z.object({ turnId: z.string().guid(), kind: z.enum(CLIENT_OUTCOME_KINDS) });
 

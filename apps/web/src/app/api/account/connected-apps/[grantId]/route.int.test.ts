@@ -3,14 +3,14 @@
 // next use, says yes again on a second click, and knows no other owner's grant.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { grantOf } from "@/server/oauth/grants";
 import { refresh } from "@/server/oauth/tokens";
 import { verifyAccessToken } from "@/server/oauth/verifyAccess";
 import { connectForTest } from "@/server/test-support/oauthConnection";
 
 let currentUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId === null ? null : { user: { id: currentUserId } })),
 }));
 

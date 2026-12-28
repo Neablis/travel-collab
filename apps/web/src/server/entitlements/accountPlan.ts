@@ -37,7 +37,7 @@ import {
 } from "./resolver";
 import { planCatalogue } from "./planCatalogue";
 import { planVersionRefOf } from "./planVersions";
-import { aiQuotas, aiStepQuotas, dailyPolicy, peekQuota, type QuotaStanding } from "@/server/quota";
+import { aiQuotas, aiStepQuotas, dailyPolicy, peekQuota, type QuotaStanding } from "@/server/entitlements/quota";
 import { codesMintedBy } from "./referrals";
 
 /** One plan as the chooser shows it. */

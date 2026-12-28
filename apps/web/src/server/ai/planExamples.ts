@@ -13,7 +13,7 @@
 import { data, rule, type PromptBlock } from "@/server/assistant/prompt";
 import { embedText } from "@/server/ai/embeddings";
 import { retrieveDayChunks, type DayChunk } from "@/server/ai/retrieval";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 // Re-exported so the serving path (`handleAskRequest.ts`) names the type
 // through this module, the RAG serving seam, rather than reaching past it
 // into the retrieval helper.

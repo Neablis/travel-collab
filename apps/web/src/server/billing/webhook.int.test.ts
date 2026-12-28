@@ -18,7 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { billingEvents, stripeCustomers, subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { captureAnalytics } from "@/test-support/analytics";
 import { fakeStripeKey, otherFakeStripeKey, signStripePayload } from "@/test-support/stripeSignature";

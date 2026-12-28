@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiscoverResponse } from "@/lib/playbooks";
 import { eq } from "drizzle-orm";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { savedDayRanks, savedDays } from "@/server/db/schema";
-import { putReview } from "@/server/reviews";
+import { putReview } from "@/server/library/reviews";
 
 // Discover's day search (M11b link 5), against the real containment query.
 //
@@ -23,7 +23,7 @@ const city = (stem: string) => `${stem}${randomUUID().slice(0, 8)}`;
 
 let currentUserId: string | null = AUTHOR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 
@@ -513,7 +513,7 @@ describe("GET /api/playbooks", () => {
   // **The season filter is cut** (M26 link 2, SPEC §33.2). It filtered on the
   // month a day was run, and §33.2's rule — a place is a tab, a question is a
   // chip, a property of the list rides the sentence about the list — left it
-  // nowhere to live. The predicate is gone from `server/playbooks.ts` and the
+  // nowhere to live. The predicate is gone from `server/library/playbooks.ts` and the
   // param is gone from the route.
   //
   // This test is the old one INVERTED rather than deleted. A filter removed

@@ -1,7 +1,7 @@
 import { ActivityView, type BatchableCommand, type ChatLink, type TripDetail } from "@tc/contracts";
 import { formatShortDate, tripNow } from "@tc/pages";
 import { collaboratorsEntitled } from "../access/members";
-import { buildTripGlobals } from "../tripGlobals";
+import { buildTripGlobals } from "../platform/tripGlobals";
 import { postSystemLine } from "./messages";
 
 // Change lines (M52 decision 17, ADR-073's 2026-10-23 amendment): while a trip

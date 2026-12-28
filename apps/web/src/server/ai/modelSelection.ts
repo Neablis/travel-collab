@@ -1,9 +1,9 @@
 // The single place the ai-live flag is read. `handleAskRequest` asks this which
 // model to use; it does not know a flag exists.
 import type { LanguageModel } from "ai";
-import { aiLiveFlag } from "@/server/flags";
+import { aiLiveFlag } from "@/server/platform/flags";
 import { deployEnv } from "@/lib/deployment/env";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { aiClassifierModel, aiModel } from "@/server/ai/gateway";
 import { simulatedModel } from "@/server/ai/simulatedModel";
 import type { AiSurface } from "@/server/assistant/context";

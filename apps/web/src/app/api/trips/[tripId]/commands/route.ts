@@ -1,8 +1,8 @@
 import { CommandUnitKey, TripCommand } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { executeTripCommand } from "@/server/commands";
-import { readBody } from "@/server/readBody";
-import { wrongAccount } from "@/server/repeatedWrite";
+import { auth } from "@/server/identity/auth";
+import { executeTripCommand } from "@/server/planning/commands";
+import { readBody } from "@/server/platform/readBody";
+import { wrongAccount } from "@/server/public-api/repeatedWrite";
 
 const STATUS: Record<string, number> = {
   "invalid-command": 400,

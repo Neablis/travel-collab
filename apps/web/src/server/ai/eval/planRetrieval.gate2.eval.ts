@@ -52,7 +52,7 @@ import { describe, expect, it } from "vitest";
 import { generateText } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { resolveChatModel } from "@/server/ai/modelId";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { renderPrompt } from "@/server/assistant/prompt";
 import { getPlanExamples, formatExampleBlocks } from "@/server/ai/planExamples";
 import { GATE2_DATASET } from "./planRetrieval.gate2.dataset";

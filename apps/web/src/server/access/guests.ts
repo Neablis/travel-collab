@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Guest } from "@tc/contracts";
-import { mayLinkGuest, mayManageGuests, mayUnlinkGuest } from "../accessPolicy";
+import { mayLinkGuest, mayManageGuests, mayUnlinkGuest } from "../platform/accessPolicy";
 import { db, type Queryable } from "../db/client";
 import { tripGuests } from "../db/schema";
-import { getTripDetail } from "../projections";
-import { isGuestId, isUuid } from "../ids";
+import { getTripDetail } from "../planning/projections";
+import { isGuestId, isUuid } from "../platform/ids";
 import type { AccessResult } from "./invites";
 import { bumpAccessRev, effectiveMembers } from "./members";
 

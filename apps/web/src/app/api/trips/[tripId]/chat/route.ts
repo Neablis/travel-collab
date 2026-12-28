@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { ChatMessage, ChatPage, PostChatMessage } from "@tc/contracts";
-import { readBody } from "@/server/readBody";
+import { readBody } from "@/server/platform/readBody";
 import { CHAT_NOT_ENTITLED_CODE, chatAccess, chatReadOnly } from "@/server/chat/access";
 import { linkOnTrip, listMessages, postMessage } from "@/server/chat/messages";
 import { resolveAiEntitlements } from "@/server/entitlements/resolver";

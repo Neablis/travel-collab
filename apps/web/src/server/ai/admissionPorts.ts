@@ -12,12 +12,12 @@
 // admission logic outside the pipeline, and the `ai.grant` record's claim to
 // name everything a turn was allowed would stop being a measurement.
 import * as Sentry from "@sentry/nextjs";
-import { auth } from "@/server/auth";
-import { guard } from "@/server/pages-guard";
-import { getPage } from "@/server/pages";
-import { readableSavedDay } from "@/server/savedDays";
+import { auth } from "@/server/identity/auth";
+import { guard } from "@/server/planning/pages-guard";
+import { getPage } from "@/server/planning/pages";
+import { readableSavedDay } from "@/server/library/savedDays";
 import { AI_NOT_ENTITLED_CODE, deniedResponse, selectAiModel } from "@/server/ai/modelSelection";
-import { aiQuotas, aiStepQuotas, consumeQuota, quotaRefusal, reserveAiSteps } from "@/server/quota";
+import { aiQuotas, aiStepQuotas, consumeQuota, quotaRefusal, reserveAiSteps } from "@/server/entitlements/quota";
 import { classifyAskIntent } from "@/server/ai/askIntent";
 import { SIMULATED_MODEL_ID } from "@/server/ai/simulatedModel";
 import type { AdmissionPorts, AiGrantRecord, AiGrantSink } from "@/server/assistant/admission";

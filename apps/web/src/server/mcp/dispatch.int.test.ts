@@ -10,7 +10,7 @@ import type { ApiScope } from "@tc/contracts";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { dayPath } from "@/lib/playbookUrls";
 import { grantMembership } from "@/server/access/members";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { apiIdempotencyKeys, tripDetails } from "@/server/db/schema";
 import { issueGrant } from "@/server/entitlements/grants";
@@ -18,13 +18,13 @@ import { livePlanVersion } from "@/server/entitlements/planVersions";
 import type { Fetcher } from "@/server/external/remoteImage/fetchImage";
 import type { Resolve } from "@/server/external/remoteImage/guard";
 import { mcpResource } from "@/server/oauth/metadata";
-import { getSavedDayCover } from "@/server/savedDayCovers";
-import { deleteSavedDay } from "@/server/savedDays";
+import { getSavedDayCover } from "@/server/library/savedDayCovers";
+import { deleteSavedDay } from "@/server/library/savedDays";
 import { connectForTest } from "@/server/test-support/oauthConnection";
-import { getTripCover } from "@/server/tripCovers";
-import { upsertUser } from "@/server/users";
+import { getTripCover } from "@/server/library/tripCovers";
+import { upsertUser } from "@/server/identity/users";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // A test may hold `forgetKey` to order two overlapping calls; otherwise it passes through.
 const held = vi.hoisted(() => ({ forget: null as null | ((forget: () => Promise<void>) => Promise<void>) }));

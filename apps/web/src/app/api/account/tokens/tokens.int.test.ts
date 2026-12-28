@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant, allGrantsFor, revokeGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
@@ -17,7 +17,7 @@ import { mintToken } from "@/server/api-tokens";
 let currentUserId: string | null = null;
 // What the session says about its second factor; empty for the account that has none.
 let claims: { mfaAt?: number; signedInAt?: number } = {};
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId === null ? null : { user: { id: currentUserId }, ...claims })),
 }));
 

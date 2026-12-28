@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { aiUsage, subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 const ledgerReads = vi.fn();
 const holderReads = vi.fn();

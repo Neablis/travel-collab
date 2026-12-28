@@ -1,7 +1,7 @@
 import type { InviteRole, TripMember } from "@tc/contracts";
-import { hasAtLeast, maySetTravelling } from "../accessPolicy";
+import { hasAtLeast, maySetTravelling } from "../platform/accessPolicy";
 import { db } from "../db/client";
-import { getTripDetail } from "../projections";
+import { getTripDetail } from "../planning/projections";
 import type { AccessResult } from "./invites";
 import { bumpAccessRev, changeMemberRole, effectiveMembers, writeTravelling } from "./members";
 

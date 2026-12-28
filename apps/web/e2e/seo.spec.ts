@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
-import { DATABASE_URL } from "../src/server/config";
+import { DATABASE_URL } from "../src/server/platform/config";
 import { expect, test } from "./fixtures/test";
 import { forget, publishedDay, stranger } from "./helpers";
 

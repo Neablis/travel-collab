@@ -8,7 +8,7 @@ import { rateLimitCounters } from "@/server/db/schema";
 let currentUserId = "geo-user";
 let forwardCalls = 0;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

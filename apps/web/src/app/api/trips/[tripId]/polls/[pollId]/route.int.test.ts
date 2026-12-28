@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newPageDoc, type PageNode } from "@tc/contracts";
 import type { PollResults } from "@tc/pages";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { acceptInvite, createInvite } from "@/server/access/invites";
-import { executePageCommand } from "@/server/pageCommands";
+import { executePageCommand } from "@/server/planning/pageCommands";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 
 const OWNER = "poll-route-owner";
@@ -15,7 +15,7 @@ const STRANGER = "poll-route-stranger";
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

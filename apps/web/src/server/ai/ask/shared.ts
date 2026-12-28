@@ -5,7 +5,7 @@
 // copy of each number.
 import {
   stepQuotaUnits,
-} from "@/server/quota";
+} from "@/server/entitlements/quota";
 import * as Sentry from "@sentry/nextjs";
 import {
   logAskAnalytics,

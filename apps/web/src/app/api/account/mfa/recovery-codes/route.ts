@@ -1,5 +1,5 @@
 import type { SessionWithMfa } from "@/lib/authConfig";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { recordSecurityChange } from "@/server/mfa/changes";
 import { hasFreshCheck, mfaStateFor } from "@/server/mfa/state";
 import { issueRecoveryCodes } from "@/server/mfa/recoveryCodes";

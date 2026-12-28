@@ -17,17 +17,17 @@ import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { tripMemberships, users } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
-import { getTripDetail } from "@/server/projections";
+import { executeTripCommand } from "@/server/planning/commands";
+import { getTripDetail } from "@/server/planning/projections";
 import { effectiveMembers, capGranted, grantMembership, withEffectiveMembersByTrip } from "./members";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant, revokeGrant, allGrantsFor } from "@/server/entitlements/grants";
 
-// The routes read the session through `@/server/auth`; the endpoint half of
+// The routes read the session through `@/server/identity/auth`; the endpoint half of
 // this suite drives them as a real owner, so the seam is a mutable id — the
 // same idiom the sibling route int tests use.
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

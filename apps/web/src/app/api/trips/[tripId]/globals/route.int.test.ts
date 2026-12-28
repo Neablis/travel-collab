@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TripGlobals } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
-import { upsertUser, writePreferences } from "@/server/users";
+import { executeTripCommand } from "@/server/planning/commands";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 
 const ACTOR_ID = "user-1";
 const OUTSIDER_ID = "user-2";
 
 let currentUserId = ACTOR_ID;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

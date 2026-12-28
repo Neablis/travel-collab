@@ -1,13 +1,13 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { ResolveSuggestionChangeInput, SuggestionChange } from "@tc/contracts";
-import { roleAtLeast } from "../accessPolicy";
+import { roleAtLeast } from "../platform/accessPolicy";
 import { announceChange } from "../chat/changeLine";
-import { executeTripCommandBatch } from "../commands";
+import { executeTripCommandBatch } from "../planning/commands";
 import { db } from "../db/client";
 import { tripSuggestionChanges, tripSuggestions } from "../db/schema";
-import { isUuid } from "../ids";
-import { getTripDetail } from "../projections";
-import { recordTurnOutcome } from "../turnOutcomes";
+import { isUuid } from "../platform/ids";
+import { getTripDetail } from "../planning/projections";
+import { recordTurnOutcome } from "../ai/turnOutcomes";
 import { ASKER_ONLY, expireStale, isExpired, mayReview, refuse, roleOn, SUGGESTION_TTL_DAYS, toChanges, type ChangeRow, type SuggestionResult, type SuggestionRow } from "./shared";
 
 /**

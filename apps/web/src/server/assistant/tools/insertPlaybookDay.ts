@@ -60,7 +60,7 @@ const InsertPlaybookDayOutput = z.union([
  * a hand-written write tool has to be audited for: WHO it reads the library as
  * (`actor` — the trip is not this tool's business, so it is not declared),
  * WHERE it reads the row from (`savedDays`, a port since P2 — the read used to
- * arrive by import from `@/server/savedDays`, which is Postgres two hops down,
+ * arrive by import from `@/server/library/savedDays`, which is Postgres two hops down,
  * so the audit line did not mention it) and WHERE the intent lands
  * (`proposalBuffer`).
  */

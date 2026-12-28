@@ -367,7 +367,7 @@ describe("OverviewLens — a co-traveller's edit arrives without a reload", () =
   });
 });
 
-// The trip page's first data (`server/tripFirstData.ts`). In the browser
+// The trip page's first data (`server/planning/tripFirstData.ts`). In the browser
 // `TripProvider` has primed the cache with it before this lens renders, and the
 // lens's reads are answered there; on the server there is no cache, and the
 // seed itself is what the first render draws from. Either way the first render

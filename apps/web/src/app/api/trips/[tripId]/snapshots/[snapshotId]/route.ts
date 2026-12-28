@@ -1,6 +1,6 @@
 import { RenameSnapshotInput, TripSnapshot } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { readBody } from "@/server/readBody";
+import { auth } from "@/server/identity/auth";
+import { readBody } from "@/server/platform/readBody";
 import { MAX_SNAPSHOT_BODY_BYTES, refused } from "@/server/snapshots/http";
 import { deleteSnapshot, renameSnapshot } from "@/server/snapshots/snapshots";
 

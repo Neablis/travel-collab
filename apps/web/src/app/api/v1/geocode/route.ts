@@ -5,7 +5,7 @@ import { PublicApiError } from "@/server/public-api/commands";
 import { candidateLocation, defaultResolveDeps, GEOCODE_UNAVAILABLE, lookupRefusal } from "@/server/public-api/locations";
 import { credentialKey } from "@/server/public-api/actor";
 import { route } from "@/server/public-api/route";
-import { consumeQuota, placeSearchTokenQuota } from "@/server/quota";
+import { consumeQuota, placeSearchTokenQuota } from "@/server/entitlements/quota";
 
 // **The place search, outside any trip** (Mitchell, 2026-09-30) — the tripless
 // twin of `GET /v1/trips/{tripId}/geocode`, and named for it: same verb, same

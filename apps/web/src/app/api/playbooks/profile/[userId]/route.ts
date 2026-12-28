@@ -1,7 +1,7 @@
 import { PublicProfileResponse } from "@/lib/playbooks";
-import { citiesKnownBy, discoverDays, publicAuthor } from "@/server/playbooks";
-import { withDeprecatedProfileAlias } from "@/server/playbookWireAliases";
-import { publicLibraryReader } from "@/server/publicLibraryLimit";
+import { citiesKnownBy, discoverDays, publicAuthor } from "@/server/library/playbooks";
+import { withDeprecatedProfileAlias } from "@/server/library/playbookWireAliases";
+import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
 
 export const runtime = "nodejs";
 

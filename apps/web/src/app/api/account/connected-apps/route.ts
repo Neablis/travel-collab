@@ -1,5 +1,5 @@
 import type { ConnectedApp } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { grantScopes, listGrants, type ListedGrant } from "@/server/oauth/grants";
 import { consentMarking } from "@/server/oauth/recognised";
 

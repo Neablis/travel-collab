@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { TripDetail } from "@tc/contracts";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
@@ -17,7 +17,7 @@ import { grantMembership } from "@/server/access/members";
 import type { Fetcher } from "@/server/external/remoteImage/fetchImage";
 import type { Resolve } from "@/server/external/remoteImage/guard";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // The metadata service, which is what a private-address cover URL is after.
 const INTERNAL_IP = "169.254.169.254";

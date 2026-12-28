@@ -1,4 +1,4 @@
-import type { QuotaCounters } from "@/server/quota";
+import type { QuotaCounters } from "@/server/entitlements/quota";
 
 /**
  * The semantics `QuotaCounters` documents, as the smallest in-memory program

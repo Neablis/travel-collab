@@ -1,5 +1,5 @@
 import { TripPreview } from "@tc/contracts";
-import { readInvitePreview } from "@/server/invitePreview";
+import { readInvitePreview } from "@/server/access/invitePreview";
 
 /**
  * `GET /api/invites/:token/preview` — the trip as a pending invite's holder may

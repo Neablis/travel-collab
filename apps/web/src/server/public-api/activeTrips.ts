@@ -1,7 +1,7 @@
 import { SOON_DAYS, type TripPhase } from "@tc/pages";
-import { getTripDetails, listTripSummariesPage } from "@/server/projections";
+import { getTripDetails, listTripSummariesPage } from "@/server/planning/projections";
 import { turnNowOf } from "@/server/assistant/context";
-import { buildTripGlobals } from "@/server/tripGlobals";
+import { buildTripGlobals } from "@/server/platform/tripGlobals";
 import { MAX_PAGE_LIMIT, type CollectionPage } from "./route";
 
 // `GET /v1/trips?active=true`'s scan, out of the route file because it names

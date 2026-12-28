@@ -1,7 +1,7 @@
 import { AdminReportAction } from "@tc/contracts";
 import { AdminReportActionResponse } from "@/lib/reports";
 import { requireAdminApi } from "@/server/entitlements/requireAdmin";
-import { actOnReport } from "@/server/reports";
+import { actOnReport } from "@/server/library/reports";
 
 // An operator acts on one report (M12 link 6): hide or restore what it names,
 // or dismiss it. One decision settles every open report on the same target —

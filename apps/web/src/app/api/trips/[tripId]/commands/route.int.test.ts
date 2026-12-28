@@ -3,11 +3,11 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db/client";
 import { events } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 
 const ACTOR_ID = "user-1";
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => ({ user: { id: ACTOR_ID } })),
 }));
 

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { savedDayRanks, savedDays } from "@/server/db/schema";
-import * as discoverRank from "@/server/discoverRank";
+import * as discoverRank from "@/server/library/discoverRank";
 import { captureAnalytics } from "@/test-support/analytics";
 import { distinctIdFor } from "@/server/analytics/distinctId";
 
@@ -19,7 +19,7 @@ const READER = `publish-reader-${RUN}`;
 
 let currentUserId = AUTHOR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

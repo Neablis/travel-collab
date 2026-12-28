@@ -11,7 +11,7 @@ export async function register() {
     await import("../sentry.server.config");
     // Not awaited: the server must start answering before the warm-up can ask
     // it anything. Production only, which the warmer checks itself.
-    const { startPublicPageWarmer } = await import("./server/warmPublicPages");
+    const { startPublicPageWarmer } = await import("./server/library/warmPublicPages");
     void startPublicPageWarmer();
   }
 

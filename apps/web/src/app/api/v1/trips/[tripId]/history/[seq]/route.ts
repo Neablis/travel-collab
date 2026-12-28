@@ -2,7 +2,7 @@ import { TripDetail } from "@tc/contracts";
 import { listGuests } from "@/server/access/guests";
 import { overlayMembers } from "@/server/access/overlay";
 import { redactDetailFor } from "@/server/access/bookingRedaction";
-import { getTripDetailAt } from "@/server/history";
+import { getTripDetailAt } from "@/server/planning/history";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route } from "@/server/public-api/route";
 import { requireCurrentTrip } from "@/server/public-api/current";

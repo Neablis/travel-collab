@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { daySpan, isCalendarDate } from "@tc/domain";
 import { BatchableCommand, TripCommand, type TripDetail } from "@tc/contracts";
-import { executeTripCommand, executeTripCommandBatch, executeTripCreation } from "@/server/commands";
+import { executeTripCommand, executeTripCommandBatch, executeTripCreation } from "@/server/planning/commands";
 import type { Actor } from "./actor";
 
 // **Where a REST write becomes a planning command** (M22 Phase 4).

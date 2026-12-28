@@ -4,9 +4,9 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import type { SavedStop } from "@tc/contracts";
 import { dayEmbeddings, events, pendingEmbeddings, savedDays, tripDetails, tripMemberships, tripSummaries } from "@/server/db/schema";
-import { deleteSavedDay, setSavedDayVisibility, storeSavedDay } from "@/server/savedDays";
-import { executeTripCommand } from "@/server/commands";
-import { serverConfig } from "@/server/config";
+import { deleteSavedDay, setSavedDayVisibility, storeSavedDay } from "@/server/library/savedDays";
+import { executeTripCommand } from "@/server/planning/commands";
+import { serverConfig } from "@/server/platform/config";
 import { retrieveDayChunks, PUBLIC_LIBRARY_OWNER_ID } from "./retrieval";
 
 // Hybrid retrieval against REAL pgvector (integration lane): the HNSW index,

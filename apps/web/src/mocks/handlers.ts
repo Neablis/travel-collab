@@ -1082,7 +1082,7 @@ export function makeReportHandlers(
  *
  * Deliberately naive, like every handler here: a case-insensitive prefix match
  * on the label, the given order kept, and the real route's empty-box
- * short-circuit. The ranking is the server's (`server/places.ts`), and a suite
+ * short-circuit. The ranking is the server's (`server/library/places.ts`), and a suite
  * that cares about it asserts it there, not through this.
  */
 export function makePlaceSearchHandler(places: PlaceMatch[]) {
@@ -1103,7 +1103,7 @@ export function makePlaceSearchHandler(places: PlaceMatch[]) {
 
 /**
  * `GET /api/trips/:tripId/nearby-stops` (M34), answering `stops` as given for
- * any trip and any query. The ranking is the server's (`server/nearbyStops.ts`)
+ * any trip and any query. The ranking is the server's (`server/library/nearbyStops.ts`)
  * and is asserted there; parsed through the contract so a mock row cannot
  * drift from it. Not in any default list: only the add-stop sheet asks, and a
  * suite that renders it says what the library holds.
@@ -1115,7 +1115,7 @@ export function makeNearbyStopsHandler(stops: NearbyStopsResponse["stops"]) {
 }
 
 // Our quota's refusal, as `quotaRefusal` words it, and Unsplash's own limit,
-// as the search route passes it on (`server/coverRoutes.ts`).
+// as the search route passes it on (`server/public-api/coverRoutes.ts`).
 const QUOTA_429 = () =>
   HttpResponse.json(
     { error: "you've made too many requests — try again later", reason: "user", retryAfterSeconds: 60 },

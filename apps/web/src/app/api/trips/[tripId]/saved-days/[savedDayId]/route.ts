@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { insertSavedDay } from "@/server/savedDays";
+import { insertSavedDay } from "@/server/library/savedDays";
 
 const STATUS: Record<string, number> = {
   "not-found": 404,

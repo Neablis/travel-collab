@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { DATABASE_URL } from "../config";
+import { DATABASE_URL } from "../platform/config";
 import * as schema from "./schema";
 import { withExplicitSslMode } from "./sslMode";
 

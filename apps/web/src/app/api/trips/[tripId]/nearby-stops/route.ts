@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { NearbyStopsResponse } from "@tc/contracts";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { nearbyStopsFor } from "@/server/nearbyStops";
+import { nearbyStopsFor } from "@/server/library/nearbyStops";
 
 // Nearby stops for the add-stop sheet (M34). One read of the public library,
 // scoped by the trip: the trip is read only to find the day's cities, and that

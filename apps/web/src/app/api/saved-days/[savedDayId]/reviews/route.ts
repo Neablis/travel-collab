@@ -5,17 +5,17 @@ import {
   ReviewSummary,
   SavedDayReviewsResponse,
 } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { readSavedDayAsViewer, requireSavedDayRead } from "@/server/access/saved-day-access";
 import { accountCan } from "@/server/entitlements/resolver";
-import { publicLibraryReader } from "@/server/publicLibraryLimit";
+import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
 import {
   deleteReview,
   putReview,
   REVIEW_NOT_ENTITLED_CODE,
   REVIEW_NOT_ENTITLED_REASON,
   reviewsFor,
-} from "@/server/reviews";
+} from "@/server/library/reviews";
 
 // A published day's reviews (M12 links 1-4): read the rail, post or replace
 // your own review, withdraw it. The GET is open to a reader with no account

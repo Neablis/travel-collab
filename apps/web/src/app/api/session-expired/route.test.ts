@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.fn<() => Promise<unknown>>();
-vi.mock("@/server/auth", () => ({ auth: () => auth() }));
+vi.mock("@/server/identity/auth", () => ({ auth: () => auth() }));
 
 import { GET } from "./route";
 

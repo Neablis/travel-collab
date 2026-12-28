@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { SetCoverPositionBody, SetUrlCoverBody, TripCoverResponse } from "@tc/contracts";
-import { chargeCoverLink } from "@/server/coverRoutes";
+import { chargeCoverLink } from "@/server/public-api/coverRoutes";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route, type HandlerContext } from "@/server/public-api/route";
-import { clearTripCover, getTripCover, setTripCoverFromUrl, setTripCoverPosition } from "@/server/tripCovers";
+import { clearTripCover, getTripCover, setTripCoverFromUrl, setTripCoverPosition } from "@/server/library/tripCovers";
 
 // A trip's cover on the public API (M49 decision 8, ADR-081 item 7). Only a
 // URL cover can be set here: picking from Unsplash stays in the app, whose

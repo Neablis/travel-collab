@@ -1,6 +1,6 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { getGeocoder } from "@/server/geocoding";
-import { consumeQuota, geocodeQuota, quotaRefusal } from "@/server/quota";
+import { consumeQuota, geocodeQuota, quotaRefusal } from "@/server/entitlements/quota";
 
 export const runtime = "nodejs";
 

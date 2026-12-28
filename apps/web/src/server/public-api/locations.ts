@@ -11,7 +11,7 @@ import { countryAtPoint } from "@/server/geocoding/countryAt";
 import { countryFilterFor, plausibleCoords, regionPlacesOf, tripCountriesOf, tripRegionOf, withinBox } from "@/server/geocoding/region";
 import { nameTokens } from "@/server/ai/geocodeNameMatch";
 import { judgeMatch, nameQueryOf, nameVerdictOf } from "@/server/ai/placeAcceptance";
-import { consumeQuota, geocodeQuota, type QuotaDecision } from "@/server/quota";
+import { consumeQuota, geocodeQuota, type QuotaDecision } from "@/server/entitlements/quota";
 import { PublicApiError } from "./commands";
 
 // **The v1 stop-write resolution order** (decided with Mitchell, 2026-09-18):

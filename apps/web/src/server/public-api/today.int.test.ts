@@ -5,15 +5,15 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tripNow } from "@tc/pages";
 import type { TripDetail } from "@tc/contracts";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
 import { db } from "@/server/db/client";
 import { grantMembership } from "@/server/access/members";
-import { buildTripGlobals } from "@/server/tripGlobals";
+import { buildTripGlobals } from "@/server/platform/tripGlobals";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 // The active scan reads `MAX_PAGE_LIMIT` rows a batch; at 2, a dozen trips
 // reach its batch cap. The wrapper's own `?limit=` bound keeps the real one.
 vi.mock("@/server/public-api/route", async (importOriginal) => ({

@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { entitlementsFor } from "@/server/entitlements/resolver";
 import { effectiveMembers, grantMembership } from "@/server/access/members";
 import { tripMemberships } from "@/server/db/schema";

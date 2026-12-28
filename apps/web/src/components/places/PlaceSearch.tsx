@@ -68,7 +68,7 @@ const pickOf = (match: PlaceMatch): PlacePick =>
 /**
  * What a selected country's chip reads. `countryName` rather than the search
  * result's `name` because a country can arrive from the URL with no result
- * behind it — and the server's `name` IS `countryName` (`server/places.ts`),
+ * behind it — and the server's `name` IS `countryName` (`server/library/places.ts`),
  * so this is the same derivation, not a second one.
  */
 const countryLabel = (code: string): string => countryName(code) ?? code;
@@ -146,7 +146,7 @@ export function PlaceSearch({
           Deliberately the FIRST result and not a free-text add: the places
           that reach the query have to be spelled the way the library spells
           them — `matchedCities` is an exact containment test against the same
-          index, and a country travels as its code (server/playbooks.ts) — so a
+          index, and a country travels as its code (server/library/playbooks.ts) — so a
           typed word that matched nothing must add nothing. */}
       <Input
         type="search"

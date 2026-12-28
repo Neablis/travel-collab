@@ -80,7 +80,7 @@ export function ProfileScreen({ userId, back }: { userId: string; back: BackTarg
           <div>
             {/* The name the ENDPOINT resolved, not a second derivation from
                 the id in the URL. `PublicAuthor.displayName` is already
-                `displayNameFor`'s answer (server/playbooks.ts) — re-deriving it
+                `displayNameFor`'s answer (server/library/playbooks.ts) — re-deriving it
                 here made that field dead on this surface and let the two
                 disagree, which they now do on purpose: a profile with zero days
                 and zero adds may be a mistyped id and is named neutrally rather

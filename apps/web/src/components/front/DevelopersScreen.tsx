@@ -15,7 +15,7 @@ import { cn } from "@/lib/cn";
 //
 // **Every sentence here is a fact somebody else's code owns**, and each one
 // cites it, so a change there knows to change this:
-// - open signup, with an optional invite code: `server/users.ts`
+// - open signup, with an optional invite code: `server/identity/users.ts`
 //   `recordSignIn` (ADR-063) and the screen's own words in `front/authCopy.ts`
 //   (`ADMISSION_FIELD_COPY`). The shared super code is deliberately not named.
 // - Premium scopes: reading is free; `api.tokens`, granted by `premium` and

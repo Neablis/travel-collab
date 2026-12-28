@@ -1,5 +1,5 @@
 import { Redis } from "@upstash/redis";
-import { serverConfig } from "../config";
+import { serverConfig } from "../platform/config";
 import { deployEnv } from "@/lib/deployment/env";
 import { createMemoryClient } from "./memory";
 

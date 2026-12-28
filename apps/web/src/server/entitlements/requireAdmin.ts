@@ -11,7 +11,7 @@
 // exists, and an operator console whose existence is confirmable is a list of
 // endpoints worth attacking. `/api/trips/:id` takes the same position for a
 // trip the caller may not see, for the same reason.
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { callerIsAdmin } from "./admin";
 
 export type AdminGuard = { userId: string } | { error: Response };

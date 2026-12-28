@@ -1,7 +1,7 @@
 // **The Library tab's notebook shape** (M36 link 5), on the UI side of the lint
 // wall — `adminOverview.ts`'s pattern and its reason: components may not reach
 // `@/server/*`, so the shape is restated here and pinned to
-// `server/savedNotebooks.ts` by the compile-time identity check in
+// `server/planning/savedNotebooks.ts` by the compile-time identity check in
 // `adminWireShape.test.ts`. A field added on one side only fails `tsc`.
 //
 // No share count, no trips-started count and no page count (M36 D5): nothing

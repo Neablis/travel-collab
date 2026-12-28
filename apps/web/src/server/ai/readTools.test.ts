@@ -5,7 +5,7 @@ import { tripDetailFactory } from "@tc/factories";
 import type { TripDetail } from "@tc/contracts";
 import { newDayReadBudget, type AssistantDeps } from "@/server/assistant/deps";
 import { MAX_DAYS_READ_PER_TURN } from "@/server/assistant/limits";
-import { demoTripDetail } from "@/server/demoTrip";
+import { demoTripDetail } from "@/server/planning/demoTrip";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 import {
   findFreeTime,

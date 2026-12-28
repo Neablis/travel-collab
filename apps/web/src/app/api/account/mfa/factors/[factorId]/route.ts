@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import type { SessionWithMfa } from "@/lib/authConfig";
 import { ChangeRefused, recordSecurityChange, removeFactorIn } from "@/server/mfa/changes";
 import { renameFactor } from "@/server/mfa/factors";

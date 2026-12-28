@@ -23,12 +23,12 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiScope } from "@tc/contracts";
 import { DECLARED, type DeclaredHandler } from "./route";
 
-// This test IMPORTS every v1 module, which transitively pulls in `@/server/auth`
+// This test IMPORTS every v1 module, which transitively pulls in `@/server/identity/auth`
 // and therefore `next-auth`, which does not resolve in the node test
 // environment. Nothing here calls it — the brand is read off the exported
 // function without invoking it — so a stub is enough and is honest: what is
 // under test is the shape of the declaration, not what it does.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V1 = path.resolve(HERE, "../../app/api/v1");
@@ -177,7 +177,7 @@ describe("every v1 route declares itself through route()", () => {
     for (const file of routeModules()) {
       const source = readFileSync(file, "utf8");
       for (const forbidden of [
-        "server/admission",
+        "server/identity/admission",
         "requireAdminApi",
         "handleAskRequest",
         "api/admin",

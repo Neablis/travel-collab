@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { revokeGrant } from "@/server/oauth/grants";
 
 // Disconnect: session-only for the parent route's reason, and not gated on the

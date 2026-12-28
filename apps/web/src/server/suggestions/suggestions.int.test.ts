@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BatchableCommand, CreateSuggestionInput } from "@tc/contracts";
-import { executeTripCommand, executeTripCommandBatch } from "../commands";
+import { executeTripCommand, executeTripCommandBatch } from "../planning/commands";
 import { grantMembership } from "../access/members";
 import { db } from "../db/client";
 import { aiTurnOutcomes, aiUsage, tripDetails, tripMessages, tripSuggestionChanges, tripSuggestions, users } from "../db/schema";
-import { readStream } from "../eventStore";
-import { getTripHistory } from "../history";
-import { getTripDetail } from "../projections";
+import { readStream } from "../planning/eventStore";
+import { getTripHistory } from "../planning/history";
+import { getTripDetail } from "../planning/projections";
 import { entitleAccounts } from "../test-support/entitledAccount";
 import { insertStoredSuggestion, unparseableCommands } from "../test-support/storedSuggestion";
 import { acceptSuggestionChanges } from "./accept";
@@ -20,7 +20,7 @@ import { roleOn, SUGGESTION_AUTHOR_PENDING_MAX, SUGGESTION_TRIP_PENDING_MAX, SUG
 
 // `roleOn` asks the access seam, whose module also holds the session-reading
 // wrapper. Nothing here reads a session; this keeps next-auth out of the run.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // Fresh identities and a fresh trip per test (KI-69): every assertion is about
 // rows keyed to this test's trip, so nothing here truncates a shared table.

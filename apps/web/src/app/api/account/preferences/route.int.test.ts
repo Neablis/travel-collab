@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultPersonColor } from "@tc/domain";
-import { upsertUser, writePreferences } from "@/server/users";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 
 let currentUserId = "";
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

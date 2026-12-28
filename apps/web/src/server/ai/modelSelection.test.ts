@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Mocked so each test decides what the flag answers, without touching the
 // environment.
 const aiLiveFlag = vi.fn<() => Promise<boolean>>();
-vi.mock("@/server/flags", () => ({ aiLiveFlag: () => aiLiveFlag() }));
+vi.mock("@/server/platform/flags", () => ({ aiLiveFlag: () => aiLiveFlag() }));
 
 // aiModel() throws without ANTHROPIC_API_KEY; stub both so the live branch is
 // testable without a key, and so a stray call is visible. They are separate

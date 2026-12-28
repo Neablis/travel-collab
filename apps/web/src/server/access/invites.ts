@@ -12,8 +12,8 @@ import { inviteCardKey } from "../cache/keys";
 import { getCache } from "../cache/redis";
 import { db, type Queryable } from "../db/client";
 import { tripInvites } from "../db/schema";
-import { isUuid } from "../ids";
-import { getTripDetail } from "../projections";
+import { isUuid } from "../platform/ids";
+import { getTripDetail } from "../planning/projections";
 import {
   bumpAccessRev,
   forgetTravelling,
@@ -229,7 +229,7 @@ async function findByToken(token: string): Promise<InviteRow | undefined> {
  * An invite as its token names it, for the landing (M27 link 6) — or null.
  *
  * Just the row: whether the reader may see anything about the TRIP is decided
- * by the caller, `server/inviteLanding.ts`, because this module does not know
+ * by the caller, `server/access/inviteLanding.ts`, because this module does not know
  * what a trip contains (AGENTS.md module map). The `token` is deliberately not
  * echoed back — the caller already holds it, and the owner's `TripInvite` is
  * the only DTO that carries one.

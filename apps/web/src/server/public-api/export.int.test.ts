@@ -16,19 +16,19 @@
 //   - the gates M22 built still apply — scope, role, trip confinement.
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { events } from "@/server/db/schema";
-import { readStreamHeadSeq } from "@/server/eventStore";
+import { readStreamHeadSeq } from "@/server/planning/eventStore";
 import { grantMembership } from "@/server/access/members";
 import { captureAnalytics } from "@/test-support/analytics";
 import { distinctIdFor } from "@/server/analytics/distinctId";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // **A pass-through, except when a test switches it on** (KI-2026-09-19-b).
 // Switched on, projecting any event other than a trip's genesis throws — inside
@@ -37,8 +37,8 @@ vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
 // dropped connection, a pool timeout), and it fails a compensating
 // `DeleteTrip` as well, which is the case that entry was about.
 const injectProjectionFailure = vi.hoisted(() => ({ on: false }));
-vi.mock("@/server/projections", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/server/projections")>();
+vi.mock("@/server/planning/projections", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/server/planning/projections")>();
   return {
     ...real,
     applyTripEvents: (...args: Parameters<typeof real.applyTripEvents>) => {

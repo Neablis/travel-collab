@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { demoTripDetail } from "@/server/demoTrip";
+import { demoTripDetail } from "@/server/planning/demoTrip";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 import { randomUUID } from "node:crypto";
 import { ASK_RETRACT_CHUNK, TripCommand, type BatchableCommand, type TripDetail } from "@tc/contracts";

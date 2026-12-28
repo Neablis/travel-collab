@@ -286,7 +286,7 @@ export function undeletableReason(page: { kind?: PageKind | null | undefined; se
 /**
  * A page command against the page aggregate.
  *
- * The refusals mirror `deletePage`'s in `server/pages.ts`, which is where they
+ * The refusals mirror `deletePage`'s in `server/planning/pages.ts`, which is where they
  * lived when the table was the only source of truth — same wording, so the
  * message a reader sees does not depend on which path refused them.
  */

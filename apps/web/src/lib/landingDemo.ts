@@ -11,7 +11,7 @@ import features from "./landingFeatures.generated.json";
 // components (docs/specs/2026-09-27-link-previews-and-real-hero-design.md §3).
 //
 // A committed snapshot because the landing may not fetch (SPEC §14) and may not
-// import `@/server/demoTrip` or `@tc/domain` (the lint wall). It is written by
+// import `@/server/planning/demoTrip` or `@tc/domain` (the lint wall). It is written by
 // `scripts/landing-demo.ts` from the same fold `/demo` serves, and
 // `pnpm landing:verify` (and `landing-demo.test.ts` inside `pnpm test`)
 // regenerates it and fails on any difference, so it can only go stale by

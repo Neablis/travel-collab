@@ -51,7 +51,7 @@ import {
   YoursVisibility,
   normalizeCities,
 } from "@/lib/playbooks";
-import { hasAtLeast } from "@/server/accessPolicy";
+import { hasAtLeast } from "@/server/platform/accessPolicy";
 import type { AskScope, TurnNow } from "@/server/assistant/context";
 import type { AskIntentRecord } from "@/server/assistant/askAnalytics";
 import { MAX_ASK_BODY_BYTES, MAX_ASK_MESSAGES, MAX_PROMPT_CHARS } from "@/server/assistant/limits";
@@ -630,7 +630,7 @@ export type ModelChoice =
 /**
  * A quota policy, restated as data rather than imported — used only inside
  * `StepReservationHandle` below. See that type's comment for why this file
- * re-spells `@/server/quota`'s shapes instead of importing them.
+ * re-spells `@/server/entitlements/quota`'s shapes instead of importing them.
  */
 interface QuotaPolicyHandle {
   readonly name: string;
@@ -643,7 +643,7 @@ interface QuotaPolicyHandle {
  * What `admitQuota` reserved against the step ceilings (KI-94) — the kernel's
  * own spelling of `quota.ts`'s `StepReservation`, for the same reason
  * `QuotaVerdict` below re-spells `QuotaDecision`: the kernel imports no type
- * from `@/server/quota` (ADR-043 import wall). `settleAiSteps`, outside the
+ * from `@/server/entitlements/quota` (ADR-043 import wall). `settleAiSteps`, outside the
  * wall, accepts this value as its own type — the compiler compares shape, not
  * name, and `handleAskRequest.ts`'s call site is what actually checks the two
  * stay in step.

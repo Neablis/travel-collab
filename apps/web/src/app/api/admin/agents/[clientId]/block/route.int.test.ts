@@ -7,10 +7,10 @@ import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { oauthClientBlocks, users } from "@/server/db/schema";
 import { clientIsBlocked } from "@/server/oauth/clients";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

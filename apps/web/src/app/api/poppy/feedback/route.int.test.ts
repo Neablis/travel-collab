@@ -16,7 +16,7 @@ import { oauthIssuer } from "@/server/oauth/metadata";
 import { makeTestAgent, publicResolve, type TestAgent } from "@/server/poppy/testAgent";
 
 // Nothing here is a person's: the route reads no cookie, and the module only has to load.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 let poppyDeps: import("@/server/poppy/sessionHeader").SessionDeps = {};
 vi.mock("@/server/poppy/sessions", async (importOriginal) => {

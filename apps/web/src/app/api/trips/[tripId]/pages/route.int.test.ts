@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 import { CURRENT_PAGE_DOC_VERSION, PAGE_TITLE_MAX, PageDoc, collectPageDocNodeTypes } from "@tc/contracts";
 import { DEFAULT_TEMPLATES, TEMPLATE_LIBRARY } from "@tc/pages";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
-import { MAX_PAGE_BODY_BYTES, listPages } from "@/server/pages";
+import { executeTripCommand } from "@/server/planning/commands";
+import { MAX_PAGE_BODY_BYTES, listPages } from "@/server/planning/pages";
 import { db } from "@/server/db/client";
 import { grantMembership } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -15,7 +15,7 @@ const OUTSIDER_ID = "user-2";
 
 let currentUserId = ACTOR_ID;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

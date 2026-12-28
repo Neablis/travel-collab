@@ -54,7 +54,7 @@ describe("AuthScreen", () => {
 
   // I3 (final review): before this branch, Auth.js's own default sign-in
   // page honoured `?callbackUrl=`, so a signed-out deep link to a trip
-  // landed back on that trip after signing in. `server/auth.ts` now points
+  // landed back on that trip after signing in. `server/identity/auth.ts` now points
   // at this screen, which used to hardcode `callbackUrl: "/"` regardless of
   // the query param — a real regression this branch introduced. This test
   // is the return-to-destination behavior's coverage.

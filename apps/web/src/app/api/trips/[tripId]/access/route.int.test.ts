@@ -3,11 +3,11 @@ import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db/client";
 import { tripInvites, tripMemberships } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { acceptInvite, createInvite } from "@/server/access/invites";
 import { accessRevFor } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
-import { upsertUser, writePreferences } from "@/server/users";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 import { idAvoidingColors } from "@/server/test-support/personaIds";
 import { defaultPersonColor } from "@tc/domain";
 import type { PersonColor } from "@tc/contracts";
@@ -19,7 +19,7 @@ const STRANGER = "access-stranger";
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

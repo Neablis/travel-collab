@@ -33,7 +33,7 @@ export const dynamic = "force-dynamic";
 export default function SecurityPage() {
   const origin = deploymentOrigin();
   // The page names the companies the tier config names, so a config change moves
-  // the words: the same parse `server/config.ts` uses, from the same env, read
+  // the words: the same parse `server/platform/config.ts` uses, from the same env, read
   // when the page is rendered.
   const { aiModelTiers, aiClassifierModel, aiModel, aiModelFallbacks } = aiModelsFromEnv(process.env);
   const hosts = inferenceHosts(

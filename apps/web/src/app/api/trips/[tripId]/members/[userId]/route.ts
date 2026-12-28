@@ -5,9 +5,9 @@ import { accessRevForRead, effectiveMembers, removeMember, withProfiles } from "
 import { listGuests } from "@/server/access/guests";
 import { listInvites, type AccessError } from "@/server/access/invites";
 import { changeRole, setTravelling } from "@/server/access/travellers";
-import { getTripDetail } from "@/server/projections";
+import { getTripDetail } from "@/server/planning/projections";
 import { db } from "@/server/db/client";
-import { writeOnce } from "@/server/repeatedWrite";
+import { writeOnce } from "@/server/public-api/repeatedWrite";
 import { accountCan } from "@/server/entitlements/resolver";
 
 /**

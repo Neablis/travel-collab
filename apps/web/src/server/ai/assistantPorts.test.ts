@@ -18,7 +18,7 @@ import { MIN_INTERVAL_MS } from "./rateLimit";
 
 // The library read is one call; what it must say is its sort, so the module is stubbed at that call.
 const discoverDays = vi.hoisted(() => vi.fn(async () => ({ days: [] })));
-vi.mock("@/server/playbooks", () => ({ discoverDays }));
+vi.mock("@/server/library/playbooks", () => ({ discoverDays }));
 
 afterEach(() => vi.unstubAllGlobals());
 

@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commandsFor } from "@tc/factories";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { grantMembership } from "@/server/access/members";
 import { db } from "@/server/db/client";
 import { events, tripSnapshots } from "@/server/db/schema";
-import { readStreamHeadSeq } from "@/server/eventStore";
-import { getTripDetail, rebuildProjections } from "@/server/projections";
+import { readStreamHeadSeq } from "@/server/planning/eventStore";
+import { getTripDetail, rebuildProjections } from "@/server/planning/projections";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 import {
   SNAPSHOT_TRIP_MAX,
@@ -20,14 +20,14 @@ import {
 
 // The real pipeline, observable: one test hands the restore a lost race,
 // which cannot be timed against a real second writer.
-vi.mock("@/server/commands", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/commands")>();
+vi.mock("@/server/planning/commands", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/planning/commands")>();
   return { ...actual, executeTripCommand: vi.fn(actual.executeTripCommand) };
 });
 
 // The module asks the access seam, whose file also holds the session-reading
 // wrapper. Nothing here reads a session; this keeps next-auth out of the run.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // M40 D4, D5. A snapshot is a row, never an event; restoring one is the
 // pipeline's own `RevertToState`, so what these prove about the log is proven

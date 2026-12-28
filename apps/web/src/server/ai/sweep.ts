@@ -9,11 +9,11 @@
 // leaves rows at `processing`; the next run recovers them before claiming.
 import { randomUUID } from "node:crypto";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { db } from "@/server/db/client";
 import { dayEmbeddings, savedDays } from "@/server/db/schema";
-import { parseSavedDayColumns } from "@/server/savedDayRow";
-import { getTripDetail } from "@/server/projections";
+import { parseSavedDayColumns } from "@/server/library/savedDayRow";
+import { getTripDetail } from "@/server/planning/projections";
 import { buildPlaybookDayChunks, buildTripDayChunks, type BuiltDayChunk } from "./chunks";
 import { checkEmbeddingBox, embedText } from "./embeddings";
 

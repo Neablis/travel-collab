@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { savedDayAdds, savedDays } from "@/server/db/schema";
-import { insertSavedDay } from "@/server/savedDays";
+import { insertSavedDay } from "@/server/library/savedDays";
 import { captureAnalytics } from "@/test-support/analytics";
 import { distinctIdFor } from "@/server/analytics/distinctId";
 
@@ -28,7 +28,7 @@ const TAKER = `adds-taker-${RUN}`;
 
 let currentUserId = AUTHOR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

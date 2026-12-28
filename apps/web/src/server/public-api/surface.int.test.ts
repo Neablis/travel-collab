@@ -5,7 +5,7 @@
 // the one write that is two commands behind one resource stays one endpoint.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { upsertUser, writePreferences } from "@/server/users";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
@@ -16,11 +16,11 @@ import { db } from "@/server/db/client";
 import { events } from "@/server/db/schema";
 import { grantMembership } from "@/server/access/members";
 import { acceptInvite } from "@/server/access/invites";
-import { readStreamHeadSeq } from "@/server/eventStore";
+import { readStreamHeadSeq } from "@/server/planning/eventStore";
 import { PAGE_TITLE_MAX, type ApiScope } from "@tc/contracts";
-import { MAX_PAGE_BODY_BYTES } from "@/server/pages";
+import { MAX_PAGE_BODY_BYTES } from "@/server/planning/pages";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // **A pass-through, except when a test switches it on.** `POST /v1/trips` with
 // dates writes the trip and its dates in one transaction (KI-2026-09-19-f); the
@@ -29,8 +29,8 @@ vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
 // rollback is to make it fail here. Switched on, projecting any event other than
 // a trip's genesis throws inside the transaction projecting it.
 const injectDatesFailure = vi.hoisted(() => ({ on: false }));
-vi.mock("@/server/projections", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/server/projections")>();
+vi.mock("@/server/planning/projections", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/server/planning/projections")>();
   return {
     ...real,
     applyTripEvents: (...args: Parameters<typeof real.applyTripEvents>) =>

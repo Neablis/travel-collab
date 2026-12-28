@@ -7,9 +7,9 @@
 // scale-to-zero database awake all day (ADR-090's amendment). Decay on a day
 // scale needs no hourly rewrite, and the clear now happens only when the order
 // a visitor would see actually moved.
-import { isCronRequestAuthorized } from "@/server/cronAuth";
-import { discoverRankOrder, recomputeDiscoverRanks } from "@/server/discoverRank";
-import { invalidateDiscoverRank } from "@/server/libraryCache";
+import { isCronRequestAuthorized } from "@/server/platform/cronAuth";
+import { discoverRankOrder, recomputeDiscoverRanks } from "@/server/library/discoverRank";
+import { invalidateDiscoverRank } from "@/server/platform/libraryCache";
 
 export const dynamic = "force-dynamic";
 

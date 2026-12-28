@@ -1,7 +1,7 @@
 import { clientIp, scheduleSweep } from "@/server/og/limit";
 import { registerClient } from "@/server/oauth/clients";
 import { oauthError, oauthJson, preflight, handlerFailed } from "@/server/oauth/errors";
-import { consumeQuota, oauthRegisterQuota, sweepExpiredCounters } from "@/server/quota";
+import { consumeQuota, oauthRegisterQuota, sweepExpiredCounters } from "@/server/entitlements/quota";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
 
 // **RFC 7591 dynamic client registration: `POST /api/oauth/register`.** Open

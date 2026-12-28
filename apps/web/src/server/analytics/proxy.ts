@@ -14,8 +14,8 @@
 // the script tag and the tracker's post both get an empty 204.
 
 import { BlockList, isIP } from "node:net";
-import { serverConfig } from "@/server/config";
-import { readCapped, TOO_LARGE } from "@/server/readBody";
+import { serverConfig } from "@/server/platform/config";
+import { readCapped, TOO_LARGE } from "@/server/platform/readBody";
 
 export const PROXY_TIMEOUT_MS = 3000;
 // A collect payload is a few hundred bytes; anything near this is not one.

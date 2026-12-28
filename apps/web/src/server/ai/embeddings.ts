@@ -1,7 +1,7 @@
 // Server-only: never import from UI code. One embedding call to our own
 // text-embeddings-inference (TEI) box, for the plan-retrieval RAG stack
 // (ADR-094). No provider key: the box is reachable only on the internal network.
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { embeddingModelSpec, normalizeEmbeddingModelId } from "./embeddingModels";
 
 /**

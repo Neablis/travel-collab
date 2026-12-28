@@ -5,10 +5,10 @@ import { locationFactory } from "@tc/factories";
 import type { DiscoverResponse, LeaderboardResponse, PublicProfileResponse } from "@/lib/playbooks";
 import type { AdminReportsResponse, CreateReportResponse } from "@/lib/reports";
 import type { CityMatch } from "@/lib/cities";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { contentReports, savedDayReviews, savedDays, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 // Reporting and moderation (M12 link 6), against the real database and the
 // real routes.
@@ -32,7 +32,7 @@ const city = (stem: string) => `${stem}${randomUUID().slice(0, 8)}`;
 
 let currentUserId: string | null = AUTHOR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

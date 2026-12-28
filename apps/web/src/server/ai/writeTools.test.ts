@@ -5,7 +5,7 @@ import { BatchableCommand, COST_DOC, type TripDetail } from "@tc/contracts";
 import { costedTripDetailFixture } from "@tc/factories";
 import { witness } from "@/test-support/witness";
 import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
-import { readableSavedDay } from "@/server/savedDays";
+import { readableSavedDay } from "@/server/library/savedDays";
 import {
   buildProposal,
   commitProposal,
@@ -29,11 +29,11 @@ import { insertPlaybookDayTool } from "@/server/assistant/tools/insertPlaybookDa
 // Postgres. Its behaviour against a real database is the apply route's
 // integration suite; what is unit-testable here is the ORDER of the two steps
 // it owns — enrichment before the batch — and that is what these mocks pin.
-vi.mock("@/server/commands", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/commands")>();
+vi.mock("@/server/planning/commands", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/planning/commands")>();
   return { ...actual, executeTripCommandBatch: vi.fn() };
 });
-const { executeTripCommandBatch } = await import("@/server/commands");
+const { executeTripCommandBatch } = await import("@/server/planning/commands");
 
 // `insert_playbook_day` resolves the row before collecting, which is Postgres —
 // reached through the `savedDays` PORT since P2, whose one adapter
@@ -41,8 +41,8 @@ const { executeTripCommandBatch } = await import("@/server/commands");
 // read, and now stubs it for the only path to it. The collector's own ceiling
 // is what this file tests, so the read is stubbed to always succeed — the real
 // read is the apply route's integration suite.
-vi.mock("@/server/savedDays", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/savedDays")>();
+vi.mock("@/server/library/savedDays", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/library/savedDays")>();
   return {
     ...actual,
     readableSavedDay: vi.fn(async (savedDayId: string) => ({
@@ -56,8 +56,8 @@ vi.mock("@/server/savedDays", async (importOriginal) => {
 
 // The same adapter names the day's author for the card (KI-2026-09-08-c) with
 // `publicNamesOf`, one `users` read — stubbed for this file's reason above.
-vi.mock("@/server/playbooks", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/playbooks")>();
+vi.mock("@/server/library/playbooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/library/playbooks")>();
   return { ...actual, publicNamesOf: vi.fn(async () => (userId: string) => (userId === "author-1" ? "Alice" : "someone")) };
 });
 
@@ -73,11 +73,11 @@ vi.mock("@/server/playbooks", async (importOriginal) => {
 // else, and `charges the geocode quota…` below drives the real call path with
 // an explicit charge and asserts the wiring. The counter itself is
 // `quota.int.test.ts`'s.
-vi.mock("@/server/quota", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/quota")>();
+vi.mock("@/server/entitlements/quota", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/entitlements/quota")>();
   return { ...actual, consumeQuota: vi.fn(async () => ({ allowed: true as const })) };
 });
-const { consumeQuota, geocodeQuota } = await import("@/server/quota");
+const { consumeQuota, geocodeQuota } = await import("@/server/entitlements/quota");
 
 const DAY_ID = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d";
 const COLOSSEUM_ID = "2c3d4e5f-6071-4b8c-9d0e-1f2a3b4c5d6e";
@@ -923,7 +923,7 @@ describe("commitProposal", () => {
   // ceiling, report `skipped`, never fail the batch — against an injected port.
   // What only this call site can prove is that the port it binds is the real
   // geocode ceiling, charged against the person who clicked Approve. That is
-  // the far side of this file's own `@/server/quota` mock, and the assertion
+  // the far side of this file's own `@/server/entitlements/quota` mock, and the assertion
   // M9 Phase 0's retro says a mock boundary always needs.
   it("charges the geocode quota, as the approver, once per lookup it makes", async () => {
     vi.mocked(executeTripCommandBatch).mockResolvedValue(okBatch);

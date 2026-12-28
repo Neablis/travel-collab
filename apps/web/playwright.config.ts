@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { BASE_URL } from "./src/config";
-import { DATABASE_URL } from "./src/server/config";
+import { DATABASE_URL } from "./src/server/platform/config";
 import { E2E_SUPER_CODE } from "./e2e/admission";
 import { E2E_ADMIN_USER_ID } from "./e2e/adminBootstrap";
 

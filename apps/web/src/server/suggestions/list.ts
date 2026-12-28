@@ -1,6 +1,6 @@
 import { and, asc, eq, type SQL } from "drizzle-orm";
 import type { TripRole, TripSuggestionsResponse } from "@tc/contracts";
-import { roleAtLeast } from "../accessPolicy";
+import { roleAtLeast } from "../platform/accessPolicy";
 import { db } from "../db/client";
 import { tripSuggestionChanges, tripSuggestions } from "../db/schema";
 import { openAt, refuse, revOf, roleOn, toChange, type SuggestionResult } from "./shared";

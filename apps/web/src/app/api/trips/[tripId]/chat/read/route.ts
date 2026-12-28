@@ -1,5 +1,5 @@
 import { MarkChatRead } from "@tc/contracts";
-import { readBody } from "@/server/readBody";
+import { readBody } from "@/server/platform/readBody";
 import { chatAccess } from "@/server/chat/access";
 import { markRead } from "@/server/chat/messages";
 

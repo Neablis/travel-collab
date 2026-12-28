@@ -3,12 +3,12 @@ import { eq } from "drizzle-orm";
 import { CURRENT_PAGE_DOC_VERSION, type Page, type SavedNotebook, type SavedNotebookSummary } from "@tc/contracts";
 import { UNRESOLVED_DAY_ID } from "@tc/pages";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { savedNotebooks } from "@/server/db/schema";
-import { readStream } from "@/server/eventStore";
-import { executePageCommand } from "@/server/pageCommands";
-import { listPages } from "@/server/pages";
+import { readStream } from "@/server/planning/eventStore";
+import { executePageCommand } from "@/server/planning/pageCommands";
+import { listPages } from "@/server/planning/pages";
 
 // Saved notebooks against real Postgres (M14 link 10): CRUD, owner scoping,
 // and instantiate — which must CREATE A PAGE THROUGH THE COMMAND PATH, so the
@@ -21,7 +21,7 @@ const STRANGER = `sn-stranger-${RUN}`;
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

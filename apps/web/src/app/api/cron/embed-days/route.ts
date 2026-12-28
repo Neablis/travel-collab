@@ -4,7 +4,7 @@
 // secret FIRST — before any database work — and runs the sweep.
 // NOTE: the cadence is the schedule on the Coolify task; sub-daily (e.g.
 // */15 * * * *) is a change there, with no plan limit in the way.
-import { isCronRequestAuthorized } from "@/server/cronAuth";
+import { isCronRequestAuthorized } from "@/server/platform/cronAuth";
 import { runEmbedSweep } from "@/server/ai/sweep";
 
 // A cron invocation is never cacheable: the sweep drains a live queue, and a

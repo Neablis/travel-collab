@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { inviteCodes, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { allGrantsFor, issueGrant, offerTrial } from "./grants";
 import { accountCan } from "./resolver";
 import {

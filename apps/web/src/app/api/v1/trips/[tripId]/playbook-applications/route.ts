@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { insertSavedDay } from "@/server/savedDays";
-import { readStreamHeadSeq } from "@/server/eventStore";
+import { insertSavedDay } from "@/server/library/savedDays";
+import { readStreamHeadSeq } from "@/server/planning/eventStore";
 import { db } from "@/server/db/client";
 import { orThrow, PublicApiError, refusal } from "@/server/public-api/commands";
 import { route } from "@/server/public-api/route";

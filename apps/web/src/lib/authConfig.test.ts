@@ -284,7 +284,7 @@ describe("the session token's environment claim", () => {
 // string — and that `id` survives only as `account.providerAccountId`. This
 // override exists so the Google provider NAMESPACES its own subject, exactly
 // as dev login already namespaces its username as `dev-<username>`. With both
-// providers doing that, the identity seam in `server/users.ts` reads
+// providers doing that, the identity seam in `server/identity/users.ts` reads
 // `account.providerAccountId` with no per-provider branching at all.
 describe("googleProfile", () => {
   // The claim shape Google's OIDC userinfo actually returns.

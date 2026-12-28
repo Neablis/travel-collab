@@ -9,9 +9,9 @@ import {
   type TripSummaryMember,
 } from "@tc/contracts";
 import { db, type Queryable } from "../db/client";
-import { memberRole, RANK } from "../accessPolicy";
+import { memberRole, RANK } from "../platform/accessPolicy";
 import { tripAccessRevs, tripMemberships, tripTravellers, users } from "../db/schema";
-import { isUuid } from "../ids";
+import { isUuid } from "../platform/ids";
 import { isDemoTripId } from "@/lib/demoTrip";
 import { withTripColors } from "./personaColors";
 // **Access & Membership reads a boolean out of Entitlements, never the other

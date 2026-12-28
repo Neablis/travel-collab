@@ -9,7 +9,7 @@ import { bumpSecurityEpoch, mfaStateFor, mintSecondFactorProof } from "./state";
 // Only the Auth.js wrapper is replaced: by one that hands the proxy's handler
 // whatever `auth` the test sets, and keeps the config each instance was built
 // from. What is under test is the claims, the lookup against a real row, and the
-// proxy's own branch on the result; the `jwt` callback is the one `server/auth.ts`
+// proxy's own branch on the result; the `jwt` callback is the one `server/identity/auth.ts`
 // really wires, so deleting its override there turns these red.
 const mocked = vi.hoisted(() => ({
   auth: null as unknown,
@@ -28,7 +28,7 @@ vi.mock("next-auth", () => ({
   },
 }));
 const { default: proxy } = await import("@/proxy");
-await import("@/server/auth");
+await import("@/server/identity/auth");
 
 // The server instance is the one whose callbacks carry `signIn` (the proxy's does not).
 const jwt = mocked.configs.find((c) => c.callbacks?.signIn)!.callbacks!.jwt as (

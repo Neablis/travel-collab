@@ -48,3 +48,16 @@
   ADR-045, `docs/reviews/2026-09-23-architecture-wall-first-run.md`.
 - **First noted:** 2026-09-23, the first run of `pnpm arch`.
 - **Re-verified 2026-09-25 (overnight sweep):** still true. There is still no `server/planning/` or `server/identity/`, and `pnpm arch` reports no server-root cycle. Every edge above still exists, some at moved lines: `access/invites.ts:13` (was 14), `access/shares.ts:8` and `access/trip-access.ts:6` → `getTripDetail`; `projections.ts:13` (was 4) → `hasMembershipRow`; `commands.ts:27` → `effectiveMembers`; `access/saved-day-access.ts:3` → `savedDays`; `savedDays.ts:20` (was 19) → `access/invites` (type). On the identity side, `users.ts:12-14` → entitlements, `entitlements/requireAdmin.ts:14` → `auth`, `auth.ts:3` → `users`, `entitlements/admin.ts:25` → `flags` → `flagEntities.ts:113` (dynamic `auth`). The "deliberate and commented" notes have moved to `projections.ts:245-260` and `commands.ts:82-87`. The server root now holds 38 non-test files, not 27.
+- **Re-verified 2026-12-27 (root foldered):** the root had grown to 72
+  non-test files; all are now in module folders (`planning/`, `library/`,
+  `identity/`, `platform/`, plus files folded into `access/`,
+  `entitlements/`, `public-api/`, `assistant/`), and a depcruise rule
+  (`no-loose-files-in-server-root`) keeps the root empty. The blind spot is
+  closed: `pnpm arch` now reports the cycles the root hid — 37 folder-cycle
+  paths, one strongly-connected cluster (access, ai, billing, chat, email,
+  entitlements, identity, library, mfa, og, planning, snapshots,
+  suggestions) — named as a known cluster in `.dependency-cruiser.cjs` so
+  they print on every run. What remains open is the two owner calls above
+  (Access reading trip detail; signup trial issuance in Identity) plus the
+  Planning/Library → AI embed-queue edge (KI-2026-10-17-a); each inverted
+  edge shrinks the named cluster.

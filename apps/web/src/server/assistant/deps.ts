@@ -305,7 +305,7 @@ export function newDayReadBudget(cap: number): DayReadBudget {
  *
  * **A port because the kernel reaches no database, and this is the hop that
  * proved a denylist cannot say so.** `search_playbooks` imported `discoverDays`
- * from `@/server/playbooks`, which imports `./db/client` — so the kernel was
+ * from `@/server/library/playbooks`, which imports `./db/client` — so the kernel was
  * already inside Postgres while the wall's five forbidden names all passed,
  * silently (ADR-043's 2026-09-10 correction; the wall is now deny-by-default
  * over `@/server/**` with an allowlist, and this port is what pays for it).
@@ -325,7 +325,7 @@ export interface PlaybookLibrary {
  * before it collects.
  *
  * A port for the same reason and by the same hop: `readableSavedDay` lives in
- * `@/server/savedDays`, which imports `./db/client` (savedDays.ts:12). The
+ * `@/server/library/savedDays`, which imports `./db/client` (savedDays.ts:12). The
  * shape is `readableSavedDay`'s own, unchanged, because the guarantee is its
  * WHERE clause — *your own days plus anybody's published one* — and a port
  * that re-stated it would be the third copy ADR-042 Decision 2 forbids.
@@ -609,7 +609,7 @@ export interface NotebookListing {
 
 /**
  * How the kernel lists a trip's notebooks — a port, because the page store
- * (`@/server/pages`) is behind the import wall like every other table.
+ * (`@/server/planning/pages`) is behind the import wall like every other table.
  */
 export interface NotebookDirectory {
   list(tripId: string): Promise<readonly NotebookListing[]>;

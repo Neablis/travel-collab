@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { locationFactory } from "@tc/factories";
 import type { PlaceMatch } from "@/lib/cities";
 import type { DiscoverResponse } from "@/lib/playbooks";
-import { executeTripCommand } from "@/server/commands";
-import { forgetCitySearches } from "@/server/cities";
+import { executeTripCommand } from "@/server/planning/commands";
+import { forgetCitySearches } from "@/server/library/cities";
 import { db } from "@/server/db/client";
 import { externalDataCache, savedDays } from "@/server/db/schema";
 import type { PlaceSuggestion } from "@/server/geocoding";
-import { forgetCountrySearches, WORLD_CACHE_PREFIX } from "@/server/places";
-import { dailyPolicy, peekQuota, worldPlaceSearchQuota } from "@/server/quota";
+import { forgetCountrySearches, WORLD_CACHE_PREFIX } from "@/server/library/places";
+import { dailyPolicy, peekQuota, worldPlaceSearchQuota } from "@/server/entitlements/quota";
 
 // Place search (M12 link 7), against the real index and the real save path —
 // so `countries` here is whatever `newSavedDayRow` derived, not a value the
@@ -26,7 +26,7 @@ const AUTHOR = `places-author-${RUN}`;
 
 let currentUserId = AUTHOR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

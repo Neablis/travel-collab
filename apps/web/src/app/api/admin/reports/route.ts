@@ -1,7 +1,7 @@
 import { ReportStatus } from "@tc/contracts";
 import { AdminReportsResponse } from "@/lib/reports";
 import { requireAdminApi } from "@/server/entitlements/requireAdmin";
-import { listReports } from "@/server/reports";
+import { listReports } from "@/server/library/reports";
 
 // The operator's report queue (M12 link 6). `?status=` defaults to `open`; a
 // non-admin gets `requireAdminApi`'s 404, the route-not-merely-hidden rule M20

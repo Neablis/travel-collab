@@ -50,7 +50,7 @@ import type {
 
 // M11 link 1 (ADR-025). Identity is an ordinary CRUD module (AGENTS.md module
 // map), not event-sourced — ADR-003 scopes the log to planning. The only
-// writer is the Auth.js sign-in callback via `server/users.ts`.
+// writer is the Auth.js sign-in callback via `server/identity/users.ts`.
 //
 // `id` is the Auth.js user id verbatim: Google's `sub`, or `dev-<username>`
 // from the dev-login provider. That is already the exact string stored in
@@ -76,7 +76,7 @@ export const users = pgTable("users", {
   // Defaulted in the DATABASE, not in the reader: `UserPreferences` has no
   // unset state for this field, so a row must always carry one and no caller
   // ever picks a fallback. `$type` is a compile-time cast only — the read
-  // boundary in `server/users.ts` parses it, same as `savedDays.fromRow`.
+  // boundary in `server/identity/users.ts` parses it, same as `savedDays.fromRow`.
   distanceUnit: text("distance_unit").$type<DistanceUnit>().notNull().default("km"),
   // Same shape and reasoning as `distance_unit`: no unset state, so the
   // database holds the default ("12h", the design's clock) and every existing
@@ -228,7 +228,7 @@ export const mfaAttempts = pgTable(
 // **Reviewer password login attempts** (2026-12-12 decision 11): one row per
 // attempt against the single allowlisted reviewer account, success, failure
 // and lockout alike. The rows are both the rate limiter's memory (five
-// failures inside fifteen minutes lock the path, `server/reviewerLogin.ts`)
+// failures inside fifteen minutes lock the path, `server/identity/reviewerLogin.ts`)
 // and the audit trail. No submitted address and never the password: the
 // account is one configured address, so the outcome, the internal reason and
 // the source address are the whole record. Growth is bounded by the limiter
@@ -1025,7 +1025,7 @@ function coverChecks(table: string, t: { [K in keyof ReturnType<typeof coverColu
 }
 
 // A trip's cover photo (M37 D1): one row per trip, set and cleared by an
-// editor through `server/tripCovers.ts`. Ordinary CRUD, NOT a projection — a
+// editor through `server/library/tripCovers.ts`. Ordinary CRUD, NOT a projection — a
 // cover is a decoration, not a plan fact, so it is never an event and
 // `rebuildProjections` never touches it.
 //
@@ -1605,7 +1605,7 @@ export const savedDayRanks = pgTable("saved_day_ranks", {
 
 // A playbook day's cover photo (M37 part 5): `trip_covers`' columns, one row
 // per saved day, set and cleared by the day's author through
-// `server/savedDayCovers.ts`. Community CRUD beside a CRUD table, so not a
+// `server/library/savedDayCovers.ts`. Community CRUD beside a CRUD table, so not a
 // projection and not an event.
 //
 // **No foreign key**, `saved_day_adds`' and `saved_day_reviews`' terms: no
@@ -1631,7 +1631,7 @@ export const savedDayCovers = pgTable(
 // Saved notebooks (M14 link 10): a person's notebook kept as a template for a
 // future trip. `saved_days`' shape one level down, on ADR-029's terms — owned by
 // a person, ordinary CRUD, NOT event-sourced — and the only writer is
-// `server/savedNotebooks.ts` (`savedNotebooks.soleWriter.test.ts` sweeps for a
+// `server/planning/savedNotebooks.ts` (`savedNotebooks.soleWriter.test.ts` sweeps for a
 // second). Instantiating one writes no row here: it creates a page through the
 // page command path, into the TARGET trip's stream.
 export const savedNotebooks = pgTable(
@@ -1733,7 +1733,7 @@ export const contentReports = pgTable(
 // query on the redemption path is "claim the row for exactly this string", and
 // making the string itself the key is what makes the conditional
 // `UPDATE ... WHERE code = ? AND redeemed_by IS NULL RETURNING` in
-// `server/admission.ts` a single indexed statement with nothing to race
+// `server/identity/admission.ts` a single indexed statement with nothing to race
 // against — the same construction `acceptInvite` already uses on
 // `trip_invites.token`.
 //
@@ -1987,7 +1987,7 @@ export const aiUsageToolCalls = pgTable(
 // projections are: dropping every row costs one window of over-permissiveness
 // and nothing else.
 //
-// One row per bucket, not per bucket per window: `server/quota.ts` carries the
+// One row per bucket, not per bucket per window: `server/entitlements/quota.ts` carries the
 // window forward in the same upsert that increments, so row count is bounded by
 // the number of actors — until the actor is a client IP, which is why
 // `sweepExpiredCounters` exists. `bucket` is the primary key for exactly that
@@ -1997,7 +1997,7 @@ export const aiUsageToolCalls = pgTable(
 export const rateLimitCounters = pgTable(
   "rate_limit_counters",
   {
-    // "<policy>:user:<userId>" or "<policy>:global" — see server/quota.ts.
+    // "<policy>:user:<userId>" or "<policy>:global" — see server/entitlements/quota.ts.
     bucket: text("bucket").primaryKey(),
     // `mode: "date"` — the Access-module convention, see the `savedDays` note (KI-53).
     windowStart: timestamp("window_start", { withTimezone: true, mode: "date" }).notNull(),

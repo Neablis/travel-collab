@@ -1,6 +1,6 @@
 import { TripDetail } from "@tc/contracts";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { getTripDetailAt } from "@/server/history";
+import { getTripDetailAt } from "@/server/planning/history";
 import { listGuests } from "@/server/access/guests";
 import { overlayMembers } from "@/server/access/overlay";
 import { redactDetailFor } from "@/server/access/bookingRedaction";

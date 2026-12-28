@@ -7,7 +7,7 @@
 // **Imports nothing from `server/ai/`** (KI-2026-10-17-a): its own route
 // rather than a step in `embed-days`, so the console's history stays out of
 // the AI module's import graph.
-import { isCronRequestAuthorized } from "@/server/cronAuth";
+import { isCronRequestAuthorized } from "@/server/platform/cronAuth";
 import { rollupTiers } from "@/server/entitlements/tierRollup";
 
 // A cached 200 would report a count from a run that never happened.

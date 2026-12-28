@@ -21,7 +21,7 @@ export const CityMatch = z.object({
   /**
    * How many **published** saved days touch this city. Private days are not
    * counted — a public index must not report a number only its author's data
-   * explains (see `server/cities.ts`).
+   * explains (see `server/library/cities.ts`).
    */
   days: z.number().int().nonnegative(),
 });
@@ -45,7 +45,7 @@ export const WorldPlaceMatch = z.object({
   lat: z.number(),
   lng: z.number(),
   // A world place the library holds is offered as the library's instead
-  // (`server/places.ts`), so this arm never has playbooks.
+  // (`server/library/places.ts`), so this arm never has playbooks.
   hasPlaybooks: z.literal(false),
 });
 export type WorldPlaceMatch = z.infer<typeof WorldPlaceMatch>;

@@ -3,12 +3,12 @@ import { and, count, eq, isNull } from "drizzle-orm";
 import type { CreateSuggestionInput, SuggestionChange, SuggestionVia, TripDetail } from "@tc/contracts";
 import { foldEnvelopes, tripDetailFromState } from "@tc/domain";
 import { predictBatch } from "@tc/domain/predict";
-import { memberRole, roleAtLeast } from "../accessPolicy";
+import { memberRole, roleAtLeast } from "../platform/accessPolicy";
 import { effectiveMembers } from "../access/members";
-import { serverConflictContext } from "../conflictContext";
+import { serverConflictContext } from "../platform/conflictContext";
 import { db } from "../db/client";
 import { tripSuggestionChanges, tripSuggestions } from "../db/schema";
-import { readStream } from "../eventStore";
+import { readStream } from "../planning/eventStore";
 import { dependsOn, effectOf, type UnitEffect } from "./dependencies";
 import {
   expireStale,

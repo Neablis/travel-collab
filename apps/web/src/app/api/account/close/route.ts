@@ -1,6 +1,6 @@
 import type { SessionWithMfa } from "@/lib/authConfig";
-import { auth } from "@/server/auth";
-import { closeAccount } from "@/server/closeAccount";
+import { auth } from "@/server/identity/auth";
+import { closeAccount } from "@/server/identity/closeAccount";
 import { needsFreshSecondFactor } from "@/server/mfa/state";
 
 // **Closing your own account** (2026-12-12 decision 3), session-only like

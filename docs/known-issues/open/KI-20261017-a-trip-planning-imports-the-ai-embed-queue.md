@@ -4,7 +4,7 @@
 - **Area:** `apps/web/src/server/commands.ts` (`appendAndProject`, the `./ai/queue` import) and
   `apps/web/src/server/ai/queue.ts` (`enqueueDayChunksInTransaction`).
 - **Symptom:** every trip write calls the RAG embed queue from inside Planning's command funnel,
-  so Planning knows about embeddings, while `server/ai/**` imports `@/server/commands` in about
+  so Planning knows about embeddings, while `server/ai/**` imports `@/server/planning/commands` in about
   20 places. That is a root↔subfolder cycle of the kind KI-2026-09-23-b says the architecture
   wall cannot see, in the module the map guards most.
 - **Why not fixed here:** the cost half of the audit finding was fixed on 2026-10-17 (one

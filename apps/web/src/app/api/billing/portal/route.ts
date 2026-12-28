@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { billingConfigured, returnOrigin } from "@/server/billing/config";
 import { portalUrlFor } from "@/server/billing/checkout";
 

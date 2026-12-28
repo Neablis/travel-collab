@@ -4,10 +4,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SavedDay, TripDetail } from "@tc/contracts";
 import { db } from "../db/client";
 import { tripDetails } from "../db/schema";
-import { executeTripCommand } from "../commands";
-import { getTripDetail } from "../projections";
-import { readStreamHeadSeq } from "../eventStore";
-import { saveDay } from "../savedDays";
+import { executeTripCommand } from "../planning/commands";
+import { getTripDetail } from "../planning/projections";
+import { readStreamHeadSeq } from "../planning/eventStore";
+import { saveDay } from "../library/savedDays";
 import { grantMembership } from "./members";
 import { addGuest, updateGuest } from "./guests";
 import { acceptInvite, createInvite } from "./invites";
@@ -19,7 +19,7 @@ const GUEST = "trip-access-guest";
 
 let currentUserId = OWNER;
 
-vi.mock("../auth", () => ({
+vi.mock("../identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

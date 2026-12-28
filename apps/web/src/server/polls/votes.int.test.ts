@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { newPageDoc, type PageNode } from "@tc/contracts";
 import type { PollSpec } from "@tc/pages";
-import { executeTripCommand } from "@/server/commands";
-import { executePageCommand } from "@/server/pageCommands";
+import { executeTripCommand } from "@/server/planning/commands";
+import { executePageCommand } from "@/server/planning/pageCommands";
 import { castVote, closePoll, pollOnTrip, reopenPoll, tallyFor, writeVote } from "./votes";
 
 // The poll store (M58 decision 8): one vote per person per poll, changeable

@@ -397,7 +397,7 @@ export const DiscoverDay = z.object({
    * `budgetPerPerson` on the response and simply render no money line, because
    * `DiscoverCard` guards on the field being non-null. Nothing persists a
    * `DiscoverDay` — no storage, no cache, no fixture, no external reader; the
-   * only producer is `server/playbooks.ts` and the only consumer is
+   * only producer is `server/library/playbooks.ts` and the only consumer is
    * `DiscoverCard`, both shipped together — so no stored row carries the old
    * key and there is no reader to keep an alias for.
    */

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { SavedDayVisibility } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
-import { getTripDetail } from "@/server/projections";
-import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
+import { executeTripCommand } from "@/server/planning/commands";
+import { getTripDetail } from "@/server/planning/projections";
+import { saveDay, setSavedDayVisibility } from "@/server/library/savedDays";
 import { searchPlaybooks } from "@/server/assistant/tools/read";
 // The REAL adapter, because the claim this file makes is about a WHERE clause.
 // Handing `searchPlaybooks` a stub port here would assert the stub — the same

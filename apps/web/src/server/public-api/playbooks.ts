@@ -16,7 +16,7 @@ import {
   updatePlaybookContent,
   withoutDateAnchors,
   type RemovedDateAnchor,
-} from "@/server/savedDays";
+} from "@/server/library/savedDays";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { dayPath } from "@/lib/playbookUrls";
 import { db } from "@/server/db/client";

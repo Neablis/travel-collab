@@ -5,7 +5,7 @@ import { FocusProvider } from "@/components/trip/context/FocusProvider";
 import { EditorHost } from "@/components/trip/context/EditorHost";
 import { LensRouter } from "@/components/trip/context/LensRouter";
 import { JoinedToast } from "@/components/access/JoinedToast";
-import { tripFirstData } from "@/server/tripFirstData";
+import { tripFirstData } from "@/server/planning/tripFirstData";
 
 // "Trip plan — Caesura" via the layout's title template. Deliberately not a
 // per-trip generateMetadata: this route is auth-gated so an unfurl scraper
@@ -19,7 +19,7 @@ export const metadata = { title: "Trip plan" };
 export default async function TripPage({ params }: { params: Promise<{ tripId: string }> }) {
   const { tripId } = await params;
   // The board's first reads, in-process, so its first render is the board and
-  // not the header skeleton (`server/tripFirstData.ts`). This file is exempt
+  // not the header skeleton (`server/planning/tripFirstData.ts`). This file is exempt
   // from the UI/server lint wall for exactly this (AGENTS.md, Mitchell's
   // decision of 2026-10-18). `null` when the server has no answer, and the
   // board then reads for itself as before; `loading.tsx` streams meanwhile.

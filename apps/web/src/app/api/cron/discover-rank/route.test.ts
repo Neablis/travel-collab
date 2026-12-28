@@ -16,7 +16,7 @@ const recomputeDiscoverRanks = vi.fn(async () => {
 const revalidateTag = vi.fn((..._args: unknown[]) => {
   order.push("revalidate");
 });
-vi.mock("@/server/discoverRank", () => ({ discoverRankOrder, recomputeDiscoverRanks }));
+vi.mock("@/server/library/discoverRank", () => ({ discoverRankOrder, recomputeDiscoverRanks }));
 vi.mock("next/cache", () => ({ revalidateTag, unstable_cache: vi.fn() }));
 
 afterEach(() => {

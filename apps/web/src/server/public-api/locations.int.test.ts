@@ -8,13 +8,13 @@
 // costs nothing.
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
-import { dailyPolicy, geocodeQuota, peekQuota } from "@/server/quota";
+import { dailyPolicy, geocodeQuota, peekQuota } from "@/server/entitlements/quota";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // The vendor seam (ADR-007), replaced wholesale. `defaultResolveDeps` holds
 // `getGeocoder` itself, so mocking the module is what reaches it.

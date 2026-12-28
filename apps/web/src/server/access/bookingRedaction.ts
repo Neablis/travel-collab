@@ -1,5 +1,5 @@
 import type { TripRole } from "@tc/contracts";
-import { roleAtLeast } from "../accessPolicy";
+import { roleAtLeast } from "../platform/accessPolicy";
 
 /** A booking as a read serves it: `provider` is null on a redacted code-only booking. */
 type ReadBooking = { confirmation?: string; provider?: string | null; url?: string };

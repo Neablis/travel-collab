@@ -16,15 +16,15 @@ import {
   reserveAiSteps,
   settleAiSteps,
   type StepReservation,
-} from "@/server/quota";
+} from "@/server/entitlements/quota";
 import { OFF_TOPIC } from "@/server/ai/askIntent";
 import {
   nowBlocks,
   turnNowOf,
   type TurnNow,
 } from "@/server/assistant/context";
-import { buildTripGlobals } from "@/server/tripGlobals";
-import { readPreferences } from "@/server/users";
+import { buildTripGlobals } from "@/server/platform/tripGlobals";
+import { readPreferences } from "@/server/identity/users";
 import { MAX_DAYS_READ_PER_TURN } from "@/server/assistant/limits";
 import {
   buildProposal,
@@ -67,7 +67,7 @@ import {
   type ChangeLimit,
 } from "@/server/assistant/capabilities";
 import { type PersonaId } from "@/server/assistant/personas";
-import { hasAtLeast } from "@/server/accessPolicy";
+import { hasAtLeast } from "@/server/platform/accessPolicy";
 import {
   newDayReadBudget,
   newEscalationBuffer,

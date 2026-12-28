@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
+import { executeTripCommand, executeTripCommandBatch } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, tripMemberships } from "@/server/db/schema";
 import { UNTRUSTED_CLOSE, UNTRUSTED_OPEN } from "@/server/assistant/prompt";
@@ -40,7 +40,7 @@ const ACTOR_ID = "replay-actor";
 // the /ask route's own integration suite uses, for the same reason.
 // Who the session says is asking: the replay actor, or the account asker below.
 const session = vi.hoisted(() => ({ userId: "replay-actor" }));
-vi.mock("@/server/auth", () => ({ auth: async () => ({ user: { id: session.userId } }) }));
+vi.mock("@/server/identity/auth", () => ({ auth: async () => ({ user: { id: session.userId } }) }));
 
 const { handleBeyondTripAskRequest, handleAskRequest } = await import("@/server/ai/handleAskRequest");
 

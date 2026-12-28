@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { InviteRole } from "@tc/contracts";
 import { db } from "../db/client";
 import { users } from "../db/schema";
-import { executeTripCommand } from "../commands";
-import { getTripDetail } from "../projections";
+import { executeTripCommand } from "../planning/commands";
+import { getTripDetail } from "../planning/projections";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 import { acceptInvite, createInvite, listInvites, revokeInvite } from "./invites";
 import {

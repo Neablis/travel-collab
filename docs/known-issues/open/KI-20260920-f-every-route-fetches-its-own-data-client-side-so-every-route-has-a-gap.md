@@ -74,15 +74,15 @@
 - **Partly moved by the SEO pass, 2026-10-03 (#295-#299, once merged).** Part 3 opened the wall
   for `src/app/(app)/playbooks/**/page.tsx` only (spec D5, fixture-proven), and
   these routes now read on the server and hand the screen its first data:
-  the shared day (`/playbooks/day/<slug>-<id>`, through `server/sharedDayView.ts`),
+  the shared day (`/playbooks/day/<slug>-<id>`, through `server/library/sharedDayView.ts`),
   Discover (`/playbooks`, through `discoverFor`, hydrating with no first
   `/api/playbooks` fetch), and the new city and country pages (part 5). Still
   client-side, so the entry stays open: public profiles, the board, home, the
   trip routes, plans and every `(front)` page.
 
 - **The trip board moved too, 2026-10-18 (PR 486).** `(board)/page.tsx` now reads the board's
-  first data on the server (`server/tripFirstData.ts`, after one `requireTripAccess`, through the
-  GET routes' own builders in `server/tripViews.ts`), and `TripProvider`'s `initial` seeds the
+  first data on the server (`server/planning/tripFirstData.ts`, after one `requireTripAccess`, through the
+  GET routes' own builders in `server/planning/tripViews.ts`), and `TripProvider`'s `initial` seeds the
   client cache, so the board's header (and the view's placeholder, the lens itself mounting at
   hydration) is in the first HTML. The wall was opened for that one
   file (Mitchell's decision of 2026-10-18, AGENTS.md). The 2026-09-20 and 2026-09-25 lines above

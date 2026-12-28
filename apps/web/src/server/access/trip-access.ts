@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { TripDetail, type TripRole } from "@tc/contracts";
-import { auth } from "../auth";
-import { hasAtLeast, memberRole } from "../accessPolicy";
+import { auth } from "../identity/auth";
+import { hasAtLeast, memberRole } from "../platform/accessPolicy";
 import { redactDetailFor } from "./bookingRedaction";
 import { db } from "../db/client";
-import { getStoredTripMembers, getTripDetail } from "../projections";
+import { getStoredTripMembers, getTripDetail } from "../planning/projections";
 import { effectiveMembers } from "./members";
 import { overlayMembers } from "./overlay";
 import { listGuests } from "./guests";
-import { demoTripDetail } from "../demoTrip";
+import { demoTripDetail } from "../planning/demoTrip";
 import { isDemoTripId } from "@/lib/demoTrip";
 
 /**

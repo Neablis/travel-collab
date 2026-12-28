@@ -48,7 +48,7 @@ export const SEED_PREFIX = "[Seed] ";
 // brand-new account every time. Since ADR-063 that account is admitted with or
 // without a code; the super code is still sent so the seeded sign-in walks the
 // same path a browser holding one does. A browser carries one in the
-// `pending_admission` cookie across the OAuth round trip (`server/admission.ts`);
+// `pending_admission` cookie across the OAuth round trip (`server/identity/admission.ts`);
 // there is no round trip here, so the cookie is simply sent with the callback
 // POST. Same cookie, same name, same reader — deliberately NOT a
 // seeding-only path through the gate, which would be a second admission rule

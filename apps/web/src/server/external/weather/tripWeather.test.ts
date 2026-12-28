@@ -6,7 +6,7 @@ import { pointText } from "../roundedPoint";
 import metComplete from "./fixtures/met-complete.json";
 import { parseComplete } from "./met-norway";
 import { renderMacro, type WidgetContext } from "@tc/pages";
-import { buildTripGlobals } from "../../tripGlobals";
+import { buildTripGlobals } from "../../platform/tripGlobals";
 import { buildTripWeather, forecastDayOf, weatherPointsOf, type WeatherDeps } from "./tripWeather";
 import type { Climate, Fetched, Forecast, ForecastSeries, MonthlyNormals } from "./ports";
 

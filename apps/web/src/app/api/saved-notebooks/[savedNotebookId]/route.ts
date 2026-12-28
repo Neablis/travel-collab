@@ -1,6 +1,6 @@
 import { SavedNotebook } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { deleteSavedNotebook, getSavedNotebook } from "@/server/savedNotebooks";
+import { auth } from "@/server/identity/auth";
+import { deleteSavedNotebook, getSavedNotebook } from "@/server/planning/savedNotebooks";
 
 /**
  * One of your saved notebooks, snapshot included; 404 otherwise.

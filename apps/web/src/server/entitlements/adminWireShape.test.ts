@@ -41,7 +41,7 @@ import type {
 import type { AccountCost as ServerAccountCost } from "./usage";
 import type { AiModelsReport as ServerAiModelsReport } from "./aiModels";
 import type { TierSeriesRow as ServerTierSeriesRow } from "./tierRollup";
-import type { AdminNotebooksReport as ServerNotebooksReport } from "../savedNotebooks";
+import type { AdminNotebooksReport as ServerNotebooksReport } from "../planning/savedNotebooks";
 import type {
   AdminAccountAssistant as UiAdminAccountAssistant,
   AdminAccountDetail as UiAdminAccountDetail,

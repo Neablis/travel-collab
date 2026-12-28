@@ -4,9 +4,9 @@ import { countryName } from "@/lib/place";
 import { countrySlug } from "@/lib/playbookUrls";
 import { db } from "../db/client";
 import { savedDays } from "../db/schema";
-import { LIBRARY_TAG, authorTag, dayTag, libraryCached } from "../libraryCache";
-import { citiesKnownBy, publicAuthor, publicNamesOf } from "../playbooks";
-import { ratingOf, readableSavedDay } from "../savedDays";
+import { LIBRARY_TAG, authorTag, dayTag, libraryCached } from "../platform/libraryCache";
+import { citiesKnownBy, publicAuthor, publicNamesOf } from "../library/playbooks";
+import { ratingOf, readableSavedDay } from "../library/savedDays";
 
 // The Playbooks link-preview lookups (spec 2026-10-02 §2.7). An unfurler has
 // no session, so each one reads as a reader who owns nothing, and returns only
@@ -122,7 +122,7 @@ async function readProfileCard(userId: string): Promise<PlaybookProfileCard> {
  * the generic card when none does.
  *
  * **Matched exactly, as Discover matches** (`d.cities && ARRAY[...]` in
- * `server/playbooks.ts`). A case-folded match here would let `?city=kyoto`
+ * `server/library/playbooks.ts`). A case-folded match here would let `?city=kyoto`
  * promise days the page under it, which matches exactly, does not list. And
  * an exact match is what makes the printed city the stored spelling: a city
  * is only ever echoed when a published day already carries those letters.

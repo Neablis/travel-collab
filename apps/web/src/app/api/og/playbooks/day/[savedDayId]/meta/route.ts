@@ -1,5 +1,5 @@
 import { LinkPreviewMeta } from "@tc/contracts";
-import { LIBRARY_TAG, cacheTagHeader, dayTag } from "@/server/libraryCache";
+import { LIBRARY_TAG, cacheTagHeader, dayTag } from "@/server/platform/libraryCache";
 import { PLAYBOOK_CACHE_CONTROL } from "@/server/og/card";
 import { playbookDayCopy } from "@/server/og/copy";
 import { limitLinkPreview } from "@/server/og/limit";

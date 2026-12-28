@@ -10,7 +10,7 @@ let served = 0;
 export const FIRST_DATA_OVERVIEW_ID = "3f5a1c22-9b4e-4d77-8a21-5c6d7e8f9a01";
 
 /**
- * What the trip page sends with its HTML (`server/tripFirstData.ts`), for the
+ * What the trip page sends with its HTML (`server/planning/tripFirstData.ts`), for the
  * factories' trip: an owner's read, the trip's Overview notebook saying
  * `overviewText`, and a cover unless `cover` says `null`. `trip` replaces the
  * factories' trip.

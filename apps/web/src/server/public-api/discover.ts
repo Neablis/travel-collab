@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TripCover } from "@tc/contracts";
 import { DiscoverDay, DiscoverSort, LengthBand, RatingFloor } from "@/lib/playbooks";
-import { discoverPage } from "@/server/playbooks";
+import { discoverPage } from "@/server/library/playbooks";
 import type { CollectionDef } from "./route";
 
 // **`GET /v1/discover/playbooks`** (ADR-050, Pass C): the app's Discover over

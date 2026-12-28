@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { Page, UpdatePageInput, serializePageDoc } from "@tc/contracts";
-import { MAX_PAGE_BODY_BYTES, getPage } from "@/server/pages";
-import { executePageCommand } from "@/server/pageCommands";
+import { MAX_PAGE_BODY_BYTES, getPage } from "@/server/planning/pages";
+import { executePageCommand } from "@/server/planning/pageCommands";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route } from "@/server/public-api/route";
 import { requireCurrentTrip } from "@/server/public-api/current";

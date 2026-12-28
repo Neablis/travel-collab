@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { newPageDoc, type PageNode } from "@tc/contracts";
-import { executeTripCommand } from "../commands";
-import { executePageCommand } from "../pageCommands";
-import { getPage } from "../pages";
-import { getTripDetail } from "../projections";
+import { executeTripCommand } from "../planning/commands";
+import { executePageCommand } from "../planning/pageCommands";
+import { getPage } from "../planning/pages";
+import { getTripDetail } from "../planning/projections";
 import { castVote, pollOnTrip } from "../polls/votes";
 import { publicViewOf } from "./publicNotebook";
 

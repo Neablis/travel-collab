@@ -9,13 +9,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { adminAccountDetail } from "@/server/admin/accountDetail";
 import { billingModeFor } from "@/server/billing/testMode";
 import { fakeStripeKey, otherFakeStripeKey } from "@/test-support/stripeSignature";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

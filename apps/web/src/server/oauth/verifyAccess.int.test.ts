@@ -11,7 +11,7 @@ import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
 import { connectForTest as connect } from "@/server/test-support/oauthConnection";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { mcpResource, oauthIssuer } from "./metadata";
 import { grantIsLive, grantOf, revokeGrant } from "./grants";
 import { revokeSecret } from "./tokens";

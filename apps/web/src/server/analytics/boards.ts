@@ -5,7 +5,7 @@
 // an account's distinct id. The mapping still runs one way, account to Umami
 // (ADR-094 decision 3): the id in the URL is the HMAC, never the account id.
 
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { distinctIdFor } from "./distinctId";
 
 /** The four boards, in the order the Analytics tab stacks them. */

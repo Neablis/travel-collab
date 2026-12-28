@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PlanId } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { billingConfigured, returnOrigin } from "@/server/billing/config";
 import { CheckoutRefusedError, startCheckout } from "@/server/billing/checkout";
 import { PriceMismatchError } from "@/server/billing/prices";

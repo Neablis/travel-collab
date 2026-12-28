@@ -2,7 +2,7 @@ import { CreateInviteInput, TripInvite } from "@tc/contracts";
 import { requireTripAccess } from "@/server/access/trip-access";
 import { createInvite } from "@/server/access/invites";
 import { accountCan } from "@/server/entitlements/resolver";
-import { readContact } from "@/server/users";
+import { readContact } from "@/server/identity/users";
 import { sendEmail } from "@/server/email/send";
 import { tripInviteEmail } from "@/server/email/templates";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";

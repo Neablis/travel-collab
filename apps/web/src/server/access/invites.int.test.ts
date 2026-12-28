@@ -7,8 +7,8 @@ import { resolveTripColors } from "@tc/domain";
 import { db } from "../db/client";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 import { tripInvites, users } from "../db/schema";
-import { executeTripCommand, executeTripCommandBatch } from "../commands";
-import { getTripDetail } from "../projections";
+import { executeTripCommand, executeTripCommandBatch } from "../planning/commands";
+import { getTripDetail } from "../planning/projections";
 import {
   acceptInvite,
   createInvite,
@@ -17,7 +17,7 @@ import {
   revokeInvite,
 } from "./invites";
 import { effectiveMembers, grantMembership, removeMember, sharedTripIds, withProfiles } from "./members";
-import { readInviteLanding } from "../inviteLanding";
+import { readInviteLanding } from "./inviteLanding";
 
 // Fresh identities per TEST (KI-69), replacing the fixed "dev-alice"/"dev-bob".
 //
@@ -564,7 +564,7 @@ describe("invites — create, accept, revoke", () => {
 });
 
 describe("an invite by its token", () => {
-  // The landing's read (`server/inviteLanding.ts`) is built on this, and the
+  // The landing's read (`server/access/inviteLanding.ts`) is built on this, and the
   // look's authorization on the one after it. Both are Access's half only —
   // the row — and the tests of what the landing SAYS live beside the landing.
   it("returns the row without echoing the token back", async () => {

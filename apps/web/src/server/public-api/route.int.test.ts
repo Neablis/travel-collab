@@ -12,8 +12,8 @@
 // answer refused.
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
-import { upsertUser, writePreferences } from "@/server/users";
+import { executeTripCommand } from "@/server/planning/commands";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 import { allGrantsFor, issueGrant, revokeGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken, revokeToken } from "@/server/api-tokens";
@@ -23,7 +23,7 @@ import { createInvite, acceptInvite } from "@/server/access/invites";
 // No session anywhere in this file — every call is a bearer token, which is the
 // credential the public API exists for. The one session test below flips this.
 let sessionUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (sessionUserId === null ? null : { user: { id: sessionUserId } })),
 }));
 

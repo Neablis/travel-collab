@@ -1,11 +1,11 @@
 import { PAGE_CHANGED_CODE, UpdatePageInput, serializePageDoc } from "@tc/contracts";
-import { guard } from "@/server/pages-guard";
-import { isUuid } from "@/server/ids";
-import { MAX_PAGE_BODY_BYTES, getPage } from "@/server/pages";
-import { executePageCommand } from "@/server/pageCommands";
-import { readBody } from "@/server/readBody";
-import { writeOnce, wrongAccount } from "@/server/repeatedWrite";
-import { tripPageView } from "@/server/tripViews";
+import { guard } from "@/server/planning/pages-guard";
+import { isUuid } from "@/server/platform/ids";
+import { MAX_PAGE_BODY_BYTES, getPage } from "@/server/planning/pages";
+import { executePageCommand } from "@/server/planning/pageCommands";
+import { readBody } from "@/server/platform/readBody";
+import { writeOnce, wrongAccount } from "@/server/public-api/repeatedWrite";
+import { tripPageView } from "@/server/planning/tripViews";
 
 // `pages.id` is a uuid column, so `getPage("not-a-uuid")` is not a miss — it is
 // `22P02` out of the driver, and all three handlers here answered 500 instead

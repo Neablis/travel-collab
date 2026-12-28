@@ -1,5 +1,5 @@
 import { createSign } from "node:crypto";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 
 // **Search Console's `searchanalytics.query`, on a service account** (M65
 // decision 16). The account is a restricted (read-only) user on the property;

@@ -144,7 +144,7 @@ export type GoogleClaims = {
  * its own subject, exactly as `devLoginIdentity` above namespaces a username
  * as `dev-<username>`. Auth.js's `defaultProfile` maps a bare `profile.sub`
  * (`@auth/core/lib/utils/providers.js:80`), and with both providers
- * namespacing themselves, the identity seam in `server/users.ts` can read one
+ * namespacing themselves, the identity seam in `server/identity/users.ts` can read one
  * field — `account.providerAccountId` — with no per-provider branching at all.
  *
  * **Do not key durable identity off the `user` object Auth.js builds from
@@ -230,7 +230,7 @@ const sidOf = (token: Record<string, unknown>): string => (token.sid as string |
  * The session `jwt` callback, with or without a database behind it.
  *
  * `authConfig` below uses it with none, as `proxy.ts` must (ADR-024): it can only
- * trust what the token already says. `server/auth.ts` passes the lookup, which is
+ * trust what the token already says. `server/identity/auth.ts` passes the lookup, which is
  * where a token under an older `security_epoch` is refused and where `update` can
  * add a second factor. The proxy's copy therefore never revokes by itself; the
  * next `auth()` on the server does, and that is what every API route and page
@@ -259,7 +259,7 @@ export function createJwtCallback(lookup?: SessionLookup): NonNullable<NonNullab
       token.env = authEnvironment();
       // The first factor is whatever actually authenticated: Google (or dev
       // login standing in for it), or the reviewer account's password
-      // (`server/reviewerLogin.ts`, registered only in `server/auth.ts`).
+      // (`server/identity/reviewerLogin.ts`, registered only in `server/identity/auth.ts`).
       // Naming the password honestly keeps a password session from ever
       // reading as a Google one. A second factor is added by `update`,
       // never here.

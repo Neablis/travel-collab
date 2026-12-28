@@ -11,8 +11,8 @@ import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { commandsFor } from "@tc/factories";
 import type { SavedDay, TripDetail } from "@tc/contracts";
-import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
-import { upsertUser } from "@/server/users";
+import { executeTripCommand, executeTripCommandBatch } from "@/server/planning/commands";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
@@ -20,11 +20,11 @@ import { acceptInvite, createInvite } from "@/server/access/invites";
 import { db } from "@/server/db/client";
 import { apiIdempotencyKeys, savedDays } from "@/server/db/schema";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 // The real batch, spyable: a race lost at the append cannot be staged on demand
 // against a real database, so one test fakes exactly that answer once.
-vi.mock("@/server/commands", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/server/commands")>();
+vi.mock("@/server/planning/commands", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/server/planning/commands")>();
   return { ...real, executeTripCommandBatch: vi.fn(real.executeTripCommandBatch) };
 });
 
@@ -1336,7 +1336,7 @@ describe("POST /v1/trips/{tripId}/playbook-applications — Idempotency-Key", ()
     const playbook = await threeStopPlaybook(secret);
     const tripId = await emptyTrip(owner);
     const key = randomUUID();
-    const real = (await vi.importActual<typeof import("@/server/commands")>("@/server/commands"))
+    const real = (await vi.importActual<typeof import("@/server/planning/commands")>("@/server/planning/commands"))
       .executeTripCommandBatch;
     // The real batch commits; only its answer is made unusable afterwards.
     vi.mocked(executeTripCommandBatch).mockImplementationOnce(async (...args) => {

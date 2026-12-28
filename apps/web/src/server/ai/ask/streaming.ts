@@ -24,7 +24,7 @@ import {
 } from "@/server/ai/writeTools";
 import { type ProposalOutcome } from "@/server/ai/suggestProposal";
 import { type PersonaId } from "@/server/assistant/personas";
-import { hasAtLeast } from "@/server/accessPolicy";
+import { hasAtLeast } from "@/server/platform/accessPolicy";
 import {
   type ShownDay,
   type UiOutcome,

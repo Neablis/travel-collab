@@ -1,5 +1,5 @@
 import { TripHistory } from "@tc/contracts";
-import { getTripHistory } from "@/server/history";
+import { getTripHistory } from "@/server/planning/history";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route } from "@/server/public-api/route";
 import { requireCurrentTrip } from "@/server/public-api/current";

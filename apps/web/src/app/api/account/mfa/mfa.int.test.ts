@@ -11,7 +11,7 @@ import { passkeysOf, recordPasskeyUse } from "@/server/mfa/factors";
 import { mfaStateFor } from "@/server/mfa/state";
 import { softAuthenticator, type SoftAuthenticator } from "@/server/test-support/softAuthenticator";
 
-// Only the Auth.js wrapper is replaced, so the real `@/server/auth` runs: its
+// Only the Auth.js wrapper is replaced, so the real `@/server/identity/auth` runs: its
 // refusal of a half-signed-in session is one of the things under test. What the
 // session says is whatever the test sets.
 const current = vi.hoisted(() => ({
@@ -58,7 +58,7 @@ const { POST: REGENERATE } = await import("./recovery-codes/route");
 const { POST: VERIFY } = await import("../../mfa/verify/route");
 const { GET: PREFERENCES } = await import("../preferences/route");
 const { GET: SESSION_EXPIRED } = await import("../../session-expired/route");
-const { servedForApp } = await import("@/server/servedSession");
+const { servedForApp } = await import("@/server/identity/servedSession");
 
 const ORIGIN = "https://caesura.example";
 const ctx = { origin: ORIGIN, rpId: "caesura.example" };
@@ -109,7 +109,7 @@ async function addPasskey(device: SoftAuthenticator) {
   return ADD(post({ step: "verify", ticket, response: device.attest(options as { challenge: string }, ctx) }));
 }
 
-/** The `jwt` callback `server/auth.ts` really wires (the one whose config carries `signIn`), over the real tables. */
+/** The `jwt` callback `server/identity/auth.ts` really wires (the one whose config carries `signIn`), over the real tables. */
 const jwt = current.configs.find((c) => c.callbacks?.signIn)!.callbacks!.jwt as (
   a: unknown,
 ) => Promise<Record<string, unknown> | null>;

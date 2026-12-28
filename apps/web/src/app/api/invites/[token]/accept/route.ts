@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { acceptInvite } from "@/server/access/invites";
 
 const STATUS: Record<string, number> = { "not-found": 404, gone: 410, forbidden: 403, invalid: 400 };

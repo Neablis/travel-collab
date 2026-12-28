@@ -212,20 +212,20 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   "cron/embed-days": {
     status: "never",
     why: "The embed-queue sweep — runs on the cron secret, never on an API token",
-    reaches: [{ module: "@/server/ai/sweep" }, { module: "@/server/cronAuth" }],
+    reaches: [{ module: "@/server/ai/sweep" }, { module: "@/server/platform/cronAuth" }],
   },
   "cron/tier-rollup": {
     status: "never",
     why: "The weekly tier rollup — runs on the cron secret, never on an API token",
-    reaches: [{ module: "@/server/entitlements/tierRollup" }, { module: "@/server/cronAuth" }],
+    reaches: [{ module: "@/server/entitlements/tierRollup" }, { module: "@/server/platform/cronAuth" }],
   },
   "cron/discover-rank": {
     status: "never",
     why: "The discover-rank recompute — runs on the cron secret, never on an API token",
     reaches: [
-      { module: "@/server/discoverRank" },
-      { module: "@/server/libraryCache" },
-      { module: "@/server/cronAuth" },
+      { module: "@/server/library/discoverRank" },
+      { module: "@/server/platform/libraryCache" },
+      { module: "@/server/platform/cronAuth" },
     ],
   },
   "account/referrals": {
@@ -260,7 +260,7 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   "account/close": {
     status: "never",
     why: "A token that could close its owner's account could lock them out of it",
-    reaches: [{ module: "@/server/closeAccount" }],
+    reaches: [{ module: "@/server/identity/closeAccount" }],
   },
   "billing/change": {
     status: "never",
@@ -285,7 +285,7 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   "auth/[...nextauth]": {
     status: "never",
     why: "Sign-in; a token is already signed in",
-    reaches: [{ module: "@/server/auth", symbols: ["handlers", "signIn", "signOut"] }],
+    reaches: [{ module: "@/server/identity/auth", symbols: ["handlers", "signIn", "signOut"] }],
   },
   // M62: the second factor guards the session, and a token is not a session.
   // A token that could add, remove or turn off factors could take the account
@@ -344,7 +344,7 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   "trips/[tripId]/cover/search": {
     status: "never",
     why: "Searching Unsplash would spend Caesura's quota on another program's behalf (ADR-081 item 7)",
-    reaches: [{ module: "@/server/coverRoutes", symbols: ["coverSearch"] }, { module: "@/server/external/unsplash" }],
+    reaches: [{ module: "@/server/public-api/coverRoutes", symbols: ["coverSearch"] }, { module: "@/server/external/unsplash" }],
   },
   // Mitchell, 2026-10-26: playbook-day covers join the API for URL covers
   // only, reversing M49 decision 8's "stay off" for this path — so an agent
@@ -354,7 +354,7 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   "saved-days/[savedDayId]/cover/search": {
     status: "never",
     why: "Searching Unsplash would spend Caesura's quota on another program's behalf (ADR-081 item 7)",
-    reaches: [{ module: "@/server/coverRoutes", symbols: ["coverSearch"] }, { module: "@/server/external/unsplash" }],
+    reaches: [{ module: "@/server/public-api/coverRoutes", symbols: ["coverSearch"] }, { module: "@/server/external/unsplash" }],
   },
   "dev/content/playbooks": { status: "never", why: "Development-only seeding", reaches: [] },
   "dev/reset-demo-data": { status: "never", why: "Development-only seeding", reaches: [] },
@@ -412,17 +412,17 @@ export const EXPOSURE: Readonly<Record<string, Exposure>> = {
   "trips/[tripId]/pages/[pageId]/reset": {
     status: "never",
     why: "Resetting a seeded notebook is an in-app recovery action; left off the API by Mitchell, 2026-09-30",
-    reaches: [{ module: "@/server/pageCommands", symbols: ["resetPageToDefault"] }],
+    reaches: [{ module: "@/server/planning/pageCommands", symbols: ["resetPageToDefault"] }],
   },
   "trips/[tripId]/pages/[pageId]/restore": {
     status: "never",
     why: "Restoring a notebook version is an in-app recovery action; left off the API by Mitchell, 2026-09-30",
-    reaches: [{ module: "@/server/pageCommands", symbols: ["restorePageVersion"] }],
+    reaches: [{ module: "@/server/planning/pageCommands", symbols: ["restorePageVersion"] }],
   },
   "trips/[tripId]/pages/defaults": {
     status: "never",
     why: "Adding missing seeded notebooks is an in-app recovery action; left off the API by Mitchell, 2026-09-30",
-    reaches: [{ module: "@/server/pageCommands", symbols: ["addMissingDefaultPages"] }],
+    reaches: [{ module: "@/server/planning/pageCommands", symbols: ["addMissingDefaultPages"] }],
   },
   "trips/[tripId]/weather": {
     status: "never",

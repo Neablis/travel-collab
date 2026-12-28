@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TripEventsPage } from "@tc/contracts";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { getTripEventsAfter } from "@/server/broadcast";
+import { getTripEventsAfter } from "@/server/planning/broadcast";
 import { suggestionsRevForRole } from "@/server/suggestions/rev";
 import { accessRevFor } from "@/server/access/members";
 import { chatRevFor } from "@/server/chat/rev";

@@ -1,11 +1,11 @@
 import { z } from "zod";
 import type { SessionWithMfa } from "@/lib/authConfig";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { attemptCode } from "@/server/mfa/attempts";
 import { addTotp } from "@/server/mfa/factors";
 import { hasFreshCheck, mfaStateFor, mintSecondFactorProof } from "@/server/mfa/state";
 import { confirmTotp, startTotp, type ConfirmedTotp } from "@/server/mfa/totp";
-import { isUniqueViolation } from "@/server/eventStore";
+import { isUniqueViolation } from "@/server/planning/eventStore";
 import { MfaSecretKeyMissingError, sealingAvailable } from "@/server/secrets/sealed";
 
 // Adding an authenticator app (M62 D2, D6): `start` hands back a secret to scan and

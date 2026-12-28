@@ -6,11 +6,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { commandsFor } from "@tc/factories";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { createInvite, revokeInvite } from "@/server/access/invites";
 import { createPageShare, isPublishable, revokePageShare } from "@/server/access/pageShares";
-import { listPages } from "@/server/pages";
-import { setTripCover } from "@/server/tripCovers";
+import { listPages } from "@/server/planning/pages";
+import { setTripCover } from "@/server/library/tripCovers";
 import { notebookCardFor, notebookCopy } from "@/server/og/notebook";
 import { mintReferralCode } from "@/server/entitlements/referrals";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";

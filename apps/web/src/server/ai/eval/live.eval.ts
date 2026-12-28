@@ -80,15 +80,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { japanTripCommands } from "@tc/fixtures";
 import { AskStreamMetadata, BatchableCommand, type TripDetail } from "@tc/contracts";
 import { tripNow } from "@tc/pages";
-import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
-import { serverConfig } from "@/server/config";
+import { executeTripCommand, executeTripCommandBatch } from "@/server/planning/commands";
+import { serverConfig } from "@/server/platform/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters } from "@/server/db/schema";
 import { writeTravelling } from "@/server/access/members";
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { accountExpectationFor, expectationFor, playbookExpectationFor, type SeededAccountTrip } from "./cases";
-import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
+import { saveDay, setSavedDayVisibility } from "@/server/library/savedDays";
 import { postMessage } from "@/server/chat/messages";
 import { listSuggestionChanges } from "@/server/suggestions/list";
 import type { TurnOrigin } from "@/server/assistant/defineTool";
@@ -105,7 +105,7 @@ const ACTOR_ID = "eval-actor";
 
 // Who the session says is asking: the eval actor, or an account prompt's own.
 const session = vi.hoisted(() => ({ userId: "eval-actor" }));
-vi.mock("@/server/auth", () => ({ auth: async () => ({ user: { id: session.userId } }) }));
+vi.mock("@/server/identity/auth", () => ({ auth: async () => ({ user: { id: session.userId } }) }));
 
 // Place search answers from a stub at its port (`placeStub.ts`, which says
 // what it must and must not do to stay out of the grade).
@@ -126,7 +126,7 @@ vi.mock("@/server/ai/admissionPorts", async (importOriginal) => {
 });
 
 const { handleBeyondTripAskRequest, handleAskRequest } = await import("@/server/ai/handleAskRequest");
-const { upsertUser } = await import("@/server/users");
+const { upsertUser } = await import("@/server/identity/users");
 const { issueGrant } = await import("@/server/entitlements/grants");
 const { addNonTraveller } = await import("./seedMembers");
 

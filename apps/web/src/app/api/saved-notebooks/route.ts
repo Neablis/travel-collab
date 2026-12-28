@@ -1,7 +1,7 @@
 import { CreateSavedNotebookInput, SavedNotebook, SavedNotebookSummary } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { listSavedNotebooks, saveNotebook } from "@/server/savedNotebooks";
+import { listSavedNotebooks, saveNotebook } from "@/server/planning/savedNotebooks";
 
 /**
  * The signed-in person's saved notebooks, newest first, without their

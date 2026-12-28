@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { OAUTH_ACCESS_PREFIX, OAUTH_CODE_PREFIX, OAUTH_REFRESH_PREFIX } from "@tc/contracts";
-import { closedAtOf } from "@/server/accountClosed";
+import { closedAtOf } from "@/server/identity/accountClosed";
 import { db, type Queryable } from "@/server/db/client";
 import { oauthCodes, oauthTokens } from "@/server/db/schema";
 import { keyedDigest, keyedDigestCandidates } from "@/server/secrets/keyedDigest";
@@ -12,7 +12,7 @@ import { verifyClientAssertion } from "./clientAssertion";
 import { cutOffGrant, grantIsLive, grantOf, grantScopes, mintSecret, type GrantRow } from "./grants";
 import { isAudience, oauthIssuer } from "./metadata";
 import { verifyS256 } from "./pkce";
-import { signedOutFetchQuota } from "@/server/quota";
+import { signedOutFetchQuota } from "@/server/entitlements/quota";
 
 // **The token endpoint's two grants, and revocation** (ADR-083 §4, RFC 6749
 // §4.1.3 and §6, RFC 7009).

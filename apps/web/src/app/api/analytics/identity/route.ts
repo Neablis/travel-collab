@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { distinctIdFor } from "@/server/analytics/distinctId";
 import { identityFor } from "@/server/analytics/identity";
 

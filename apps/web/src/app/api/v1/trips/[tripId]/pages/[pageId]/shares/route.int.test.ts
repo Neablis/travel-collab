@@ -3,17 +3,17 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { newPageDoc } from "@tc/contracts";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
 import { acceptInvite, createInvite } from "@/server/access/invites";
 import { createPageShare, revokePageShare } from "@/server/access/pageShares";
-import { executeTripCommand } from "@/server/commands";
-import { executePageCommand } from "@/server/pageCommands";
-import { listPages } from "@/server/pages";
+import { executeTripCommand } from "@/server/planning/commands";
+import { executePageCommand } from "@/server/planning/pageCommands";
+import { listPages } from "@/server/planning/pages";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const { GET, POST } = await import("./route");
 const { DELETE } = await import("./[shareId]/route");

@@ -1,5 +1,5 @@
 import { PollResults, PollVoteBody } from "@tc/pages";
-import { readBody } from "@/server/readBody";
+import { readBody } from "@/server/platform/readBody";
 import { requireTripAccess } from "@/server/access/trip-access";
 import { castVote, pollOnTrip, pollToday, resultsFor } from "@/server/polls/votes";
 

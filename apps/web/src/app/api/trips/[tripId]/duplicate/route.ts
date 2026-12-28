@@ -1,5 +1,5 @@
-import { auth } from "@/server/auth";
-import { duplicateTrip } from "@/server/cloneTrip";
+import { auth } from "@/server/identity/auth";
+import { duplicateTrip } from "@/server/planning/cloneTrip";
 
 // `malformed-trip` is a 500, as at the access seam: the row this server wrote
 // is broken, and only a member is told so (KI-2026-10-28-c).

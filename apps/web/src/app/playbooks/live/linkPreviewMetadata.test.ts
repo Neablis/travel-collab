@@ -7,11 +7,11 @@ import { NOINDEX_FOLLOW } from "@/lib/siteMetadata";
 
 const dayPageViewMock = vi.fn();
 const authMock = vi.fn(async () => ({ user: { id: "dev-reader" } }));
-vi.mock("@/server/auth", () => ({ auth: () => authMock() }));
+vi.mock("@/server/identity/auth", () => ({ auth: () => authMock() }));
 // A place nobody published in, unless a test says otherwise.
 const placeForMock = vi.fn(async (..._a: unknown[]): Promise<unknown> => null);
-vi.mock("@/server/publicLibrary", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/server/publicLibrary")>()),
+vi.mock("@/server/library/publicLibrary", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/library/publicLibrary")>()),
   dayPageView: (...a: unknown[]) => dayPageViewMock(...a),
   placeFor: (...a: unknown[]) => placeForMock(...a),
 }));

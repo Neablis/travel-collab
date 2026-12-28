@@ -1,6 +1,6 @@
 import { requireTripAccess } from "@/server/access/trip-access";
-import { auth } from "@/server/auth";
-import { tripGlobalsView } from "@/server/tripViews";
+import { auth } from "@/server/identity/auth";
+import { tripGlobalsView } from "@/server/planning/tripViews";
 
 // The trip's addressable collections (ADR-037 open question 4).
 //

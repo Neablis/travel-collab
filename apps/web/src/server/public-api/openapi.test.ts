@@ -25,10 +25,10 @@ import {
 } from "./openapi";
 import { DECLARED, type DeclaredHandler } from "./route";
 
-// Importing every v1 module pulls in `@/server/auth` and therefore `next-auth`,
+// Importing every v1 module pulls in `@/server/identity/auth` and therefore `next-auth`,
 // which does not resolve in the node test environment. Nothing here calls it —
 // the declarations are read off the exported handlers without invoking them.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V1 = path.resolve(HERE, "../../app/api/v1");

@@ -18,7 +18,7 @@ import { mcpToolScopes } from "./toolScopes";
 import { pathParams, type McpTool } from "./tools";
 
 // The tools import v1 route modules, which reach `next-auth`; nothing here calls it.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 /** Why this tool is not a faithful adapter of a declared v1 handler, if it is not. */
 function declarationProblems(tool: McpTool): string[] {

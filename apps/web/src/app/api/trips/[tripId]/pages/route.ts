@@ -1,10 +1,10 @@
 import { CreatePageInput, serializePageDoc } from "@tc/contracts";
 import { randomUUID } from "node:crypto";
-import { guard } from "@/server/pages-guard";
-import { MAX_PAGE_BODY_BYTES } from "@/server/pages";
-import { tripPagesView } from "@/server/tripViews";
-import { executePageCommand } from "@/server/pageCommands";
-import { readBody } from "@/server/readBody";
+import { guard } from "@/server/planning/pages-guard";
+import { MAX_PAGE_BODY_BYTES } from "@/server/planning/pages";
+import { tripPagesView } from "@/server/planning/tripViews";
+import { executePageCommand } from "@/server/planning/pageCommands";
+import { readBody } from "@/server/platform/readBody";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ tripId: string }> }) {
   const { tripId } = await params;

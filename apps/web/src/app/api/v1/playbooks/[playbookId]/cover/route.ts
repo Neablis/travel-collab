@@ -1,16 +1,16 @@
 import { z } from "zod";
 import { SetCoverPositionBody, SetUrlCoverBody, TripCoverResponse } from "@tc/contracts";
-import { chargeCoverLink } from "@/server/coverRoutes";
+import { chargeCoverLink } from "@/server/public-api/coverRoutes";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { PublicApiError } from "@/server/public-api/commands";
 import { route, type HandlerContext } from "@/server/public-api/route";
-import { readableSavedDay } from "@/server/savedDays";
+import { readableSavedDay } from "@/server/library/savedDays";
 import {
   clearSavedDayCover,
   getSavedDayCover,
   setSavedDayCoverFromUrl,
   setSavedDayCoverPosition,
-} from "@/server/savedDayCovers";
+} from "@/server/library/savedDayCovers";
 
 // A playbook day's cover on the public API (Mitchell, 2026-10-26): the trip
 // cover's shape, under playbook ownership instead of trip roles — a Playbook
