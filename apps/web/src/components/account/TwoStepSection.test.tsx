@@ -115,6 +115,21 @@ describe("TwoStepSection", () => {
     expect(await screen.findAllByText(/with no signal. To fix that, remove it and add it again\./)).toHaveLength(1);
   });
 
+  // A key that will not decode is worse than one a browser cannot check: it
+  // signs nobody in at all, and the copy must not leave that to be found out
+  // at the sign-in screen.
+  it("says a broken passkey cannot sign in either", async () => {
+    const factor = ON.factors[0]!;
+    status = { ...ON, factors: [{ ...factor, broken: true }, { ...factor, id: "22222222-2222-4222-8222-222222222222", name: "Laptop" }] };
+    serve();
+    render(<TwoStepSection />);
+    expect(
+      await screen.findByText(
+        /This passkey can't sign you in, and can't unlock the installed app with no signal\. To fix that, remove it and add it again\./,
+      ),
+    ).toBeTruthy();
+  });
+
   it("asks for the passkey first when two-step sign-in is on, then adds the new one", async () => {
     status = ON;
     serve();

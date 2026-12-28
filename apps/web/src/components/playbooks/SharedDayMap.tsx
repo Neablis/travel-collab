@@ -98,10 +98,15 @@ function cityElement(marker: CityMarker): HTMLElement {
   const el = document.createElement("div");
   el.dataset.testid = "shared-day-city";
   el.dataset.city = marker.city;
-  el.title = `${marker.city} · ${marker.stops} stop${marker.stops === 1 ? "" : "s"}`;
-  el.className = "flex size-12 items-center justify-center rounded-full border-2 border-brand bg-brand/15";
+  // Hollow when a stop under it is a guess nobody confirmed — the pin's claim,
+  // on the disc: the fill and the solid dot are what vouch for the city.
+  el.title = `${marker.city} · ${marker.stops} stop${marker.stops === 1 ? "" : "s"}${marker.unconfirmed ? " (location not confirmed)" : ""}`;
+  el.className = cn(
+    "flex size-12 items-center justify-center rounded-full border-2 border-brand",
+    marker.unconfirmed ? "bg-surface" : "bg-brand/15",
+  );
   const dot = document.createElement("span");
-  dot.className = "size-2 rounded-full bg-brand";
+  dot.className = marker.unconfirmed ? "size-2 rounded-full border-2 border-brand bg-surface" : "size-2 rounded-full bg-brand";
   el.appendChild(dot);
   return el;
 }
@@ -345,12 +350,15 @@ export function SharedDayMap({
   }, [key, drawable, failed, retryNonce, scoped, cities, shape, mounted, isPhone]);
 
   const pins = allPoints(scoped).length;
-  const guessed = allPoints(scoped).some((p) => p.unconfirmed);
+  // A key only to what is drawn: city discs stand only on a places map, so an
+  // unconfirmed city under a route keys nothing.
+  const guessed =
+    allPoints(scoped).some((p) => p.unconfirmed) || (shape === "places" && cities.some((c) => c.unconfirmed));
   const mapLabel =
     shape === "route"
       ? `Map of ${pins} located stops`
       : pins === 0
-        ? `Map of ${cities.map((c) => c.city).join(", ")}`
+        ? `Map of ${cities.map((c) => c.city).join(", ")}${cities.some((c) => c.unconfirmed) ? " (location not confirmed)" : ""}`
         : "Map of 1 located stop";
   const heading = title !== "" ? title : "The route";
   const loading = !drawable && pinning;

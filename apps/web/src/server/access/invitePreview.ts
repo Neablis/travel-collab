@@ -109,8 +109,9 @@ function placeOf(location: Location | null): PreviewPlace | null {
   return {
     name,
     ...(city === undefined ? {} : { city }),
-    ...(lat === undefined || lng === undefined ? {} : { lat, lng }),
+    // `verified` is about the coordinates (contracts `activity.ts`), so it
+    // rides only where they do — never beside a place with no pin to doubt.
+    ...(lat === undefined || lng === undefined ? {} : { lat, lng, ...(verified === undefined ? {} : { verified }) }),
     ...(precision === undefined ? {} : { precision }),
-    ...(verified === undefined ? {} : { verified }),
   };
 }

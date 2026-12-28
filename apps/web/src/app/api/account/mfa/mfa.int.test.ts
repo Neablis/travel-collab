@@ -448,8 +448,13 @@ describe("renaming a factor", () => {
     const old = softAuthenticator({ alg: "ES384" });
     await db.insert(userFactors).values({ id: randomUUID(), userId: id, kind: "passkey", name: "Old key", credentialId: old.credentialId, publicKey: old.publicKey, counter: 0, createdAt: new Date() });
     await db.insert(userFactors).values({ id: randomUUID(), userId: id, kind: "passkey", name: "Broken key", credentialId: randomUUID(), publicKey: "pk", counter: 0, createdAt: new Date() });
-    const { factors } = (await json(await FACTORS())) as { factors: { name: string; needsSignal?: true }[] };
-    expect(factors.filter((f) => f.needsSignal).map((f) => f.name).sort()).toEqual(["Broken key", "Old key"]);
+    const { factors } = (await json(await FACTORS())) as {
+      factors: { name: string; needsSignal?: true; broken?: true }[];
+    };
+    // The ES384 key still signs in, so it only needs signal; the undecodable
+    // one cannot sign in at all and is marked broken, not merely needsSignal.
+    expect(factors.filter((f) => f.needsSignal).map((f) => f.name)).toEqual(["Old key"]);
+    expect(factors.filter((f) => f.broken).map((f) => f.name)).toEqual(["Broken key"]);
     expect(factors).toHaveLength(3);
   });
 

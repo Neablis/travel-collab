@@ -41,7 +41,7 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
 export const API_VERSION = "2.18.0";
-export const API_FINGERPRINT = "c7ad6ee4c142d09c4e6467fda06a6d5ee608a3df7e9146fcc2c8fc1d8a7396fd";
+export const API_FINGERPRINT = "87ee2614ba29dfb07dbc71214331667253fb55f45ffd645289dcf804aa93cf93";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every
@@ -403,6 +403,7 @@ const ERROR_BY_STATUS: Record<
       "The resource moved under the request: a lost append race, a stale version or sequence pin, an " +
       "Idempotency-Key still in progress, or a state that must change first (a published Playbook's days). " +
       "Read again and retry against what is there now.",
+    headers: { "Retry-After": "Seconds to wait before retrying, where the refusal names one." },
   },
   422: {
     label: "Unprocessable content.",

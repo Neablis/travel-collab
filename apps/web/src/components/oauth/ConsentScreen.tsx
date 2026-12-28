@@ -232,8 +232,8 @@ export function ConsentScreen({
         {loopback ? (
           <>
             <Banner variant="warning">
-              Access goes to a program on this computer, not to a website. Continue only if you started this connection
-              yourself, in an app you trust.
+              Access goes to a program {carried ? "on another device" : "on this computer"}, not to a website. Continue
+              only if you started this connection yourself, in an app you trust.
             </Banner>
             <CheckboxField
               checked={carried}

@@ -11,8 +11,10 @@ export interface MfaFactorView {
   kind: MfaFactorKind;
   createdAt: string;
   lastUsedAt: string | null;
-  /** Set on a passkey whose key a browser cannot check by itself, so it cannot open the installed app with no signal. */
+  /** Set on a passkey whose key a browser cannot check by itself, so it cannot open the installed app with no signal. It still signs in. */
   needsSignal?: true;
+  /** Set on a passkey whose stored key will not decode (or is missing): it cannot sign in at all. */
+  broken?: true;
 }
 
 /** `GET /api/account/mfa/factors`. */

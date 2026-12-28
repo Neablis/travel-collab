@@ -15,7 +15,7 @@ Format:
 
 ## 2026-12-28 — an invite's stops say when a place is unconfirmed; a guest rename takes `Idempotency-Key` (public API 2.18.0)
 - `PreviewPlace` (`invitePreview.ts`) gains optional `verified: false`, copied from `Location.verified`, so the invite's map draws a guess hollow as the board's does.
-- `PATCH /v1/trips/{tripId}/guests/{guestId}` honours `Idempotency-Key`: the same key again answers the first result and changes nothing. A key already used for another request is a 400, one still running a 409, which now carries `Retry-After` here and on every other keyed v1 endpoint.
+- `PATCH /v1/trips/{tripId}/guests/{guestId}` honours `Idempotency-Key`: the same key again answers the first result and changes nothing. A key already used for another request is a 400, one still running a 409, which now carries `Retry-After` here and on every other keyed v1 endpoint — and `openapi.json` documents that header on every 409, as it already did on 429 and 503.
 - Why: KI-2026-11-04; KI-2026-12-27-c (a rename sent again after its answer was lost could go over somebody's newer one).
 - Consumers updated: `apps/web` (`server/access/invitePreview.ts`, `server/public-api/route.ts`, `openapi.json`).
 - Breaking? no: an optional field and an optional header. `PreviewPlace` is strict, so an invite page opened before the deploy cannot read a trip holding an unconfirmed place until it reloads.

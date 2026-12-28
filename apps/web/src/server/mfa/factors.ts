@@ -8,12 +8,18 @@ import { bumpSecurityEpoch, lockAccount } from "./state";
 import { devicePasskeyOf, type StoredPasskey, type VerifiedRegistration } from "./passkey";
 import { AUTHENTICATOR_NAME, type ConfirmedTotp } from "./totp";
 
-// A stored key that will not decode opens nothing, and must not take the list down with it.
-function opensAlone(passkey: StoredPasskey): boolean {
+/**
+ * What a stored passkey can still do. A key that will not decode is `broken`:
+ * it signs nobody in, online or off, and must not take the list down with it.
+ * A key of a kind no browser here checks is only `needsSignal` — the server
+ * still verifies it at sign-in. Saying the second of the first would send
+ * somebody to remove and re-add a passkey that was never going to work.
+ */
+function passkeyState(passkey: StoredPasskey): "ok" | "needsSignal" | "broken" {
   try {
-    return devicePasskeyOf(passkey) !== null;
+    return devicePasskeyOf(passkey) !== null ? "ok" : "needsSignal";
   } catch {
-    return false;
+    return "broken";
   }
 }
 
@@ -33,15 +39,21 @@ export async function listFactors(userId: string): Promise<MfaFactorView[]> {
     .orderBy(asc(userFactors.createdAt)),
     passkeysOf(userId),
   ]);
-  const openAlone = new Set(passkeys.filter(opensAlone).map((p) => p.id));
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    kind: r.kind,
-    createdAt: r.createdAt.toISOString(),
-    lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
-    ...(r.kind === "passkey" && !openAlone.has(r.id) ? { needsSignal: true as const } : {}),
-  }));
+  const stateOf = new Map(passkeys.map((p) => [p.id, passkeyState(p)]));
+  return rows.map((r) => {
+    // A passkey row with no key material never reaches `passkeysOf`, so it is
+    // broken by the same account: nothing can verify against it.
+    const state = r.kind === "passkey" ? (stateOf.get(r.id) ?? "broken") : "ok";
+    return {
+      id: r.id,
+      name: r.name,
+      kind: r.kind,
+      createdAt: r.createdAt.toISOString(),
+      lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
+      ...(state === "needsSignal" ? { needsSignal: true as const } : {}),
+      ...(state === "broken" ? { broken: true as const } : {}),
+    };
+  });
 }
 
 /** The account's passkeys with the key material a WebAuthn ceremony needs; rows missing it are skipped. */

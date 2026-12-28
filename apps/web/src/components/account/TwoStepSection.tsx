@@ -304,10 +304,13 @@ export function TwoStepSection({ onRevoked }: { onRevoked?: () => void } = {}) {
                     <Text variant="muted">
                       {KIND_LABEL[factor.kind]} · {lastUsed(factor)}
                     </Text>
-                    {factor.needsSignal ? (
+                    {factor.broken || factor.needsSignal ? (
                       <Text variant="muted">
-                        Can&apos;t unlock the installed app with no signal. To fix that,{" "}
-                        {status.factors.length === 1 ? "add an authenticator app, then " : ""}remove it and add it again.
+                        {factor.broken
+                          ? "This passkey can't sign you in, and can't unlock the installed app with no signal. "
+                          : "Can't unlock the installed app with no signal. "}
+                        To fix that, {status.factors.length === 1 ? "add an authenticator app, then " : ""}remove it and
+                        add it again.
                       </Text>
                     ) : null}
                     {status.factors.length === 1 ? (

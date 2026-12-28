@@ -197,13 +197,20 @@ describe("read_day on a guessed location", () => {
     const trip = tripDetailFactory.build({}, { transient: { dayCount: 1, activitiesPerDay: 2 } });
     const [guessed, known] = trip.days[0]!.activityIds;
     const at = { name: "Cochon", lat: 29.94, lng: -90.07 };
-    trip.activities[guessed!] = { ...trip.activities[guessed!]!, location: { ...at, verified: false } };
-    trip.activities[known!] = { ...trip.activities[known!]!, location: at };
+    trip.activities[guessed!] = {
+      ...trip.activities[guessed!]!,
+      location: { ...at, verified: false },
+      endLocation: { name: "Elsewhere", lat: 30.0, lng: -90.1, verified: false },
+    };
+    trip.activities[known!] = { ...trip.activities[known!]!, location: at, endLocation: { ...at, name: "Elsewhere" } };
     const { stops } = (await readDayTool.invoke(
       { days: 1 },
       { trip, guests: [], scope: { kind: "trip" }, readBudget: newDayReadBudget(15) } as unknown as AssistantDeps,
     )) as DayReadout;
     expect(stops.map((s) => s.location?.unconfirmed)).toEqual([expect.stringMatching(/a guess/), undefined]);
+    // A leg's destination is read through the same `placeReadout`, and a guess
+    // there is no more confirmed for being the end of the leg.
+    expect(stops.map((s) => s.endLocation?.unconfirmed)).toEqual([expect.stringMatching(/a guess/), undefined]);
   });
 });
 

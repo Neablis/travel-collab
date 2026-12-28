@@ -163,6 +163,21 @@ describe("SharedDayMap", () => {
     expect(within(screen.getByTestId("shared-day-map-legend")).getByText("Not confirmed")).toBeDefined();
   });
 
+  // The same guess at city precision draws no pin, only the city disc — which
+  // must not vouch for it either (the invite preview draws through this map).
+  it("draws an unconfirmed city's disc hollow, names it so, and keys it", async () => {
+    const guess = inCity("Kyoto", 35.0, 135.7);
+    guess.location = { ...guess.location!, verified: false };
+    render(<SharedDayMap savedDayId={DAY_ID} days={[{ dayIndex: 0, stops: [guess, inCity("Nara", 34.7, 135.8)] }]} scope="all" />);
+    await settle();
+    expect(added.markers.map((disc) => [disc.title, disc.classList.contains("bg-brand/15")])).toEqual([
+      ["Kyoto · 1 stop (location not confirmed)", false],
+      ["Nara · 1 stop", true],
+    ]);
+    expect(within(screen.getByTestId("shared-day-map-legend")).getByText("Not confirmed")).toBeDefined();
+    expect(screen.getByRole("img").getAttribute("aria-label")).toMatch(/location not confirmed/);
+  });
+
   it("keys no unconfirmed pin where every stop is confirmed", async () => {
     render(<SharedDayMap savedDayId={DAY_ID} days={[{ dayIndex: 0, stops: [located(35.0, 135.7), located(35.02, 135.75)] }]} scope="all" />);
     await settle();

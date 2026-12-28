@@ -73,10 +73,14 @@ describe("ConsentScreen", () => {
     expect(screen.queryByText("Unverified")).toBeNull();
   });
 
-  it("warns that a loopback redirect is a program on this computer", () => {
+  it("warns that a loopback redirect is a program, and says where it is", () => {
     render(<ConsentScreen {...props({ marking: "localhost-warning", redirectHost: "127.0.0.1:54321" })} />);
-    expect(screen.getByRole("status").textContent).toMatch(/a program on this computer/);
+    expect(screen.getByRole("status").textContent).toMatch(/a program on this computer, not to a website/);
     expect(screen.queryByText("Recognised: Claude")).toBeNull();
+    // Ticking "another device" moves the program with it: the banner must not
+    // keep saying "this computer" over a code carried elsewhere.
+    fireEvent.click(screen.getByRole("checkbox", { name: /The app is on another device/ }));
+    expect(screen.getByRole("status").textContent).toMatch(/a program on another device, not to a website/);
   });
 
   // Poppy 4.1: a Personal Agent is named by its own document, and its domain is

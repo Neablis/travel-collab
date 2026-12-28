@@ -2805,6 +2805,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6922,6 +6930,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8993,6 +9009,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9184,6 +9208,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -11127,6 +11159,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -13385,6 +13425,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -14930,6 +14978,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -15942,6 +15998,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -17466,6 +17530,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -18475,6 +18547,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -20816,6 +20896,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -21820,6 +21908,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -24333,6 +24429,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -27222,6 +27326,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -28247,6 +28359,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -29657,6 +29777,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -31322,6 +31450,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -31523,6 +31659,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -32876,6 +33020,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -33263,6 +33415,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -34262,6 +34422,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -36293,6 +36461,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -37290,6 +37466,14 @@
           },
           "409": {
             "description": "Conflict.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, where the refusal names one.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
