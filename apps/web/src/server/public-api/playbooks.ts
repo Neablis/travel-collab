@@ -404,6 +404,7 @@ export const getPlaybookDef: ResourceDef = {
 
 export const patchPlaybookDef: ResourceDef = {
   summary: "Edit one of your Playbooks — rename it, summarise it, replace its days, or publish it",
+  errors: [409],
   description: PLAYBOOK_SHAPE_DOC,
   scope: "library:write",
   body: PatchPlaybookBody,
@@ -465,6 +466,7 @@ export const patchPlaybookDef: ResourceDef = {
  */
 export const exportPlaybookDef: ResourceDef = {
   summary: "Download a Playbook — yours, or anyone's published one — as a content-bundle file you can re-import",
+  errors: [409],
   scope: "library:read",
   // `current:read` carries the library wholesale, as on the Playbook list.
   orScope: "current:read",
@@ -579,6 +581,7 @@ async function importPlaybook(actor: Actor, bundle: PlaybookImportBundle): Promi
 
 export const importPlaybookDef: ResourceDef = {
   summary: "Create a Playbook of yours from a content-bundle file with one playbook in it (the format export produces)",
+  operationId: "importPlaybook",
   scope: "library:write",
   body: PlaybookImportBundle,
   maxBodyBytes: MAX_IMPORT_BYTES,

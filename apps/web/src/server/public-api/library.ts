@@ -310,6 +310,7 @@ export function savedDayDelete(words: {
   const id = ({ params }: HandlerContext) => params[words.param]!;
   return {
     summary: words.summary,
+    errors: [409],
     scope: "library:write",
     response: z.object({ savedDayId: z.string(), deleted: z.literal(true) }),
     handle: async (ctx) => {

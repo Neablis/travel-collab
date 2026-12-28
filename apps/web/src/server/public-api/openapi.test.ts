@@ -399,3 +399,171 @@ describe("every operation carries generated code samples", () => {
     expect(missing, "operations without all three samples").toEqual([]);
   });
 });
+
+// **Generated clients need names and error shapes, not just success.**
+// The document used to publish no `operationId` on any of its operations (so a
+// generated client invented unstable names from method+path) and one
+// schema-less `4XX` (so no client could type the envelope every failure
+// actually carries). These pin the replacement: a stable id per operation,
+// and the statuses each operation can answer, each with the `ApiError`
+// envelope narrowed to the codes that status carries.
+describe("operationIds and error responses", () => {
+  type Op = {
+    operationId?: string;
+    parameters?: { name: string; in: string; schema: Record<string, unknown> }[];
+    responses: Record<
+      string,
+      {
+        description: string;
+        headers?: Record<string, unknown>;
+        content?: Record<string, { schema: Record<string, unknown> }>;
+      }
+    >;
+  };
+  type Doc = {
+    paths: Record<string, Record<string, Op>>;
+    components: { schemas: Record<string, Record<string, unknown>> };
+  };
+
+  async function operations(): Promise<{ op: string; url: string; method: string; operation: Op }[]> {
+    const doc = JSON.parse(await generate()) as Doc;
+    return Object.entries(doc.paths).flatMap(([url, methods]) =>
+      Object.entries(methods).map(([method, operation]) => ({
+        op: `${method.toUpperCase()} ${url}`,
+        url,
+        method,
+        operation,
+      })),
+    );
+  }
+
+  it("gives every operation a unique, stable operationId", async () => {
+    const ops = await operations();
+    const ids = ops.map(({ operation }) => operation.operationId);
+    for (const { op, operation } of ops) {
+      expect(operation.operationId, op).toMatch(/^[a-z][A-Za-z0-9]+$/);
+    }
+    expect(new Set(ids).size, "operationIds are unique").toBe(ids.length);
+    const byOp = new Map(ops.map(({ op, operation }) => [op, operation.operationId]));
+    // Derived from method + route, with declared overrides where the route
+    // noun would mislead (a search is not a "get geocode").
+    expect(byOp.get("GET /v1/trips")).toBe("listTrips");
+    expect(byOp.get("POST /v1/trips")).toBe("createTrip");
+    expect(byOp.get("GET /v1/trips/{tripId}")).toBe("getTrip");
+    expect(byOp.get("DELETE /v1/trips/{tripId}/shares/{shareId}")).toBe("deleteTripShare");
+    expect(byOp.get("GET /v1/geocode")).toBe("searchPlaces");
+    expect(byOp.get("POST /v1/trips/{tripId}/playbook-applications")).toBe("applyPlaybookToTrip");
+  });
+
+  it("documents the error envelope per status, and no schema-less 4XX", async () => {
+    const doc = JSON.parse(await generate()) as Doc;
+    // One named component for the envelope, one per status with its codes
+    // narrowed — referenced, not inlined 68 times into a 1.5 MB document.
+    expect(doc.components.schemas["ApiError"]).toBeDefined();
+    for (const status of [400, 401, 402, 403, 404, 409, 422, 429, 500, 503]) {
+      expect(doc.components.schemas[`ApiError${status}`], `ApiError${status}`).toBeDefined();
+    }
+    for (const { op, operation } of await operations()) {
+      expect(operation.responses["4XX"], op).toBeUndefined();
+      // The wrapper's own refusals reach every operation: a bad `limit`, a
+      // dead credential, a scope or confinement refusal, the rate limit and
+      // its fail-closed 503, and our own 500.
+      for (const status of ["400", "401", "403", "429", "500", "503"]) {
+        const response = operation.responses[status];
+        expect(response, `${op} ${status}`).toBeDefined();
+        expect(response!.content?.["application/json"]?.schema, `${op} ${status}`).toEqual({
+          $ref: `#/components/schemas/ApiError${status}`,
+        });
+      }
+      expect(operation.responses["401"]!.headers, `${op} 401 challenge`).toHaveProperty("WWW-Authenticate");
+      expect(operation.responses["429"]!.headers, `${op} 429 retry`).toHaveProperty("Retry-After");
+    }
+  });
+
+  it("narrows each status component to the codes that status carries", async () => {
+    const doc = JSON.parse(await generate()) as Doc;
+    const codesOf = (status: number): unknown => {
+      const schema = doc.components.schemas[`ApiError${status}`] as {
+        properties: { error: { properties: { code: { enum?: unknown } } } };
+      };
+      return schema.properties.error.properties.code.enum;
+    };
+    expect(codesOf(400)).toEqual(["invalid-request"]);
+    expect(codesOf(401)).toEqual(["unauthenticated", "token-expired", "token-revoked"]);
+    expect(codesOf(402)).toEqual(["not-entitled"]);
+    expect(codesOf(403)).toEqual(["insufficient-scope", "trip-out-of-scope", "forbidden"]);
+    expect(codesOf(404)).toEqual(["not-found"]);
+    // Both spellings ship today (pages/library answer 409 `invalid-request`);
+    // the document says so rather than silently normalizing the wire.
+    expect(codesOf(409)).toEqual(["conflict", "invalid-request"]);
+    expect(codesOf(422)).toEqual(["cover-url-rejected", "invalid-request"]);
+    expect(codesOf(429)).toEqual(["rate-limited"]);
+    expect(codesOf(500)).toEqual(["server-error"]);
+    expect(codesOf(503)).toEqual(["service-unavailable"]);
+  });
+
+  it("only documents 402, 404, 409 and 422 where the operation can answer them", async () => {
+    const ops = await operations();
+    const statusesOf = (op: string): string[] =>
+      Object.keys(ops.find((entry) => entry.op === op)!.operation.responses);
+    // 402 is a Premium scope's refusal; a free read never meets it.
+    expect(statusesOf("POST /v1/trips")).toContain("402");
+    expect(statusesOf("GET /v1/account")).not.toContain("402");
+    expect(statusesOf("GET /v1/cities")).not.toContain("402");
+    // 404 needs a named resource: a trip, a path id, or a trip in the body.
+    expect(statusesOf("GET /v1/trips/{tripId}")).toContain("404");
+    expect(statusesOf("GET /v1/playbooks/{playbookId}")).toContain("404");
+    expect(statusesOf("POST /v1/library")).toContain("404");
+    expect(statusesOf("GET /v1/trips")).not.toContain("404");
+    expect(statusesOf("GET /v1/account")).not.toContain("404");
+    // 409: an idempotent replay race, a command write losing the append race,
+    // or a handler that declares it (pages, a published saved day).
+    expect(statusesOf("POST /v1/playbooks")).toContain("409");
+    expect(statusesOf("POST /v1/trips/{tripId}/days")).toContain("409");
+    expect(statusesOf("POST /v1/trips/{tripId}/pages")).toContain("409");
+    expect(statusesOf("DELETE /v1/library/{savedDayId}")).toContain("409");
+    expect(statusesOf("GET /v1/account")).not.toContain("409");
+    expect(statusesOf("GET /v1/trips/{tripId}/members")).not.toContain("409");
+    // 422 is the cover-URL check and the seeded-notebook share refusal only.
+    const with422 = ops.filter(({ operation }) => "422" in operation.responses).map(({ op }) => op).sort();
+    expect(with422).toEqual([
+      "POST /v1/trips/{tripId}/pages/{pageId}/shares",
+      "PUT /v1/playbooks/{playbookId}/cover",
+      "PUT /v1/trips/{tripId}/cover",
+    ]);
+  });
+
+  it("types every path parameter as what it is, against a table of all of them", async () => {
+    const ops = await operations();
+    // Every path parameter name on the surface and the schema it must
+    // publish, checked exhaustively: a new parameter kind fails here until
+    // someone states what it is, instead of inheriting `format: uuid` by
+    // default — which is how `guestId` (minted `guest_<uuid>`, contracts
+    // `z.string().regex(/^guest_/)`) was published as a uuid no guest id
+    // satisfies. The uuid rows are the contracts' `z.string().guid()` ids;
+    // `conflictId` is an opaque string and `seq` an integer from 1.
+    const expected: Record<string, unknown> = {
+      activityId: { type: "string", format: "uuid" },
+      conflictId: { type: "string", minLength: 1 },
+      dayId: { type: "string", format: "uuid" },
+      guestId: { type: "string", pattern: "^guest_" },
+      inviteId: { type: "string", format: "uuid" },
+      pageId: { type: "string", format: "uuid" },
+      playbookId: { type: "string", format: "uuid" },
+      savedDayId: { type: "string", format: "uuid" },
+      seq: { type: "integer", minimum: 1 },
+      shareId: { type: "string", format: "uuid" },
+      tripId: { type: "string", format: "uuid" },
+    };
+    const seen = new Map<string, unknown>();
+    for (const { op, operation } of ops) {
+      for (const param of operation.parameters ?? []) {
+        if (param.in !== "path") continue;
+        // The same name publishes the same schema on every operation.
+        if (seen.has(param.name)) expect(param.schema, `${op} ${param.name}`).toEqual(seen.get(param.name));
+        seen.set(param.name, param.schema);
+      }
+    }
+    expect(Object.fromEntries(seen)).toEqual(expected);
+  });
+});

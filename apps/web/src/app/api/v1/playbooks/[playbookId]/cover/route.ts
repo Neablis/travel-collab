@@ -51,6 +51,7 @@ export const { GET, PUT, PATCH, DELETE } = route({
   },
   PUT: {
     summary: "Set a playbook's cover to the image at a URL",
+    errors: [422],
     scope: "library:write",
     body: SetUrlCoverBody,
     response: TripCoverResponse,

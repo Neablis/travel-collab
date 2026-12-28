@@ -79,6 +79,13 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
  */
 export type TripSource = "path" | { readonly body: (body: unknown) => string | null };
 
+/**
+ * An error status a handler may declare in `errors` — the ones a handler's own
+ * refusal can add to what the wrapper already answers. 400/401/402/403/429/
+ * 500/503 are the wrapper's or the scope's and are derived, never declared.
+ */
+export type DeclaredErrorStatus = 404 | 409 | 422;
+
 interface BaseDef {
   /**
    * One plain line saying what this endpoint does, in the caller's words —
@@ -91,6 +98,35 @@ interface BaseDef {
    * say what it was for.
    */
   readonly summary: string;
+  /**
+   * The operation's published `operationId`, when the derived one would mislead.
+   *
+   * **Derived by default, declared only as an override.** The generator names
+   * every operation from its method and route (`listTrips`, `deleteTripShare`),
+   * which is stable exactly as long as the route is — and a route rename
+   * breaks a generated client either way. An endpoint whose route noun is not
+   * its verb (`GET /v1/geocode` is a place search, not a "get geocode")
+   * declares the name a client should call it. Uniqueness across the document
+   * is the generator's to refuse, since no declaration can see the others.
+   */
+  readonly operationId?: string;
+  /**
+   * Error statuses this handler can answer beyond the ones the wrapper and
+   * the declaration already imply.
+   *
+   * **The published error contract, declared where it is true.** Every
+   * operation can answer the wrapper's own refusals (400, 401, 403, 429, 500,
+   * 503), a Premium scope adds 402, a named trip or path id adds 404, and an
+   * idempotent POST adds the in-flight 409 — the generator derives those, so
+   * they cannot drift from the gates that produce them. What it cannot derive
+   * is a handler's own `PublicApiError`: a command write losing the append
+   * race (409), a cover URL refused at set time (422). Those are declared
+   * here, beside the handler that throws them, and published as that status's
+   * `ApiError` component. A status the wrapper already implies does not
+   * belong here; `declare` refuses a repeat and anything outside the set a
+   * handler may add.
+   */
+  readonly errors?: readonly DeclaredErrorStatus[];
   /**
    * Optional prose for what the one-line `summary` cannot hold — a shape
    * difference a caller would otherwise trip over, an ordering rule. Published
@@ -529,6 +565,23 @@ function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
   }
   if (typeof def.trip === "object" && def.body === undefined) {
     throw new Error(`trip: { body } is declared on ${method} with no body schema to read it from`);
+  }
+  if (def.operationId !== undefined && !/^[a-z][A-Za-z0-9]+$/.test(def.operationId)) {
+    throw new Error(`operationId "${def.operationId}" on ${method} is not a camelCase identifier`);
+  }
+  if (def.errors !== undefined) {
+    const declared = new Set(def.errors);
+    if (declared.size !== def.errors.length) {
+      throw new Error(`errors on ${method} repeats a status: ${def.errors.join(", ")}`);
+    }
+    for (const status of def.errors as readonly number[]) {
+      if (status !== 404 && status !== 409 && status !== 422) {
+        throw new Error(
+          `errors on ${method} declares ${status}; only 404, 409 and 422 are a handler's to add — ` +
+            `the wrapper's and the scope's statuses are derived`,
+        );
+      }
+    }
   }
   const handler = async (
     request: Request,

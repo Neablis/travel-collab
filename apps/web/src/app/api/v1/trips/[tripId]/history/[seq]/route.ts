@@ -12,6 +12,7 @@ import { requireCurrentTrip } from "@/server/public-api/current";
 export const { GET } = route({
   GET: {
     summary: "Get a trip as it stood at a past revision, without changing it",
+    operationId: "getTripAtSeq",
     scope: "trips:read",
     orScope: "current:read",
     trip: "path",

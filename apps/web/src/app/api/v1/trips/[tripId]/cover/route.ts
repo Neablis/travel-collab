@@ -27,6 +27,7 @@ export const { GET, PUT, PATCH, DELETE } = route({
   },
   PUT: {
     summary: "Set a trip's cover to the image at a URL",
+    errors: [422],
     scope: "trips:write",
     trip: "path",
     role: "editor",

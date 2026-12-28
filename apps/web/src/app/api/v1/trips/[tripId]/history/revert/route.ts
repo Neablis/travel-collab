@@ -10,6 +10,8 @@ import { requireCurrentTrip } from "@/server/public-api/current";
 export const { POST } = route({
   POST: {
     summary: "Return a trip to how it stood at a past revision, recorded as a new change",
+    operationId: "revertTripChange",
+    errors: [409],
     scope: "trips:write",
     orScope: "current:write",
     trip: "path",

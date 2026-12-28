@@ -6,6 +6,8 @@ import { requireCurrentTrip } from "@/server/public-api/current";
 export const { POST } = route({
   POST: {
     summary: "Redo the change most recently undone on a trip",
+    operationId: "redoTripChange",
+    errors: [409],
     scope: "trips:write",
     orScope: "current:write",
     trip: "path",

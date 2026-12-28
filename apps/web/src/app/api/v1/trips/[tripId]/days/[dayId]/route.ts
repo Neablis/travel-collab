@@ -6,6 +6,7 @@ import { requireCurrentTrip } from "@/server/public-api/current";
 export const { DELETE } = route({
   DELETE: {
     summary: "Remove a day from a trip; its stops move to the unscheduled backlog",
+    errors: [409],
     scope: "trips:write",
     orScope: "current:write",
     trip: "path",

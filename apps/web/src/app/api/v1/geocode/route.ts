@@ -38,6 +38,7 @@ const Query = z.object({
 export const { GET } = route({
   GET: {
     summary: "Search for a real place by name, outside any trip, returning up to five locations ready to use on a stop (spends geocode quota; 100 a day per token)",
+    operationId: "searchPlaces",
     scope: "places:read",
     query: Query,
     response: GeocodeCandidates,

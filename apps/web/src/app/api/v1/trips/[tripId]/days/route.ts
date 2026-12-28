@@ -9,6 +9,7 @@ import { requireCurrentTrip } from "@/server/public-api/current";
 export const { POST } = route({
   POST: {
     summary: "Add an empty day to the end of a trip",
+    errors: [409],
     scope: "trips:write",
     orScope: "current:write",
     trip: "path",

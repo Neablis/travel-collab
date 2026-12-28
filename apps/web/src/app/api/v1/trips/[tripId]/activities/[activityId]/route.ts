@@ -42,6 +42,7 @@ const PatchStopBody = UpdateActivity.omit({ type: true, tripId: true, activityId
 export const { PATCH, DELETE } = route({
   PATCH: {
     summary: "Edit a stop's details, or move it to another day, position or the backlog",
+    errors: [409],
     scope: "trips:write",
     orScope: "current:write",
     trip: "path",
@@ -101,6 +102,7 @@ export const { PATCH, DELETE } = route({
   },
   DELETE: {
     summary: "Remove a stop from a trip",
+    errors: [409],
     scope: "trips:write",
     orScope: "current:write",
     trip: "path",

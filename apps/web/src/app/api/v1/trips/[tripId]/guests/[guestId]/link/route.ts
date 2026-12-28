@@ -13,6 +13,7 @@ import { route } from "@/server/public-api/route";
 export const { POST } = route({
   POST: {
     summary: "Claim a guest record for a trip member",
+    operationId: "linkTripGuest",
     scope: "sharing:write",
     trip: "path",
     role: "viewer",
