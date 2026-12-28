@@ -105,11 +105,12 @@ function unlessAddress(name: string | null | undefined): string | null {
 /** The map's fields of a location, copied by name so nothing else rides along. */
 function placeOf(location: Location | null): PreviewPlace | null {
   if (location === null) return null;
-  const { name, city, lat, lng, precision } = location;
+  const { name, city, lat, lng, precision, verified } = location;
   return {
     name,
     ...(city === undefined ? {} : { city }),
     ...(lat === undefined || lng === undefined ? {} : { lat, lng }),
     ...(precision === undefined ? {} : { precision }),
+    ...(verified === undefined ? {} : { verified }),
   };
 }

@@ -74,15 +74,18 @@ function pinElement(point: MapPoint): HTMLElement {
   const el = document.createElement("div");
   el.dataset.testid = "shared-day-pin";
   el.dataset.stopNumber = String(point.number);
-  el.title = point.title;
+  // Hollow when nobody confirmed the spot, the claim the Map lens's empty teardrop makes.
+  el.title = point.unconfirmed ? `${point.title} (location not confirmed)` : point.title;
   el.textContent = String(point.number);
   // Tailwind classes, not inline colour: this element is in the page, so the
   // tokens resolve exactly as they do in JSX. The route's converted hex is
   // deliberately NOT threaded in here — a pin that took it would be the one
   // place a token reached the DOM already flattened, and it would go stale
   // against Ledger's `data-look` block, which re-points `--color-brand`.
-  el.className =
-    "flex size-6.5 items-center justify-center rounded-full bg-brand text-xs font-semibold text-paper shadow-md";
+  el.className = cn(
+    "flex size-6.5 items-center justify-center rounded-full text-xs font-semibold shadow-md",
+    point.unconfirmed ? "border-2 border-brand bg-surface text-brand-pressed" : "bg-brand text-paper",
+  );
   return el;
 }
 
@@ -342,6 +345,7 @@ export function SharedDayMap({
   }, [key, drawable, failed, retryNonce, scoped, cities, shape, mounted, isPhone]);
 
   const pins = allPoints(scoped).length;
+  const guessed = allPoints(scoped).some((p) => p.unconfirmed);
   const mapLabel =
     shape === "route"
       ? `Map of ${pins} located stops`
@@ -407,6 +411,9 @@ export function SharedDayMap({
             {drawable && !failed && shape === "route" && (
               <MapFacts facts={panel.facts} className="border-t border-hairline px-3.5 py-3" />
             )}
+            {drawable && !failed && guessed && (
+              <div className="border-t border-hairline px-3.5 py-2 text-xs text-slate">{UNCONFIRMED_KEY}</div>
+            )}
           </>
         )}
       </div>
@@ -460,7 +467,7 @@ export function SharedDayMap({
           {/* A key only to what is drawn: "On foot" over a map with no line would
               be a key to nothing, so a places map keys its city discs instead —
               and a lone numbered pin needs no key at all. */}
-          {(shape === "route" || cities.length > 0) && (
+          {(shape === "route" || cities.length > 0 || guessed) && (
             <div
               className="absolute top-4 right-4 z-10 flex items-center gap-3.5 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs text-slate"
               data-testid="shared-day-map-legend"
@@ -478,12 +485,13 @@ export function SharedDayMap({
                     </span>
                   )}
                 </>
-              ) : (
+              ) : cities.length > 0 ? (
                 <span className="flex items-center gap-1.5">
                   <span aria-hidden className="size-3 rounded-full border-2 border-brand bg-brand/15" />
                   Somewhere in this city
                 </span>
-              )}
+              ) : null}
+              {guessed && UNCONFIRMED_KEY}
             </div>
           )}
         </>
@@ -491,6 +499,14 @@ export function SharedDayMap({
     </div>
   );
 }
+
+/** The key to a hollow pin, in the Map lens's words. */
+const UNCONFIRMED_KEY = (
+  <span className="flex items-center gap-1.5">
+    <span aria-hidden className="size-3 rounded-full border-2 border-brand bg-surface" />
+    Not confirmed
+  </span>
+);
 
 /** The walk / ride / span rows — one list for the focus card and the phone panel alike. */
 function MapFacts({ facts, className }: { facts: readonly MapFact[]; className?: string }) {

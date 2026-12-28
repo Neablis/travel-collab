@@ -150,6 +150,25 @@ function inCity(city: string, lat: number, lng: number, over: Partial<SavedStop>
 }
 
 describe("SharedDayMap", () => {
+  // KI-2026-11-04: a guess was a solid pin, as sure as any other.
+  it("draws an unconfirmed stop's pin hollow, names it so, and keys it", async () => {
+    const guess = located(35.02, 135.75);
+    guess.location = { ...guess.location!, verified: false };
+    render(<SharedDayMap savedDayId={DAY_ID} days={[{ dayIndex: 0, stops: [located(35.0, 135.7), guess] }]} scope="all" />);
+    await settle();
+    expect(added.markers.map((pin) => [pin.title, pin.classList.contains("bg-brand")])).toEqual([
+      ["Fushimi Inari at opening", true],
+      ["Fushimi Inari at opening (location not confirmed)", false],
+    ]);
+    expect(within(screen.getByTestId("shared-day-map-legend")).getByText("Not confirmed")).toBeDefined();
+  });
+
+  it("keys no unconfirmed pin where every stop is confirmed", async () => {
+    render(<SharedDayMap savedDayId={DAY_ID} days={[{ dayIndex: 0, stops: [located(35.0, 135.7), located(35.02, 135.75)] }]} scope="all" />);
+    await settle();
+    expect(screen.queryByText("Not confirmed")).toBeNull();
+  });
+
   // **The frame is always there** (M27 link 10). SPEC §16 had this component
   // render nothing below two located stops; Mitchell retired that — "Every
   // playbook should have maps" — and then ruled out any state that changes the

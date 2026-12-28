@@ -84,7 +84,7 @@ describe("GET /api/invites/:token/preview — a pending invite", () => {
 
     // Costs of every shape the board prices: a stop split to one person and
     // booked by another, a stop priced for every traveller, and a backlog idea.
-    const kyoto = { name: "Fushimi Inari", city: "Kyoto", lat: 34.9671, lng: 135.7727, precision: "venue" as const };
+    const kyoto = { name: "Fushimi Inari", city: "Kyoto", lat: 34.9671, lng: 135.7727, precision: "venue" as const, verified: false as const };
     await addStop(tripId, {
       dayId: day1,
       title: "Fushimi Inari",

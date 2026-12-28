@@ -1,4 +1,4 @@
-### KI-2026-11-04 — a location marked `verified: false` shows as unconfirmed only on the trip's Map lens
+### KI-2026-11-04 — a location marked `verified: false` shows as unconfirmed only on the trip's Map lens — RESOLVED
 
 - **Severity:** cosmetic on the display surfaces; correctness, narrowly, for `tripRegionOf`, where a wrong
   guess widens the box later lookups are judged by and so admits wrong answers near it. Directions and
@@ -32,3 +32,4 @@
 - **Cross-reference:** KI-2026-11-03, PR 686, `packages/contracts/src/activity.ts` (`verified`).
 - **First noted:** 2026-11-04, from the PR 686 discussion.
 - **Narrowed 2026-12-27:** `tripRegionOf` and `tripCountriesOf` (`geocoding/region.ts`) leave out a `verified: false` place, so a wrong guess no longer widens the box or adds a country hint for later lookups (`region.test.ts`, red first). When every place is a guess they all still count, as before. The cost: a trip growing into a new area by guesses alone keeps having uncited stops there refused until one is cited or sent with coordinates. Left: the display surfaces, the assistant's read, directions and nearby stops.
+- **Resolved:** 2026-12-28, every surface listed says it. The invite preview's and a shared day's map draw a hollow pin with a "Not confirmed" key; the stop card and the editor's place field say "location not confirmed"; the assistant's `read_day` marks such a place `unconfirmed`, in words, in the answer itself. Directions go by name rather than to the guess, and nearby stops give it no distance. Tests in `invites/[token]/preview/route.int.test.ts`, `SharedDayMap.test.tsx`, `RiverBlock.test.tsx`, `LocationInput.test.tsx`, `read.test.ts`, `directions.test.ts` and `nearbyStops.test.ts`.

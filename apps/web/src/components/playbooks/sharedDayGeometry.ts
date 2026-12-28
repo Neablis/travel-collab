@@ -33,6 +33,8 @@ export type MapPoint = {
   lng: number;
   /** 0-based day, so a merged view can colour or group by it. */
   dayIndex: number;
+  /** The coordinate is a guess no geocoder confirmed (`Location.verified: false`): drawn hollow. */
+  unconfirmed?: true;
 };
 
 /** Two consecutive located stops **on the same day**. */
@@ -79,7 +81,7 @@ function hasCoords(stop: MapStop): stop is MapStop & { location: { lat: number; 
  * picture of a walk nobody took. They are drawn as a city instead
  * (`cityMarkers`).
  */
-function located(stop: MapStop): stop is MapStop & { location: { lat: number; lng: number } } {
+function located(stop: MapStop): stop is MapStop & { location: { lat: number; lng: number; verified?: false } } {
   return hasCoords(stop) && stop.location.precision !== "city";
 }
 
@@ -114,6 +116,7 @@ export function dayGeometry(
       lat: stop.location.lat,
       lng: stop.location.lng,
       dayIndex,
+      ...(stop.location.verified === false ? { unconfirmed: true as const } : {}),
     };
     const previous = points[points.length - 1];
     if (previous !== undefined) legs.push({ from: previous, to: point, contiguous: !skippedSinceLast });
@@ -227,7 +230,7 @@ export function geometryKey(
   cities: readonly CityMarker[] = [],
 ): string {
   const shape = allPoints(geometry)
-    .map((p) => `${p.number}@${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)
+    .map((p) => `${p.number}@${p.lat.toFixed(5)},${p.lng.toFixed(5)}${p.unconfirmed ? "u" : ""}`)
     .join("|");
   // The cities too, or a backfill that lands while the page is open — cities
   // arriving where there were none — would leave the empty frame standing.

@@ -72,8 +72,10 @@ export function LocationInput({
   return (
     <div className="grid gap-1.5">
       {value?.name != null && (
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Text as="span">{displayPlace(value)}</Text>
+          {/* An assistant's guess (`Location.verified`); picking a result below replaces it. */}
+          {value.verified === false && <Text as="span" variant="muted">Location not confirmed</Text>}
           <Button variant="ghost" aria-label={own("Clear")} onClick={() => onChange(null)}>
             Clear
           </Button>
