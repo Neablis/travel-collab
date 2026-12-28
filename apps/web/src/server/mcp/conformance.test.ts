@@ -7,12 +7,13 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { API_SCOPES, scopeRequiresPremium, type ApiScope } from "@tc/contracts";
 import { agentDigest } from "@/app/api/mcp/agentsMd";
 import { TOOLS } from "@/app/api/mcp/tools";
 import { CreatePlaybookBody } from "@/server/public-api/playbooks";
 import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
 import { inputSchemaFor, PAGING, toolSchemaOf } from "./schemas";
-import { listedTools } from "./server";
+import { listedTools, MCP_TOOLS_FINGERPRINT, toolsFingerprint } from "./server";
 import { mcpToolScopes } from "./toolScopes";
 import { pathParams, type McpTool } from "./tools";
 
@@ -277,5 +278,73 @@ describe("the MCP tools", () => {
       's.properties.maybe: type is an array (["string","null"])',
       "s.$defs.node.additionalProperties: no validation keyword",
     ]);
+  });
+});
+
+describe("structured results and grant-aware listing", () => {
+  it("serve an output schema for every tool: an object root a client can validate against", () => {
+    const problems = listedTools(TOOLS).flatMap((tool) => {
+      const schema = tool.outputSchema as Record<string, unknown> | undefined;
+      if (schema === undefined) return [`${tool.name}: no outputSchema`];
+      const found: string[] = [];
+      if (schema.type !== "object") found.push(`${tool.name}: outputSchema root is ${String(schema.type)}, not object`);
+      if (Object.keys((schema.properties ?? {}) as object).length === 0) {
+        found.push(`${tool.name}: outputSchema names no properties`);
+      }
+      return [...found, ...portabilityProblems(schema, `${tool.name}: outputSchema`)];
+    });
+    expect(problems).toEqual([]);
+  });
+
+  it("describe a collection answer as its envelope: items and nextCursor", () => {
+    const list = listedTools(TOOLS).find((t) => t.name === "list_trips")!;
+    const schema = list.outputSchema as { properties: Record<string, { type?: string }>; required?: string[] };
+    expect(schema.properties.items?.type).toBe("array");
+    expect(schema.properties.nextCursor).toBeDefined();
+    expect(schema.required?.sort()).toEqual(["items", "nextCursor"]);
+  });
+
+  it("list only what the grant can call: scopes and Premium both gate", () => {
+    const names = (scopes: ApiScope[], premium: boolean) =>
+      listedTools(TOOLS, { scopes: new Set(scopes), premium }).map((t) => t.name);
+    // A legacy grant that named no scope at consent holds every scope; on a
+    // free plan it still cannot call a Premium tool, so none is listed.
+    const free = names([...API_SCOPES], false);
+    expect(free).toContain("list_trips");
+    expect(free).toContain("search_library_cities");
+    expect(free).not.toContain("create_trip");
+    expect(free).not.toContain("search_places");
+    const scopesOf = new Map(mcpToolScopes(TOOLS).map((row) => [row.name, row]));
+    expect(
+      free.filter((name) => {
+        const row = scopesOf.get(name)!;
+        return [row.scope, row.orScope].every((s) => s === undefined || scopeRequiresPremium(s)) && row.scope !== undefined;
+      }),
+    ).toEqual([]);
+    // Premium with every scope lists the whole table.
+    expect(names([...API_SCOPES], true).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+    // A narrow grant lists its reads and the public reads, nothing else.
+    const narrow = names(["trips:read"], true);
+    expect(narrow).toContain("list_trips");
+    expect(narrow).toContain("get_trip");
+    expect(narrow).not.toContain("whoami");
+    expect(narrow).not.toContain("create_trip");
+    // `current:read` alone satisfies a `trips:read` tool through its orScope.
+    expect(names(["current:read"], false)).toContain("list_trips");
+    // No scopes at all: the public reads only.
+    const scopeless = names([], false);
+    expect(scopeless).toContain("search_library_cities");
+    expect(scopeless).not.toContain("list_trips");
+  });
+
+  it("name the orScope and the Premium gate in the description a model reads", () => {
+    const listed = new Map(listedTools(TOOLS).map((t) => [t.name, t.description ?? ""]));
+    expect(listed.get("list_trips")).toContain("current:read");
+    expect(listed.get("create_trip")).toMatch(/Premium/);
+    expect(listed.get("list_trips")).not.toMatch(/Premium/);
+  });
+
+  it("pin the served table to the version: a changed table fails until both move", () => {
+    expect(toolsFingerprint(TOOLS)).toBe(MCP_TOOLS_FINGERPRINT);
   });
 });
