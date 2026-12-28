@@ -15,6 +15,7 @@ import { usePreferences } from "@/components/account/PreferencesProvider";
 import { PageContainer } from "@/components/ui/page-container";
 import { Skeleton, SkeletonRegion } from "@/components/ui/skeleton";
 import { Heading } from "@/components/ui/heading";
+import { HOME_PATH } from "@/lib/homePath";
 import { publicNotebookLink } from "@/lib/publicNotebookLink";
 import { MakePublicDialog } from "./MakePublicDialog";
 import { PageTitle } from "./PageTitle";
@@ -28,7 +29,7 @@ import { WidgetSettings } from "@/components/pages/editor/WidgetSettings";
 import { winningReport, type SelectedWidget } from "@/components/pages/editor/MacroEditorContext";
 import { WidgetInsert, type InsertedNode } from "@/components/pages/WidgetInsert";
 import { NO_WIDGET_FILTER, type WidgetFilter } from "@/components/pages/WidgetPicker";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type { Editor } from "@tiptap/react";
 import { ReadOnlyPageDoc } from "@/components/pages/editor/ReadOnlyPageDoc";
 import {
@@ -39,6 +40,7 @@ import {
 import { AssistantRail, type RailTab } from "@/components/assistant/AssistantRail";
 import { readLastRailTab, rememberRailTab } from "@/components/assistant/lastTab";
 import { ChatPanel } from "@/components/chat/ChatPanel";
+import { NO_ACCESS_LINE, NoTripAccess } from "@/components/trip/NoTripAccess";
 import { hasTripChat, tripHasChat, tripIsSolo, useTripChat } from "@/components/chat/useTripChat";
 import { AssistantBubble } from "@/components/assistant/AssistantBubble";
 import { useDeclinePhoneAsk, usePhoneAskEntry } from "@/components/nav/phoneAsk";
@@ -607,11 +609,13 @@ export function PageScreen({
       if (cancelled) return;
       if (!viewResult.ok) {
         setError(viewResult.error.message);
+        if (viewResult.error.status === 403) setAccessLost(true);
         setStatus("error");
         return;
       }
       if (!tripResult.ok) {
         setError(tripResult.error.message);
+        if (tripResult.error.status === 403) setAccessLost(true);
         setStatus("error");
         return;
       }
@@ -1181,6 +1185,9 @@ export function PageScreen({
   // crumb is the trip's name and every button acts on a page that is not here
   // yet, so the toolbar row is outlined too.
   if (status === "loading" || (status === "ready" && !globalsSettled)) return <NotebookSkeleton tripId={tripId} />;
+  if (accessLost && status === "error") {
+    return <NoTripAccess as="main">{conflictBar(false)}</NoTripAccess>;
+  }
   if (status === "error" || page === null || trip === null || stored === null) {
     return (
       <PageContainer as="main">
@@ -1496,6 +1503,21 @@ export function PageScreen({
           document and tries again on its own; Retry is the same send now.
           Shaped like the library's sync-failure banner (`ReadStates.tsx`):
           `warning`, since what is on screen is still the reader's work. */}
+      {/* Removed while it was open. The page stays: what was typed here can no longer be saved, only copied out. */}
+      {accessLost ? (
+        <Banner
+          variant="warning"
+          role="alert"
+          className="mb-3"
+          actions={
+            <Link href={HOME_PATH} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+              Back to your trips
+            </Link>
+          }
+        >
+          {NO_ACCESS_LINE}, so nothing you change here will be saved. Copy anything you want to keep.
+        </Banner>
+      ) : null}
       {/* A rename the server refused. The title is back to the saved one;
           this says why, in the server's words (e.g. `forbidden`). An
           alert, not the Banner's default status: it answers something the

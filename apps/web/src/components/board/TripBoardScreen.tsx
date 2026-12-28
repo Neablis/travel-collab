@@ -59,6 +59,7 @@ import { moveCommands } from "./moveCommands";
 import { type CopyDestination, copyCommands } from "./copyActivity";
 import type { resolveCalendarDrop } from "@/components/lenses/calendarDrop";
 import { HOME_PATH } from "@/lib/homePath";
+import { NoTripAccess } from "@/components/trip/NoTripAccess";
 
 type CalendarDropOutcome = NonNullable<ReturnType<typeof resolveCalendarDrop>>;
 import { rackDropWindow } from "./rackDropWindow";
@@ -322,7 +323,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
   const hydrated = useHydrated();
   const { settled: coverSettled } = useTripCover(tripId, abovePhone === true && !isDemoTripId(tripId), seed?.cover);
   const headerReady = (abovePhone !== undefined || seed !== null) && coverSettled;
-  const boardRenders = status === "ready" && trip !== null && activeTrip !== null && headerReady;
+  const boardRenders = !accessLost && status === "ready" && trip !== null && activeTrip !== null && headerReady;
   // Settled, past the skeleton, on a screen with no Ask: the error, the
   // sign-in prompt, or a demo's board. The tab bar draws the route's Ask
   // for this screen's before it registers, and must let it go.
@@ -577,7 +578,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               ]
             : []),
         ]
-      : status === "error"
+      : status === "error" || accessLost
         ? []
         : null,
   );
@@ -1002,6 +1003,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
   // region whose shape does not depend on the trip, so it is drawn at its real
   // height (`TripHeaderSkeleton`) in the same `.trip-board-content` column;
   // the body below still waits for its data, as before.
+  if (accessLost) return <NoTripAccess removed={status === "ready"} />;
   if (status === "loading" || (status === "ready" && !headerReady)) {
     return (
       <div className="flex items-start">

@@ -271,7 +271,7 @@ of which 15,142 are the five drizzle snapshots (`drizzle/meta/0048_snapshot.json
 - **The [walk] box:** ticked 2026-10-17 on Mitchell's confirmation.
 - **KI-2026-10-14-a** (a send that never answers holds every later line at *Sending…*) and
   **KI-2026-10-14-b** (a send queued behind a failed one comes back joined to it): open.
-- **KI-2026-10-05-h**, a removed member's open page: open. Only its chat says access is gone.
+- **KI-2026-10-05-h**, a removed member's open page: resolved 2026-12-28. The trip and its notebooks say so too.
 - **KI-2026-10-14-c** (CI's `test / unit` red once per PR), **KI-2026-10-13-e** and
   **KI-2026-10-13-f** (hand-offs and CI logs from a cloud session): open, not chat defects.
 - **Candidates:** *Trip chat follow-ups from M46's preview walk* (`docs/candidates.md`). Its

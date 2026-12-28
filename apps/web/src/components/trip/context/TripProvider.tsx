@@ -251,6 +251,8 @@ export function TripProvider({
       // (accessPolicy.ts), and it is the only thing that ever did.
       setAccessUnknown(!accessResult.ok);
       if (!detailResult.ok) {
+        // Not on the trip: the screens say that, not the server's bare `forbidden` (KI-2026-10-05-h).
+        if (detailResult.error.status === 403) setAccessLost(true);
         setStatus(detailResult.error.status === 401 ? "unauthenticated" : "error");
         setError(detailResult.error.message);
         return;
@@ -1069,7 +1071,7 @@ export function TripProvider({
   optimisticRef.current = optimistic;
 
   const confirmedDetail = optimistic ? activeDetail(optimistic) : null;
-  const history: TripHistory | null = optimistic ? activeHistory(optimistic) : null;
+  const history: TripHistory | null = optimistic ? activeHistory(optimistic, mode === "suggest") : null;
   const trip = optimistic?.confirmed.detail ?? null;
   const activeTrip = previewSeq !== null && previewTrip !== null ? previewTrip : confirmedDetail;
   const suggestionChanges = suggestions?.changes ?? null;

@@ -184,8 +184,9 @@ export type TripCtx = {
    */
   chatRev: string | null;
   /**
-   * The events poll was refused with a 403 (M46 D2): this reader was removed
-   * while the page was open. Never cleared: being let back in is a new visit.
+   * The trip's own read or its events poll was refused with a 403 (M46 D2):
+   * this reader is not on the trip, or was removed while the page was open
+   * (`status` is then still `ready`). Never cleared: being let back in is a new visit.
    */
   accessLost: boolean;
 };

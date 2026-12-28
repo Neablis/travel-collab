@@ -1,4 +1,4 @@
-### KI-2026-10-05-h — a removed member's open page still shows the whole trip (only its chat says access is gone), and a reload shows a bare `forbidden`
+### KI-2026-10-05-h — a removed member's open page still shows the whole trip (only its chat says access is gone), and a reload shows a bare `forbidden` — RESOLVED
 
 - **Severity:** cosmetic and confusing, low reach. Nothing leaks after removal: the server refuses
   every read and write the removed person makes. Their open page just goes on looking like the
@@ -27,3 +27,4 @@
   cheap").
 - **First noted:** 2026-10-05, M35 preview walk at `edaad30` (PR #335). Narrowed on 2026-10-17
   (the 2026-10-16 audit, §6, called it likely resolved; only the chat half is).
+- **Resolved:** 2026-12-28, a removed member's board is replaced by "You no longer have access to this trip" with a link to their trips, and a refused load of the trip, its notebooks or one notebook says "You don't have access to this trip" (`NoTripAccess`). A notebook that was open stays, under a banner saying nothing more will be saved, so words typed there can be copied out. Tests in `TripBoardScreen.test.tsx`, `PageScreen.test.tsx` and `NotebookScreen.test.tsx`.

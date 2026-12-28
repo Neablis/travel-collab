@@ -31,6 +31,7 @@ import { useAskThread } from "@/components/assistant/useAskThread";
 import { suggestedWords } from "@/components/assistant/SuggestedNote";
 import { useIsPhone } from "@/lib/useIsPhone";
 import { HOME_PATH } from "@/lib/homePath";
+import { NoTripAccess } from "@/components/trip/NoTripAccess";
 import { isDemoTripId } from "@/lib/demoTrip";
 
 type Status = "loading" | "ready" | "error";
@@ -231,6 +232,8 @@ export function NotebookScreen({ tripId }: { tripId: string }) {
   const pages = useCachedValue<NotebookList>(tripKeys.pages(tripId), list)?.pages ?? null;
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
+  // The read was a 403: not on this trip, or no longer.
+  const [refused, setRefused] = useState(false);
   const [creating, setCreating] = useState(false);
   // M26 link 7, §3b: a failed region retries IN PLACE. Bumping this re-runs
   // the effect below — the same pair of reads the first attempt made, not a
@@ -281,11 +284,13 @@ export function NotebookScreen({ tripId }: { tripId: string }) {
       if (cancelled) return;
       if (!pagesResult.ok) {
         setError(pagesResult.error.message);
+        setRefused(pagesResult.error.status === 403);
         setStatus("error");
         return;
       }
       if (!tripResult.ok) {
         setError(tripResult.error.message);
+        setRefused(tripResult.error.status === 403);
         setStatus("error");
         return;
       }
@@ -514,6 +519,7 @@ export function NotebookScreen({ tripId }: { tripId: string }) {
   // route's Ask it draws for this screen's before it registers.
   useDeclinePhoneAsk(status === "error" || isDemoTripId(tripId));
 
+  if (status === "error" && refused) return <NoTripAccess as="main" />;
   return (
     <PageContainer as="main">
       <div className="mb-6">

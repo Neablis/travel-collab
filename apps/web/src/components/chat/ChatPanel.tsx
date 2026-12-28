@@ -21,10 +21,11 @@ import { ChatMentionsProvider, type ChatMentions } from "./MessageChip";
 import { useTargetPicker } from "./TargetPicker";
 import type { ChatLine, TripChat } from "./useTripChat";
 import { HOME_PATH } from "@/lib/homePath";
+import { NO_ACCESS_LINE } from "@/components/trip/NoTripAccess";
 
 /** The read-only line after the owner's lapse (M46 D2): why, not just that. */
 export const READ_ONLY_LINE = "This chat is read-only: the trip owner's plan no longer includes collaborators.";
-export const NO_ACCESS_LINE = "You no longer have access to this trip";
+export { NO_ACCESS_LINE };
 /**
  * While an `@assistant` is unanswered (M52 decision 18): its reply lands whole,
  * never streamed, so there is no step to name and the panel shows the dots
