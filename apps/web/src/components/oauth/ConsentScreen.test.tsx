@@ -9,6 +9,7 @@ vi.mock("@/lib/mfaClient", () => ({
 }));
 vi.mock("next-auth/react", () => ({ signIn: vi.fn() }));
 
+import { setViewportMatches } from "../../../vitest.setup";
 import { ConsentScreen, type ConsentScreenProps } from "./ConsentScreen";
 
 // **What a person reads before sending access somewhere** (ADR-083 §6). The
@@ -217,6 +218,7 @@ describe("ConsentScreen", () => {
       decision: "allow",
       scopes: ["trips:read"],
       clientName: props().clientName,
+      carried: false,
     });
   });
 
@@ -287,5 +289,70 @@ describe("ConsentScreen", () => {
         `/api/session-expired?callbackUrl=${encodeURIComponent("/oauth/authorize?client_id=c1&state=s")}`,
       ),
     );
+  });
+});
+
+// KI-2026-11-12-b: Allow from a phone for an agent running elsewhere sent the
+// phone to an address nothing answers, and the code was lost with it.
+describe("a loopback app on another device", () => {
+  const back = "http://localhost:8931/callback?code=tcc_abc&state=s&iss=x";
+  const loopback = props({ clientName: "Agent", marking: "localhost-warning", redirectHost: "localhost:8931" });
+  function answering() {
+    const posted: { carried?: boolean }[] = [];
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      posted.push(JSON.parse(String(init.body)) as { carried?: boolean });
+      return Response.json({ redirectTo: back });
+    }));
+    return { posted, assign };
+  }
+  const elsewhere = () => screen.getByRole("checkbox", { name: /The app is on another device/ }) as HTMLInputElement;
+  afterEach(() => setViewportMatches({}));
+
+  it("shows the code to copy, with who may have it, and goes nowhere", async () => {
+    const { posted, assign } = answering();
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    render(<ConsentScreen {...loopback} />);
+    await user.click(elsewhere());
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+
+    expect(await screen.findByRole("heading", { name: "Copy this code back to the app" })).toBeTruthy();
+    expect(screen.getByText("tcc_abc")).toBeTruthy();
+    expect(screen.getByText(/If a person or a website asked you for it, close this page/)).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
+    expect(posted).toMatchObject([{ carried: true }]);
+    await user.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(writeText).toHaveBeenLastCalledWith("tcc_abc");
+    await user.click(screen.getByRole("button", { name: "Copy full address" }));
+    expect(writeText).toHaveBeenLastCalledWith(back);
+  });
+
+  it("goes to the app as before when it is on this device", async () => {
+    const { posted, assign } = answering();
+    render(<ConsentScreen {...loopback} />);
+    expect(elsewhere().checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(back));
+    expect(posted).toMatchObject([{ carried: false }]);
+  });
+
+  it("assumes another device under a finger, until told otherwise", async () => {
+    setViewportMatches({ "(pointer: coarse)": true });
+    render(<ConsentScreen {...loopback} />);
+    await vi.waitFor(() => expect(elsewhere().checked).toBe(true));
+    fireEvent.click(elsewhere());
+    expect(elsewhere().checked).toBe(false);
+  });
+
+  it("asks nothing of the kind for a website, even under a finger", async () => {
+    setViewportMatches({ "(pointer: coarse)": true });
+    const { posted, assign } = answering();
+    render(<ConsentScreen {...props()} />);
+    expect(screen.queryByRole("checkbox", { name: /another device/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(posted).toMatchObject([{ carried: false }]);
   });
 });

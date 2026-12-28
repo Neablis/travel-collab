@@ -13,6 +13,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { Text } from "@/components/ui/text";
 import { FreshCheckOnDemand } from "@/components/account/FreshCheckOnDemand";
 import { send, OPT_OUT_REASON } from "@/lib/net";
+import { useIsCoarsePointer } from "@/lib/useIsPhone";
 
 // **The consent page is the defence** (ADR-083 §6). Registration is open, so
 // anyone can show a person this screen under any name. What it can say for
@@ -24,6 +25,9 @@ import { send, OPT_OUT_REASON } from "@/lib/net";
 // - for a client metadata document, the host that published it (amendment G);
 // - for a loopback redirect, a warning that access goes to a program on this
 //   computer, whoever it claims to be (amendment F; Claude Code included);
+// - for a loopback redirect, a way to finish when the app is on another device:
+//   that address opens nothing here, so the code is shown to copy instead
+//   (amendment N; KI-2026-11-12-b);
 // - no logo, except a Personal Agent's (Poppy 4.1), whose document is checked
 //   to name it on the agent's own domain; it sits beside a name still marked
 //   unverified, so it is never what vouches for the app.
@@ -114,6 +118,14 @@ export function ConsentScreen({
   // Allow answered 403: two-step sign-in is on and no second factor has passed lately
   // (M62 D8). Passing the check sends the same Allow again.
   const [checking, setChecking] = useState(false);
+  // Under a finger the app is almost surely elsewhere: a program that listens
+  // on this device is a computer's. Until the person says, that is the guess.
+  const coarse = useIsCoarsePointer();
+  const [elsewhere, setElsewhere] = useState<boolean | null>(null);
+  const loopback = marking === "localhost-warning";
+  const carried = loopback && (elsewhere ?? coarse);
+  // Where Allow would have gone, held on screen for the person to copy.
+  const [handedOver, setHandedOver] = useState<{ code: string; address: string } | null>(null);
 
   async function decide(decision: "allow" | "deny") {
     setBusy(true);
@@ -125,7 +137,7 @@ export function ConsentScreen({
           method: "POST",
           headers: { "content-type": "application/json" },
           // The name too: the server refuses Allow if the app's name changed since this page showed it.
-          body: JSON.stringify({ params, decision, scopes: chosen, clientName }),
+          body: JSON.stringify({ params, decision, scopes: chosen, clientName, carried }),
         },
         { family: "account", optimistic: false, reason: OPT_OUT_REASON.ACCOUNT },
       );
@@ -138,6 +150,11 @@ export function ConsentScreen({
         return;
       }
       if (res.ok && typeof body?.redirectTo === "string") {
+        const code = new URL(body.redirectTo).searchParams.get("code");
+        if (carried && decision === "allow" && code !== null) {
+          setHandedOver({ code, address: body.redirectTo });
+          return;
+        }
         // Stays busy: the page is leaving.
         window.location.assign(body.redirectTo);
         return;
@@ -148,6 +165,8 @@ export function ConsentScreen({
     }
     setBusy(false);
   }
+
+  if (handedOver !== null) return <CarryCode clientName={clientName} redirectHost={redirectHost} {...handedOver} />;
 
   const recognised = marking === "recognised";
   return (
@@ -194,11 +213,20 @@ export function ConsentScreen({
           )}
         </div>
 
-        {marking === "localhost-warning" ? (
-          <Banner variant="warning">
-            Access goes to a program on this computer, not to a website. Continue only if you started this connection
-            yourself, in an app you trust.
-          </Banner>
+        {loopback ? (
+          <>
+            <Banner variant="warning">
+              Access goes to a program on this computer, not to a website. Continue only if you started this connection
+              yourself, in an app you trust.
+            </Banner>
+            <CheckboxField
+              checked={carried}
+              disabled={busy}
+              onCheckedChange={setElsewhere}
+              title="The app is on another device"
+              description="It cannot be reached from here, so after you allow it we show a code to copy back to it."
+            />
+          </>
         ) : null}
 
         {!premium ? (
@@ -293,6 +321,60 @@ export function ConsentScreen({
           }}
         />
       ) : null}
+    </PageContainer>
+  );
+}
+
+// A pasted code is what an attacker who sent the link would ask for, so the
+// page says who may have it before it offers the copy.
+function CarryCode({ clientName, redirectHost, code, address }: { clientName: string; redirectHost: string; code: string; address: string }) {
+  const [copied, setCopied] = useState<"code" | "address" | "failed" | null>(null);
+  const copy = async (what: "code" | "address") => {
+    try {
+      await navigator.clipboard.writeText(what === "code" ? code : address);
+      setCopied(what);
+    } catch {
+      setCopied("failed");
+    }
+  };
+  return (
+    <PageContainer width="measure" as="main" className="py-10">
+      <Card className="flex flex-col gap-5 p-6">
+        <div className="flex flex-col gap-2">
+          <Heading level={1}>Copy this code back to the app</Heading>
+          <Text>
+            Paste it where the app calling itself &quot;{clientName}&quot; asks for it. It works once, for five minutes.
+          </Text>
+        </div>
+        <Banner variant="warning">
+          Give it only to the app you started this from. If a person or a website asked you for it, close this page:
+          whoever uses the code gets the access you just allowed.
+        </Banner>
+        <div className="flex flex-col gap-2">
+          <code className="rounded-md bg-moss p-3 font-mono text-sm break-all text-ink select-all">{code}</code>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" onClick={() => void copy("code")}>
+              Copy code
+            </Button>
+            <Button variant="secondary" onClick={() => void copy("address")}>
+              Copy full address
+            </Button>
+            <Text as="span" variant="muted" role="status">
+              {copied === "failed"
+                ? "Could not copy. Select the code and copy it."
+                : copied === null
+                  ? ""
+                  : copied === "code"
+                    ? "Code copied."
+                    : "Address copied."}
+            </Text>
+          </div>
+          <Text variant="secondary">Some apps ask for the full address they sent you to instead of the code.</Text>
+        </div>
+        <a href={address} className={`${buttonVariants({ variant: "secondary", size: "sm" })} self-start`}>
+          The app is on this device: open {redirectHost}
+        </a>
+      </Card>
     </PageContainer>
   );
 }

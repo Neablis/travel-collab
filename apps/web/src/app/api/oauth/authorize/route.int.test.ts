@@ -74,6 +74,22 @@ const decide = (body: unknown, origin: string | null = oauthIssuer()) =>
   );
 
 describe("POST /api/oauth/authorize", () => {
+  // Amendment N: the person copies it to another device, which takes more than a minute.
+  it.each([
+    ["five minutes for a loopback app on another device", "http://127.0.0.1:8931/cb", true, 5],
+    ["one minute for a loopback app on this device", "http://127.0.0.1:8931/cb", false, 1],
+    ["one minute for a website, whatever the page says", REDIRECT, true, 1],
+  ])("gives a code %s", async (_, redirect, carried, minutes) => {
+    currentUserId = await account(true);
+    const registered = await registerClient({ client_name: "Test", redirect_uris: [redirect] }, randomUUID());
+    if (!registered.ok) throw new Error("not registered");
+    const params = { ...(await authorizeParams()), client_id: String(registered.body.client_id), redirect_uri: redirect };
+    const res = await decide({ params, decision: "allow", scopes: ["trips:read"], clientName: "Test", carried });
+    const code = new URL((await res.json()).redirectTo).searchParams.get("code")!;
+    const [row] = await db.select().from(oauthCodes).where(eq(oauthCodes.codeHash, keyedDigest(code).digest));
+    expect(row!.expiresAt.getTime() - row!.createdAt.getTime()).toBe(minutes * 60_000);
+  });
+
   it("answers Allow with a code, the state and iss", async () => {
     currentUserId = await account(true);
     const res = await decide({

@@ -1,4 +1,4 @@
-### KI-2026-11-12-b — Consent Allow to a loopback redirect strands the user on a dead page
+### KI-2026-11-12-b — Consent Allow to a loopback redirect strands the user on a dead page — RESOLVED
 
 - **Severity:** correctness. The user completes the consent they were asked
   for and gets a dead page: the grant is issued but undeliverable through
@@ -63,3 +63,4 @@
   working loop).
 - **First noted:** 2026-11-11, fresh-agent Poppy full-loop test by Sunny
   (Muse) at Mitchell's request; Mitchell hit it himself on his phone.
+- **Resolved:** 2026-12-28, on a loopback redirect the consent page asks whether the app is on another device (assumed under a finger). If it is, Allow shows the code, and the full address, to copy, with a warning on who may have them; that code lives five minutes (ADR-083 amendment N; Mitchell, 2026-12-28). Otherwise Allow goes to the app as before. Tests in `ConsentScreen.test.tsx` and `authorize/route.int.test.ts`. The device grant (RFC 8628) is still a later decision.
