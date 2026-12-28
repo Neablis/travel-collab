@@ -55,59 +55,6 @@
       }
     },
     {
-      "country": "KE",
-      "day": {
-        "savedDayId": "04a7d750-3067-40ed-ac79-6ad92d298107",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "3 days in Tsavo: red elephants, Mzima & black rhinos",
-        "cities": [
-          "Tsavo East National Park",
-          "Mtito Andei",
-          "Tsavo West National Park"
-        ],
-        "matchedCities": [],
-        "stopCount": 16,
-        "dayCount": 3,
-        "window": null,
-        "preview": [
-          {
-            "title": "Enter Tsavo East at Voi Gate",
-            "start": "11:00"
-          },
-          {
-            "title": "Voi River circuit game drive",
-            "start": "11:30"
-          },
-          {
-            "title": "Aruba Dam waterhole",
-            "start": "14:30"
-          },
-          {
-            "title": "Night near Voi Gate",
-            "start": "18:00"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Outdoors & sights",
-        "tags": [
-          "outdoors",
-          "sight",
-          "meal",
-          "tour"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
       "country": "KR",
       "day": {
         "savedDayId": "0934fc4a-7a60-4855-a5d2-36481018bd6b",
@@ -402,47 +349,47 @@
       }
     },
     {
-      "country": "PT",
+      "country": "EC",
       "day": {
-        "savedDayId": "1ed39dad-f130-44a9-9ace-e217236fd0e0",
+        "savedDayId": "1d8b3cee-2628-4615-a475-bb812db30138",
         "ownerId": "library",
         "ownerDisplayName": "Neablis",
-        "name": "7 days in Portugal: Lisbon, Sintra, Porto & the Douro",
+        "name": "3 days in Quito: Quito School gold, Guayasamin & contemporary art",
         "cities": [
-          "Lisbon",
-          "Sintra",
-          "Porto",
-          "Pinhão",
-          "Matosinhos"
+          "Quito"
         ],
         "matchedCities": [],
-        "stopCount": 38,
-        "dayCount": 7,
+        "stopCount": 18,
+        "dayCount": 3,
         "window": null,
         "preview": [
           {
-            "title": "Tram 28 up from Martim Moniz before the crowds",
-            "start": "08:30"
+            "title": "Pre-Columbian art at Museo Casa del Alabado",
+            "start": "09:30"
           },
           {
-            "title": "Castelo de São Jorge at opening",
-            "start": "09:15"
-          },
-          {
-            "title": "Miradouro de Santa Luzia and the walk down through Alfama",
+            "title": "Quito School masters at Museo Fray Pedro Gocial",
             "start": "11:00"
           },
           {
-            "title": "Lunch at Taberna da Rua das Flores",
-            "start": "13:00"
+            "title": "Gold leaf at Iglesia de la Compania de Jesus",
+            "start": "12:30"
           },
           {
-            "title": "Praça do Comércio and the Rua Augusta Arch",
+            "title": "Corvina lunch at Mercado Central",
+            "start": "13:30"
+          },
+          {
+            "title": "Museo de Arte Colonial",
             "start": "15:00"
           },
           {
-            "title": "Seafood dinner at Cervejaria Ramiro",
-            "start": "20:00"
+            "title": "Museo Camilo Egas",
+            "start": "16:00"
+          },
+          {
+            "title": "Artisan workshops on Calle La Ronda",
+            "start": "17:30"
           }
         ],
         "totalCost": null,
@@ -453,16 +400,72 @@
         "authorKind": "human",
         "isMine": false,
         "cover": null,
-        "description": "Sights & outdoors",
+        "description": "Museum-going",
         "tags": [
+          "museum",
           "sight",
+          "shopping",
+          "meal"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
+      "country": "US",
+      "day": {
+        "savedDayId": "2593cb07-4b01-4a49-b795-328df21fa2c6",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "3 days in Fairbanks: reindeer, Chena & aurora",
+        "cities": [
+          "Fairbanks",
+          "Goldstream",
+          "North Pole",
+          "Chena Hot Springs",
+          "Two Rivers"
+        ],
+        "matchedCities": [],
+        "stopCount": 14,
+        "dayCount": 3,
+        "window": null,
+        "preview": [
+          {
+            "title": "University of Alaska Museum of the North",
+            "start": "09:30"
+          },
+          {
+            "title": "Lunch at Soba",
+            "start": "12:30"
+          },
+          {
+            "title": "Reindeer walk at Running Reindeer Ranch",
+            "start": "14:30"
+          },
+          {
+            "title": "Aurora watch at Chena Lakes",
+            "start": "22:00"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Outdoors & sights",
+        "tags": [
           "meal",
           "outdoors",
+          "sight",
           "tour",
-          "drinks",
-          "shopping",
           "museum",
-          "beach"
+          "shopping",
+          "show",
+          "wellness",
+          "sports"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -1111,75 +1114,6 @@
       }
     },
     {
-      "country": "FR",
-      "day": {
-        "savedDayId": "48ec17ac-f98a-44ac-a3ed-0869dd9b1a48",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "3 days in Strasbourg & Alsace: Christmas markets, winstubs & the wine route",
-        "cities": [
-          "Strasbourg",
-          "Colmar",
-          "Eguisheim",
-          "Kaysersberg",
-          "Riquewihr"
-        ],
-        "matchedCities": [],
-        "stopCount": 17,
-        "dayCount": 3,
-        "window": null,
-        "preview": [
-          {
-            "title": "Strasbourg Cathedral and the platform climb",
-            "start": "09:00"
-          },
-          {
-            "title": "Christmas chalets at the foot of the cathedral",
-            "start": "11:30"
-          },
-          {
-            "title": "Christkindelsmarik on Place Broglie, the original market",
-            "start": "12:30"
-          },
-          {
-            "title": "Musee Alsacien, Alsatian life in old houses",
-            "start": "14:30"
-          },
-          {
-            "title": "The Grand Sapin on Place Kleber at dusk",
-            "start": "16:30"
-          },
-          {
-            "title": "Petite France by lamplight, Place Benjamin-Zix",
-            "start": "17:30"
-          },
-          {
-            "title": "Dinner at Winstub Le Clou",
-            "start": "19:00"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Sights & shopping",
-        "tags": [
-          "sight",
-          "shopping",
-          "meal",
-          "drinks",
-          "museum",
-          "tour"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
       "country": "SN",
       "day": {
         "savedDayId": "4d3d56e2-b15d-41cd-b486-493f36d90fea",
@@ -1298,6 +1232,69 @@
       }
     },
     {
+      "country": "PT",
+      "day": {
+        "savedDayId": "4fcbac80-eace-4d15-80c9-4b6f469fc00c",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "4 days in Madeira: PR1 ridge, levada waterfalls & the Sao Lourenco peninsula",
+        "cities": [
+          "Funchal",
+          "Machico",
+          "Santana",
+          "Calheta",
+          "Porto Moniz",
+          "Camara de Lobos"
+        ],
+        "matchedCities": [],
+        "stopCount": 19,
+        "dayCount": 4,
+        "window": null,
+        "preview": [
+          {
+            "title": "Mercado dos Lavradores at opening",
+            "start": "07:30"
+          },
+          {
+            "title": "Miradouro da Ponta do Rosto",
+            "start": "09:00"
+          },
+          {
+            "title": "PR8 Vereda da Ponta de Sao Lourenco",
+            "start": "09:30"
+          },
+          {
+            "title": "Swim at Prainha do Canical",
+            "start": "12:45"
+          },
+          {
+            "title": "Zona Velha and Rua de Santa Maria painted doors",
+            "start": "17:00"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Sights & outdoors",
+        "tags": [
+          "sight",
+          "outdoors",
+          "drinks",
+          "beach",
+          "meal",
+          "shopping",
+          "tour"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
       "country": "MS",
       "day": {
         "savedDayId": "56eedfa0-8306-4fda-93ef-93daa58a95bb",
@@ -1354,68 +1351,6 @@
           "museum",
           "drinks",
           "beach",
-          "tour"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
-      "country": "HU",
-      "day": {
-        "savedDayId": "5944d3bb-abab-44ac-a21b-cf3bdfbd7485",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "2 days in Budapest: Széchenyi, Rudas & the ruin bars",
-        "cities": [
-          "Budapest"
-        ],
-        "matchedCities": [],
-        "stopCount": 11,
-        "dayCount": 2,
-        "window": null,
-        "preview": [
-          {
-            "title": "Széchenyi Thermal Bath at opening",
-            "start": "07:30"
-          },
-          {
-            "title": "Guided tour of the Hungarian Parliament",
-            "start": "11:15"
-          },
-          {
-            "title": "Goulash at Frici Papa",
-            "start": "13:00"
-          },
-          {
-            "title": "Dinner at Kőleves",
-            "start": "18:00"
-          },
-          {
-            "title": "Szimpla Kert, the original ruin bar",
-            "start": "20:00"
-          },
-          {
-            "title": "Late night at Instant-Fogas",
-            "start": "22:30"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Nightlife & wellness",
-        "tags": [
-          "meal",
-          "nightlife",
-          "wellness",
-          "drinks",
-          "sight",
-          "shopping",
           "tour"
         ],
         "namedTags": [],
@@ -1530,49 +1465,37 @@
       }
     },
     {
-      "country": "LK",
+      "country": "EC",
       "day": {
-        "savedDayId": "63b46190-5c5a-4214-96ca-77c758e3063e",
+        "savedDayId": "6910a8df-77cd-4920-9ee2-4a133887279a",
         "ownerId": "library",
         "ownerDisplayName": "Neablis",
-        "name": "7 days in Sri Lanka: Sigiriya, the Ella train & Galle",
+        "name": "3 days in Galápagos: El Chato, Bartolomé & Las Grietas",
         "cities": [
-          "Katunayake",
-          "Colombo",
-          "Dambulla",
-          "Sigiriya",
-          "Kandy",
-          "Ramboda",
-          "Nanu Oya",
-          "Ella",
-          "Demodara",
-          "Mirissa",
-          "Galle"
+          "Santa Cruz",
+          "Santa Rosa",
+          "Puerto Ayora"
         ],
         "matchedCities": [],
-        "stopCount": 30,
-        "dayCount": 7,
+        "stopCount": 10,
+        "dayCount": 3,
         "window": null,
         "preview": [
           {
-            "title": "Airport to Colombo by car",
-            "start": "08:00"
+            "title": "Cross the Itabaca Channel from Baltra to Santa Cruz",
+            "start": "10:30"
           },
           {
-            "title": "Gangaramaya Temple",
-            "start": "09:30"
+            "title": "Los Gemelos twin sinkholes",
+            "start": "11:30"
           },
           {
-            "title": "Crab lunch at Ministry of Crab",
-            "start": "12:00"
+            "title": "Wild giant tortoises and lava tunnel at El Chato",
+            "start": "12:45"
           },
           {
-            "title": "Red Mosque (Jami Ul-Alfar), Pettah",
-            "start": "15:00"
-          },
-          {
-            "title": "Sunset on Galle Face Green",
-            "start": "17:15"
+            "title": "Dinner at the kioskos on Charles Binford",
+            "start": "19:00"
           }
         ],
         "totalCost": null,
@@ -1583,83 +1506,14 @@
         "authorKind": "human",
         "isMine": false,
         "cover": null,
-        "description": "Sights & outdoors",
+        "description": "Outdoors & sights",
         "tags": [
-          "sight",
           "outdoors",
+          "sight",
           "meal",
           "beach",
-          "shopping",
-          "show"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
-      "country": "IT",
-      "day": {
-        "savedDayId": "6b867bb7-8895-4499-8ac3-9412455518b9",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "Cinque Terre north to south: Monterosso at 8:30, lunch in Vernazza, Riomaggiore at 3:45",
-        "cities": [
-          "Monterosso al Mare",
-          "Vernazza",
-          "Manarola",
-          "Riomaggiore"
-        ],
-        "matchedCities": [],
-        "stopCount": 7,
-        "dayCount": 1,
-        "window": {
-          "start": "08:30",
-          "end": "18:00"
-        },
-        "preview": [
-          {
-            "title": "Il Gigante and Fegina beach, Monterosso",
-            "start": "08:30"
-          },
-          {
-            "title": "Monterosso old town and San Giovanni Battista",
-            "start": "09:20"
-          },
-          {
-            "title": "Vernazza harbour, Santa Margherita and Doria Castle",
-            "start": "10:20"
-          },
-          {
-            "title": "Lunch in Vernazza",
-            "start": "12:00"
-          },
-          {
-            "title": "Manarola: tower-houses, Punta Bonfiglio and San Lorenzo",
-            "start": "13:10"
-          },
-          {
-            "title": "Riomaggiore: Via Colombo, the Marina, the castle and the mural",
-            "start": "15:50"
-          },
-          {
-            "title": "Train back to La Spezia or Levanto",
-            "start": "17:45"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Sights & outdoors",
-        "tags": [
-          "sight",
-          "outdoors",
-          "meal",
-          "beach"
+          "museum",
+          "tour"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -1872,51 +1726,47 @@
       }
     },
     {
-      "country": "JP",
+      "country": "MT",
       "day": {
-        "savedDayId": "9041f9c5-034b-40a2-8e2e-05e0eafffbcc",
+        "savedDayId": "8e8035bd-2520-42aa-8a70-5de4ea05046f",
         "ownerId": "library",
         "ownerDisplayName": "Neablis",
-        "name": "Tokyo with an empty suitcase: Kappabashi knives, Shimokita vintage & Ginza depachika",
+        "name": "3 days in Malta: pastizzi, rabbit, Marsaxlokk fish & Gozo cheese",
         "cities": [
-          "Tokyo"
+          "Valletta",
+          "Marsaxlokk",
+          "Paola",
+          "Rabat",
+          "Mdina",
+          "Mellieha",
+          "Nadur",
+          "Xaghra",
+          "Victoria"
         ],
         "matchedCities": [],
-        "stopCount": 37,
-        "dayCount": 5,
+        "stopCount": 17,
+        "dayCount": 3,
         "window": null,
         "preview": [
           {
-            "title": "Kama-Asa Shoten",
-            "start": "10:00"
+            "title": "Breakfast at Caffe Cordina",
+            "start": "09:00"
           },
           {
-            "title": "Kappabashi Kitchen Town",
-            "start": "10:45"
+            "title": "Graze Is-Suq tal-Belt, Valletta's covered market",
+            "start": "10:30"
           },
           {
-            "title": "Ganso Shokuhin Sample-ya",
-            "start": "12:00"
+            "title": "Ftira and rabbit pasta at Ta' Nenu",
+            "start": "12:30"
           },
           {
-            "title": "Ameyoko",
-            "start": "13:00"
+            "title": "Maltese tasting menu at Legligin",
+            "start": "18:30"
           },
           {
-            "title": "Yodobashi Akiba",
-            "start": "14:30"
-          },
-          {
-            "title": "Akihabara Radio Kaikan",
-            "start": "16:00"
-          },
-          {
-            "title": "Mandarake Complex",
-            "start": "16:45"
-          },
-          {
-            "title": "Super Potato",
-            "start": "17:45"
+            "title": "Maltese wine at Trabuxu Bistro",
+            "start": "21:00"
           }
         ],
         "totalCost": null,
@@ -1927,12 +1777,13 @@
         "authorKind": "human",
         "isMine": false,
         "cover": null,
-        "description": "Shopping",
+        "description": "Food & shopping",
         "tags": [
-          "shopping",
           "meal",
-          "sight",
-          "outdoors"
+          "shopping",
+          "drinks",
+          "tour",
+          "sight"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -2062,80 +1913,6 @@
       }
     },
     {
-      "country": "GD",
-      "day": {
-        "savedDayId": "9bdb0a31-596c-4528-88bc-f6d82a76255e",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "3 days in Grenada: St. George's, sculpture park & Fish Friday",
-        "cities": [
-          "St. George's",
-          "Grand Anse",
-          "Molinère",
-          "Annandale",
-          "Morne Jaloux",
-          "Gouyave",
-          "Hermitage"
-        ],
-        "matchedCities": [],
-        "stopCount": 15,
-        "dayCount": 3,
-        "window": null,
-        "preview": [
-          {
-            "title": "Fort George: the harbour view over St. George's",
-            "start": "09:00"
-          },
-          {
-            "title": "Market Square and the spice stalls",
-            "start": "10:00"
-          },
-          {
-            "title": "Grenada National Museum",
-            "start": "11:00"
-          },
-          {
-            "title": "House of Chocolate: tasting and a light lunch",
-            "start": "12:00"
-          },
-          {
-            "title": "The Carenage and Christ of the Deep",
-            "start": "13:15"
-          },
-          {
-            "title": "Grand Anse Beach for the afternoon",
-            "start": "14:30"
-          },
-          {
-            "title": "Sunset dinner at Umbrella's Beach Bar",
-            "start": "17:30"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Outdoors & tours",
-        "tags": [
-          "outdoors",
-          "meal",
-          "tour",
-          "sight",
-          "drinks",
-          "museum",
-          "shopping",
-          "nightlife",
-          "beach"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
       "country": "ID",
       "day": {
         "savedDayId": "9e1b7b61-72af-4f51-86e0-7382faad00bd",
@@ -2250,80 +2027,6 @@
           "outdoors",
           "tour",
           "shopping",
-          "beach"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
-      "country": "MT",
-      "day": {
-        "savedDayId": "a87e8703-d99d-4f3e-b36c-6154137af7a8",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "3 days in Malta: Valletta, Mdina & Gozo",
-        "cities": [
-          "Valletta",
-          "Birgu",
-          "Rabat",
-          "Mdina",
-          "Qrendi",
-          "Marsaxlokk",
-          "Mellieha",
-          "Xaghra",
-          "Victoria",
-          "San Lawrenz",
-          "Mgarr"
-        ],
-        "matchedCities": [],
-        "stopCount": 20,
-        "dayCount": 3,
-        "window": null,
-        "preview": [
-          {
-            "title": "St John's Co-Cathedral and its Caravaggios",
-            "start": "09:00"
-          },
-          {
-            "title": "Upper Barrakka Gardens and the noon gun",
-            "start": "10:45"
-          },
-          {
-            "title": "Lunch in Valletta: pastizzi or a sit-down",
-            "start": "12:15"
-          },
-          {
-            "title": "Fort St Elmo and the National War Museum",
-            "start": "13:30"
-          },
-          {
-            "title": "Lower Barrakka Gardens and the Siege Bell",
-            "start": "15:40"
-          },
-          {
-            "title": "Across the Grand Harbour to Birgu",
-            "start": "16:15"
-          },
-          {
-            "title": "Birgu's Collachio lanes and a waterfront dinner",
-            "start": "16:35"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Sights & outdoors",
-        "tags": [
-          "sight",
-          "outdoors",
-          "meal",
-          "museum",
           "beach"
         ],
         "namedTags": [],
@@ -2578,60 +2281,6 @@
           "drinks",
           "museum",
           "tour"
-        ],
-        "namedTags": [],
-        "linkedTags": []
-      }
-    },
-    {
-      "country": "ZA",
-      "day": {
-        "savedDayId": "bc0629a3-fa77-4d13-8ff2-3a6d1cd6066f",
-        "ownerId": "library",
-        "ownerDisplayName": "Neablis",
-        "name": "3 days in Cape Town: markets, design studios and craft shopping",
-        "cities": [
-          "Cape Town",
-          "Hout Bay",
-          "Kalk Bay"
-        ],
-        "matchedCities": [],
-        "stopCount": 13,
-        "dayCount": 3,
-        "window": null,
-        "preview": [
-          {
-            "title": "Greenmarket Square craft market",
-            "start": "09:00"
-          },
-          {
-            "title": "Pan African Market on Long Street",
-            "start": "10:30"
-          },
-          {
-            "title": "Bree Street boutiques",
-            "start": "11:30"
-          },
-          {
-            "title": "Kloof Street independent shops",
-            "start": "14:00"
-          },
-          {
-            "title": "Cape Quarter in De Waterkant",
-            "start": "15:30"
-          }
-        ],
-        "totalCost": null,
-        "adds": 0,
-        "rating": null,
-        "reviewCount": 0,
-        "visibility": "public",
-        "authorKind": "human",
-        "isMine": false,
-        "cover": null,
-        "description": "Shopping",
-        "tags": [
-          "shopping"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -2908,6 +2557,69 @@
       }
     },
     {
+      "country": "EG",
+      "day": {
+        "savedDayId": "c9e94aac-85c4-434c-8d1c-ab0f3e92b89e",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "3 days in Aswan: Philae, Nubian villages & Kom Ombo",
+        "cities": [
+          "Aswan",
+          "Kom Ombo"
+        ],
+        "matchedCities": [],
+        "stopCount": 16,
+        "dayCount": 3,
+        "window": null,
+        "preview": [
+          {
+            "title": "Philae Temple at opening",
+            "start": "07:30"
+          },
+          {
+            "title": "Unfinished Obelisk",
+            "start": "10:30"
+          },
+          {
+            "title": "Lunch at Makani",
+            "start": "12:00"
+          },
+          {
+            "title": "Nubian Museum",
+            "start": "14:00"
+          },
+          {
+            "title": "Sunset felucca around Elephantine",
+            "start": "16:15"
+          },
+          {
+            "title": "Dinner at El Dokka",
+            "start": "19:00"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Sights & outdoors",
+        "tags": [
+          "sight",
+          "meal",
+          "outdoors",
+          "museum",
+          "tour",
+          "drinks",
+          "shopping"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
       "country": "BR",
       "day": {
         "savedDayId": "ca91d1d1-d721-43e6-9375-0a848c3b7af9",
@@ -3012,6 +2724,66 @@
           "outdoors",
           "show",
           "shopping"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
+      "country": "MX",
+      "day": {
+        "savedDayId": "cb126a18-4c38-4287-b009-b59661e6fddc",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "3 days in Mexico City: suadero, tuna tostadas & mole madre",
+        "cities": [
+          "Mexico City"
+        ],
+        "matchedCities": [],
+        "stopCount": 18,
+        "dayCount": 3,
+        "window": null,
+        "preview": [
+          {
+            "title": "Conchas with nata and hot chocolate at El Cardenal",
+            "start": "08:30"
+          },
+          {
+            "title": "Graze the gourmet stalls at Mercado de San Juan",
+            "start": "10:30"
+          },
+          {
+            "title": "Basket tacos by the token at Los Especiales",
+            "start": "12:15"
+          },
+          {
+            "title": "Churros and chocolate at the original El Moro",
+            "start": "15:00"
+          },
+          {
+            "title": "Birria, pozole and mariachi at Salon Tenampa",
+            "start": "19:00"
+          },
+          {
+            "title": "Late-night suadero at Los Cocuyos",
+            "start": "21:30"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Food & shopping",
+        "tags": [
+          "meal",
+          "shopping",
+          "drinks",
+          "nightlife",
+          "show"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -3137,48 +2909,52 @@
       }
     },
     {
-      "country": "SE",
+      "country": "MY",
       "day": {
-        "savedDayId": "d0509b52-5b59-4649-acfa-44d27deb68a6",
+        "savedDayId": "cf850042-0c5a-4ab7-9161-f4b1b2eeec12",
         "ownerId": "library",
         "ownerDisplayName": "Neablis",
-        "name": "3 days in Malmö: Kallbadhus sauna, Möllan & Lund",
+        "name": "3 days in Kuala Lumpur: Batu Caves, Chinatown & Merdeka 118",
         "cities": [
-          "Malmö",
-          "Lund"
+          "Kuala Lumpur",
+          "Gombak"
         ],
         "matchedCities": [],
-        "stopCount": 18,
+        "stopCount": 20,
         "dayCount": 3,
         "window": null,
         "preview": [
           {
-            "title": "Stortorget and the old town hall",
-            "start": "10:00"
+            "title": "Merdeka Square & the Sultan Abdul Samad Building",
+            "start": "09:00"
           },
           {
-            "title": "S:t Petri church and its medieval frescoes",
-            "start": "10:45"
+            "title": "River of Life & Masjid Jamek",
+            "start": "09:45"
           },
           {
-            "title": "Lilla Torg and Form/Design Center",
+            "title": "Central Market (Pasar Seni) & Kasturi Walk",
+            "start": "10:30"
+          },
+          {
+            "title": "Sri Mahamariamman & Guan Di temples",
             "start": "11:30"
           },
           {
-            "title": "Lunch at Malmö Saluhall",
-            "start": "12:30"
+            "title": "Lunch at Old China Café",
+            "start": "12:15"
           },
           {
-            "title": "Malmö Castle and the U3 submarine",
-            "start": "13:45"
+            "title": "Kwai Chai Hong heritage lane",
+            "start": "13:30"
           },
           {
-            "title": "Kungsparken and the Slottsmöllan windmill",
-            "start": "16:00"
-          },
-          {
-            "title": "Dinner around Lilla Torg and Gamla Väster",
+            "title": "Sunset at The View at 118, Merdeka 118",
             "start": "18:30"
+          },
+          {
+            "title": "Dinner on Petaling Street",
+            "start": "20:15"
           }
         ],
         "totalCost": null,
@@ -3189,16 +2965,16 @@
         "authorKind": "human",
         "isMine": false,
         "cover": null,
-        "description": "Sights & museums",
+        "description": "Sights & outdoors",
         "tags": [
           "sight",
-          "meal",
-          "museum",
           "outdoors",
+          "meal",
           "shopping",
+          "nightlife",
           "drinks",
-          "beach",
-          "wellness"
+          "museum",
+          "show"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -3515,43 +3291,58 @@
       }
     },
     {
-      "country": "CO",
+      "country": "SV",
       "day": {
-        "savedDayId": "f141af05-2dca-40da-b29a-fba1a5c1224f",
+        "savedDayId": "e83c1bde-d486-4c4c-8960-457553b673b7",
         "ownerId": "library",
         "ownerDisplayName": "Neablis",
-        "name": "3 days in Cartagena: San Felipe, Getsemaní & Rosario",
+        "name": "3 days in San Salvador: Romero, Joya de Cerén & Ataco",
         "cities": [
-          "Cartagena",
-          "Islas del Rosario"
+          "San Salvador",
+          "Santa Tecla",
+          "San Juan Opico",
+          "El Congo",
+          "Nahuizalco",
+          "Juayúa",
+          "Apaneca",
+          "Concepción de Ataco",
+          "Olocuilta"
         ],
         "matchedCities": [],
-        "stopCount": 16,
+        "stopCount": 18,
         "dayCount": 3,
         "window": null,
         "preview": [
           {
-            "title": "Walled city walk from the Clock Tower",
-            "start": "08:30"
+            "title": "Catedral Metropolitana and Óscar Romero's crypt",
+            "start": "09:00"
           },
           {
-            "title": "Museo del Oro Zenú",
+            "title": "Plaza Barrios and the Palacio Nacional",
+            "start": "09:45"
+          },
+          {
+            "title": "Iglesia El Rosario",
+            "start": "10:30"
+          },
+          {
+            "title": "BINAES, the new National Library",
             "start": "11:00"
           },
           {
-            "title": "Lunch at La Cevichería",
+            "title": "Pupusas for lunch at the Mercado Central",
             "start": "12:30"
           },
           {
-            "title": "Palacio de la Inquisición",
-            "start": "14:30"
+            "title": "MUNA, the national anthropology museum",
+            "start": "14:15"
           },
           {
-            "title": "Sunset on the walls at Café del Mar",
-            "start": "17:00"
+            "title": "El Salvador del Mundo monument",
+            "start": "16:00"
           },
           {
-            "title": "Dinner around Plaza Santo Domingo",
+            "title": "Dinner and local beer at Cadejo Brewing",
             "start": "19:00"
           }
         ],
@@ -3563,18 +3354,74 @@
         "authorKind": "human",
         "isMine": false,
         "cover": null,
-        "description": "Sights & outdoors",
+        "description": "Sights & drinks",
         "tags": [
           "sight",
           "meal",
-          "outdoors",
           "drinks",
-          "nightlife",
-          "museum",
-          "tour",
-          "beach",
+          "outdoors",
           "shopping",
-          "show"
+          "nightlife",
+          "museum"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
+      "country": "FI",
+      "day": {
+        "savedDayId": "f43b5d76-8b9c-486b-87fb-435191fe9263",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "3 days in Rovaniemi: huskies, Arktikum & Korouoma",
+        "cities": [
+          "Rovaniemi",
+          "Posio"
+        ],
+        "matchedCities": [],
+        "stopCount": 13,
+        "dayCount": 3,
+        "window": null,
+        "preview": [
+          {
+            "title": "Santa Claus Village & the Arctic Circle line",
+            "start": "09:30"
+          },
+          {
+            "title": "Fire-grilled salmon at Santa's Salmon Place",
+            "start": "11:15"
+          },
+          {
+            "title": "Arktikum science centre & museum",
+            "start": "13:15"
+          },
+          {
+            "title": "Lappish dinner at Restaurant Nili",
+            "start": "18:00"
+          },
+          {
+            "title": "Aurora watch from Ounasvaara observation tower",
+            "start": "21:00"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Outdoors & sights",
+        "tags": [
+          "meal",
+          "outdoors",
+          "sight",
+          "tour",
+          "drinks",
+          "museum",
+          "wellness"
         ],
         "namedTags": [],
         "linkedTags": []
@@ -3793,6 +3640,120 @@
           "museum",
           "beach",
           "tour"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
+      "country": "BT",
+      "day": {
+        "savedDayId": "fe88f3cd-7712-43ee-97d0-cd376d50708a",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "5 days in Bhutan: Dochula, Chele La & Tiger's Nest on foot",
+        "cities": [
+          "Paro",
+          "Thimphu",
+          "Punakha",
+          "Haa"
+        ],
+        "matchedCities": [],
+        "stopCount": 19,
+        "dayCount": 5,
+        "window": null,
+        "preview": [
+          {
+            "title": "Cross the iron chain bridge to Tachog Lhakhang",
+            "start": "10:00"
+          },
+          {
+            "title": "Buddha Dordenma above Thimphu",
+            "start": "12:30"
+          },
+          {
+            "title": "Forest trails in Kuenselphodrang Nature Park",
+            "start": "13:15"
+          },
+          {
+            "title": "Meet the takins at Motithang",
+            "start": "15:30"
+          },
+          {
+            "title": "Evening circumambulation at the Memorial Chorten",
+            "start": "17:00"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Sights & outdoors",
+        "tags": [
+          "sight",
+          "outdoors",
+          "museum"
+        ],
+        "namedTags": [],
+        "linkedTags": []
+      }
+    },
+    {
+      "country": "KE",
+      "day": {
+        "savedDayId": "fe94f7c6-435b-48a8-89e2-f3bfd1c17026",
+        "ownerId": "library",
+        "ownerDisplayName": "Neablis",
+        "name": "3 days in Nairobi: Maasai Market, Kazuri beads & Karen craft shops",
+        "cities": [
+          "Banana Hill",
+          "Nairobi"
+        ],
+        "matchedCities": [],
+        "stopCount": 16,
+        "dayCount": 3,
+        "window": null,
+        "preview": [
+          {
+            "title": "Banana Hill Art Gallery",
+            "start": "10:00"
+          },
+          {
+            "title": "Spinners Web Kenya",
+            "start": "12:15"
+          },
+          {
+            "title": "Amani ya Juu",
+            "start": "14:30"
+          },
+          {
+            "title": "Maasai Market at Village Market",
+            "start": "16:15"
+          },
+          {
+            "title": "Kitengela Glass at Village Market",
+            "start": "17:45"
+          }
+        ],
+        "totalCost": null,
+        "adds": 0,
+        "rating": null,
+        "reviewCount": 0,
+        "visibility": "public",
+        "authorKind": "human",
+        "isMine": false,
+        "cover": null,
+        "description": "Shopping & museums",
+        "tags": [
+          "shopping",
+          "meal",
+          "museum",
+          "tour",
+          "show"
         ],
         "namedTags": [],
         "linkedTags": []
