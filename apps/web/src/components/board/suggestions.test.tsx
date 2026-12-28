@@ -377,6 +377,25 @@ describe("what is not on the trip yet reads as a placeholder", () => {
   });
 });
 
+// KI-2026-10-05-h. Save would only close the form on a refusal, and take the words with it.
+it("keeps an open stop form up for somebody removed, saying so in it with Save held, until it is closed", async () => {
+  await mount("owner", () => []);
+  fireEvent.click(await screen.findByRole("button", { name: /^Edit Colosseum tour/ }));
+  const sheet = await screen.findByRole("dialog");
+  fireEvent.change(await within(sheet).findByLabelText("What or where"), { target: { value: "My words" } });
+
+  server.use(http.get("/api/trips/:tripId/events", () => HttpResponse.json({ error: "forbidden" }, { status: 403 })));
+  // On every retry: the listener attaches a tick after the board renders (KI-2026-09-22-e).
+  await waitFor(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(within(sheet).getByText(/nothing you change here will be saved/)).toBeTruthy();
+  });
+  expect((within(sheet).getByLabelText("What or where") as HTMLInputElement).value).toBe("My words");
+  expect(within(sheet).getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByRole("heading", { name: "You no longer have access to this trip" })).toBeTruthy();
+});
+
 describe("the suggestions chip", () => {
   // Both forms are in the DOM and CSS picks one at 768px (M39 D9): the phone's
   // bulb and count, the desktop's words. jsdom applies neither, so what is

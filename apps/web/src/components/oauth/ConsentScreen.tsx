@@ -124,8 +124,8 @@ export function ConsentScreen({
   const [elsewhere, setElsewhere] = useState<boolean | null>(null);
   const loopback = marking === "localhost-warning";
   const carried = loopback && (elsewhere ?? coarse);
-  // Where Allow would have gone, held on screen for the person to copy.
   const [denied, setDenied] = useState(false);
+  // Where Allow would have gone, held on screen for the person to copy.
   const [handedOver, setHandedOver] = useState<{ code: string; address: string } | null>(null);
 
   async function decide(decision: "allow" | "deny") {

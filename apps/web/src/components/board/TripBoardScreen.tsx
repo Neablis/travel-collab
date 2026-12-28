@@ -325,7 +325,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
   const headerReady = (abovePhone !== undefined || seed !== null) && coverSettled;
   // The board stays up, under a banner, while it holds words saved nowhere: a
   // suggester's draft, or a stop open in the editor.
-  const holdsWords = status === "ready" && ((draft?.count ?? 0) > 0 || editor.mode !== null);
+  const holdsWords = status === "ready" && ((draft?.count ?? 0) > 0 || (editor.mode !== null && boardMode !== "read"));
   const shutOut = accessLost && !holdsWords;
   const boardRenders = !shutOut && status === "ready" && trip !== null && activeTrip !== null && headerReady;
   // Settled, past the skeleton, on a screen with no Ask: the error, the
