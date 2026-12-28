@@ -1,8 +1,11 @@
 // **A tool answer is structured, and its text block stays** (the Dec 27, 2026
 // review's MCP item): a client that validates gets `structuredContent`
 // matching the advertised `outputSchema`; a model reading only `content`
-// gets the same JSON it always did. Errors carry the v1 envelope's code in
-// `structuredContent` too, so branching on a refusal is not text parsing.
+// gets the same JSON it always did. Errors carry no `structuredContent`:
+// the advertised `outputSchema` describes the success shape, and a strict
+// client (MCP Inspector, Dec 27 2026) validates error results against it
+// too, so an error envelope there fails validation instead of reaching
+// the model. The refusal's code stays in the text, where it always was.
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
@@ -47,20 +50,18 @@ describe("callTool structured results", () => {
     expect(result.content).toEqual([{ type: "text", text: JSON.stringify({ tripId: "t-1" }) }]);
   });
 
-  it("answers a refusal's code and details as structuredContent, text unchanged in shape", async () => {
+  it("answers a refusal as text alone, no structuredContent to fail outputSchema validation", async () => {
     const refusal = { error: { code: "insufficient-scope", message: "No.", details: { required: "trips:write" } } };
     const result = await callTool(fakeTool(refusal, 403), { tripId: "t-1" }, { ...caller });
     expect(result.isError).toBe(true);
-    expect(result.structuredContent).toEqual(refusal);
+    expect(result).not.toHaveProperty("structuredContent");
     expect(result.content).toEqual([{ type: "text", text: 'No. (insufficient-scope)\n{"required":"trips:write"}' }]);
   });
 
-  it("names a missing path parameter in structuredContent too", async () => {
+  it("names a missing path parameter in text alone, no structuredContent", async () => {
     const result = await callTool(fakeTool({ tripId: "t-1" }), {}, { ...caller });
     expect(result.isError).toBe(true);
-    expect(result.structuredContent).toEqual({
-      error: { code: "invalid-request", message: '"tripId" is required.' },
-    });
+    expect(result).not.toHaveProperty("structuredContent");
     expect(result.content).toEqual([{ type: "text", text: '"tripId" is required. (invalid-request)' }]);
   });
 });

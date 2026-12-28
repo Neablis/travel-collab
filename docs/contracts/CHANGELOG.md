@@ -20,6 +20,12 @@ Format:
 - Consumers updated: `apps/web` (`server/access/invitePreview.ts`, `server/public-api/route.ts`, `openapi.json`).
 - Breaking? no: an optional field and an optional header. `PreviewPlace` is strict, so an invite page opened before the deploy cannot read a trip holding an unconfirmed place until it reloads.
 
+## 2026-12-27 — MCP error results drop `structuredContent` (connector 1.1.1)
+- A tool error (`isError: true`) now answers its text block alone. 1.1.0 also carried v1's error envelope as `structuredContent: { error: { code, message, details? } }`; that cannot conform to the advertised `outputSchema`, which describes the success shape, and a strict client validates error results against it. MCP Inspector refused a bogus-id `get_trip` error with required-property validation errors (`-32602`) instead of showing the refusal. Success answers keep `structuredContent` beside the text, unchanged; every error text is byte-identical, code and 400 details included.
+- Why: the client walk owed by the 1.1.0 entry below, run Dec 27, 2026; the reviewer-flagged conformance risk was real.
+- Consumers updated: `apps/web` (`server/mcp/{dispatch,server}.ts` and their tests); `packages/contracts` is untouched and no v1 shape changes. The tool table is unchanged, so `MCP_TOOLS_FINGERPRINT` does not move; the version bump is a patch because no conforming caller could have depended on a field that failed its own schema.
+- Breaking? no for conforming callers: a client that read the error envelope from `structuredContent` loses it, and gains errors that validate. The code remains in the text.
+
 ## 2026-12-27 — OpenAPI names every operation and documents its errors (public API 2.17.0)
 - Every operation in `openapi.json` now carries a stable `operationId`, derived from its method and route (`listTrips`, `deleteTripShare`) with a declared override where the route noun would mislead (`searchPlaces`, `applyPlaybookToTrip`). A duplicate id fails generation.
 - The schema-less `4XX` on every operation is replaced by the statuses that operation can answer, each referencing a named `ApiError<status>` component: the `ApiError` envelope with `code` narrowed to the codes that status carries. Wrapper statuses (400, 401, 403, 429, 500, 503) are derived for all operations, 402 from a Premium scope, 404 from a named trip or path id, the in-flight 409 from `idempotent`; a handler's own 409/422 is declared in the new `errors` field beside the handler. 401 documents `WWW-Authenticate`, 429 and 503 `Retry-After`.
