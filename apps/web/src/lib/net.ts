@@ -206,10 +206,19 @@ const READ_METHODS = new Set(["GET", "HEAD"]);
 
 /**
  * The longest a read waits, body included. A weak signal can leave a request with no answer for
- * minutes, and a screen waiting on it draws placeholders all that time. Writes are not bounded: the
- * assistant streams and uploads are legitimately slow.
+ * minutes, and a screen waiting on it draws placeholders all that time.
  */
 const READ_WAIT_MS = 30_000;
+
+/**
+ * The longest a write that others wait behind may take, answer included: an optimistic one, one with a
+ * place in the queue, a board unit, or one sent off the device. Sent again it changes nothing twice: its
+ * route keeps the key it carries, or sets a plain value (which can still go over somebody's newer one,
+ * KI-2026-12-27-c). Long enough that the server is all but surely done with it before a later write
+ * goes past. No other write is bounded: the assistant streams and uploads are legitimately slow, and
+ * most other routes keep no key.
+ */
+const WRITE_WAIT_MS = 60_000;
 
 // Browsers resolve relative URLs against the page; Node's fetch (jsdom tests)
 // rejects them. Resolve explicitly against the window origin, falling back to
@@ -417,7 +426,10 @@ export function retryFailedSends(): void {
 export function discardStuckSends(): void {
   const gone = failed.filter((entry) => entry.discards !== undefined);
   setFailed(failed.filter((entry) => !gone.includes(entry)));
-  for (const entry of gone) pressed.delete(entry.stuck!);
+  for (const entry of gone) {
+    pressed.delete(entry.stuck!);
+    inLossOrder(() => dropLoss(entry.stuck!));
+  }
   void Promise.all(gone.map((entry) => outbox.drop(entry.stuck!))).then(() => replayOutbox());
 }
 
@@ -448,6 +460,8 @@ export function clearSendFailures(): void {
   queued.clear();
   unanswered.clear();
   pressed.clear();
+  recordedLosses.clear();
+  heldLosses.clear();
   setFailed([]);
 }
 
@@ -566,8 +580,6 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     );
   }
   if (options.keepalive !== undefined) init.keepalive = options.keepalive;
-  // Missing before iOS 16, where a read waits as long as the browser does.
-  if (!isWrite && init.signal === undefined && typeof AbortSignal.timeout === "function") init.signal = AbortSignal.timeout(READ_WAIT_MS);
   // The board's units carry the queue's own key (ADR-066), and `apiClient` mints one for a command sent outside it.
   if (isWrite && options.family !== "units") init.headers = withIdempotencyKey(init.headers);
   // `keepalive` set at all marks an unload flush, `false` one too large to outlive the page: neither is held.
@@ -623,8 +635,14 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
   let landed: boolean;
   try {
     if (turn?.before !== undefined) await turn.before;
+    // Counted from here, not from its place in the queue, and kept off `init`: a Retry gets its own.
+    const waitedOn = turn !== null || affects.length > 0 || options.family === "units" || options.replay === true;
+    const wait = !isWrite ? READ_WAIT_MS : waitedOn && options.keepalive === undefined ? WRITE_WAIT_MS : null;
+    // Missing before iOS 16, where a request waits as long as the browser does.
+    const bounded = wait !== null && init.signal === undefined && typeof AbortSignal.timeout === "function";
+    const sending = bounded ? { ...init, signal: AbortSignal.timeout(wait) } : init;
     // One argument where there is nothing to pass: a read before iOS 16, which gets no signal.
-    res = await (Object.keys(init).length > 0 ? fetch(apiUrl(path), init) : fetch(apiUrl(path)));
+    res = await (Object.keys(sending).length > 0 ? fetch(apiUrl(path), sending) : fetch(apiUrl(path)));
     // A retried DELETE answered 404: the first one committed and its answer was lost.
     landed = res.ok || (res.status === 404 && options.inOrder === true && method === "DELETE");
     // Settled before the scope closes, so the entries it clears are the ones the
@@ -775,7 +793,10 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     );
     if (res.ok) {
       const sent = await res.json().catch(() => null);
-      if (isUnitKey(entry.key)) unitLanded(entry.scope);
+      if (isUnitKey(entry.key)) {
+        inLossOrder(() => dropLoss(entry.key));
+        unitLanded(entry.scope);
+      }
       return { kind: "sent", body: sent };
     }
     // Signed out between the two, or too many requests: everything waits, as for no signal.
@@ -786,7 +807,10 @@ async function deliver(entry: OutboxEntry, rebased = false): Promise<Delivery> {
     }
     const data = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
     // A board unit that changes nothing is already there: it landed.
-    if (isUnitKey(entry.key) && data.code === "no-op") return { kind: "sent", body: null };
+    if (isUnitKey(entry.key) && data.code === "no-op") {
+      inLossOrder(() => dropLoss(entry.key));
+      return { kind: "sent", body: null };
+    }
     if (res.status === 409) {
       // A 409 with no code is the trip moving under the request: the route asks for another try.
       if (!movedUnder(entry, data.code)) return { kind: "retry", only: "key" };
@@ -882,9 +906,73 @@ export async function unitsAhead(tripId: string, unitId: string): Promise<boolea
   return left;
 }
 
+// The refused units whose record was written here, and of those the ones their board still shows with its
+// own Retry: said by it, not listed a second time.
+const recordedLosses = new Set<string>();
+const heldLosses = new Set<string>();
+// Changes to those records, in the order asked for: a Retry right after a refusal must not be written over.
+let lossWork: Promise<unknown> = Promise.resolve();
+
+function inLossOrder(work: () => Promise<unknown>): void {
+  lossWork = lossWork.then(work).catch(() => undefined);
+}
+
+function lossMessage(label: string | undefined, behind: number, reason: string): string {
+  const after = behind === 0 ? "" : ` (nor ${behind === 1 ? "the edit" : `the ${behind} edits`} made after it)`;
+  return `“${label ?? "An edit"}” was not saved${after}: ${reason}`;
+}
+
+/**
+ * Records on the device a unit the server refused, so a page that goes does not lose it in silence. Its
+ * board has it still, so the light does not list it until `leaveLosses`.
+ */
+export function holdLoss(
+  entry: Pick<OutboxEntry, "id" | "request" | "queuedAt" | "account" | "label">,
+  behind: number,
+  reason: string,
+): void {
+  const mark = () => {
+    recordedLosses.add(entry.id);
+    heldLosses.add(entry.id);
+  };
+  mark();
+  inLossOrder(async () => {
+    // Again: a removal asked for before this one may have unmarked it since.
+    mark();
+    if (entry.account === attachedAccount()) await outbox.keepLost(entry, lossMessage(entry.label, behind, reason));
+  });
+}
+
+/** Takes a unit's record away: it landed, or the person threw it away. The light stops saying it too. */
+async function dropLoss(id: string): Promise<void> {
+  await outbox.forgetLost(id);
+  recordedLosses.delete(id);
+  heldLosses.delete(id);
+  if (failed.some((f) => f.lost === id)) setFailed(failed.filter((f) => f.lost !== id));
+}
+
+/** As `dropLoss`, for a board whose unit is no longer unsaved. Nothing to do for one never refused. */
+export function forgetLoss(id: string): void {
+  if (recordedLosses.has(id)) inLossOrder(() => dropLoss(id));
+}
+
+/** The board of the units under `prefix` (or of the one unit it names) has gone: the light says what is still refused from here. */
+export function leaveLosses(prefix: string): void {
+  inLossOrder(async () => {
+    const left = [...heldLosses].filter((id) => id.startsWith(prefix));
+    for (const id of left) heldLosses.delete(id);
+    if (left.length > 0) await sayLost();
+  });
+}
+
 /** Lists the board units the device says were refused: the save light says what was lost, and its press lets it go. */
 async function sayLost(): Promise<void> {
-  const unsaid = (await outbox.losses()).filter((loss) => !failed.some((f) => f.lost === loss.id));
+  const losses = await outbox.losses();
+  // One retried and still waiting to be sent is not lost yet; its record goes when it lands.
+  const { pending } = outbox.getSnapshot();
+  const unsaid = losses.filter(
+    ({ id }) => !heldLosses.has(id) && !pending.includes(id) && !failed.some((f) => f.lost === id),
+  );
   if (unsaid.length === 0) return;
   setFailed([
     ...failed,
@@ -906,8 +994,9 @@ async function keepRefusal(entry: OutboxEntry, refused: Extract<Delivery, { kind
   // A board edit is not words to choose between, so it is no conflict record (ADR-100).
   if (isUnitKey(entry.key)) {
     if (entry.account !== attachedAccount()) return false;
-    const after = behind === 0 ? "" : ` (nor ${behind === 1 ? "the edit" : `the ${behind} edits`} made after it)`;
-    if (!(await outbox.keepLost(entry, `“${entry.label ?? "An edit"}” was not saved${after}: ${refused.message}`))) return false;
+    if (!(await outbox.keepLost(entry, lossMessage(entry.label, behind, refused.message)))) return false;
+    // An earlier refusal of it, heard by its board, is this same loss.
+    await dropLoss(entry.key).catch(() => undefined);
     await sayLost();
     return true;
   }

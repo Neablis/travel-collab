@@ -65,6 +65,62 @@ describe("send", () => {
     timeout.mockRestore();
   });
 
+  // KI-2026-12-22-a: one save that hung held every later one to the same cover, for as long as the tab lived.
+  it("gives up on a write that never answers, and sends what waited behind it", async () => {
+    const limits: { ms: number; ends: AbortController }[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const ends = new AbortController();
+      limits.push({ ms, ends });
+      return ends.signal;
+    });
+    const key = coverKeys.trip("hung");
+    const write = (position: number, part: string) =>
+      send({ path: "/api/c", method: "PATCH", body: JSON.stringify({ position }) }, { family: "cover", affects: [{ key, part }] });
+    const answers = () => fetchMock.mock.calls.map(([, init]) => init as RequestInit);
+    fetchMock.mockImplementationOnce(
+      (_url, init) => new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason as Error))),
+    );
+    fetchMock.mockImplementation(async () => new Response("{}"));
+    const hung = write(30, "a").catch((err: unknown) => networkError(err).error.status);
+    const behind = write(70, "a");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answers()).toHaveLength(1);
+    // The one behind has not started its own count.
+    expect(limits.map(({ ms }) => ms)).toEqual([60_000]);
+    limits[0]!.ends.abort(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
+    expect(await hung).toBe(0);
+    expect(getSendFailures()).toHaveLength(1);
+    expect((await behind).ok).toBe(true);
+    // The newer value landed, so the older one is not offered again over it.
+    expect(answers()).toHaveLength(2);
+    expect(getSendFailures()).toEqual([]);
+    timeout.mockRestore();
+  });
+
+  // A pasted cover link is not optimistic, and takes a place in the queue all the same.
+  it("gives up on a write that only supersedes a cached read", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock.mockImplementation(async () => new Response("{}"));
+    await send(
+      { path: "/api/c", method: "PUT" },
+      { family: "cover", optimistic: false, reason: OPT_OUT_REASON.COVER_LINK, supersedes: [{ key: coverKeys.trip("hung") }] },
+    );
+    expect(timeout.mock.calls).toEqual([[60_000]]);
+    timeout.mockRestore();
+  });
+
+  it("bounds a board unit and leaves an unload flush and an unkeyed write alone", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock.mockImplementation(async () => new Response("{}"));
+    const own = { optimistic: false, reason: OPT_OUT_REASON.OWN_QUEUE } as const;
+    await send({ path: "/api/a", method: "POST" }, { family: "units", ...own });
+    expect(timeout.mock.calls).toEqual([[60_000]]);
+    await send({ path: "/api/a", method: "POST" }, { family: "units", ...own, keepalive: true });
+    await send({ path: "/api/a", method: "POST" }, { family: "chat", ...own });
+    expect(timeout).toHaveBeenCalledTimes(1);
+    timeout.mockRestore();
+  });
+
   it("makes a unit wait when the browser's copy cannot say what is ahead of it", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("indexedDB", {

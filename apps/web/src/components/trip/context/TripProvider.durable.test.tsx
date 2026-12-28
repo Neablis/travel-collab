@@ -4,7 +4,7 @@ import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { historyFixture, tripDetailFixture } from "@tc/factories";
 import { makeTripHandlers } from "@/mocks/handlers";
-import { clearSendFailures } from "@/lib/net";
+import { clearSendFailures, getSendFailures, replayOutbox } from "@/lib/net";
 import * as device from "@/lib/offline/device";
 import { attachAccount, deviceStore, detachAccount } from "@/lib/offline/device";
 import { outbox } from "@/lib/offline/outbox";
@@ -94,6 +94,7 @@ function Probe() {
     <>
       <output>{`${boardMode} ${draft?.count ?? 0}`}</output>
       <button onClick={sync.retry}>retry</button>
+      <button onClick={() => draft?.discard()}>discard</button>
       <button
         onClick={() => {
           const dayId = crypto.randomUUID();
@@ -123,6 +124,24 @@ function held() {
   let answer!: (res: Response) => void;
   single = () => new Promise<Response>((resolve) => (answer = resolve));
   return (res: Response) => act(async () => answer(res));
+}
+
+/** The board is live, then turns out to be a suggester's at the next access read. */
+function demoteLater() {
+  // Unreadable at first, so the board is live (W21); read again when a replayed unit lands. Only the
+  // access read is the suggester's: the command routes stay this file's.
+  const access = makeTripHandlers(detail, { myRole: "suggester" }).filter((h) => String(h.info.header).endsWith("/access"));
+  server.use(...access);
+  server.use(http.get("/api/trips/:tripId/access", () => HttpResponse.error(), { once: true }));
+}
+/** A unit an earlier page left lands, which has the board read its trip and role again. */
+async function leaveBehindAndLand() {
+  await outbox.enqueue(
+    `unit:${tripId}:other`,
+    { path: `/api/trips/${tripId}/commands/batch`, method: "POST", headers: {}, body: JSON.stringify({ units: [{ key: "other", commands: [] }] }) },
+    { account: "acct", family: "units", scope: tripKeys.all(tripId) },
+  );
+  act(() => void window.dispatchEvent(new Event("online")));
 }
 
 describe("a board edit on its way", () => {
@@ -248,6 +267,148 @@ describe("a board edit on its way", () => {
     expect(await keptOrder()).toEqual(days);
   });
 
+  describe("refused while the board is up", () => {
+    const lost = async () => {
+      const rows = await Promise.all((await adapter.keys()).filter((key) => key.startsWith("lost:")).map((key) => adapter.get(key)));
+      return rows.map((row) => (row!.value as { message: string }).message);
+    };
+    const refuse = () => HttpResponse.json({ error: "Not a member of this trip.", code: "forbidden" }, { status: 403 });
+    /** A page opened again, or another screen: nothing in memory, the outbox read off the device. */
+    const said = async () => {
+      await act(async () => replayOutbox());
+      return getSendFailures().map((f) => f.message);
+    };
+
+    // KI-2026-12-24: held in memory only, a reload lost it with nothing said.
+    it("is recorded on the device with what waits behind it, and said once by the board", async () => {
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
+      await add();
+      await add();
+      await waitFor(async () => expect(await lost()).toEqual(["“Added Day 1” was not saved (nor the 2 edits made after it): Not a member of this trip."]));
+      // The board is saying it, with its Retry: the light does not list it a second time.
+      expect(await said()).toEqual([]);
+    });
+
+    it("is said by the light once the board has gone", async () => {
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      view.unmount();
+      await waitFor(() => expect(getSendFailures().map((f) => f.message)).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
+    });
+
+    it("is said when the refusal comes after the board has gone", async () => {
+      const answer = held();
+      const view = await board();
+      await add();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      view.unmount();
+      await answer(refuse());
+      await waitFor(() => expect(getSendFailures().map((f) => f.message)).toEqual(["“Added Day 1” was not saved: Not a member of this trip."]));
+    });
+
+    it("is said for each edit the server refuses after the board has gone, and leaves a new board's own to it", async () => {
+      const first = held();
+      const view = await board();
+      await add();
+      await add();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      view.unmount();
+      const second = held();
+      await first(HttpResponse.json(outcome as unknown as JsonBodyType));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      await second(refuse());
+      await waitFor(() => expect(getSendFailures()).toHaveLength(1));
+      await settle();
+      expect(await lost()).toHaveLength(2);
+      expect(getSendFailures()).toHaveLength(1);
+    });
+
+    it("is not said while a Retry waits on the device, and goes when the outbox lands it", async () => {
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      single = () => HttpResponse.error();
+      batchDown = true;
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      view.unmount();
+      await waitFor(() => expect(writes.length).toBeGreaterThan(2));
+      await settle();
+      expect(await lost()).toHaveLength(1);
+      expect(getSendFailures().filter((f) => f.message.includes("Not a member"))).toEqual([]);
+      batchDown = false;
+      await act(async () => replayOutbox());
+      await waitFor(async () => expect(await lost()).toEqual([]));
+      expect(getSendFailures()).toEqual([]);
+    });
+
+    it("is recorded once the account is known, when it was refused before", async () => {
+      detachAccount();
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      await settle();
+      expect(await lost()).toEqual([]);
+      await act(async () => attachAccount("acct", (key) => openDeviceStore(key, adapter)));
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+    });
+
+    it("stays while a Retry the device could not keep has no answer, and goes once it lands", async () => {
+      single = refuse;
+      await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      const put = adapter.put;
+      adapter.put = async (entry, account) => (entry.key.startsWith("outbox:") ? false : put(entry, account));
+      const answer = held();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      expect(await keptUnits()).toEqual([]);
+      expect(await lost()).toHaveLength(1);
+      await answer(HttpResponse.json(outcome as unknown as JsonBodyType));
+      await waitFor(async () => expect(await lost()).toEqual([]));
+    });
+
+    it("goes when the edit is thrown away, a draft by then", async () => {
+      demoteLater();
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      await leaveBehindAndLand();
+      await waitFor(() => expect(screen.getByRole("status").textContent).toBe("suggest 1"));
+      await add();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "discard" })));
+      view.unmount();
+      expect(await said()).toEqual([]);
+      expect(await lost()).toEqual([]);
+    });
+
+    it("is forgotten when Retry sends it", async () => {
+      single = refuse;
+      const view = await board();
+      await add();
+      await waitFor(async () => expect(await lost()).toHaveLength(1));
+      single = () => HttpResponse.json(outcome as unknown as JsonBodyType);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "retry" })));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      await waitFor(async () => expect(await lost()).toEqual([]));
+      view.unmount();
+      expect(await said()).toEqual([]);
+    });
+  });
+
   it("keeps an edit made before the copy attached, ahead of the ones made after", async () => {
     detachAccount();
     held();
@@ -285,21 +446,12 @@ describe("a board edit on its way", () => {
   });
 
   it("drops what was kept when the role turns out to be a suggester's", async () => {
-    // Unreadable at first, so the board is live (W21); read again when a replayed unit lands. Only the
-    // access read is the suggester's: the command routes stay this file's.
-    const access = makeTripHandlers(detail, { myRole: "suggester" }).filter((h) => String(h.info.header).endsWith("/access"));
-    server.use(...access);
-    server.use(http.get("/api/trips/:tripId/access", () => HttpResponse.error(), { once: true }));
+    demoteLater();
     held();
     await board();
     await add();
     await waitFor(async () => expect(await keptUnits()).toHaveLength(1));
-    await outbox.enqueue(
-      `unit:${tripId}:other`,
-      { path: `/api/trips/${tripId}/commands/batch`, method: "POST", headers: {}, body: JSON.stringify({ units: [{ key: "other", commands: [] }] }) },
-      { account: "acct", family: "units", scope: tripKeys.all(tripId) },
-    );
-    act(() => void window.dispatchEvent(new Event("online")));
+    await leaveBehindAndLand();
     await waitFor(async () => expect(await keptUnits()).toEqual([]));
   });
 

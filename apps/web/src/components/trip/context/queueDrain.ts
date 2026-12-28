@@ -5,7 +5,7 @@ import {
   type BoardCommand,
   type CommandOutcome,
 } from "@/lib/apiClient";
-import { replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
+import { forgetLoss, holdLoss, leaveLosses, replayOutbox, unitsAhead, unitsUnseen } from "@/lib/net";
 import { attachedAccount } from "@/lib/offline/device";
 import { outbox, unitKey } from "@/lib/offline/outbox";
 import { keepsUnsent } from "@/lib/offline/rules";
@@ -27,6 +27,13 @@ export function sendUnit(tripId: string, unit: PendingUnit): Promise<ApiResult<C
     : sendTripUnits(tripId, [{ key: unit.id, commands: unit.commands }]);
 }
 
+const batchRequest = (tripId: string, unit: PendingUnit) => ({
+  path: `/api/trips/${tripId}/commands/batch`,
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ units: [{ key: unit.id, commands: unit.commands }] }),
+});
+
 /**
  * Keeps a unit on the device until the server answers it (ADR-100 decision 1), as the request the
  * outbox will send if this page never gets that answer. With no device copy it does nothing, nor
@@ -38,12 +45,7 @@ export function keepUnit(tripId: string, unit: PendingUnit, madeBy: string | nul
   if (account === null || account !== madeBy || !keepsUnsent("units") || outbox.holds(key)) return;
   void outbox.keep(
     key,
-    {
-      path: `/api/trips/${tripId}/commands/batch`,
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ units: [{ key: unit.id, commands: unit.commands }] }),
-    },
+    batchRequest(tripId, unit),
     { account, family: "units", scope: tripKeys.all(tripId), group: unitKey(tripId, ""), label: unit.description },
   );
 }
@@ -57,8 +59,29 @@ export function keepUnits(tripId: string, units: readonly PendingUnit[], madeBy:
   const first = units.findIndex((unit) => !outbox.holds(unitKey(tripId, unit.id)));
   if (first === -1) return;
   const rest = units.slice(first);
-  dropKeptUnits(tripId, rest);
+  for (const unit of rest) void outbox.drop(unitKey(tripId, unit.id));
   for (const unit of rest) keepUnit(tripId, unit, madeBy);
+}
+
+/** The refusal a board on screen is showing: the unit refused, which stays at the head of its queue. */
+export type RefusedHead = { unit: PendingUnit; reason: string; at: number };
+
+/** Says on the device what was refused and how many edits wait behind it (KI-2026-12-24). Asked again as more are made. */
+export function recordRefusal(tripId: string, { unit, reason, at }: RefusedHead, behind: number, madeBy: string | null): void {
+  const entry = { id: unitKey(tripId, unit.id), request: batchRequest(tripId, unit), queuedAt: at, label: unit.description };
+  if (madeBy !== null) holdLoss({ ...entry, account: madeBy }, behind, reason);
+}
+
+/** The board has gone: the save light says what it was refused. */
+export function leaveRefusals(tripId: string): void {
+  leaveLosses(unitKey(tripId, ""));
+}
+
+/** A refusal with no board left to show it. */
+export function sayRefused(tripId: string, unit: PendingUnit, reason: string, madeBy: string | null): void {
+  recordRefusal(tripId, { unit, reason, at: Date.now() }, 0, madeBy);
+  // This one alone: a board opened again meanwhile may be showing another.
+  leaveLosses(unitKey(tripId, unit.id));
 }
 
 /** Whether a unit must not be sent from here: an earlier one of its trip waits with no sender. */
@@ -66,9 +89,16 @@ export function behindStranded(tripId: string, unit: PendingUnit): boolean {
   return unitsUnseen(tripId) || outbox.strandedAhead(tripId, unitKey(tripId, unit.id));
 }
 
-/** Takes units' kept copies away: the server answered them, or they were undone. */
+/**
+ * Takes units off the device: the server answered them, or they were undone. The record of an earlier
+ * refusal goes too; for a new refusal, record it after this.
+ */
 export function dropKeptUnits(tripId: string, units: readonly PendingUnit[]): void {
-  for (const unit of units) void outbox.drop(unitKey(tripId, unit.id));
+  for (const unit of units) {
+    const key = unitKey(tripId, unit.id);
+    void outbox.drop(key);
+    forgetLoss(key);
+  }
 }
 
 /** This page stops sending these units: the outbox's replay sends the kept ones. */
@@ -191,6 +221,7 @@ export function drainAfter(
   tripId: string,
   inFlight: { send: Promise<unknown>; unit: PendingUnit | null } | null,
   units: readonly PendingUnit[],
+  madeBy: string | null = attachedAccount(),
 ): Promise<void> {
   const scope = tripKeys.all(tripId);
   beginWrite(scope);
@@ -222,8 +253,10 @@ export function drainAfter(
           // `sendUnit` resolves rather than rejects (apiClient's invariant); the
           // catch keeps one bad unit from ending the drain if that ever breaks.
           const result = await sendUnit(tripId, unit).catch(() => null);
-          if (result !== null && answered(result)) dropKeptUnits(tripId, [unit]);
-          else if (outbox.holds(unitKey(tripId, unit.id))) {
+          if (result !== null && answered(result)) {
+            dropKeptUnits(tripId, [unit]);
+            if (!result.ok && result.error.code !== "no-op") sayRefused(tripId, unit, result.error.message, madeBy);
+          } else if (outbox.holds(unitKey(tripId, unit.id))) {
             stranded = true;
             left.push(unit);
           }

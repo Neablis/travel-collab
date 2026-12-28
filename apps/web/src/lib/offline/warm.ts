@@ -8,7 +8,7 @@ import { checkSaved } from "@/lib/offline/readiness";
 import { offlineStatus, readSavedRecord, writeSavedRecord, type Missing, type SavedRecord } from "@/lib/offline/status";
 import type { DeviceStore } from "@/lib/offline/store";
 import { fetchPages, fetchPageView, type PageView } from "@/lib/pagesClient";
-import { cachedRead, DEDUPE, isAttachedDeviceStore, isTripRefused, readsSettled } from "@/lib/queryCache";
+import { cachedRead, DEDUPE, inDeviceOrder, isAttachedDeviceStore, isTripRefused, readsSettled } from "@/lib/queryCache";
 import { accountKeys, tripKeys } from "@/lib/queryKeys";
 import { localTodayIso } from "@/lib/today";
 
@@ -130,21 +130,25 @@ async function warmOnce(tripId: string, device: DeviceStore, { store }: WarmOpti
       inMemory,
       keepWith: async (value) => {
         if (written.has(key) || state.abort !== null) return;
-        // A screen's read can be refused while this one is out, or an older answer still be in memory.
-        if (isTripRefused(tripId) || policyFor(key)?.gone?.(value)) {
-          state.abort = new Refused();
-          return;
-        }
-        if (!stillAttached()) {
-          state.abort = new Detached();
-          return;
-        }
-        try {
-          // Not written (another account's copy now) leaves the copy partial.
-          if (await device.write(key, value)) written.add(key);
-        } catch {
-          state.abort = new DeviceRefused();
-        }
+        // Behind the changes a screen has already asked of the copy, or an older one still waiting lands over this.
+        await inDeviceOrder(tripId, async () => {
+          // Asked once its turn has come: a refusal or a sign-out can overtake the read, or the wait. An
+          // older answer can also still be in memory.
+          if (isTripRefused(tripId) || policyFor(key)?.gone?.(value)) {
+            state.abort = new Refused();
+            return;
+          }
+          if (!stillAttached()) {
+            state.abort = new Detached();
+            return;
+          }
+          try {
+            // Not written (another account's copy now) leaves the copy partial.
+            if (await device.write(key, value)) written.add(key);
+          } catch {
+            state.abort = new DeviceRefused();
+          }
+        });
       },
     });
     // A 403 on any key, or a 404 on a key that speaks for the whole trip, is the trip gone.
@@ -244,7 +248,8 @@ async function keepOnce(device: DeviceStore, options: WarmOptions): Promise<void
   await readsSettled();
   const list = await cachedRead(accountKeys.trips, () => fetchTrips(), {
     authoritative: true,
-    keepWith: async (value) => void (await device.write(accountKeys.trips, value).catch(() => false)),
+    keepWith: (value) =>
+      inDeviceOrder(null, async () => void (attached() && (await device.write(accountKeys.trips, value).catch(() => false)))),
   });
   // `onLine` is true on a weak signal and behind a captive portal.
   if (!list.ok) return recheck();
