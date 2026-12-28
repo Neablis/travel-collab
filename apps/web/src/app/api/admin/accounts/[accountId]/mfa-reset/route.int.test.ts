@@ -16,7 +16,7 @@ import type { Email } from "@/server/email/send";
 import { mfaStateFor } from "@/server/mfa/state";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 // The mail provider is the only other thing replaced: what the account is told

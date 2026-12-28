@@ -12,15 +12,15 @@
 // `trips:write` (ADR-045 rule 4).
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
 import { connectForTest } from "@/server/test-support/oauthConnection";
 import { oauthIssuer } from "@/server/oauth/metadata";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
-// The route handlers resolve a session through `@/server/auth` when no Bearer
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
+// The route handlers resolve a session through `@/server/identity/auth` when no Bearer
 // token is present; the real module loads next-auth, whose `next/server`
 // import fails under vitest in this pnpm layout. Every sibling suite mocks it
 // the same way, and every call here carries a Bearer token, so no session is

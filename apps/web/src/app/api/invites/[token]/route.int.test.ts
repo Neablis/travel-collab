@@ -4,8 +4,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddActivity, InviteLanding } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { tripDetails, users } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
-import { upsertUser } from "@/server/users";
+import { executeTripCommand } from "@/server/planning/commands";
+import { upsertUser } from "@/server/identity/users";
 import { acceptInvite, createInvite, revokeInvite } from "@/server/access/invites";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 
@@ -21,7 +21,7 @@ const CARA = `dev-landing-cara-${run}`;
 
 let currentUserId = "";
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

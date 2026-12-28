@@ -1,5 +1,5 @@
-import { auth } from "@/server/auth";
-import { cloneSharedTrip } from "@/server/cloneTrip";
+import { auth } from "@/server/identity/auth";
+import { cloneSharedTrip } from "@/server/planning/cloneTrip";
 
 const STATUS: Record<string, number> = { "not-found": 404, "share-unavailable": 410 };
 

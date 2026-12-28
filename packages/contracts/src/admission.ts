@@ -4,7 +4,7 @@ import { z } from "zod";
  * Why the invite gate refused an otherwise-valid sign-in (M11a link 6).
  *
  * A closed set, not a string, and that is the point. The code makes a round
- * trip through a URL the browser controls — `server/admission.ts` decides it,
+ * trip through a URL the browser controls — `server/identity/admission.ts` decides it,
  * `recordSignIn` returns `/signin?error=<code>`, and the sign-in screen reads
  * it back off `?error=`. Anything on that path is untrusted input by the time
  * it is read, so the reader `safeParse`s it against this enum rather than

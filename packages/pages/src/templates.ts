@@ -176,7 +176,7 @@ export interface TemplateSeed {
  * The placeholder ids an Overview's sibling links carried before they were
  * seed keys (until 2026-10-03), each with the seed it stood for. A reset on a
  * trip without the sibling stored one, and no page ever has these ids — the
- * `…f` block, beside the demo's `…e` page ids (`server/pages.ts`) — so
+ * `…f` block, beside the demo's `…e` page ids (`server/planning/pages.ts`) — so
  * `link.internal` reads one as the seed link it should have been.
  */
 export const LEGACY_PLACEHOLDER_SEEDS: Readonly<Record<string, string>> = {

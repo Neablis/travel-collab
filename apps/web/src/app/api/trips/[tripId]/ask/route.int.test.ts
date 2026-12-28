@@ -6,11 +6,11 @@ import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { endsStoppableTurn, registerStoppableTurn, stopTurn } from "@/server/ai/askStop";
 import { handleStopTurnRequest } from "@/server/ai/handleAskRequest";
-import { executeTripCommand } from "@/server/commands";
-import { executePageCommand } from "@/server/pageCommands";
-import { saveDay, setSavedDayVisibility } from "@/server/savedDays";
-import { getTripDetail } from "@/server/projections";
-import { getTripHistory } from "@/server/history";
+import { executeTripCommand } from "@/server/planning/commands";
+import { executePageCommand } from "@/server/planning/pageCommands";
+import { saveDay, setSavedDayVisibility } from "@/server/library/savedDays";
+import { getTripDetail } from "@/server/planning/projections";
+import { getTripHistory } from "@/server/planning/history";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, tripMemberships } from "@/server/db/schema";
 import { simulatedModel } from "@/server/ai/simulatedModel";
@@ -22,7 +22,7 @@ import { UNTRUSTED_DATA_RULE } from "@/server/assistant/prompt";
 import { tripDetailFactory } from "@tc/factories";
 import type { AskAnalyticsRecord } from "@/server/assistant/askAnalytics";
 import type { TurnLedger } from "@/server/assistant/ledger";
-import { readStreamHeadSeq } from "@/server/eventStore";
+import { readStreamHeadSeq } from "@/server/planning/eventStore";
 import { listSnapshots, saveSnapshot, SNAPSHOT_TRIP_MAX } from "@/server/snapshots/snapshots";
 import { listSuggestionChanges } from "@/server/suggestions/list";
 import { SUGGESTION_TRIP_PENDING_MAX } from "@/server/suggestions/shared";
@@ -51,7 +51,7 @@ const NOW_ASKER_ID = "ask-now-asker";
 
 let currentUserId = ACTOR_ID;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 
@@ -285,9 +285,9 @@ const UI_TOOL_NAMES: readonly string[] = ["ask_user", "show_options", "hand_off"
 const UI_NO_CARDS: readonly string[] = ["ask_user", "hand_off"];
 /** The propose half of a planning turn — what a page turn must not hold. */
 const WRITE_ONLY_NAMES = planningTools.filter((t) => t.effect === "propose").map((t) => t.name);
-const { getPage } = await import("@/server/pages");
-const { aiStepQuotas } = await import("@/server/quota");
-const { upsertUser, writePreferences } = await import("@/server/users");
+const { getPage } = await import("@/server/planning/pages");
+const { aiStepQuotas } = await import("@/server/entitlements/quota");
+const { upsertUser, writePreferences } = await import("@/server/identity/users");
 const { issueGrant } = await import("@/server/entitlements/grants");
 const { aiUsage, aiUsageSteps, aiUsageToolCalls } = await import("@/server/db/schema");
 const { eq } = await import("drizzle-orm");

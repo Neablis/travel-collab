@@ -144,7 +144,7 @@ expectClean(
 );
 
 expectRejectedBy(
-  await lintFixture("lint_wall_server_fixture", 'import "@/server/flags";\nexport default function Fixture() { return null; }\n'),
+  await lintFixture("lint_wall_server_fixture", 'import "@/server/platform/flags";\nexport default function Fixture() { return null; }\n'),
   "no-restricted-imports",
   "@/server/* import from UI correctly rejected",
 );
@@ -198,11 +198,11 @@ expectRejectedBy(
 const FIXTURE_BODY = "\nexport default function fixture() { return []; }\n";
 
 expectClean(
-  await lintFixture("sitemap_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
+  await lintFixture("sitemap_server", `import "@/server/library/playbooks";${FIXTURE_BODY}`, { file: "src/app/sitemap.ts" }),
   "sitemap.ts may import @/server/* (the exemption is open)",
 );
 expectClean(
-  await lintFixture("robots_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/robots.ts" }),
+  await lintFixture("robots_server", `import "@/server/library/playbooks";${FIXTURE_BODY}`, { file: "src/app/robots.ts" }),
   "robots.ts may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
@@ -216,7 +216,7 @@ expectRejectedBy(
   "sitemap.ts still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  await lintFixture("manifest_server", `import "@/server/playbooks";${FIXTURE_BODY}`, { file: "src/app/manifest.ts" }),
+  await lintFixture("manifest_server", `import "@/server/library/playbooks";${FIXTURE_BODY}`, { file: "src/app/manifest.ts" }),
   "no-restricted-imports",
   "a neighbouring metadata file (manifest.ts) gets no exemption",
 );
@@ -274,11 +274,11 @@ const PAGE_BODY = "\nexport default function Fixture() { return null; }\n";
 const DAY_PAGE = "src/app/playbooks/live/day/[savedDayId]/page.tsx";
 
 expectClean(
-  await lintFixture("playbooks_page_server", `import "@/server/playbooks";${PAGE_BODY}`, { file: DAY_PAGE }),
+  await lintFixture("playbooks_page_server", `import "@/server/library/playbooks";${PAGE_BODY}`, { file: DAY_PAGE }),
   "a playbooks page may import @/server/* (the exemption is open)",
 );
 expectClean(
-  await lintFixture("playbooks_root_page_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("playbooks_root_page_server", `import "@/server/library/playbooks";${PAGE_BODY}`, {
     file: "src/app/playbooks/live/(discover)/page.tsx",
   }),
   "the Discover page may import @/server/*",
@@ -294,21 +294,21 @@ expectRejectedBy(
   "a playbooks page still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  await lintFixture("playbooks_helper_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("playbooks_helper_server", `import "@/server/library/playbooks";${PAGE_BODY}`, {
     file: "src/app/playbooks/live/day/[savedDayId]/helper.tsx",
   }),
   "no-restricted-imports",
   "a non-page file beside a playbooks page gets no exemption",
 );
 expectRejectedBy(
-  await lintFixture("playbooks_layout_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("playbooks_layout_server", `import "@/server/library/playbooks";${PAGE_BODY}`, {
     file: "src/app/playbooks/[copy]/layout.tsx",
   }),
   "no-restricted-imports",
   "the cached copy's layout gets no exemption (it reads no session)",
 );
 expectRejectedBy(
-  await lintFixture("trips_page_server", `import "@/server/playbooks";${PAGE_BODY}`, {
+  await lintFixture("trips_page_server", `import "@/server/library/playbooks";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/page.tsx",
   }),
   "no-restricted-imports",
@@ -323,7 +323,7 @@ const APP_LAYOUT = "src/app/(app)/layout.tsx";
 const LIBRARY_LAYOUT = "src/app/playbooks/live/layout.tsx";
 
 expectClean(
-  await lintFixture("library_layout_server", `import "@/server/servedSession";${PAGE_BODY}`, { file: LIBRARY_LAYOUT }),
+  await lintFixture("library_layout_server", `import "@/server/identity/servedSession";${PAGE_BODY}`, { file: LIBRARY_LAYOUT }),
   "the library's live layout may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
@@ -357,7 +357,7 @@ expectRejectedBy(
 const TRIP_BOARD_PAGE = "src/app/(app)/trips/[tripId]/(board)/page.tsx";
 
 expectClean(
-  await lintFixture("trip_board_page_server", `import "@/server/tripFirstData";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
+  await lintFixture("trip_board_page_server", `import "@/server/planning/tripFirstData";${PAGE_BODY}`, { file: TRIP_BOARD_PAGE }),
   "the trip board page may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
@@ -371,21 +371,21 @@ expectRejectedBy(
   "the trip board page still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  await lintFixture("trip_board_helper_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
+  await lintFixture("trip_board_helper_server", `import "@/server/planning/tripFirstData";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/(board)/helper.tsx",
   }),
   "no-restricted-imports",
   "a non-page file beside the trip board page gets no exemption",
 );
 expectRejectedBy(
-  await lintFixture("trip_board_loading_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
+  await lintFixture("trip_board_loading_server", `import "@/server/planning/tripFirstData";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/(board)/loading.tsx",
   }),
   "no-restricted-imports",
   "the (board) group's loading.tsx gets no exemption",
 );
 expectRejectedBy(
-  await lintFixture("trip_notebook_page_server", `import "@/server/tripFirstData";${PAGE_BODY}`, {
+  await lintFixture("trip_notebook_page_server", `import "@/server/planning/tripFirstData";${PAGE_BODY}`, {
     file: "src/app/(app)/trips/[tripId]/pages/[pageId]/page.tsx",
   }),
   "no-restricted-imports",
@@ -398,7 +398,7 @@ expectRejectedBy(
 const HOME_PAGE = "src/app/(app)/home/page.tsx";
 
 expectClean(
-  await lintFixture("home_page_server", `import "@/server/listedTrips";${PAGE_BODY}`, { file: HOME_PAGE }),
+  await lintFixture("home_page_server", `import "@/server/planning/listedTrips";${PAGE_BODY}`, { file: HOME_PAGE }),
   "the (app) Home page may import @/server/* (the exemption is open)",
 );
 expectRejectedBy(
@@ -412,7 +412,7 @@ expectRejectedBy(
   "the (app) Home page still may not build an Auth.js instance",
 );
 expectRejectedBy(
-  await lintFixture("account_page_server", `import "@/server/listedTrips";${PAGE_BODY}`, {
+  await lintFixture("account_page_server", `import "@/server/planning/listedTrips";${PAGE_BODY}`, {
     file: "src/app/(app)/account/page.tsx",
   }),
   "no-restricted-imports",
@@ -589,9 +589,9 @@ expectRejectedBy(
 //
 // **The transitive fixtures below are the point of this block.** P1 shipped
 // this wall as a five-name denylist — `next/*`, `@/server/db/*`,
-// `@/server/pages`, `@/server/auth`, `@/server/pages-guard` — and lint passed
-// while `search_playbooks` reached Postgres through `@/server/playbooks` and
-// `insert_playbook_day` through `@/server/savedDays`, each of which imports
+// `@/server/planning/pages`, `@/server/identity/auth`, `@/server/planning/pages-guard` — and lint passed
+// while `search_playbooks` reached Postgres through `@/server/library/playbooks` and
+// `insert_playbook_day` through `@/server/library/savedDays`, each of which imports
 // `./db/client` one hop down. ESLint sees only direct imports, so a probe that
 // fixtures only the named modules proves nothing about the hop that actually
 // existed. The deny-by-default wall catches it by refusing the INTERMEDIATE
@@ -620,27 +620,27 @@ expectRejectedBy(
   "assistant kernel: a direct @/server/db import correctly rejected",
 );
 
-// The hop the denylist missed, half one: `@/server/playbooks` is not a database
+// The hop the denylist missed, half one: `@/server/library/playbooks` is not a database
 // module by name, and imports `./db/client` at line 17.
 expectRejectedBy(
   await lintFixture(
     "lint_wall_kernel_playbooks_fixture",
-    'import { discoverDays } from "@/server/playbooks";\nexport function forbidden() { return discoverDays; }\n',
+    'import { discoverDays } from "@/server/library/playbooks";\nexport function forbidden() { return discoverDays; }\n',
     { dir: "src/server/assistant", ext: "ts" },
   ),
   "no-restricted-imports",
   "assistant kernel: @/server/playbooks (Postgres one hop down) correctly rejected",
 );
 
-// Half two: `@/server/savedDays`, which imports `./db/client` at line 12.
+// Half two: `@/server/library/savedDays`, which imports `./db/client` at line 12.
 expectRejectedBy(
   await lintFixture(
     "lint_wall_kernel_saveddays_fixture",
-    'import { readableSavedDay } from "@/server/savedDays";\nexport function forbidden() { return readableSavedDay; }\n',
+    'import { readableSavedDay } from "@/server/library/savedDays";\nexport function forbidden() { return readableSavedDay; }\n',
     { dir: "src/server/assistant", ext: "ts" },
   ),
   "no-restricted-imports",
-  "assistant kernel: @/server/savedDays (Postgres one hop down) correctly rejected",
+  "assistant kernel: @/server/library/savedDays (Postgres one hop down) correctly rejected",
 );
 
 // The same module by its RELATIVE spelling, which `no-restricted-imports` does
@@ -650,11 +650,11 @@ expectRejectedBy(
 expectRejectedBy(
   await lintFixture(
     "lint_wall_kernel_relative_fixture",
-    'import { discoverDays } from "../playbooks";\nexport function forbidden() { return discoverDays; }\n',
+    'import { discoverDays } from "../library/playbooks";\nexport function forbidden() { return discoverDays; }\n',
     { dir: "src/server/assistant", ext: "ts" },
   ),
   "import/no-restricted-paths",
-  'assistant kernel: relative "../playbooks" correctly rejected',
+  'assistant kernel: relative "../library/playbooks" correctly rejected',
 );
 
 // The other half of every wall, and the one a deny-by-default rule gets wrong
@@ -779,8 +779,8 @@ for (const path of ["src/proxy.ts", "src/lib/authConfig.ts"]) {
     } else {
       console.log(`lint wall OK: ${path} still carries the gateway chokepoint wall`);
     }
-    if (!restrictedByPattern(patterns, "@/server/playbooks")) {
-      console.error(`LINT WALL BREACHED: ${path} does not restrict @/server/playbooks`);
+    if (!restrictedByPattern(patterns, "@/server/library/playbooks")) {
+      console.error(`LINT WALL BREACHED: ${path} does not restrict @/server/library/playbooks`);
       process.exitCode = 1;
     } else {
       console.log(`lint wall OK: ${path} restricts @/server outside the allowlist`);
@@ -816,8 +816,8 @@ for (const path of ["src/proxy.ts", "src/lib/authConfig.ts"]) {
     // `ai/askIntent`; `askAnalytics` moved inside the kernel, see the
     // allowlist's own comment in eslint.config.mjs.)
     for (const forbidden of [
-      "@/server/pages-guard",
-      "@/server/quota",
+      "@/server/planning/pages-guard",
+      "@/server/entitlements/quota",
       "@/server/ai/askIntent",
       "@/server/geocoding",
       "@/server/geocoding/locationiq",

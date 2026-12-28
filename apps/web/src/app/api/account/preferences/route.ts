@@ -1,8 +1,8 @@
 import { PreferencesResponse, UpdateUserPreferences } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { writePreferences } from "@/server/users";
+import { auth } from "@/server/identity/auth";
+import { writePreferences } from "@/server/identity/users";
 import { defaultColorFor } from "@/server/access/personaColors";
-import { readAccountPreferences } from "@/server/accountPreferences";
+import { readAccountPreferences } from "@/server/identity/accountPreferences";
 
 // The Identity module's only read/write surface outside the sign-in callback
 // (M17). Account scope, so there is no `requireUser()` here and no access seam

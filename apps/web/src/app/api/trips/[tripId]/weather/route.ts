@@ -3,7 +3,7 @@ import { requireTripAccess } from "@/server/access/trip-access";
 import { pgCacheStore } from "@/server/external/cache";
 import { getClimate, getForecast, type Forecast } from "@/server/external/weather";
 import { buildTripWeather } from "@/server/external/weather/tripWeather";
-import { consumeQuotaUnits, weatherQuota } from "@/server/quota";
+import { consumeQuotaUnits, weatherQuota } from "@/server/entitlements/quota";
 
 // The trip's weather (ADR-052 decision 3). Its own route for `globals`' reason:
 // only a notebook that shows weather pays for it, and the client asks only when

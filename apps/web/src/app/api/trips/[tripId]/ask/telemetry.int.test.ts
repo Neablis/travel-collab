@@ -22,7 +22,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Sentry from "@sentry/nextjs";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { simulatedModel } from "@/server/ai/simulatedModel";
 import { db } from "@/server/db/client";
 import { aiUsage, aiUsageSteps } from "@/server/db/schema";
@@ -30,7 +30,7 @@ import { eq } from "drizzle-orm";
 
 const ACTOR_ID = "ask-telemetry-owner";
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => ({ user: { id: ACTOR_ID } })),
 }));
 

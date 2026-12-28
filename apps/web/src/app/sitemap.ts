@@ -8,7 +8,7 @@ import {
   publishedPlaces,
   publishedTagPages,
   sitemapDays,
-} from "@/server/publicLibrary";
+} from "@/server/library/publicLibrary";
 
 // Read per request, not at build: the build has no database in CI. The reads
 // are cached for a day and cleared by a publish or an unpublish (ADR-063), so

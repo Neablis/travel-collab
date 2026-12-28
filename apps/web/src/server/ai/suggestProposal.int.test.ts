@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantProposal, BatchableCommand } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { listSnapshots } from "@/server/snapshots/snapshots";
 import { listSuggestionChanges } from "@/server/suggestions/list";
 
 // The access seam's module also holds the session-reading wrapper; nothing
 // here reads a session, and this keeps next-auth out of the run.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // `createSuggestion` made to throw on demand: a dropped connection mid-insert
 // is the case the snapshot cleanup exists for, and no input can cause one.

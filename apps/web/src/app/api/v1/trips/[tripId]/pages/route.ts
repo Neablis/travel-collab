@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CreatePageInput, Page, PageSummary, serializePageDoc } from "@tc/contracts";
-import { MAX_PAGE_BODY_BYTES, listPages } from "@/server/pages";
-import { executePageCommand } from "@/server/pageCommands";
+import { MAX_PAGE_BODY_BYTES, listPages } from "@/server/planning/pages";
+import { executePageCommand } from "@/server/planning/pageCommands";
 import { randomUUID } from "node:crypto";
 import { PublicApiError } from "@/server/public-api/commands";
 import { decodeKeyedCursor, keyedCursor, route } from "@/server/public-api/route";

@@ -1,6 +1,6 @@
 import { InviteLanding } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { readInviteLanding } from "@/server/inviteLanding";
+import { auth } from "@/server/identity/auth";
+import { readInviteLanding } from "@/server/access/inviteLanding";
 
 /**
  * `GET /api/invites/:token` — the invite landing's one read (M27 link 6).

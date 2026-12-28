@@ -11,13 +11,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TripEventsPage } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { tripPresence } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { grantMembership } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

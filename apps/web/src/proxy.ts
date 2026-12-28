@@ -22,7 +22,7 @@ import { SIGNUP_REF_COOKIE, normalizeSignupRef, signupRefCookieOptions } from "@
 //
 // M15 (ADR-024, superseding ADR-023): this builds its own lightweight
 // Auth.js instance from the shared proxy-safe config in `@/lib/authConfig`,
-// rather than importing `@/server/auth`'s live singleton. This is Auth.js
+// rather than importing `@/server/identity/auth`'s live singleton. This is Auth.js
 // v5's own documented split-config pattern for request interception (written
 // for Edge, which no longer applies here) — it depends on configuration
 // (data), not on the server's auth instance or any server internal, so it
@@ -62,7 +62,7 @@ const { auth } = NextAuth(authConfig);
 // a request matched only for its `?ref=` is answered before it (`proxy`).
 // `req.auth` is populated by the wrapper from the session JWT; no database
 // read happens here (this project uses JWT sessions with no adapter — see
-// server/auth.ts), so the check costs no round trip.
+// server/identity/auth.ts), so the check costs no round trip.
 //
 // It is built per request around the URL the server was asked for (`own`),
 // because the `req` Auth.js hands in may not carry it: with `AUTH_URL` set,
@@ -199,7 +199,7 @@ function route(req: NextAuthRequest, own: URL): NextResponse {
   // would otherwise serve a first-factor-only session the signed-in live copy. The
   // flag rides the token because this file cannot read the account (ADR-024), so
   // it is current as of the last sign-in or `update()`; the epoch, which
-  // `server/auth.ts` checks on every server-side `auth()`, is what revokes.
+  // `server/identity/auth.ts` checks on every server-side `auth()`, is what revokes.
   if ((req.auth as SessionWithMfa | null)?.mfaPending) {
     const back = encodeURIComponent(req.nextUrl.pathname + req.nextUrl.search);
     return NextResponse.redirect(new URL(`/signin/verify?callbackUrl=${back}`, req.nextUrl));
@@ -261,7 +261,7 @@ function route(req: NextAuthRequest, own: URL): NextResponse {
  * **Stores, never validates** — deliberately (ADR-024, and the milestone's own
  * trap list). This runs before every matched request with no database, so
  * whether the token names a pending invite is not a question asked here;
- * `server/admission.ts` owns that, reached from `recordSignIn`. Importing it
+ * `server/identity/admission.ts` owns that, reached from `recordSignIn`. Importing it
  * from this file would fail lint and would be wrong before it failed.
  *
  * `/invite` on its own and `/invite/<token>/anything-else` are both matched by

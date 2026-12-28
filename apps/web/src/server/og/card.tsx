@@ -7,7 +7,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { LIBRARY_CACHE_SECONDS } from "../libraryCache";
+import { LIBRARY_CACHE_SECONDS } from "../platform/libraryCache";
 import type { CardCopy } from "./copy";
 import { ogColors as c } from "./ogTokens.generated";
 

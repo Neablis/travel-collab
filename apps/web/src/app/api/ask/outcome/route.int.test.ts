@@ -12,7 +12,7 @@ const OTHER = "outcome-other";
 
 let currentUserId: string | null = ASKER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

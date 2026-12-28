@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JAPAN_SAVED_DAYS, STARTER_SAVED_DAYS } from "@tc/fixtures";
 import { db } from "@/server/db/client";
 import { savedDayAdds, savedDays } from "@/server/db/schema";
-import { deleteReview, putReview } from "@/server/reviews";
+import { deleteReview, putReview } from "@/server/library/reviews";
 import { reviewCounterDrift } from "@/server/test-support/reviewCounters";
 
 // The cities each fixture day covers, read off its stops by hand. The seeder
@@ -41,7 +41,7 @@ const EXPECTED_CITIES: Record<string, string[]> = {
 
 let currentUserId: string | null = `seed-caller-${randomUUID()}`;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

@@ -21,7 +21,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import type { PlanId } from "@tc/contracts";
 

@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { consumeQuota, linkPreviewQuota, memoryCounters, quotaRefusal, registrationAddress } from "../quota";
+import { consumeQuota, linkPreviewQuota, memoryCounters, quotaRefusal, registrationAddress } from "../entitlements/quota";
 
 // The rate limit on the four `/api/og/**` routes (Mitchell, 2026-09-27).
 //

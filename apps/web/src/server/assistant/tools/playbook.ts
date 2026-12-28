@@ -19,7 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Money, type AssistantProposal } from "@tc/contracts";
-import { hasAtLeast } from "@/server/accessPolicy";
+import { hasAtLeast } from "@/server/platform/accessPolicy";
 import { defineTool } from "@/server/assistant/defineTool";
 import { untrusted, untrustedAll } from "@/server/assistant/prompt";
 import type { PlaybookPageReads } from "@/server/assistant/deps";

@@ -1,4 +1,4 @@
-import { LIBRARY_TAG, cacheTagHeader } from "@/server/libraryCache";
+import { LIBRARY_TAG, cacheTagHeader } from "@/server/platform/libraryCache";
 import { PLAYBOOK_CACHE_CONTROL, renderCard } from "@/server/og/card";
 import { playbookCountryCopy } from "@/server/og/copy";
 import { limitLinkPreview } from "@/server/og/limit";

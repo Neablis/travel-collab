@@ -6,7 +6,7 @@ import { db } from "@/server/db/client";
 import { agentFeedback, oauthClientBlocks, oauthClients } from "@/server/db/schema";
 import { clientIp } from "@/server/og/limit";
 import { limitedResponse } from "@/server/poppy/sessions";
-import { agentFeedbackIpQuota, agentFeedbackQuota, consumeQuota, envCeiling } from "@/server/quota";
+import { agentFeedbackIpQuota, agentFeedbackQuota, consumeQuota, envCeiling } from "@/server/entitlements/quota";
 
 // **Feedback from Personal Agents** (Poppy 9.3, ADR-089 decision 11): what an
 // agent could not do here, in its own words. **The text is data, never a

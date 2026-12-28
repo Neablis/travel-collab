@@ -3,7 +3,7 @@ import { and, count, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import { CHAT_MESSAGE_MAX, type ChatLink, type ChatMessage, type PostChatMessage, type TripDetail, type TripRole } from "@tc/contracts";
 import { db, type Queryable } from "../db/client";
 import { pages, tripChatReads, tripMessages } from "../db/schema";
-import { isUuid } from "../ids";
+import { isUuid } from "../platform/ids";
 import { bumpChatRev } from "./rev";
 
 // The Chat module's store (ADR-073): ordinary CRUD on `trip_messages`, never an

@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commandsFor } from "@tc/factories";
 import { ActivityTag, type TripCommand } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
-import { getTripDetail, listTripSummaries } from "@/server/projections";
+import { executeTripCommand } from "@/server/planning/commands";
+import { getTripDetail, listTripSummaries } from "@/server/planning/projections";
 
 // Unique per run, not the fixed "user-1"/"user-2" these used to be (KI-57).
 //
@@ -26,7 +26,7 @@ const OUTSIDER_ID = `outsider-${RUN}`;
 
 let currentUserId: string | null = ACTOR_ID;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

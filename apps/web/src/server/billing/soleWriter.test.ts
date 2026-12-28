@@ -91,7 +91,7 @@ describe("only the webhook writes what an account pays for", () => {
     "server/billing/webhook.ts",
     // `upsertUser` — insert-only for these columns, which is itself asserted by
     // `resolver.int.test.ts`'s "keeps its plan when it signs in again".
-    "server/users.ts",
+    "server/identity/users.ts",
     // The operator console GRANTS, which is a different table entirely; this
     // entry is here so that the day it starts writing a held plan, the change
     // is deliberate.

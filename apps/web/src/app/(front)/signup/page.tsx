@@ -55,7 +55,7 @@ export async function generateMetadata({
 // to *store* a string, exactly as `proxy.ts` does for a trip-invite token
 // (it stores; it never validates). A route handler would be a second public
 // endpoint and a second thing to test for behaviour this page already owns.
-// Validation stays where the milestone puts it, in `server/admission.ts`,
+// Validation stays where the milestone puts it, in `server/identity/admission.ts`,
 // reached from `recordSignIn`. This is the repo's first Server Action.
 //
 // `code` is untrusted — a Server Action is a public POST endpoint — so it is

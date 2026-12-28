@@ -1,5 +1,5 @@
-import { publicLibraryReader } from "@/server/publicLibraryLimit";
-import { withDeprecatedDiscoverAlias } from "@/server/playbookWireAliases";
+import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
+import { withDeprecatedDiscoverAlias } from "@/server/library/playbookWireAliases";
 import {
   BudgetBand,
   LengthBand,
@@ -11,7 +11,7 @@ import {
   TagFilter,
   YoursVisibility,
 } from "@/lib/playbooks";
-import { discoverFor } from "@/server/playbooks";
+import { discoverFor } from "@/server/library/playbooks";
 
 export const runtime = "nodejs";
 

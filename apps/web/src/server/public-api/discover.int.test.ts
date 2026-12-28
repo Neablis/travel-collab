@@ -8,15 +8,15 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import type { SavedDay } from "@tc/contracts";
 import type { DiscoverDay, DiscoverSort } from "@/lib/playbooks";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
 import { db } from "@/server/db/client";
 import { savedDayRanks, savedDays, users } from "@/server/db/schema";
-import { discoverDays, discoverPage, publishedDaysPage } from "@/server/playbooks";
+import { discoverDays, discoverPage, publishedDaysPage } from "@/server/library/playbooks";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const { POST: CREATE } = await import("@/app/api/v1/playbooks/route");
 const { PATCH } = await import("@/app/api/v1/playbooks/[playbookId]/route");

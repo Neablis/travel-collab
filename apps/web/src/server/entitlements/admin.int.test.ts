@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { entitlementGrants, events, subscriptions, users } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
-import { upsertUser } from "@/server/users";
+import { executeTripCommand } from "@/server/planning/commands";
+import { upsertUser } from "@/server/identity/users";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { recordTurnLedger } from "./usage";
 import { activeGrantHolders, allGrantsFor, issueGrant, offerTrial } from "./grants";
@@ -27,7 +27,7 @@ import {
 import { PLAN_VERSIONS, livePlanVersion, versionsOf } from "./planVersions";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

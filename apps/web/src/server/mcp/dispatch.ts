@@ -1,11 +1,11 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { ApiScope } from "@tc/contracts";
 import { tripAccessFor } from "@/server/access/trip-access";
-import { getTripHistory } from "@/server/history";
+import { getTripHistory } from "@/server/planning/history";
 import { runInMcpDispatch } from "@/server/oauth/dispatchContext";
 import { forgetKey, REPLAYED_HEADER, requestHash } from "@/server/public-api/idempotency";
 import { DECLARED, NO_SUCH_TRIP, SERVER_FAILED, type DeclaredHandler } from "@/server/public-api/route";
-import { readableSavedDay } from "@/server/savedDays";
+import { readableSavedDay } from "@/server/library/savedDays";
 import { pathParams, type McpTool } from "./tools";
 
 // **One tool call is one v1 request, in process** (ADR-083 §8, M55 D2). The

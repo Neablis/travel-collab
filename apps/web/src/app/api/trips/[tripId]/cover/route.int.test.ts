@@ -3,15 +3,15 @@ import { eq, like, sql } from "drizzle-orm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoverSearchResponse, TripCoverResponse, TripSummary, type CoverCandidate } from "@tc/contracts";
 import { grantMembership } from "@/server/access/members";
-import { executeTripCommand } from "@/server/commands";
-import { serverConfig } from "@/server/config";
+import { executeTripCommand } from "@/server/planning/commands";
+import { serverConfig } from "@/server/platform/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, tripCovers } from "@/server/db/schema";
 import { fetchRemoteImage } from "@/server/external/remoteImage/fetchImage";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { offlineCoverPhotos } from "@/server/external/unsplash/offline";
-import { rebuildProjections } from "@/server/projections";
-import { setTripCoverPosition } from "@/server/tripCovers";
+import { rebuildProjections } from "@/server/planning/projections";
+import { setTripCoverPosition } from "@/server/library/tripCovers";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 
 // M37 part 3's gate boxes, against real Postgres and the offline cover source
@@ -35,7 +35,7 @@ async function settle(): Promise<void> {
 }
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

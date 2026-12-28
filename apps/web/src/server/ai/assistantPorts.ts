@@ -3,7 +3,7 @@
 // **This file exists because the import wall could not be true without it.**
 // The wall ADR-043 first specified named five forbidden modules, and lint
 // agreed the kernel was clean while `search_playbooks` reached Postgres through
-// `@/server/playbooks` and `insert_playbook_day` through `@/server/savedDays` —
+// `@/server/library/playbooks` and `insert_playbook_day` through `@/server/library/savedDays` —
 // both of which import `./db/client` one hop down, which ESLint does not
 // follow. The wall is now deny-by-default over `@/server/**` with an
 // allowlist, so those two imports are refused at the kernel's edge, and these
@@ -25,20 +25,20 @@
 // `tools/places.ts`.
 import type { TripDetail } from "@tc/contracts";
 import { db } from "@/server/db/client";
-import { getTripDetails, listTripSummariesVisibleTo } from "@/server/projections";
+import { getTripDetails, listTripSummariesVisibleTo } from "@/server/planning/projections";
 import { withEffectiveMembersByTrip, withProfiles } from "@/server/access/members";
 import { recentMessages } from "@/server/chat/messages";
 import { displayNameFor } from "@/lib/displayName";
-import { discoverDays, publicNamesOf } from "@/server/playbooks";
-import { discoverFor } from "@/server/publicLibrary";
-import { placePageDays } from "@/server/placePage";
-import { tagPageDays } from "@/server/tagPage";
+import { discoverDays, publicNamesOf } from "@/server/library/playbooks";
+import { discoverFor } from "@/server/library/publicLibrary";
+import { placePageDays } from "@/server/library/placePage";
+import { tagPageDays } from "@/server/library/tagPage";
 import type { DiscoverDay } from "@/lib/playbooks";
 import type { PlaybookPage } from "@/server/assistant/context";
-import { readableSavedDay } from "@/server/savedDays";
-import { listPageEntries } from "@/server/pages";
+import { readableSavedDay } from "@/server/library/savedDays";
+import { listPageEntries } from "@/server/planning/pages";
 import { getGeocoder } from "@/server/geocoding";
-import { consumeQuota, geocodeQuota } from "@/server/quota";
+import { consumeQuota, geocodeQuota } from "@/server/entitlements/quota";
 import { MIN_INTERVAL_MS } from "@/server/ai/rateLimit";
 import { PLACE_CANDIDATES_PER_QUERY } from "@/server/assistant/tools/places";
 import type {

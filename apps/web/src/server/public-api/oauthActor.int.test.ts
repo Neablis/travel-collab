@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { oauthTokens } from "@/server/db/schema";
 import { allGrantsFor, issueGrant, revokeGrant } from "@/server/entitlements/grants";
@@ -15,9 +15,9 @@ import { grantOf } from "@/server/oauth/grants";
 import { oauthIssuer } from "@/server/oauth/metadata";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
 import { connectForTest as connect } from "@/server/test-support/oauthConnection";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const { GET: ACCOUNT } = await import("@/app/api/v1/account/route");
 const { POST: CREATE_TRIP } = await import("@/app/api/v1/trips/route");

@@ -1,11 +1,11 @@
 import { SetCoverPositionBody, TripCoverResponse } from "@tc/contracts";
 import { requireSavedDayAuthor } from "@/server/access/saved-day-access";
-import { coverPick } from "@/server/coverRoutes";
+import { coverPick } from "@/server/public-api/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
-import { publicLibraryReader } from "@/server/publicLibraryLimit";
-import { readBody } from "@/server/readBody";
-import { clearSavedDayCover, getSavedDayCover, setSavedDayCover, setSavedDayCoverFromUrl, setSavedDayCoverPosition } from "@/server/savedDayCovers";
-import { readableSavedDay } from "@/server/savedDays";
+import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
+import { readBody } from "@/server/platform/readBody";
+import { clearSavedDayCover, getSavedDayCover, setSavedDayCover, setSavedDayCoverFromUrl, setSavedDayCoverPosition } from "@/server/library/savedDayCovers";
+import { readableSavedDay } from "@/server/library/savedDays";
 
 // A playbook day's cover photo (M37 part 5): Community CRUD on
 // `saved_day_covers`, `trips/[tripId]/cover`'s shape with the author in the

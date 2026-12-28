@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { can } from "./capability";
 import {
   TRIAL_DAYS,

@@ -18,7 +18,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { aiUsage, entitlementGrants, subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { activeGrantHolders, issueGrant } from "@/server/entitlements/grants";
 import { costPerAccount } from "@/server/entitlements/usage";
 import {

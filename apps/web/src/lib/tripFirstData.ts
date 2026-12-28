@@ -15,11 +15,11 @@ import { coverKeys, tripKeys } from "@/lib/queryKeys";
 // **The trip page's first reads, sent with the page** (`docs/candidates.md`,
 // "The trip page renders its first data on the server"). The board used to
 // draw its header skeleton until hydration and then chain the reads below
-// from the browser; the page now reads them in-process (`server/tripFirstData.ts`)
+// from the browser; the page now reads them in-process (`server/planning/tripFirstData.ts`)
 // and the board's first render is the board.
 //
 // Each field is the BODY its GET route answers, built by the same view builder
-// (`server/tripViews.ts`), so what the page sends and what a later fetch
+// (`server/planning/tripViews.ts`), so what the page sends and what a later fetch
 // receives cannot drift. The client decodes them here with the decoders the
 // fetch helpers use.
 

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { acceptInvite, createInvite } from "@/server/access/invites";
 import { createShare } from "@/server/access/shares";
 import { createPageShare } from "@/server/access/pageShares";
-import { executePageCommand } from "@/server/pageCommands";
+import { executePageCommand } from "@/server/planning/pageCommands";
 import { newPageDoc } from "@tc/contracts";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 
@@ -15,7 +15,7 @@ const STRANGER = "shares-route-stranger";
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

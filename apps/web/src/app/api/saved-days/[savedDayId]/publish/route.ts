@@ -1,6 +1,6 @@
 import { SavedDay, SavedDayVisibility } from "@tc/contracts";
-import { auth } from "@/server/auth";
-import { setSavedDayVisibility } from "@/server/savedDays";
+import { auth } from "@/server/identity/auth";
+import { setSavedDayVisibility } from "@/server/library/savedDays";
 
 // Publishing, and taking it back (M11b link 3).
 //

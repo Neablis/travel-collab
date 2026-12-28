@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TripEventsPage } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
-import { appendToStream } from "@/server/eventStore";
+import { executeTripCommand } from "@/server/planning/commands";
+import { appendToStream } from "@/server/planning/eventStore";
 import { db } from "@/server/db/client";
-import { MAX_EVENTS_PER_POLL } from "@/server/broadcast";
+import { MAX_EVENTS_PER_POLL } from "@/server/planning/broadcast";
 import { createInvite, acceptInvite } from "@/server/access/invites";
 import { grantMembership } from "@/server/access/members";
 import { createSuggestion } from "@/server/suggestions/create";
@@ -17,7 +17,7 @@ const STRANGER = "events-stranger";
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

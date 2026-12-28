@@ -8,7 +8,7 @@
 // half is `PlanSection.test.tsx`; this is the half that has to carry the data.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "./grants";
 import { accountPlanView } from "./accountPlan";
 

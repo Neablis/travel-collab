@@ -1,6 +1,6 @@
 import type { ApiScope, TripDetail } from "@tc/contracts";
 import { turnNowOf } from "@/server/assistant/context";
-import { buildTripGlobals } from "@/server/tripGlobals";
+import { buildTripGlobals } from "@/server/platform/tripGlobals";
 import { actorHasScope, type Actor } from "./actor";
 import { PublicApiError } from "./commands";
 import { NO_SUCH_TRIP } from "./route";

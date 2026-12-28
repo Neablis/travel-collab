@@ -22,7 +22,7 @@ const PREDICT_ACTOR = "__optimistic__";
 // the server response remains authoritative for conflicts on reconcile.
 //
 // `skipNoOps` predicts what the server's batch endpoint will do with the same
-// commands: `decideInOrder` (server/commands.ts) skips a no-op sub-command and
+// commands: `decideInOrder` (server/planning/commands.ts) skips a no-op sub-command and
 // `executeTripCommandBatch` refuses only a batch with nothing left, as "no-op".
 // A stored suggestion is replayed through exactly that on accept, so its
 // overlay and its dry run at creation pass it. The optimistic queue does not:

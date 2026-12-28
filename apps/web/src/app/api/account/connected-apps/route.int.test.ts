@@ -10,11 +10,11 @@ import { resolveClient } from "@/server/oauth/clients";
 import { createGrant } from "@/server/oauth/grants";
 import { mcpResource, oauthIssuer } from "@/server/oauth/metadata";
 import { makeTestAgent, publicResolve } from "@/server/poppy/testAgent";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { connectForTest } from "@/server/test-support/oauthConnection";
 
 let currentUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId === null ? null : { user: { id: currentUserId } })),
 }));
 

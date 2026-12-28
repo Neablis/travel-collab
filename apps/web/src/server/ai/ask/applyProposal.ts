@@ -4,8 +4,8 @@
 // `handleAskRequest.ts` (2026-12-27 review).
 import { z } from "zod";
 import { isDemoTripId } from "@/lib/demoTrip";
-import { guard } from "@/server/pages-guard";
-import { recordTurnOutcome } from "@/server/turnOutcomes";
+import { guard } from "@/server/planning/pages-guard";
+import { recordTurnOutcome } from "@/server/ai/turnOutcomes";
 import { MAX_PROPOSAL_INSERTS } from "@/server/assistant/limits";
 import {
   commitProposal,

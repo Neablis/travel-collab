@@ -1,8 +1,8 @@
 import * as Sentry from "@sentry/nextjs";
 import { ListedTripSummary } from "@tc/contracts";
 import { HomeScreen } from "@/components/home/HomeScreen";
-import { auth } from "@/server/auth";
-import { listedTripsFor } from "@/server/listedTrips";
+import { auth } from "@/server/identity/auth";
+import { listedTripsFor } from "@/server/planning/listedTrips";
 
 /**
  * Home (`/home`, ADR-078), with the reader's trip list read on the server so the next-trip

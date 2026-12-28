@@ -1,7 +1,7 @@
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { SessionWithMfa } from "@/lib/authConfig";
-import { authIncludingPending } from "@/server/auth";
+import { authIncludingPending } from "@/server/identity/auth";
 import { attemptCode } from "@/server/mfa/attempts";
 import { passkeysOf, recordPasskeyUse } from "@/server/mfa/factors";
 import { authenticationOptions, verifyAuthentication } from "@/server/mfa/passkey";

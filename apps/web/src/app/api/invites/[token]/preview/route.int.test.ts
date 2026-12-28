@@ -4,8 +4,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { AddActivity, TripPreview } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
-import { upsertUser, writePreferences } from "@/server/users";
+import { executeTripCommand } from "@/server/planning/commands";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 import { idAvoidingColors } from "@/server/test-support/personaIds";
 import { defaultPersonColor, resolveTripColors } from "@tc/domain";
 import { acceptInvite, createInvite, inviteByToken, revokeInvite } from "@/server/access/invites";
@@ -21,7 +21,7 @@ import { displayNameFor } from "@/lib/displayName";
 // Never signed in: the token is the whole authority here. Mocked rather than
 // left real because `next-auth` does not load under vitest, and the board read
 // below imports the seam that would call it.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 // The real lookup, watched: an oversized token is refused before it runs.
 vi.mock("@/server/access/invites", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/access/invites")>();

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { ConsentErrorBack, ConsentRefused, ConsentScreen } from "@/components/oauth/ConsentScreen";
 import { NOINDEX, pageMetadata } from "@/lib/siteMetadata";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { accountCan } from "@/server/entitlements/resolver";
 import { parseAuthorizeRequest, type AuthorizeParams } from "@/server/oauth/authorizeRequest";
 

@@ -1,4 +1,4 @@
-import { serverConfig } from "../config";
+import { serverConfig } from "../platform/config";
 import { createLocationIQGeocoder } from "./locationiq";
 import type { Geocoder } from "./geocoder";
 

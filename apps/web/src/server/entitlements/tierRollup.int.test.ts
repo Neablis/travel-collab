@@ -10,7 +10,7 @@ import { and, count, eq } from "drizzle-orm";
 import type { PlanId } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { tierWeekly, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { adminUsers, planPanel } from "./admin";
 import { rollupTiers, tierSeries, weekStartOf } from "./tierRollup";
 

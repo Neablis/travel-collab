@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { auth } from "@/server/auth";
-import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
-import { listTripSummaries } from "@/server/projections";
+import { auth } from "@/server/identity/auth";
+import { executeTripCommand, executeTripCommandBatch } from "@/server/planning/commands";
+import { listTripSummaries } from "@/server/planning/projections";
 import { JAPAN_TRIP_NAME, japanTripCommands } from "@tc/fixtures";
 import { isDemoDataResetEnabled } from "@/lib/demoDataReset";
 import { DEMO_TRIP_LEAD_DAYS, isoDateInDays } from "@/lib/seedDate";

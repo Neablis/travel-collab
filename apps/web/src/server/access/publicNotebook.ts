@@ -1,9 +1,9 @@
 import { parsePageDoc, type Page, type PageNode, type TripDetail } from "@tc/contracts";
 import { pollsIn } from "@tc/pages";
-import { isUuid } from "../ids";
-import { getPage, listPageEntries } from "../pages";
-import { getTripDetail } from "../projections";
-import { buildTripGlobals } from "../tripGlobals";
+import { isUuid } from "../platform/ids";
+import { getPage, listPageEntries } from "../planning/pages";
+import { getTripDetail } from "../planning/projections";
+import { buildTripGlobals } from "../platform/tripGlobals";
 import { pollToday, tallyFor } from "../polls/votes";
 import { overlayMembers } from "./overlay";
 import { isPublishable, liveShareTokensFor } from "./pageShares";

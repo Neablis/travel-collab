@@ -20,8 +20,8 @@ import {
   tripTravellers,
   users,
 } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
-import { upsertUser, writePreferences } from "@/server/users";
+import { executeTripCommand } from "@/server/planning/commands";
+import { upsertUser, writePreferences } from "@/server/identity/users";
 import { acceptInvite, createInvite } from "@/server/access/invites";
 import { setTravelling } from "@/server/access/travellers";
 import { createShare } from "@/server/access/shares";
@@ -41,7 +41,7 @@ const STRANGER = `trips-stranger-${randomUUID()}`;
 
 let currentUserId: string = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

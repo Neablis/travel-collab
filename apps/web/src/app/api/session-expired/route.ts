@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isSessionCookieName, SIGNED_IN_HINT_COOKIE } from "@/lib/sessionHint";
 import { safeCallbackUrl } from "@/lib/safeCallbackUrl";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 
 // Where `servedForApp` sends a session cookie that `auth()` refuses, because
 // the account's security epoch moved past it (M62). A server component's

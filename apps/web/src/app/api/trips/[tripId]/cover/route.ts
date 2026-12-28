@@ -1,11 +1,11 @@
 import { SetCoverPositionBody, TripCoverResponse } from "@tc/contracts";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { coverPick, tripDeleted } from "@/server/coverRoutes";
+import { coverPick, tripDeleted } from "@/server/public-api/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
-import { readBody } from "@/server/readBody";
-import { writeOnce } from "@/server/repeatedWrite";
-import { clearTripCover, setTripCover, setTripCoverFromUrl, setTripCoverPosition } from "@/server/tripCovers";
-import { tripCoverView } from "@/server/tripViews";
+import { readBody } from "@/server/platform/readBody";
+import { writeOnce } from "@/server/public-api/repeatedWrite";
+import { clearTripCover, setTripCover, setTripCoverFromUrl, setTripCoverPosition } from "@/server/library/tripCovers";
+import { tripCoverView } from "@/server/planning/tripViews";
 
 // A trip's cover photo (M37). Not a planning command: a cover is a decoration
 // on the trip, kept in its own table and never in the event log (D1), so these

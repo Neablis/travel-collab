@@ -7,13 +7,13 @@
 // code: `REVIEWER_LOGIN_EMAIL` names the one address that may use the path and
 // `REVIEWER_PASSWORD_HASH` holds its scrypt hash (minted by
 // `scripts/hash-reviewer-password.mjs`, verified in
-// `server/reviewerLogin.ts`). Neither value is in the repo, and unsetting
+// `server/identity/reviewerLogin.ts`). Neither value is in the repo, and unsetting
 // either one removes the provider and 404s the page, which is how the login
 // is disabled after a review. Runbook: `docs/ops/reviewer-login.md`.
 //
 // This module is the ONE definition of "configured": a well-formed address
 // AND a hash that parses inside the accepted parameter bounds. The provider
-// registration (`server/auth.ts`), the page 404, `recordSignIn`'s admission
+// registration (`server/identity/auth.ts`), the page 404, `recordSignIn`'s admission
 // and the verifier itself all ask here, so a malformed value cannot leave a
 // live provider or a live page that refuses everyone (or, worse, a page that
 // exists while the verifier disagrees about why).

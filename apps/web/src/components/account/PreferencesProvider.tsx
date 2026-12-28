@@ -35,7 +35,7 @@ export {
  * setting whose whole point is that it takes effect now.
  *
  * **Served by the `(app)` layout, fetched here otherwise.** That layout reads
- * the answer `GET /api/account/preferences` gives (`server/accountPreferences.ts`)
+ * the answer `GET /api/account/preferences` gives (`server/identity/accountPreferences.ts`)
  * beside the plan, under its lint-wall exemption, and hands it over as
  * `initialRead`; given one, there is no mount fetch. That fetch was the trip
  * page's first API request after the document. Without one — the layout's read

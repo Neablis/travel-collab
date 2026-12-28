@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { MODEL_RATES, microUsdFor, rateAt, ratedModelOf } from "./modelRates";
 
 // Every model production runs has a price (found by M33, 2026-10-05: the cheap

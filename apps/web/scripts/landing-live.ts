@@ -14,7 +14,7 @@ import { writeFileSync } from "node:fs";
 import { z } from "zod";
 import { DiscoverDay } from "@/lib/playbooks";
 import { countrySlug, placeIndexable } from "@/lib/playbookUrls";
-import { savedDayCountries } from "@/server/savedDayCountries";
+import { savedDayCountries } from "@/server/library/savedDayCountries";
 import { libraryDays } from "./landing-demo";
 import { type LandingLive, LIVE_PATH, pickLiveDays } from "./lib/landing-live";
 

@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { revokeToken } from "@/server/api-tokens";
 
 // Revoking is session-only for the same reason minting is — see the parent

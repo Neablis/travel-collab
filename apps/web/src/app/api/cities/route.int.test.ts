@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CityMatch } from "@/lib/cities";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 
 // City search (M11b link 2), against the real index.
@@ -25,7 +25,7 @@ const city = (stem: string) => `${stem}ish${randomUUID().slice(0, 8)}`;
 
 let currentUserId = AUTHOR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

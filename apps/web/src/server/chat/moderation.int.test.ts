@@ -9,13 +9,13 @@ import type { AdminReportAction, ChatMessage, ChatPage, CreateReportInput, TripE
 import type { AdminReportsResponse, CreateReportResponse } from "@/lib/reports";
 import { db } from "@/server/db/client";
 import { contentReports, users } from "@/server/db/schema";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { grantMembership } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

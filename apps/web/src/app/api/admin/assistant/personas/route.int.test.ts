@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { PersonaGraphResponse } from "@/lib/askDebug";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 // The Debug strip's graph (M57 part 5). Two things it must not get wrong: a
 // non-operator reaches it at all (404, decision D7), and the graph is the one
@@ -15,7 +15,7 @@ const ADMIN = `pg-admin-${RUN}`;
 const MEMBER = `pg-member-${RUN}`;
 
 let currentUserId: string | null = ADMIN;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

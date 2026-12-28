@@ -9,20 +9,20 @@
 // refusals — 429 and the fail-closed 503 — with the headers a caller needs.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { mintToken } from "@/server/api-tokens";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { runInMcpDispatch } from "@/server/oauth/dispatchContext";
 import { refresh } from "@/server/oauth/tokens";
 import { connectForTest } from "@/server/test-support/oauthConnection";
-import type { QuotaDecision } from "@/server/quota";
+import type { QuotaDecision } from "@/server/entitlements/quota";
 
 let decision: QuotaDecision = { allowed: true };
 const consumeQuota = vi.fn(async () => decision);
-vi.mock("@/server/quota", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/server/quota")>()),
+vi.mock("@/server/entitlements/quota", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/entitlements/quota")>()),
   consumeQuota: (...args: unknown[]) => consumeQuota(...(args as [])),
 }));
 
@@ -41,7 +41,7 @@ vi.mock("@/server/access/trip-access", async (importOriginal) => {
 });
 
 let sessionUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (sessionUserId === null ? null : { user: { id: sessionUserId } })),
 }));
 

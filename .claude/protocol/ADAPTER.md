@@ -79,7 +79,7 @@ that looks like a code fault:
 
 1. **`pnpm install --frozen-lockfile`** — a new worktree has no `node_modules`.
 2. **`apps/web/.env.local`.** Without it `drizzle.config.ts` reaches
-   `server/config.ts`, which throws on a missing `DATABASE_URL` — so
+   `server/platform/config.ts`, which throws on a missing `DATABASE_URL` — so
    `db:generate`, `db:migrate` and the whole integration lane die before
    running. `.gitignore:41` covers the file, so it cannot reach a commit.
 

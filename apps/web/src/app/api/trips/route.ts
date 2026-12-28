@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { auth } from "@/server/auth";
-import { readBody } from "@/server/readBody";
-import { executeTripCommand } from "@/server/commands";
-import { listedTripsFor } from "@/server/listedTrips";
+import { auth } from "@/server/identity/auth";
+import { readBody } from "@/server/platform/readBody";
+import { executeTripCommand } from "@/server/planning/commands";
+import { listedTripsFor } from "@/server/planning/listedTrips";
 import { sendEventForAccount } from "@/server/analytics/sendForAccount";
 
 export async function GET() {

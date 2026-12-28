@@ -497,7 +497,7 @@ describe("TripHeader — the cover band", () => {
     }
   });
 
-  // The trip page's first data (`server/tripFirstData.ts`): a cover the server
+  // The trip page's first data (`server/planning/tripFirstData.ts`): a cover the server
   // sent is drawn on the first render — the server's HTML has the band — and
   // read from nowhere. On a phone the band is still in the page, so the server
   // and the hydrating render agree, but CSS hides it and its `<picture>` gives

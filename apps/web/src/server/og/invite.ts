@@ -1,7 +1,7 @@
 import { firstNameOf } from "@/lib/displayName";
 import { INVITE_CARD_TTL_SECONDS, inviteCardKey } from "../cache/keys";
 import { getCache, type CachePort } from "../cache/redis";
-import { readInviteLanding } from "../inviteLanding";
+import { readInviteLanding } from "../access/inviteLanding";
 
 /** How many crew names the card prints before it says "+N". */
 export const CREW_SHOWN = 3;

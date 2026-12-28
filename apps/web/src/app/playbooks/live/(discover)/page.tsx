@@ -14,8 +14,8 @@ import { countrySlug, placeIndexable, placePath, slugify, tagPath } from "@/lib/
 import { playbooksPageMetadata } from "@/lib/playbooksPreview";
 import { NOINDEX_FOLLOW } from "@/lib/siteMetadata";
 import { readerOf, queryFor } from "@/lib/playbooksPageReader";
-import { auth } from "@/server/auth";
-import { discoverFor, placeFor, tagPageFor } from "@/server/publicLibrary";
+import { auth } from "@/server/identity/auth";
+import { discoverFor, placeFor, tagPageFor } from "@/server/library/publicLibrary";
 
 // One city or one country and nothing else is the list that place's page
 // shows, so the page is the canonical (SEO pass, D6). Only an indexed one: a

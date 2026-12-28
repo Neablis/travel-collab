@@ -4,9 +4,9 @@ import { newPageDoc } from "@tc/contracts";
 import { eq } from "drizzle-orm";
 import { db } from "../db/client";
 import { pages as pagesTable, pageShares, tripSummaries } from "../db/schema";
-import { executeTripCommand } from "../commands";
-import { executePageCommand } from "../pageCommands";
-import { listPages } from "../pages";
+import { executeTripCommand } from "../planning/commands";
+import { executePageCommand } from "../planning/pageCommands";
+import { listPages } from "../planning/pages";
 import { createPageShare, isPublishable, listPageShares, liveShareTokensFor, readPageShare, revokePageShare } from "./pageShares";
 
 // Every test seeds its own trip and reads back through it (KI-69): no truncation.

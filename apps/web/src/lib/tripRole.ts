@@ -14,7 +14,7 @@ import { InviteRole, type TripMember, type TripRole } from "@tc/contracts";
  * is `TripMember[]` and `TripMember` carries `role`, so the answer is already
  * on the wire; the milestone's *"and `myRole` on the trip-list projection"* was
  * describing work that had already been done by something else. `memberRole`
- * in `server/accessPolicy.ts` answers the same question server-side and cannot
+ * in `server/platform/accessPolicy.ts` answers the same question server-side and cannot
  * be imported here — the UI/server lint wall (AGENTS.md invariant 6) bars it —
  * so this is the UI's own copy of one comparison, not a second policy.
  *

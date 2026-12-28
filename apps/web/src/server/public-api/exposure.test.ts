@@ -237,9 +237,9 @@ describe("the import reader the never check depends on", () => {
   });
 
   it("matches a symbol-limited reach only on those symbols", () => {
-    const reach = { module: "@/server/pageCommands", symbols: ["resetPageToDefault"] };
-    expect(reaches({ module: "@/server/pageCommands", symbols: ["executePageCommand"] }, reach)).toBe(false);
-    expect(reaches({ module: "@/server/pageCommands", symbols: ["resetPageToDefault"] }, reach)).toBe(true);
-    expect(reaches({ module: "@/server/pageCommands", symbols: null }, reach)).toBe(true);
+    const reach = { module: "@/server/planning/pageCommands", symbols: ["resetPageToDefault"] };
+    expect(reaches({ module: "@/server/planning/pageCommands", symbols: ["executePageCommand"] }, reach)).toBe(false);
+    expect(reaches({ module: "@/server/planning/pageCommands", symbols: ["resetPageToDefault"] }, reach)).toBe(true);
+    expect(reaches({ module: "@/server/planning/pageCommands", symbols: null }, reach)).toBe(true);
   });
 });

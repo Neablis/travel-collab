@@ -3,7 +3,7 @@ import { PlaceDaysList } from "@/components/playbooks/PlaceDaysList";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { breadcrumbJsonLd, placeItemListJsonLd } from "@/lib/jsonLd";
 import { placeIndexable } from "@/lib/playbookUrls";
-import { placeListing, placeMetadata, type PlaceRouteProps } from "@/server/placePage";
+import { placeListing, placeMetadata, type PlaceRouteProps } from "@/server/library/placePage";
 import { libraryProps, type LibraryRoute } from "@/lib/playbooksPageReader";
 
 /** Metadata for `/playbooks/country/<slug>`: the country's title and description, self-canonical per page. */
@@ -12,7 +12,7 @@ export async function generateMetadata(route: LibraryRoute<PlaceRouteProps>) {
 }
 
 // One country's published days (SEO pass, D6): the city page over the other
-// kind, in `server/placePage.ts`. The slug is the English name of the ISO code.
+// kind, in `server/library/placePage.ts`. The slug is the English name of the ISO code.
 /** `/playbooks/country/<slug>`: that country's published days, paged by `?page=N`, or a 404. */
 export default async function CountryPage(route: LibraryRoute<PlaceRouteProps>) {
   const listing = await placeListing("country", await libraryProps(route));

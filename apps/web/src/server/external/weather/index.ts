@@ -1,4 +1,4 @@
-import { serverConfig } from "../../config";
+import { serverConfig } from "../../platform/config";
 import { createMetNorwayForecast } from "./met-norway";
 import { createNasaPowerClimate } from "./nasa-power";
 import { UpstreamError, type Climate, type Forecast } from "./ports";

@@ -1,5 +1,5 @@
 import { AppShell } from "@/components/AppShell";
-import { servedForRequest } from "@/server/servedSession";
+import { servedForRequest } from "@/server/identity/servedSession";
 
 // The public library's live copy (`lib/playbooksReader.ts`): the app's chrome,
 // read from the session exactly as `(app)/layout.tsx` reads it, per request. A

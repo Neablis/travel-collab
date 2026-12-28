@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newPageDoc } from "@tc/contracts";
-import { executeTripCommand } from "@/server/commands";
-import { executePageCommand } from "@/server/pageCommands";
-import { listPages } from "@/server/pages";
+import { executeTripCommand } from "@/server/planning/commands";
+import { executePageCommand } from "@/server/planning/pageCommands";
+import { listPages } from "@/server/planning/pages";
 import { db } from "@/server/db/client";
 import { pages } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -22,7 +22,7 @@ const STRANGER = "pshares-route-stranger";
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

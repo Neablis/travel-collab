@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Location } from "@tc/contracts";
 import { tripDetailFactory } from "@tc/factories";
 import type { Geocoder } from "@/server/geocoding";
-import type { QuotaDecision } from "@/server/quota";
+import type { QuotaDecision } from "@/server/entitlements/quota";
 import { resolveContextOf, resolveStopLocation, resolveStopPlaces, type ResolveDeps } from "./locations";
 
 const HIT = {

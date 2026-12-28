@@ -7,7 +7,7 @@
  * asks the ordinary trip endpoints for, and it ends up in the `forkedFrom`
  * lineage of every trip copied from that demo.
  *
- * They name no row in any table, by construction. `server/demoTrip.ts` folds
+ * They name no row in any table, by construction. `server/planning/demoTrip.ts` folds
  * the Japan fixture and each bundle under `content/trips/` in memory and
  * answers for them at the one access seam every trip read passes through, so
  * the demos travel the real routes without ever being stored. Nothing may

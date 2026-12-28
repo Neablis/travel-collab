@@ -1,9 +1,9 @@
 import { AddDefaultPagesInput } from "@tc/contracts";
-import { guard } from "@/server/pages-guard";
-import { listPageEntries } from "@/server/pages";
-import { addMissingDefaultPages } from "@/server/pageCommands";
-import { defaultNotebookRefusal } from "@/server/defaultNotebookResponses";
-import { readBody } from "@/server/readBody";
+import { guard } from "@/server/planning/pages-guard";
+import { listPageEntries } from "@/server/planning/pages";
+import { addMissingDefaultPages } from "@/server/planning/pageCommands";
+import { defaultNotebookRefusal } from "@/server/planning/defaultNotebookResponses";
+import { readBody } from "@/server/platform/readBody";
 
 // "Add missing default notebooks" (Mitchell, 2026-09-27): seeds every default
 // notebook this trip has none of, and answers with the list as it now is, so

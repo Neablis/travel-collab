@@ -5,7 +5,7 @@
 // leaves the server.
 
 import { createHmac } from "node:crypto";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 
 /** `HMAC-SHA256(UMAMI_ID_SECRET, userId)`, first 32 hex characters; `null` without the secret. */
 export function distinctIdFor(userId: string): string | null {

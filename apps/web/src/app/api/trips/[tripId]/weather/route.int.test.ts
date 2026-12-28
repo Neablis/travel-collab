@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TripWeatherResponse, type TripWeather } from "@tc/contracts";
 import { clockIn, renderMacro } from "@tc/pages";
 import { addDaysIso } from "@/lib/dates";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { externalDataCache, rateLimitCounters } from "@/server/db/schema";
 import type { Climate, Forecast } from "@/server/external/weather";
-import { getTripDetail } from "@/server/projections";
-import { timeZoneAt } from "@/server/timeZones";
+import { getTripDetail } from "@/server/planning/projections";
+import { timeZoneAt } from "@/server/platform/timeZones";
 
 // ADR-052's gate: *"a quiet `unavailable` placeholder when the source is down.
 // That state is proved with a failing port stub, not by assertion."* This file
@@ -22,7 +22,7 @@ import { timeZoneAt } from "@/server/timeZones";
 
 const OWNER = "weather-owner";
 let currentUserId = OWNER;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

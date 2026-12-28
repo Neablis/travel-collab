@@ -1,10 +1,10 @@
 import { AppShell } from "@/components/AppShell";
 import { PwaLockGate } from "@/components/PwaLockGate";
 import { EARLY_LOCK_SCRIPT } from "@/lib/pwaLock";
-import { servedForApp } from "@/server/servedSession";
+import { servedForApp } from "@/server/identity/servedSession";
 
 // The app's surfaces under one chrome (`AppShell`), started from what the
-// request's session serves (`server/servedSession.ts`): the reader, their plan
+// request's session serves (`server/identity/servedSession.ts`): the reader, their plan
 // and their preferences, per request. This file's lint-wall exemption is for
 // that read (M45, Mitchell's decision 3 of 2026-10-13).
 //

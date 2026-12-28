@@ -119,6 +119,12 @@ packages/domain      Pure core: aggregates, command handlers, reducers, conflict
 apps/web             Next.js all-in-one (UI + route handlers/server actions).
   src/server/**      The ONLY code that may import packages/domain. Owns the
                      event store (Postgres), auth, CRUD modules, command pipeline.
+                     No loose files in the root (depcruise-enforced): planning/
+                     (trips, pages, command pipeline), library/ (saved days,
+                     Playbooks, Discover), identity/ (accounts, sessions),
+                     platform/ (leaf seams and constants: config, flags, ids,
+                     accessPolicy), plus the named module folders (access/,
+                     ai/, assistant/, billing/, entitlements/, …).
   everything else    UI. May import packages/contracts and the typed API client.
                      MUST NOT import packages/domain or src/server internals.
 ```
@@ -137,11 +143,11 @@ in brackets); `apps/web/eslint.config.mjs` says why.
   holds them, `[copy]/` re-exports them as `proxy.ts`'s cached copy (ADR-077). [7]
 - **`src/app/(app)/layout.tsx`, `src/app/playbooks/live/layout.tsx`** (M45,
   Mitchell's decision 3 of 2026-10-13): entitlements and preferences per
-  request via `server/servedSession.ts`; never a JWT claim (ADR-045 rule 2). [5]
+  request via `server/identity/servedSession.ts`; never a JWT claim (ADR-045 rule 2). [5]
 - **`src/app/(app)/home/page.tsx`** (Mitchell, 2026-10-18): reads
-  `server/listedTrips.ts`; `HomeScreen` stays UI. [4]
+  `server/planning/listedTrips.ts`; `HomeScreen` stays UI. [4]
 - **`src/app/(app)/trips/[tripId]/(board)/page.tsx`** (Mitchell, 2026-10-18):
-  reads `server/tripFirstData.ts` after one `requireTripAccess`, through the GET
+  reads `server/planning/tripFirstData.ts` after one `requireTripAccess`, through the GET
   routes' own builders, so the board's
   header and its view's placeholder are in the first HTML; the board stays UI. [6]
 - **`src/app/m/s.js/route.ts`, `src/app/m/e/route.ts`** (M65 decision 11): the

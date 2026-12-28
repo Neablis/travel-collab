@@ -3,15 +3,15 @@ import { eq, like } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoverSearchResponse, TripCover, TripCoverResponse, type CoverCandidate } from "@tc/contracts";
 import { DiscoverResponse, PublicProfileResponse } from "@/lib/playbooks";
-import { executeTripCommand } from "@/server/commands";
-import { serverConfig } from "@/server/config";
+import { executeTripCommand } from "@/server/planning/commands";
+import { serverConfig } from "@/server/platform/config";
 import { db } from "@/server/db/client";
 import { rateLimitCounters, savedDayCovers, savedDays } from "@/server/db/schema";
 import { fetchRemoteImage } from "@/server/external/remoteImage/fetchImage";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 import { offlineCoverPhotos } from "@/server/external/unsplash/offline";
-import { dayPageView, publishedDaysPage } from "@/server/publicLibrary";
-import { clearSavedDayCover, setSavedDayCover } from "@/server/savedDayCovers";
+import { dayPageView, publishedDaysPage } from "@/server/library/publicLibrary";
+import { clearSavedDayCover, setSavedDayCover } from "@/server/library/savedDayCovers";
 
 // M37 part 5: a playbook day's cover, against real Postgres and the offline
 // cover source (`EXTERNAL_DATA_OFFLINE=true`) — no test here reaches Unsplash.
@@ -38,15 +38,15 @@ async function settle(): Promise<void> {
 }
 
 let currentUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 
 // The library cache's clear, watched: outside a production build it clears
 // nothing, so what a test can see is whether a write asked for it.
 const invalidated = vi.hoisted(() => vi.fn());
-vi.mock("@/server/libraryCache", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/server/libraryCache")>();
+vi.mock("@/server/platform/libraryCache", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/platform/libraryCache")>();
   return {
     ...original,
     invalidatePublicDay: async (savedDayId: string, ownerId: string) => {

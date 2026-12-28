@@ -1,5 +1,5 @@
 import { requireTripAccess } from "@/server/access/trip-access";
-import { tripHistoryView } from "@/server/tripViews";
+import { tripHistoryView } from "@/server/planning/tripViews";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ tripId: string }> }) {
   const { tripId } = await params;

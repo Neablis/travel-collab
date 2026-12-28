@@ -14,7 +14,7 @@
 //
 // **Why a script and not an import.** The landing may not fetch (SPEC §14), and
 // it and the picker sit behind the lint wall, so neither can reach
-// `@/server/demoTrip` or `@tc/domain`. Scripts are outside the wall, as `db-seed.ts` is. This one
+// `@/server/planning/demoTrip` or `@tc/domain`. Scripts are outside the wall, as `db-seed.ts` is. This one
 // reimplements nothing: the trip is `demoTripDetailFor`, the fold `/demo/<slug>`
 // serves; cities are `buildTripGlobals`; colours are `cityAccents`; the
 // notebook payloads are `@tc/pages`' own resolvers through `renderMacro`.
@@ -78,12 +78,12 @@ import { cityPath, countrySlug, dayPath, placeIndexable, placePath, tagPath } fr
 import { suggestionOverlay } from "@/lib/suggestionOverlay";
 import { overlayMembers } from "@/server/access/overlay";
 import { withTripColors } from "@/server/access/personaColors";
-import { serverConflictContext } from "@/server/conflictContext";
-import { demoTripCards, demoTripDetailFor, demoTripMembers } from "@/server/demoTrip";
-import { toDiscoverDay, type DiscoverRow } from "@/server/discoverDay";
-import { savedDayCities } from "@/server/savedDayCities";
-import { savedDayCountries } from "@/server/savedDayCountries";
-import { buildTripGlobals } from "@/server/tripGlobals";
+import { serverConflictContext } from "@/server/platform/conflictContext";
+import { demoTripCards, demoTripDetailFor, demoTripMembers } from "@/server/planning/demoTrip";
+import { toDiscoverDay, type DiscoverRow } from "@/server/library/discoverDay";
+import { savedDayCities } from "@/server/library/savedDayCities";
+import { savedDayCountries } from "@/server/library/savedDayCountries";
+import { buildTripGlobals } from "@/server/platform/tripGlobals";
 
 /** Where demo `slug`'s snapshot is committed. Japan's keeps the name it had before there were others. */
 export function snapshotPath(slug: string): string {
@@ -747,7 +747,7 @@ export function buildLandingSea(live: LandingLive = committedLive()): LandingSea
 
 /**
  * The crew who plan the Greek trip, ids as their names as `/demo`'s are
- * (`server/demoTrip.ts`, `membersOf`): four library authors, so the names are
+ * (`server/planning/demoTrip.ts`, `membersOf`): four library authors, so the names are
  * people the sea already credits. Four colours, so no clash shifts one.
  */
 export const CREW = ["Maeve", "Tomas", "Ruth", "Kenji"] as const;
@@ -808,7 +808,7 @@ function crewTrip(): { trip: TripDetail; members: TripMemberProfile[]; borrowed:
   );
   // Maeve owns the trip; the crew take turns adding its stops, so each stop
   // names one of them. Folded with the envelope's actor, as `/demo` folds
-  // (`server/demoTrip.ts`), because only that fold writes a stop's `addedBy`.
+  // (`server/planning/demoTrip.ts`), because only that fold writes a stop's `addedBy`.
   const owner = { actorId: CREW[0] as string };
   const genesis = decideCreateTrip(null, { type: "CreateTrip", tripId: CREW_TRIP_ID, name: CREW_TRIP_NAME, forkedFrom: null }, owner);
   if (!genesis.ok) throw new Error(`landing demo: CreateTrip rejected — ${genesis.rejection.message}`);
@@ -989,7 +989,7 @@ export const SUMMARIES_PATH = fileURLToPath(new URL("../src/lib/demoTripSummarie
  * stops as text, then the unscheduled rack's stops. Folded from the same
  * source the board serves (`demoTripDetailFor`), so the summary cannot drift
  * from the trip — and the dates left out on purpose: a demo's dates move with
- * today (`server/demoTrip.ts`), so a frozen date would go stale, while a day's
+ * today (`server/planning/demoTrip.ts`), so a frozen date would go stale, while a day's
  * ordinal and its stops' titles do not move. The picker reads the cards, not
  * this, so the itineraries do not ride along on `/demo`'s payload.
  */

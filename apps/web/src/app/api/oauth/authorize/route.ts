@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ApiScope, scopeRequiresPremium } from "@tc/contracts";
 import type { SessionWithMfa } from "@/lib/authConfig";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { needsFreshSecondFactor } from "@/server/mfa/state";
 import { accountCan } from "@/server/entitlements/resolver";
 import { parseAuthorizeRequest, redirectBack } from "@/server/oauth/authorizeRequest";

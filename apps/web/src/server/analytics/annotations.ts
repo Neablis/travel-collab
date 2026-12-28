@@ -1,4 +1,4 @@
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import type { ReleaseMarker } from "@/lib/adminSearchPerformance";
 
 // **SEO release markers**, read from Umami's annotations (M65 decision 17). The

@@ -5,8 +5,8 @@ import { REVIEW_NOTE_MAX, SavedDayVisibility, type Review, type ReviewSummary, t
 import { scenarios } from "@tc/factories";
 import { db } from "@/server/db/client";
 import { savedDayReviews, savedDays, users } from "@/server/db/schema";
-import { putReview, recomputeReviewCounters } from "@/server/reviews";
-import { deleteSavedDay, saveDay, setSavedDayVisibility } from "@/server/savedDays";
+import { putReview, recomputeReviewCounters } from "@/server/library/reviews";
+import { deleteSavedDay, saveDay, setSavedDayVisibility } from "@/server/library/savedDays";
 import { entitleAccounts, entitleByGrant } from "@/server/test-support/entitledAccount";
 
 // The reviews route (M12 links 1-3), walked as the people who use it: an author
@@ -23,7 +23,7 @@ let AUTHOR = "";
 let READER = "";
 let currentUserId: string | null = null;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

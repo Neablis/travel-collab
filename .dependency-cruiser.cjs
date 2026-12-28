@@ -16,7 +16,8 @@
 // KNOWN VIOLATIONS are NOT a blanket acceptance of the first run: everything
 // cheap and uncontroversial was fixed first (55 folder-cycle reports → 9), and
 // what is left is owned by an open KI, or sanctioned by an ADR amendment:
-//   - KI-2026-09-23-b  the server/ root hides module cycles from this wall
+//   - KI-2026-09-23-b  the server modules' folder cycles, visible since the
+//     server/ root was foldered (2026-12-27) and named as one cluster below
 //   - KI-2026-09-23-c  the trip-workspace UI folders (board/trip/lenses)
 //   - ADR-047 (amended 2026-09-25, closing KI-2026-09-23-d) — billing ↔
 //     entitlements, through the plan catalog only
@@ -35,7 +36,11 @@
 // nothing about: the planning domain and Access & Membership, by path.
 const PLANNING_AND_ACCESS = [
   "^packages/domain/",
-  "^apps/web/src/server/(access|accessPolicy|projections|commands|pageCommands|savedDays|savedDayAdds|savedDayRow|savedDayCities|pages|pages-guard|history|eventStore|cloneTrip|demoTrip|playbooks|tripGlobals|broadcast)(/|\\.ts$)",
+  "^apps/web/src/server/(access|planning|library)/",
+  // accessPolicy and tripGlobals were named here before the server root was
+  // foldered; they now live in platform/, but they are still trip knowledge,
+  // so they stay named rather than letting the folder move drop them.
+  "^apps/web/src/server/platform/(accessPolicy|tripGlobals)\\.ts$",
 ];
 
 // Folders still in a cycle after the first run's cleanup — ONE regex per KI,
@@ -49,6 +54,19 @@ const KNOWN_CYCLE_CLUSTERS = [
   // no file does. `billing-imports-no-entitlements` bounds the billing half to
   // that one file, so this line cannot hide a second edge.
   "^apps/web/src/server/(billing|entitlements)$",
+  // KI-2026-09-23-b — foldering the server/ root (2026-12-27, planning/,
+  // library/, identity/, platform/ plus files folded into access/,
+  // entitlements/, public-api/, ai/) made the cycles the root hid
+  // visible: one strongly-connected cluster, whose load-bearing edges are
+  // Access ↔ Planning (access reads getTripDetail; planning borrows the
+  // membership predicate), Identity ↔ Entitlements (signup trial/referral
+  // vs requireAdmin → auth), and Planning/Library → AI (the embed queue,
+  // KI-2026-10-17-a) against AI's reads of planning and library. The rest
+  // (chat, email, mfa, og, snapshots, suggestions, billing) join through
+  // those edges. Named here so the wall prints them on every run instead
+  // of the root hiding them; resolving them is the KI's owner calls, and
+  // this line shrinks folder by folder as edges are inverted.
+  "^apps/web/src/server/(access|ai|billing|chat|email|entitlements|identity|library|mfa|og|planning|snapshots|suggestions)$",
   // KI-2026-09-23-c — the trip workspace is three folders that are one feature.
   "^apps/web/src/components/(board|trip|trip/editor|lenses)$",
 ];
@@ -89,6 +107,14 @@ module.exports = {
       scope: "folder",
       from: { path: KNOWN_CYCLE_CLUSTERS },
       to: { circular: true },
+    },
+    {
+      name: "no-loose-files-in-server-root",
+      comment:
+        "The server/ root held 72 loose files (16,650 LOC) before it was foldered on 2026-12-27, and as one folder it hid every module cycle from no-folder-cycle (KI-2026-09-23-b). A new server file goes in its module's folder (planning/, library/, identity/, platform/, or an existing module folder); a loose root file that imports anything fails here. A root file importing nothing would slip past — the review that folders it is the backstop.",
+      severity: "error",
+      from: { path: "^apps/web/src/server/[^/]+\\.ts$" },
+      to: { path: "." },
     },
     {
       name: "contracts-depend-on-nothing",
@@ -140,7 +166,7 @@ module.exports = {
       name: "identity-knows-no-trips",
       comment: "Module map: Identity (accounts, sessions, profiles) knows nothing of trips or invites.",
       severity: "error",
-      from: { path: "^apps/web/src/server/(users|auth|api-tokens)(/|\\.ts$)" },
+      from: { path: "^apps/web/src/server/(identity/(users|auth)\\.ts|api-tokens/)" },
       to: { path: PLANNING_AND_ACCESS },
     },
     {

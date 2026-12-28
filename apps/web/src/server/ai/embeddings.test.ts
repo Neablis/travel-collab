@@ -47,7 +47,7 @@ async function embedTextWithEnv(env: Record<string, string | undefined>) {
   // Both imports come AFTER the stubs: `serverConfig` reads the env once at
   // module load, and importing it first would cache a config built from the
   // real environment.
-  const { serverConfig } = await import("@/server/config");
+  const { serverConfig } = await import("@/server/platform/config");
   const { embedText } = await import("./embeddings");
   return { embedText, serverConfig };
 }

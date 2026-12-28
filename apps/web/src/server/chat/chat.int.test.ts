@@ -13,23 +13,23 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ASK_FAILED_MESSAGE, type ChatMessage, type ChatPage, type TripEventsPage } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { db } from "@/server/db/client";
 import { aiUsage, tripMessages, tripSuggestions, users } from "@/server/db/schema";
 import { postAssistantReply, unreadByTrip } from "@/server/chat/messages";
 import { chatLogFor } from "@/server/ai/assistantPorts";
-import { getTripDetail } from "@/server/projections";
+import { getTripDetail } from "@/server/planning/projections";
 import { handleApplyProposalRequest, runChatAskTurn } from "@/server/ai/handleAskRequest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { listSuggestionChanges } from "@/server/suggestions/list";
-import { executeTripCommand } from "@/server/commands";
-import { readStream } from "@/server/eventStore";
+import { executeTripCommand } from "@/server/planning/commands";
+import { readStream } from "@/server/planning/eventStore";
 import { grantMembership, withEffectiveMembersByTrip } from "@/server/access/members";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
 import { DEMO_TRIP_ID } from "@/lib/demoTrip";
 
 let currentUserId = "";
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

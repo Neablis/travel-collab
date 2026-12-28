@@ -2,9 +2,9 @@
 // loads a cover's third-party URL itself: the CSP's `img-src` stays as it is,
 // and the host never sees a viewer's IP, cookies or referrer. The route
 // serves only a URL the server signed while serializing a cover that holds
-// it (`server/coverProxy.ts`), so it is not an open proxy; and every fetch
+// it (`server/library/coverProxy.ts`), so it is not an open proxy; and every fetch
 // goes through the guarded fetcher, on each CDN miss.
-import { isCanonicalCoverQuery, verifyCoverUrl } from "@/server/coverProxy";
+import { isCanonicalCoverQuery, verifyCoverUrl } from "@/server/library/coverProxy";
 import { fetchRemoteImage } from "@/server/external/remoteImage/fetchImage";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
 

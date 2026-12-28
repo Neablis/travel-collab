@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newPageDoc } from "@tc/contracts";
-import { listPages } from "@/server/pages";
-import { executeTripCommand } from "@/server/commands";
-import { executePageCommand } from "@/server/pageCommands";
+import { listPages } from "@/server/planning/pages";
+import { executeTripCommand } from "@/server/planning/commands";
+import { executePageCommand } from "@/server/planning/pageCommands";
 import { acceptInvite, createInvite } from "@/server/access/invites";
 import { createPageShare, revokePageShare } from "@/server/access/pageShares";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -13,7 +13,7 @@ const VIEWER = "pageget-route-viewer";
 
 let currentUserId = OWNER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

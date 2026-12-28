@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 const served = vi.fn();
-vi.mock("@/server/servedSession", () => ({ servedForApp: () => served() }));
+vi.mock("@/server/identity/servedSession", () => ({ servedForApp: () => served() }));
 
 import { EARLY_LOCK_SCRIPT } from "@/lib/pwaLock";
 import AppLayout from "./layout";

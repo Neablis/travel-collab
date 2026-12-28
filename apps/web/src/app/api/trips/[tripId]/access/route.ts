@@ -1,6 +1,6 @@
 import { requireTripAccess } from "@/server/access/trip-access";
 import { accessRevForRead } from "@/server/access/members";
-import { tripAccessView } from "@/server/tripViews";
+import { tripAccessView } from "@/server/planning/tripViews";
 
 // The People section's one read: who is on this trip, what am I, and (owner
 // only) which links are outstanding.

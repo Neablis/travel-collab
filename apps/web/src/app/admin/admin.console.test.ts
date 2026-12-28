@@ -66,7 +66,7 @@ const CONSOLE_FILES = [
   path.join(WEB, "src/server/entitlements/aiModels.ts"),
   // M36 link 5: the Library tab's notebook read and its mirror.
   path.join(WEB, "src/lib/adminNotebooks.ts"),
-  path.join(WEB, "src/server/savedNotebooks.ts"),
+  path.join(WEB, "src/server/planning/savedNotebooks.ts"),
   // M57 part 6: the Personas tab's read and its wire shape, under the same rules.
   path.join(WEB, "src/lib/adminPersonas.ts"),
   path.join(WEB, "src/server/entitlements/personaReport.ts"),

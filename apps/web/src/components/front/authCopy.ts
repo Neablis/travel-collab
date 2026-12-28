@@ -81,14 +81,14 @@ export const AUTH_COPY: Record<AuthMode, AuthCopy> = {
   },
 };
 
-// Auth.js redirects here with `?error=<code>` because server/auth.ts sets
+// Auth.js redirects here with `?error=<code>` because server/identity/auth.ts sets
 // `pages.error` to this route. These strings are ours: the design shows the
 // happy path only, and M15 scope item 5 makes the failure states part of the
 // gate. Every branch says what happened and what to do — no raw code reaches
 // the screen, and there is no blank state.
 // Shared with the client-side "Google isn't configured" state (AuthScreen's
 // `googleAvailable` prop): that state is detected server-side, before any
-// `?error=` param can exist (see server/auth.ts's provider registration and
+// `?error=` param can exist (see server/identity/auth.ts's provider registration and
 // AuthScreen.tsx's `googleAvailable` prop), but it is the same underlying
 // misconfiguration Auth.js's own `Configuration` error describes. One
 // string, referenced from both places, so they can't drift apart.

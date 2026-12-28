@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "../db/client";
 import { users } from "../db/schema";
-import { upsertUser } from "../users";
+import { upsertUser } from "../identity/users";
 import { identityFor } from "./identity";
 
 // ADR-094 decision 2: what Umami holds about a visitor is a closed list of three

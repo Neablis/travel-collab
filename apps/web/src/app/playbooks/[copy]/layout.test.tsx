@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const servedForRequest = vi.hoisted(() => vi.fn());
-vi.mock("@/server/servedSession", () => ({ servedForRequest }));
+vi.mock("@/server/identity/servedSession", () => ({ servedForRequest }));
 
 import CachedPlaybooksLayout from "./layout";
 

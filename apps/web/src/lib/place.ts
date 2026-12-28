@@ -130,7 +130,7 @@ export function displayPlace(location: Location | null | undefined): string | nu
 // undefined, and is absent in some runtimes, so a failure falls back to the
 // raw code — "JP" is a worse label than "Japan" but a better one than nothing.
 //
-// Exported for `server/places.ts` (M12 link 7), which names the countries the
+// Exported for `server/library/places.ts` (M12 link 7), which names the countries the
 // place search returns: the database stores codes only, so the name a
 // searcher types against must be this same derivation, not a second table.
 /** The English name for an ISO alpha-2 code ("JP" → "Japan"), the code itself when unmappable, null for none. */

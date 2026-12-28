@@ -7,8 +7,8 @@ import type { ListedTripSummary } from "@tc/contracts";
 import { tripSummaryFactory } from "@tc/factories";
 
 const listed = vi.hoisted(() => ({ read: vi.fn<(userId: string) => Promise<unknown[]>>() }));
-vi.mock("@/server/listedTrips", () => ({ listedTripsFor: listed.read }));
-vi.mock("@/server/auth", () => ({ auth: async () => ({ user: { id: "user-a" } }) }));
+vi.mock("@/server/planning/listedTrips", () => ({ listedTripsFor: listed.read }));
+vi.mock("@/server/identity/auth", () => ({ auth: async () => ({ user: { id: "user-a" } }) }));
 const captureException = vi.hoisted(() => vi.fn());
 vi.mock("@sentry/nextjs", () => ({ captureException }));
 

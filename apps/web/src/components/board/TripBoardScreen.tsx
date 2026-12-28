@@ -1017,7 +1017,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
     // bare-front-door pattern M15's "Why this exists" names as the problem
     // this milestone eliminates, left untouched here even though the rest of
     // the app moved to the designed `/signin` screen (AuthScreen.tsx). It
-    // also dropped `callbackUrl` on the floor: `server/auth.ts` now routes
+    // also dropped `callbackUrl` on the floor: `server/identity/auth.ts` now routes
     // sign-in through our own screen, which reads `callbackUrl` and restores
     // it after a successful sign-in (see AuthScreen.tsx / safeCallbackUrl.ts)
     // — so linking here at our own `/signin` with the trip as the callback

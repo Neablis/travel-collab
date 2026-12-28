@@ -281,7 +281,7 @@ describe("TripProvider confirmedSeq", () => {
   });
 });
 
-// The trip page's first data (`server/tripFirstData.ts`): with it the provider
+// The trip page's first data (`server/planning/tripFirstData.ts`): with it the provider
 // starts from the server's answer — ready on its first render, so the board is
 // in the server's HTML — and makes none of `load`'s three reads. Without it,
 // or with an answer this document has already adopted (a page the router

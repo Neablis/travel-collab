@@ -13,9 +13,9 @@ import { poppyError } from "@/server/poppy/errors";
 import { poppyGate, unknownTokenResponse } from "@/server/poppy/sessions";
 import type { AccessRefusal } from "@/server/oauth/verifyAccess";
 import { PublicApiError } from "./commands";
-import { TOO_LARGE, readCapped } from "@/server/readBody";
+import { TOO_LARGE, readCapped } from "@/server/platform/readBody";
 import { tripAccessFor, type TripAccessDenial } from "@/server/access/trip-access";
-import { consumeQuota, signedOutClientReadQuota, signedOutReadQuota, type QuotaPolicy } from "@/server/quota";
+import { consumeQuota, signedOutClientReadQuota, signedOutReadQuota, type QuotaPolicy } from "@/server/entitlements/quota";
 import {
   completeKey,
   readIdempotencyKey,

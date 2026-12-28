@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { and, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { stripeCustomers, subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { fakeStripeKey, otherFakeStripeKey } from "@/test-support/stripeSignature";
 import type { StripeMode } from "./config";

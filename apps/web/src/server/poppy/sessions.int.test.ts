@@ -15,13 +15,13 @@ import { createGrant, issueCode } from "@/server/oauth/grants";
 import { mcpResource, oauthIssuer } from "@/server/oauth/metadata";
 import { exchangeCode } from "@/server/oauth/tokens";
 import { connectForTest } from "@/server/test-support/oauthConnection";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { blockClient } from "./agentsSeen";
 import { openOrContinueSession, poppyGate, SESSION_IDLE_MS, SESSION_RETENTION_MS, sweepAgentSessions } from "./sessions";
 import { publicResolve, makeTestAgent } from "./testAgent";
 
 // `poppyGate` reads the bearer through `actor.ts`, which imports the session auth.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const CLAIMS = { clientId: "https://agent.test/agent.json", sid: "sid-1", userId: "usr_1", agentId: null as string | null };
 const T0 = new Date("2026-11-09T12:00:00Z");

@@ -14,10 +14,10 @@ import { livePlanVersion } from "@/server/entitlements/planVersions";
 import { listGrants, revokeGrant } from "@/server/oauth/grants";
 import { mcpResource, oauthIssuer } from "@/server/oauth/metadata";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 let sessionUserId: string | null = null;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (sessionUserId === null ? null : { user: { id: sessionUserId } })),
 }));
 

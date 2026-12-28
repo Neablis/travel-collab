@@ -13,7 +13,7 @@ import {
   type Fetcher,
 } from "@/server/external/remoteImage/fetchImage";
 import { assertPublicAddress, RemoteImageRefused, resolveHost, type Resolve } from "@/server/external/remoteImage/guard";
-import { consumeQuota, oauthCimdQuota, type QuotaDecision, type QuotaPolicy } from "@/server/quota";
+import { consumeQuota, oauthCimdQuota, type QuotaDecision, type QuotaPolicy } from "@/server/entitlements/quota";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
 import { checkRedirectUri, isLoopback } from "./redirects";
 

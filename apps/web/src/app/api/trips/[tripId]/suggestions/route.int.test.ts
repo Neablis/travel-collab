@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BatchableCommand, TripSuggestionsResponse } from "@tc/contracts";
-import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
+import { executeTripCommand, executeTripCommandBatch } from "@/server/planning/commands";
 import { grantMembership } from "@/server/access/members";
 import { db } from "@/server/db/client";
 import { tripSuggestionChanges, users } from "@/server/db/schema";
-import { getTripDetail } from "@/server/projections";
+import { getTripDetail } from "@/server/planning/projections";
 import { MAX_SUGGESTION_BODY_BYTES } from "@/server/suggestions/http";
 import { resolveSuggestionChange } from "@/server/suggestions/resolve";
 import { SUGGESTION_AUTHOR_PENDING_MAX } from "@/server/suggestions/shared";
@@ -15,7 +15,7 @@ import { insertStoredSuggestion, unparseableCommands } from "@/server/test-suppo
 
 let currentUserId = "";
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

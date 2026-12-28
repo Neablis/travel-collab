@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CityMatch } from "@/lib/cities";
-import { searchCities } from "@/server/cities";
+import { searchCities } from "@/server/library/cities";
 import { route } from "@/server/public-api/route";
 
 // `?q=` in, list out — already the most API-shaped thing in the app.

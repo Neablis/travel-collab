@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { refused } from "@/server/snapshots/http";
 import { restoreSnapshot } from "@/server/snapshots/snapshots";
 

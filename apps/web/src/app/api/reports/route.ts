@@ -1,7 +1,7 @@
 import { CreateReportInput } from "@tc/contracts";
 import { CreateReportResponse } from "@/lib/reports";
-import { auth } from "@/server/auth";
-import { createReport } from "@/server/reports";
+import { auth } from "@/server/identity/auth";
+import { createReport } from "@/server/library/reports";
 
 // Report a shared day or a review (M12 link 6). Signed-in, like every read of
 // the library it reports on.

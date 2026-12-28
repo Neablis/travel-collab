@@ -1,9 +1,9 @@
 import { ResetPageInput } from "@tc/contracts";
-import { guard } from "@/server/pages-guard";
-import { isUuid } from "@/server/ids";
-import { resetPageToDefault } from "@/server/pageCommands";
-import { defaultNotebookRefusal } from "@/server/defaultNotebookResponses";
-import { readBody } from "@/server/readBody";
+import { guard } from "@/server/planning/pages-guard";
+import { isUuid } from "@/server/platform/ids";
+import { resetPageToDefault } from "@/server/planning/pageCommands";
+import { defaultNotebookRefusal } from "@/server/planning/defaultNotebookResponses";
+import { readBody } from "@/server/platform/readBody";
 
 // "Reset to default" on a seeded notebook (Mitchell, 2026-09-27). Owner only.
 // One more edit in the trip's history, never a delete and recreate: the page

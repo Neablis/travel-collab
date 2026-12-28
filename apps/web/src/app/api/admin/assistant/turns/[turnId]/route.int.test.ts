@@ -6,7 +6,7 @@ import { db } from "@/server/db/client";
 import { aiCapabilityGaps, aiTurnOutcomes, aiUsage, users } from "@/server/db/schema";
 import type { TurnLedger } from "@/server/assistant/ledger";
 import { recordTurnLedger } from "@/server/entitlements/usage";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 // The breakdown row's trace (M57 part 5): operators only, and the ledger's one
 // content-bearing column (`ai_capability_gaps.task`) never reaches anyone else.
@@ -16,7 +16,7 @@ const MEMBER = `tt-member-${RUN}`;
 const TURN = randomUUID();
 
 let currentUserId: string | null = ADMIN;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

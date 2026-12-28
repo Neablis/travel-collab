@@ -1,4 +1,4 @@
-// Mirrors the condition `server/auth.ts` uses to register the Google OAuth
+// Mirrors the condition `server/identity/auth.ts` uses to register the Google OAuth
 // provider. It lives in src/lib, not src/server, for the same reason
 // `devLogin.ts` does: UI is bound by the lint wall and may not import
 // @/server/*, but a plain env read is not server internals. Read it in a

@@ -49,7 +49,7 @@ describe("aiClassifierModel", () => {
     // Both imports come AFTER the stubs: `serverConfig` reads the env once at
     // module load, and importing it first would cache a config built from the
     // real environment.
-    const { serverConfig } = await import("@/server/config");
+    const { serverConfig } = await import("@/server/platform/config");
     const { aiClassifierModel } = await import("./gateway");
     // Against `serverConfig.aiModel` rather than the literal, so the assertion
     // is "the same default", which is the property, not "this string".
@@ -155,7 +155,7 @@ describe("aiModel on OpenRouter", () => {
       body = JSON.parse(init.body);
       return new Response("{}", { status: 500 });
     });
-    const { serverConfig } = await import("@/server/config");
+    const { serverConfig } = await import("@/server/platform/config");
     serverConfig.aiModelFallbacks.cheap = [];
     const { aiModel } = await import("./gateway");
     await Promise.resolve(aiModel("deepseek/deepseek-v3.2", "cheap").doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })).catch(() => undefined);

@@ -60,7 +60,7 @@ const UNSPLASH_IMPORTERS = [
 ];
 
 const UNSPLASH_WALL_MESSAGE =
-  "Only the cover routes (app/api/trips/[tripId]/cover/** and app/api/saved-days/[savedDayId]/cover/**) may import the Unsplash port — no page view calls Unsplash (M37 D2). A page reads the stored cover (TripSummary.cover, DiscoverDay.cover, the shared day's `cover`); shared route logic takes the port as an argument (server/coverRoutes.ts).";
+  "Only the cover routes (app/api/trips/[tripId]/cover/** and app/api/saved-days/[savedDayId]/cover/**) may import the Unsplash port — no page view calls Unsplash (M37 D2). A page reads the stored cover (TripSummary.cover, DiscoverDay.cover, the shared day's `cover`); shared route logic takes the port as an argument (server/public-api/coverRoutes.ts).";
 
 const unsplashWallPatterns = [
   {
@@ -98,7 +98,7 @@ const ASSISTANT_KERNEL_ALLOWED_MODULES = [
   // Rank comparison for `minimumRoleFor` — read through the AccessPolicy seam
   // rather than copied, because exactly one place knows a viewer ranks below an
   // editor (AGENTS.md invariant 6c).
-  "accessPolicy",
+  "platform/accessPolicy",
   // **Six entries left this list on 2026-09-23 by moving INTO the kernel.**
   // `context`, `limits`, `idFields`, `markdownToPageNodes`, `batchResolver`
   // and `askAnalytics` were pure modules under `ai/` that the kernel imported
@@ -180,7 +180,7 @@ const exemptDomainPattern = {
 const exemptAuthConfigPattern = {
   group: ["@/lib/authConfig"],
   message:
-    "Only src/server/auth.ts and src/proxy.ts may build an Auth.js instance from authConfig (AGENTS.md lint wall, ADR-024).",
+    "Only src/server/identity/auth.ts and src/proxy.ts may build an Auth.js instance from authConfig (AGENTS.md lint wall, ADR-024).",
 };
 const exemptWallPatterns = [exemptDomainPattern, exemptAuthConfigPattern];
 
@@ -223,7 +223,7 @@ export default [
     // `src/proxy.ts` (named `src/middleware.ts` before the Next 16 rename) is
     // NOT in this list (ADR-024, superseding ADR-023): it builds its own
     // Auth.js instance from `@/lib/authConfig` instead of importing
-    // `@/server/auth`, so it needs no exemption from this rule — it's held to
+    // `@/server/identity/auth`, so it needs no exemption from this rule — it's held to
     // the same standard as any other UI file.
     files: ["src/**/*.{ts,tsx}"],
     ignores: [
@@ -361,11 +361,11 @@ export default [
     // **DENY BY DEFAULT, with an allowlist — not a denylist of named modules.**
     // This is ADR-043's 2026-09-10 correction, and it was bought with a real
     // breach. The wall first shipped naming five forbidden specifiers
-    // (`next/*`, `@/server/db/*`, `@/server/pages`, `@/server/auth`,
-    // `@/server/pages-guard`) and claimed everything else arrived as an
+    // (`next/*`, `@/server/db/*`, `@/server/planning/pages`, `@/server/identity/auth`,
+    // `@/server/planning/pages-guard`) and claimed everything else arrived as an
     // injected port. It did not: `search_playbooks` imported `discoverDays`
-    // from `@/server/playbooks` and `insert_playbook_day` imported
-    // `readableSavedDay` from `@/server/savedDays`, and BOTH of those import
+    // from `@/server/library/playbooks` and `insert_playbook_day` imported
+    // `readableSavedDay` from `@/server/library/savedDays`, and BOTH of those import
     // `./db/client` one hop down (playbooks.ts:17, savedDays.ts:12). ESLint
     // sees only direct imports, so the kernel was inside Postgres and lint said
     // it was clean — a boundary that fails silently is worse than none.
@@ -422,7 +422,7 @@ export default [
             ...gatewayWallZones,
             {
               // The same wall, resolved rather than string-matched, so
-              // `../playbooks` and `../../server/savedDays` are closed too.
+              // `../library/playbooks` and `../../server/library/savedDays` are closed too.
               // `except` is relative to `from`.
               target: "./src/server/assistant",
               from: "./src/server",
@@ -436,11 +436,11 @@ export default [
   },
   {
     // THE AUTH-CONFIG WALL (ADR-024): `src/lib/authConfig.ts` holds the
-    // edge-safe Auth.js provider/callback config so both `src/server/auth.ts`
+    // edge-safe Auth.js provider/callback config so both `src/server/identity/auth.ts`
     // and `src/proxy.ts` can build their own instance from it (the
     // split-config pattern) without the proxy reaching into server
     // internals. That makes it importable by genuine UI too — closed here.
-    // Only `src/server/auth.ts` and `src/proxy.ts` may import it.
+    // Only `src/server/identity/auth.ts` and `src/proxy.ts` may import it.
     //
     // `src/proxy.ts` is the Next 16 name for what was `src/middleware.ts`;
     // this wall is keyed on the filename, so the rename had to be made here
@@ -495,7 +495,7 @@ export default [
             {
               group: ["@/lib/authConfig"],
               message:
-                "Only src/server/auth.ts and src/proxy.ts may build an Auth.js instance from authConfig (AGENTS.md lint wall, ADR-024).",
+                "Only src/server/identity/auth.ts and src/proxy.ts may build an Auth.js instance from authConfig (AGENTS.md lint wall, ADR-024).",
             },
           ],
         },
@@ -592,15 +592,15 @@ export default [
   {
     // THE APP LAYOUT'S PLAN READ (M45, Mitchell's decision 3 of 2026-10-13:
     // "send the plan with the page"). `(app)/layout.tsx` resolves the reader's
-    // conferred entitlements per request through `@/server/auth` and
+    // conferred entitlements per request through `@/server/identity/auth` and
     // `@/server/entitlements/resolver`, and hands them to
     // `ServedEntitlementsProvider`, so an Ask is in the first HTML for a reader
     // who has the assistant and absent for one who has not. Fetching its own
     // `/api/account/plan` would cost the same round trip after paint that the
     // decision removed. The reader's preferences ride the same exemption, read
-    // beside the plan through `@/server/accountPreferences`, for the same
+    // beside the plan through `@/server/identity/accountPreferences`, for the same
     // round trip. Per request, never a JWT claim (ADR-045 rule 2). Both reads
-    // now sit in `server/servedSession.ts`, and two files only may call it:
+    // now sit in `server/identity/servedSession.ts`, and two files only may call it:
     // this one, and the public library's layout, whose live copy reads it the
     // same way (`lib/playbooksReader.ts`). The layouts below them, the cached
     // copy's layout and the screens they render stay UI.
@@ -613,7 +613,7 @@ export default [
     // THE HOME PAGE'S LIST READ (Mitchell's decision of 2026-10-18). Home's
     // largest paint was the next-trip hero, drawn only after the client's
     // `GET /api/trips` returned (~5.1s LCP against ~0.9s FCP). `(app)/home/page.tsx`
-    // now reads `@/server/listedTrips` — the route's own body — in-process and
+    // now reads `@/server/planning/listedTrips` — the route's own body — in-process and
     // hands the list to `HomeScreen`, so the hero and the grid are in the first
     // HTML. Fetching its own API over HTTP would keep the wall's letter and
     // invert its reason, as the console's note says. That one file only: the
@@ -625,10 +625,10 @@ export default [
   },
   {
     // THE TRIP PAGE'S FIRST DATA (Mitchell's decision of 2026-10-18). The trip
-    // page reads the board's first answers in-process (`server/tripFirstData.ts`)
+    // page reads the board's first answers in-process (`server/planning/tripFirstData.ts`)
     // so the board is in the first HTML rather than a skeleton chaining reads
     // after hydration. Same access check and same bodies as the GET routes
-    // (`server/tripViews.ts`). That one page file, on the console's terms: the
+    // (`server/planning/tripViews.ts`). That one page file, on the console's terms: the
     // board it renders, and every other file under the trip route, stay UI.
     // The brackets are escaped because a glob reads `[tripId]` as a class.
     files: ["src/app/(app)/trips/\\[tripId\\]/(board)/page.tsx"],

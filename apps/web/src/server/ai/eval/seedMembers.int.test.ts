@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { japanTripCommands } from "@tc/fixtures";
-import { executeTripCommand, executeTripCommandBatch } from "@/server/commands";
-import { getTripDetail } from "@/server/projections";
+import { executeTripCommand, executeTripCommandBatch } from "@/server/planning/commands";
+import { getTripDetail } from "@/server/planning/projections";
 import { db } from "@/server/db/client";
 import { effectiveMembers } from "@/server/access/members";
 import { expectationFor } from "./cases";

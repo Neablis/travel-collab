@@ -1,5 +1,5 @@
 // The assistant's model ids, worked out from environment values. Pure, so both
-// `server/config.ts` and the public `/security` page read the same answer: the
+// `server/platform/config.ts` and the public `/security` page read the same answer: the
 // page is UI and may not import `@/server/*`, and its "Your data" words follow
 // the tier config because they come from this one parse.
 

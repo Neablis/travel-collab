@@ -13,7 +13,7 @@ import { type SessionUser, SessionUserProvider } from "@/components/account/useS
 import type { AccountPreferencesRead } from "@/lib/apiClient";
 import { ServedEntitlementsProvider } from "@/lib/useAiEntitled";
 
-/** What a layout read about the reader on the server, for the shell to start from. See `server/servedSession.ts`. */
+/** What a layout read about the reader on the server, for the shell to start from. See `server/identity/servedSession.ts`. */
 export type ServedSession = {
   user: SessionUser | null | undefined;
   entitlements: Entitlement[] | null;

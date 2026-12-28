@@ -8,7 +8,7 @@ import { db } from "@/server/db/client";
 import { oauthClients, oauthGrants, oauthTokens } from "@/server/db/schema";
 import { clientIsBlocked, fetchClientKeys, resolveClient, storedClientRowId, type ClientDeps, type FetchLimited } from "@/server/oauth/clients";
 import { oauthIssuer } from "@/server/oauth/metadata";
-import { signedOutFetchQuota, unknownAgentFetchQuota } from "@/server/quota";
+import { signedOutFetchQuota, unknownAgentFetchQuota } from "@/server/entitlements/quota";
 import { verifyToken } from "@/server/api-tokens";
 import { keyedDigestCandidates } from "@/server/secrets/keyedDigest";
 

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 // **The Analytics tab is the operator's alone** (M65 part 5, and the gate box
 // *a non-admin reaches no admin route*). It carries Umami's share links, which
@@ -19,7 +19,7 @@ const SHARE = "https://stats.example.test/share/abc/growth";
 
 let currentUserId: string | null = null;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 vi.mock("next/navigation", async (importOriginal) => ({

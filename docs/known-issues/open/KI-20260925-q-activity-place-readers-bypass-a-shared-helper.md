@@ -31,7 +31,7 @@
     rack card), and `displayPlace(activity.location)` at `ActivityCard.tsx:202`,
     `ActivityEditorSheet.tsx:211` and `access/SharedTripScreen.tsx:198`.
   - Out of scope: `playbooks/SharedDay*`, `sharedDayGeometry.ts` and
-    `server/savedDayPins.ts` read saved-day stops, which carry no `mode` or
+    `server/library/savedDayPins.ts` read saved-day stops, which carry no `mode` or
     `endLocation`.
 - **What to do (this entry): add the helper and change no behaviour.**
   - Add one function that takes an activity and says which place is wanted,

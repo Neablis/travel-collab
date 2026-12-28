@@ -4,11 +4,11 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SavedStop } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { dayEmbeddings, pendingEmbeddings, savedDays, events, tripDetails, tripSummaries } from "@/server/db/schema";
-import { deleteSavedDay, setSavedDayVisibility, storeSavedDay, updatePlaybookContent } from "@/server/savedDays";
-import { executeTripCommand } from "@/server/commands";
+import { deleteSavedDay, setSavedDayVisibility, storeSavedDay, updatePlaybookContent } from "@/server/library/savedDays";
+import { executeTripCommand } from "@/server/planning/commands";
 import { enqueueDayChunksForEmbedding } from "@/server/ai/queue";
 import { runEmbedSweep } from "@/server/ai/sweep";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { backfillDayEmbeddings } from "../../../scripts/backfill-day-embeddings.mjs";
 
 // Embed-on-write and the cron sweep against REAL Postgres + pgvector: the

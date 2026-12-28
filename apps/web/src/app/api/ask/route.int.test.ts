@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { aiCapabilityGaps, aiUsage, rateLimitCounters, tripMemberships } from "@/server/db/schema";
 import { writeTravelling } from "@/server/access/members";
@@ -23,18 +23,18 @@ const ASKER = "account-asker";
 
 let currentUserId: string | null = ASKER;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 
 const { handleBeyondTripAskRequest } = await import("@/server/ai/handleAskRequest");
 const { POST } = await import("./route");
-const { upsertUser } = await import("@/server/users");
+const { upsertUser } = await import("@/server/identity/users");
 const usage = await import("@/server/entitlements/usage");
 const { POST: SAVE_DAY } = await import("../saved-days/route");
 const { POST: PUBLISH_DAY } = await import("../saved-days/[savedDayId]/publish/route");
 const { POST: INSERT_DAY } = await import("../trips/[tripId]/saved-days/[savedDayId]/route");
-const { getTripDetail } = await import("@/server/projections");
+const { getTripDetail } = await import("@/server/planning/projections");
 
 /** A dated trip of `ASKER`'s with one located stop per city given, one day each. */
 async function seedTrip(name: string, cities: readonly [city: string, countryCode: string][]): Promise<string> {

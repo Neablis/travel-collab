@@ -2378,7 +2378,7 @@ test("a click outside the widget and its settings deselects it", async ({ page }
 //
 // Nothing here reaches a third party. A day's zone comes from a bundled
 // boundary table and the home zone from a generated airport table
-// (`server/timeZones.ts`), the sun is arithmetic (`@tc/pages`' `sun.ts`), and
+// (`server/platform/timeZones.ts`), the sun is arithmetic (`@tc/pages`' `sun.ts`), and
 // the country card is a table in `@tc/pages` — so `EXTERNAL_DATA_OFFLINE`
 // switches none of them off.
 // ---------------------------------------------------------------------------

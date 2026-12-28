@@ -15,7 +15,7 @@ import { tasksResponse } from "@/server/poppy/tasks";
 import { makeTestAgent, publicResolve, type TestAgent } from "@/server/poppy/testAgent";
 
 // Nothing here is a person's: the route reads no cookie, and the module only has to load.
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 // The route calls `poppyGate` with the real network; the agent's documents are
 // served from memory here, as `sessions.int.test.ts` serves them.

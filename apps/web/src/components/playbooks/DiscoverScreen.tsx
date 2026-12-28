@@ -441,7 +441,7 @@ export function DiscoverScreen({
   //
   // **Clearing is safe to do from the feed's own answer**, which is the part
   // worth checking before writing this: `budgetCurrency` is computed in
-  // `server/playbooks.ts` over the CANDIDATES, before the budget predicate is
+  // `server/library/playbooks.ts` over the CANDIDATES, before the budget predicate is
   // applied. So it does not depend on the budget value, and clearing the budget
   // cannot change the currency that caused the clear. No oscillation.
   //

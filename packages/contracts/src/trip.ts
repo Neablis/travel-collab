@@ -52,7 +52,7 @@ export const CreateTrip = z.object({
   type: z.literal("CreateTrip"),
   tripId: z.string().guid(),
   name: z.string().min(1).max(200),
-  // Only ever set by the server's clone path (`server/cloneTrip.ts`). No
+  // Only ever set by the server's clone path (`server/planning/cloneTrip.ts`). No
   // client can forge it: `POST /api/trips` accepts a name and nothing else,
   // and `POST /api/trips/:id/commands` refuses `CreateTrip` outright.
   forkedFrom: TripLineage.nullable().default(null),

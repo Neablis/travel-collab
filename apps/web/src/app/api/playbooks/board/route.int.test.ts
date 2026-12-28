@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, expect, it, describe, vi } from "vitest";
 import type { DiscoverResponse, LeaderboardResponse, PublicProfileResponse } from "@/lib/playbooks";
-import { executeTripCommand } from "@/server/commands";
-import { sharedDayView } from "@/server/sharedDayView";
+import { executeTripCommand } from "@/server/planning/commands";
+import { sharedDayView } from "@/server/library/sharedDayView";
 import { db } from "@/server/db/client";
 import { savedDays, users } from "@/server/db/schema";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -25,7 +25,7 @@ const city = (stem: string) => `${stem}${randomUUID().slice(0, 8)}`;
 
 let currentUserId: string | null = POPULAR;
 
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 
@@ -282,7 +282,7 @@ describe("GET /api/playbooks/profile/:userId", () => {
       // somebody who HAS shared" below.
       displayName: "A traveler",
       playbooksShared: 0,
-      // The deprecated alias (`server/playbookWireAliases.ts`) — goes with it.
+      // The deprecated alias (`server/library/playbookWireAliases.ts`) — goes with it.
       daysShared: 0,
       adds: 0,
       reviewsReceived: 0,

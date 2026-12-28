@@ -1,13 +1,13 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { BatchableCommand, type Origin, type SuggestionChange, type TripDetail } from "@tc/contracts";
 import { predictBatch } from "@tc/domain/predict";
-import { roleAtLeast } from "../accessPolicy";
-import { recordTurnOutcome } from "../turnOutcomes";
+import { roleAtLeast } from "../platform/accessPolicy";
+import { recordTurnOutcome } from "../ai/turnOutcomes";
 import { announceChange } from "../chat/changeLine";
-import { executeTripCommandBatch } from "../commands";
+import { executeTripCommandBatch } from "../planning/commands";
 import { db } from "../db/client";
 import { tripSuggestionChanges, tripSuggestions } from "../db/schema";
-import { getTripDetail } from "../projections";
+import { getTripDetail } from "../planning/projections";
 import { SuggestionAlreadyResolved } from "./resolve";
 import {
   ASKER_ONLY,

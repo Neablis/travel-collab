@@ -23,9 +23,9 @@ import { LANDING_SEA, SEA_ACCENTS, SEA_DAYS, type SeaDayCell } from "@/lib/landi
 import { LANDING_FEATURES } from "@/lib/landingDemo";
 import { DiscoverDay } from "@/lib/playbooks";
 import { countrySlug, dayPath, MIN_INDEXED_PLACE_DAYS, slugify } from "@/lib/playbookUrls";
-import { savedDayCities } from "@/server/savedDayCities";
-import { savedDayCountries } from "@/server/savedDayCountries";
-import { demoTripCards, demoTripMembers } from "@/server/demoTrip";
+import { savedDayCities } from "@/server/library/savedDayCities";
+import { savedDayCountries } from "@/server/library/savedDayCountries";
+import { demoTripCards, demoTripMembers } from "@/server/planning/demoTrip";
 
 // `pnpm landing:verify`, inside `pnpm test` — where the fixture's own check
 // (`seed:verify`) and the content lint already run in CI. The front door draws

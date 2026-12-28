@@ -1,6 +1,6 @@
 import type { SavedDay } from "@tc/contracts";
-import { auth } from "../auth";
-import { readableSavedDay } from "../savedDays";
+import { auth } from "../identity/auth";
+import { readableSavedDay } from "../library/savedDays";
 
 /**
  * "May this session read this saved day, and what is the day?" — the seam every

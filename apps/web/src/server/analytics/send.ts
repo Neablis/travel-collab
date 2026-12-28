@@ -8,7 +8,7 @@
 import { after } from "next/server";
 import { publicOrigin } from "@/lib/deployment/env";
 import type { ServerEvent } from "@/lib/analyticsEvents";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 
 export const SEND_TIMEOUT_MS = 2000;
 

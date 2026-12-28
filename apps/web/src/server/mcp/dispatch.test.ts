@@ -9,7 +9,7 @@ import { DECLARED, type DeclaredHandler } from "@/server/public-api/route";
 import { callTool, type McpCaller } from "./dispatch";
 import type { McpTool } from "./tools";
 
-vi.mock("@/server/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/server/identity/auth", () => ({ auth: vi.fn(async () => null) }));
 
 /** A declared handler that answers `body` with `status`, and nothing else. */
 function fakeTool(body: unknown, status = 200): McpTool {

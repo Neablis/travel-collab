@@ -22,7 +22,7 @@
 // database is the preview's own, a throwaway". A shared or production connection string
 // cannot acquire it by drifting.
 //
-// Fail-closed, following `matchesSuperCode`'s reasoning in server/admission.ts:
+// Fail-closed, following `matchesSuperCode`'s reasoning in server/identity/admission.ts:
 // the two failure directions are not symmetric. A preview that refuses to
 // migrate is a red build with this message on it. A preview that migrates the
 // wrong database is silent, and stays silent for six weeks.

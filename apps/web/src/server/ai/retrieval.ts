@@ -3,7 +3,7 @@
 // stack. The embed side is `embeddings.ts`; the caller that spends the
 // budget and injects the context is Part 4.
 import { sql } from "drizzle-orm";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import { db } from "@/server/db/client";
 
 /** One retrieved day-chunk: a playbook or trip day the model can adapt from. */

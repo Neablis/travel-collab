@@ -10,7 +10,7 @@ import type {
   PlanChoice as ServerChoice,
   PlanGrantView as ServerGrant,
 } from "./accountPlan";
-import type { QuotaStanding as ServerStanding } from "@/server/quota";
+import type { QuotaStanding as ServerStanding } from "@/server/entitlements/quota";
 
 // **Compile-time identity, not a comparison of field names.** The admin
 // console shipped a name-only version of this check and it passed while four

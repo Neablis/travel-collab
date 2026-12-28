@@ -3,10 +3,10 @@ import { inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NearbyStopsResponse, SavedStop, type NearbyStop } from "@tc/contracts";
 import { locationFactory } from "@tc/factories";
-import { executeTripCommand } from "@/server/commands";
+import { executeTripCommand } from "@/server/planning/commands";
 import { db } from "@/server/db/client";
 import { savedDays } from "@/server/db/schema";
-import { newSavedDayRow } from "@/server/savedDays";
+import { newSavedDayRow } from "@/server/library/savedDays";
 
 // M34's gate box: the route returns another person's published stop in the
 // day's city, and never a private, deleted or moderated day's stop or the
@@ -26,7 +26,7 @@ const AUTHOR = `nearby-author-${RUN}`;
 const STRANGER = `nearby-stranger-${RUN}`;
 
 let currentUserId = READER;
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId ? { user: { id: currentUserId } } : null)),
 }));
 

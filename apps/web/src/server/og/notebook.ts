@@ -1,5 +1,5 @@
 import { readPageShare } from "../access/pageShares";
-import { getTripCover } from "../tripCovers";
+import { getTripCover } from "../library/tripCovers";
 import { PRODUCT_LINE, type CardCopy } from "./copy";
 
 /**

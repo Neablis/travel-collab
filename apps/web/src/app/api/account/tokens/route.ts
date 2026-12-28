@@ -1,5 +1,5 @@
 import { ApiTokenCreateInput } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import type { SessionWithMfa } from "@/lib/authConfig";
 import { listTokens, mintToken } from "@/server/api-tokens";
 import { needsFreshSecondFactor } from "@/server/mfa/state";

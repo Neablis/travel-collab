@@ -10,7 +10,7 @@ let userId: string | null = null;
 let parsed: unknown;
 let entitled = true;
 
-vi.mock("@/server/auth", () => ({ auth: async () => (userId === null ? null : { user: { id: userId } }) }));
+vi.mock("@/server/identity/auth", () => ({ auth: async () => (userId === null ? null : { user: { id: userId } }) }));
 vi.mock("@/server/entitlements/resolver", () => ({ accountCan: async () => entitled }));
 vi.mock("@/server/oauth/authorizeRequest", () => ({ parseAuthorizeRequest: async () => parsed }));
 

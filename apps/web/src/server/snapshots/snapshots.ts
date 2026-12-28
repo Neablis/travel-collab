@@ -6,13 +6,13 @@ import {
   type TripDetail,
   type TripHistory,
 } from "@tc/contracts";
-import { roleAtLeast } from "../accessPolicy";
+import { roleAtLeast } from "../platform/accessPolicy";
 import { tripAccessFor } from "../access/trip-access";
-import { executeTripCommand } from "../commands";
+import { executeTripCommand } from "../planning/commands";
 import { db } from "../db/client";
 import { tripSnapshots } from "../db/schema";
-import { readStreamHeadSeq } from "../eventStore";
-import { isUuid } from "../ids";
+import { readStreamHeadSeq } from "../planning/eventStore";
+import { isUuid } from "../platform/ids";
 
 // Named snapshots (M40 D4, D5): ordinary CRUD on `trip_snapshots`, never an
 // event. The one path from a snapshot to the trip is `restoreSnapshot`, which

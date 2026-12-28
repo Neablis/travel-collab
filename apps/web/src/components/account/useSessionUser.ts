@@ -113,7 +113,7 @@ export function SessionUserProvider({
    * server could not tell (its read threw) or did not look — falls back to
    * the client's own read, exactly as before.
    *
-   * Passed by `(app)/layout.tsx`, which may read `@/server/auth`; this file is
+   * Passed by `(app)/layout.tsx`, which may read `@/server/identity/auth`; this file is
    * UI and may not, which is why it is a prop and not a call.
    */
   initialUser?: SessionUser | null;

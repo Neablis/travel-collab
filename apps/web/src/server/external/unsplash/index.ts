@@ -1,4 +1,4 @@
-import { serverConfig } from "../../config";
+import { serverConfig } from "../../platform/config";
 import { offlineCoverPhotos } from "./offline";
 import { createUnsplash } from "./unsplash";
 import type { CoverPhotos } from "./ports";

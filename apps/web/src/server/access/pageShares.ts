@@ -5,9 +5,9 @@ import type { Page, PageShare, TripDetail } from "@tc/contracts";
 import { sendEventForAccount } from "../analytics/sendForAccount";
 import { db } from "../db/client";
 import { pageShares, tripSummaries } from "../db/schema";
-import { isUuid } from "../ids";
-import { getPage } from "../pages";
-import { getTripDetail } from "../projections";
+import { isUuid } from "../platform/ids";
+import { getPage } from "../planning/pages";
+import { getTripDetail } from "../planning/projections";
 import type { AccessResult } from "./invites";
 
 // The same token as an invite or a pinned share (ADR-026, ADR-088 §1): 32 bytes

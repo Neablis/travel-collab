@@ -9,7 +9,7 @@ import {
   PENDING_ADMISSION_COOKIE,
   PENDING_ADMISSION_MAX_AGE_SECONDS,
 } from "../src/lib/pendingAdmission";
-import { DATABASE_URL } from "../src/server/config";
+import { DATABASE_URL } from "../src/server/platform/config";
 import { inviteCodes, users } from "../src/server/db/schema";
 
 // M11a's own e2e script (AGENTS.md: one happy-path script per milestone, kept

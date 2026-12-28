@@ -9,8 +9,8 @@ vi.mock("@/server/public-api/route", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/public-api/route")>()),
   API_TOKEN_QUOTA: { name: "api", windowMs: 3_600_000, perUser: 4321, global: 9 },
 }));
-vi.mock("@/server/quota", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/server/quota")>()),
+vi.mock("@/server/entitlements/quota", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/entitlements/quota")>()),
   placeSearchTokenQuota: () => [{ name: "place-search-token-daily", windowMs: 86_400_000, perUser: 77, global: 9 }],
 }));
 

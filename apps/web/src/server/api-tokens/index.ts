@@ -13,7 +13,7 @@ import {
   type ApiTokenCreated,
   type ApiTokenRevokedReason,
 } from "@tc/contracts";
-import { closedAtOf } from "@/server/accountClosed";
+import { closedAtOf } from "@/server/identity/accountClosed";
 import { db } from "@/server/db/client";
 import { apiTokens } from "@/server/db/schema";
 import { accountCan } from "@/server/entitlements/resolver";

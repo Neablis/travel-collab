@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { accountPlanView } from "@/server/entitlements/accountPlan";
 
 // What the account sheet's Plan section reads (M20 link 5's display half).

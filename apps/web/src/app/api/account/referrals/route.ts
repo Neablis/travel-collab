@@ -1,4 +1,4 @@
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { codesMintedBy, mintReferralCode, paidPlanHeldBy } from "@/server/entitlements/referrals";
 
 // **Self-serve invite codes** (M20 link 8). Account scope, so the guard is

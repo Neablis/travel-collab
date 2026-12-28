@@ -104,6 +104,6 @@ export const AIRPORT_CODES_BY_ZONE: Readonly<Record<string, string>> = {
 ${body}
 };
 `;
-const target = path.join(path.dirname(new URL(import.meta.url).pathname), "../src/server/airportTimeZones.generated.ts");
+const target = path.join(path.dirname(new URL(import.meta.url).pathname), "../src/server/platform/airportTimeZones.generated.ts");
 writeFileSync(target, out);
 console.log(`wrote ${seen.size} airports in ${zones.length} zones to ${path.relative(process.cwd(), target)}`);

@@ -1,5 +1,5 @@
 import { requireTripAccess } from "@/server/access/trip-access";
-import { coverSearch, tripDeleted } from "@/server/coverRoutes";
+import { coverSearch, tripDeleted } from "@/server/public-api/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
 
 // The cover picker's search (M37 D2), for a trip's editor. The only kind of

@@ -1,5 +1,5 @@
 import { requireSavedDayAuthor } from "@/server/access/saved-day-access";
-import { coverSearch } from "@/server/coverRoutes";
+import { coverSearch } from "@/server/public-api/coverRoutes";
 import { getCoverPhotos } from "@/server/external/unsplash";
 
 // The cover picker's search for a playbook day (M37 part 5): the trip

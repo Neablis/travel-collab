@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RemoteImageRefused } from "@/server/external/remoteImage/guard";
-import { coverProxySrc } from "@/server/coverProxy";
+import { coverProxySrc } from "@/server/library/coverProxy";
 
 // The proxy route (ADR-081 item 3): the signature is checked before anything
 // is fetched, a refusal is a 502 the browser shows as the no-cover state, and

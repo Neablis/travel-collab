@@ -13,12 +13,12 @@ import { listGrants } from "@/server/oauth/grants";
 import { mcpResource, oauthIssuer } from "@/server/oauth/metadata";
 import { makeTestAgent } from "@/server/poppy/testAgent";
 import { keyedDigest } from "@/server/secrets/keyedDigest";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 let currentUserId: string | null = null;
 // What the session says about its second factor; empty for the account that has none.
 let claims: { mfaAt?: number; signedInAt?: number } = {};
-vi.mock("@/server/auth", () => ({
+vi.mock("@/server/identity/auth", () => ({
   auth: vi.fn(async () => (currentUserId === null ? null : { user: { id: currentUserId }, ...claims })),
 }));
 // Real, except where a test has a metadata document change between the page and the click.

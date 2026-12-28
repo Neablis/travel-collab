@@ -3,7 +3,7 @@ import { PlaceDaysList } from "@/components/playbooks/PlaceDaysList";
 import { deploymentOrigin } from "@/lib/deploymentOrigin";
 import { breadcrumbJsonLd, placeItemListJsonLd } from "@/lib/jsonLd";
 import { placeIndexable } from "@/lib/playbookUrls";
-import { lengthListing, lengthMetadata, type LengthRouteProps } from "@/server/lengthPage";
+import { lengthListing, lengthMetadata, type LengthRouteProps } from "@/server/library/lengthPage";
 import { libraryProps, type LibraryRoute } from "@/lib/playbooksPageReader";
 
 /** Metadata for `/playbooks/country/<slug>/city/<city>/length/<band>`: the band's title and description, self-canonical per page. */

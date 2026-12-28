@@ -1,9 +1,9 @@
 import { RestorePageInput } from "@tc/contracts";
-import { guard } from "@/server/pages-guard";
-import { isUuid } from "@/server/ids";
-import { restorePageVersion } from "@/server/pageCommands";
-import { defaultNotebookRefusal } from "@/server/defaultNotebookResponses";
-import { readBody } from "@/server/readBody";
+import { guard } from "@/server/planning/pages-guard";
+import { isUuid } from "@/server/platform/ids";
+import { restorePageVersion } from "@/server/planning/pageCommands";
+import { defaultNotebookRefusal } from "@/server/planning/defaultNotebookResponses";
+import { readBody } from "@/server/platform/readBody";
 
 // The Undo for "Reset to default": puts a notebook back to how it was at a
 // version of the trip's history, as one more edit. Owner only, because it is

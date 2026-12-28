@@ -7,16 +7,16 @@ import {
 } from "@tc/fixtures";
 import { inArray } from "drizzle-orm";
 import { isDevLoginEnabled } from "@/lib/devLogin";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { db } from "@/server/db/client";
 import { savedDayAdds, savedDays } from "@/server/db/schema";
-import { newSavedDayRow } from "@/server/savedDays";
-import { recordAdd } from "@/server/savedDayAdds";
-import { recomputeReviewCounters } from "@/server/reviews";
-import { carryModeration, restoreModeration } from "@/server/reports";
-import { forgetCitySearches } from "@/server/cities";
-import { forgetCountrySearches } from "@/server/places";
-import { invalidatePublicDays } from "@/server/libraryCache";
+import { newSavedDayRow } from "@/server/library/savedDays";
+import { recordAdd } from "@/server/library/savedDayAdds";
+import { recomputeReviewCounters } from "@/server/library/reviews";
+import { carryModeration, restoreModeration } from "@/server/library/reports";
+import { forgetCitySearches } from "@/server/library/cities";
+import { forgetCountrySearches } from "@/server/library/places";
+import { invalidatePublicDays } from "@/server/platform/libraryCache";
 
 export const runtime = "nodejs";
 

@@ -31,7 +31,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { PlanId } from "@tc/contracts";
 import { db } from "@/server/db/client";
 import { subscriptions, users } from "@/server/db/schema";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 import { fakeStripeKey } from "@/test-support/stripeSignature";
 import type { StripePrice, StripeSubscription } from "@/server/billing/stripeApi";
 import type { PlanVersion } from "./planVersions";

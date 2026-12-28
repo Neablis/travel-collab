@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "../db/client";
 import { tripDetails } from "../db/schema";
-import { executeTripCommand } from "../commands";
+import { executeTripCommand } from "../planning/commands";
 import { createInvite, acceptInvite } from "./invites";
 import { createShare, listShares, readShare, revokeShare } from "./shares";
 import { setTravelling } from "./travellers";

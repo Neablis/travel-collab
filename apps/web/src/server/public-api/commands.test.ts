@@ -11,7 +11,7 @@ import type { Actor } from "./actor";
 
 const executeTripCommand = vi.fn();
 const executeTripCommandBatch = vi.fn();
-vi.mock("@/server/commands", () => ({
+vi.mock("@/server/planning/commands", () => ({
   executeTripCommand: (...args: unknown[]) => executeTripCommand(...args),
   executeTripCommandBatch: (...args: unknown[]) => executeTripCommandBatch(...args),
 }));

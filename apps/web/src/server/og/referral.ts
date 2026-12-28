@@ -11,7 +11,7 @@ import { inviteCodes, users } from "../db/schema";
 // **A redeemed code keeps the name.** The referrer shared that code on purpose,
 // and chat apps cache the first unfurl whatever we answer later.
 //
-// **This is a lookup M11a decided not to have** — `server/admission.ts` refuses
+// **This is a lookup M11a decided not to have** — `server/identity/admission.ts` refuses
 // an "is this code valid?" route as a brute-force oracle — and the card is one,
 // in a narrow form: a known code draws a name, an unknown one does not. What
 // makes that acceptable is the code, not a limiter: ten characters drawn

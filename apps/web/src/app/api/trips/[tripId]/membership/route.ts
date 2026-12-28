@@ -1,6 +1,6 @@
 import { requireTripAccess } from "@/server/access/trip-access";
 import { removeMember } from "@/server/access/members";
-import { getTripDetail } from "@/server/projections";
+import { getTripDetail } from "@/server/planning/projections";
 
 /**
  * **Leave this trip** — M26 link 6b, SPEC §27: *"a trip someone shared with you

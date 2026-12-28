@@ -2,8 +2,8 @@ import { clockIn, nearestTripDay } from "@tc/pages";
 import type { ForecastDay, TripDetail, TripWeather, TripWeatherPoint, TypicalMonth } from "@tc/contracts";
 import { readThrough, wouldCharge, type CacheRow, type CacheStore } from "../cache";
 import { pointText, roundForExport, type RoundedPoint } from "../roundedPoint";
-import { timeZoneAt } from "../../timeZones";
-import { placesOfDay } from "../../tripGlobals";
+import { timeZoneAt } from "../../platform/timeZones";
+import { placesOfDay } from "../../platform/tripGlobals";
 import { ForecastSeries, MonthlyNormals, type Climate, type Forecast } from "./ports";
 
 // A trip's weather, as `GET /api/trips/[tripId]/weather` answers it (ADR-052

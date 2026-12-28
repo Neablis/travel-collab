@@ -38,7 +38,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { pathToFileURL } from "node:url";
-import { savedDayCities } from "../src/server/savedDayCities.ts";
+import { savedDayCities } from "../src/server/library/savedDayCities.ts";
 import { savedDays } from "../src/server/db/schema.ts";
 
 /**

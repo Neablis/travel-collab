@@ -5,7 +5,7 @@ import summaries from "./demoTripSummaries.generated.json";
 // `scripts/landing-demo.ts` from the same fold each board serves and
 // drift-checked by `pnpm landing:verify`, because the summary sits behind
 // the lint wall like the picker's cards do: it may not reach
-// `@/server/demoTrip` or `@tc/domain` itself. Nothing here is reworded — the
+// `@/server/planning/demoTrip` or `@tc/domain` itself. Nothing here is reworded — the
 // titles are the trips' and stops' own, as the fold carries them.
 
 /** One day of a demo's summary: its ordinal name and its stops' titles, in order. */

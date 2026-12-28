@@ -1,8 +1,8 @@
 import { OAUTH_ACCESS_PREFIX, scopeRequiresPremium, type ApiScope } from "@tc/contracts";
-import { auth } from "@/server/auth";
+import { auth } from "@/server/identity/auth";
 import { verifyToken, type TokenRefusal } from "@/server/api-tokens";
 import { inMcpDispatch } from "@/server/oauth/dispatchContext";
-import { bearerToken } from "@/server/bearerToken";
+import { bearerToken } from "@/server/platform/bearerToken";
 import { verifyAccessToken, type AccessRefusal } from "@/server/oauth/verifyAccess";
 
 // **Who is asking, and by what authority** (M22 Phase 2, Decision 3).

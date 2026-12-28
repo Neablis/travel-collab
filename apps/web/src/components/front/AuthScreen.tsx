@@ -76,7 +76,7 @@ function AuthSearchParams({ onCallbackUrl }: { onCallbackUrl: (url: string) => v
 // copy (M15 scope item 2), so this is one component with a mode, not two
 // near-identical files.
 //
-// `googleAvailable` mirrors `server/auth.ts`'s own check for
+// `googleAvailable` mirrors `server/identity/auth.ts`'s own check for
 // `AUTH_GOOGLE_ID`/`AUTH_GOOGLE_SECRET` (via `isGoogleSignInAvailable()` in
 // src/lib/googleAuth.ts, read server-side and passed down as a prop — see
 // signin/page.tsx and signup/page.tsx). It's required, not defaulted: this

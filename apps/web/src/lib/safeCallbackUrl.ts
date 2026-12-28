@@ -2,7 +2,7 @@ import { HOME_PATH } from "@/lib/homePath";
 
 // I3 (final review): before this branch, Auth.js's own default sign-in page
 // honoured `?callbackUrl=`, so a signed-out visitor deep-linking to
-// `/trips/:id` landed back on that trip after signing in. `server/auth.ts`
+// `/trips/:id` landed back on that trip after signing in. `server/identity/auth.ts`
 // now points `pages.signIn` at our own `/signin` (AuthScreen.tsx), which
 // hardcoded `callbackUrl: "/"` and never read the query param — a real
 // behavioural regression this branch introduced, not a pre-existing gap.

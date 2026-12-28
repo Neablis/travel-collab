@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { OAUTH_ACCESS_PREFIX, type ApiScope } from "@tc/contracts";
-import { closedAtOf } from "@/server/accountClosed";
+import { closedAtOf } from "@/server/identity/accountClosed";
 import { db } from "@/server/db/client";
 import { oauthClients, oauthTokens } from "@/server/db/schema";
 import { accountCan } from "@/server/entitlements/resolver";

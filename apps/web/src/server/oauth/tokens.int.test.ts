@@ -20,7 +20,7 @@ import { exchangeCode, refresh, revokeSecret, type TokenOutcome } from "./tokens
 import { verifyAccessToken } from "./verifyAccess";
 import { issueGrant } from "@/server/entitlements/grants";
 import { livePlanVersion } from "@/server/entitlements/planVersions";
-import { upsertUser } from "@/server/users";
+import { upsertUser } from "@/server/identity/users";
 
 // The real `storedClientRowId`, behind a gate the race tests close.
 const race = vi.hoisted(() => ({ gate: null as { wait: () => Promise<void> } | null }));

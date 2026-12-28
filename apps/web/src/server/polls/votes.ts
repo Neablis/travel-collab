@@ -4,7 +4,7 @@ import { pollClosed, pollsIn, type PollResults, type PollSpec } from "@tc/pages"
 import { db } from "../db/client";
 import { pages, pollCloses, pollVotes } from "../db/schema";
 import { canEditNotebook } from "@/lib/tripRole";
-import { isUuid } from "../ids";
+import { isUuid } from "../platform/ids";
 
 // The Poll module's store (M58 decision 8, ADR-088 §8): ordinary CRUD on
 // `poll_votes` and `poll_closes`, never an event, as the chat's is. The caller

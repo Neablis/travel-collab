@@ -6,7 +6,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { wrapLanguageModel } from "ai";
-import { serverConfig } from "@/server/config";
+import { serverConfig } from "@/server/platform/config";
 import type { ModelTier } from "@/server/assistant/taskClass";
 import { resolveChatModel } from "./modelId";
 

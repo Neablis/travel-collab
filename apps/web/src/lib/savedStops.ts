@@ -112,7 +112,7 @@ export function stopsForDays(
  * Weekday, time-of-day and public-holiday anchors describe the place rather
  * than the trip, and are kept.
  *
- * Here rather than in `server/savedDays.ts` for `stopsForDay`'s reason: the
+ * Here rather than in `server/library/savedDays.ts` for `stopsForDay`'s reason: the
  * server's `withoutDateAnchors` applies it, and the Keep dialog warns with it
  * before the button acts (KI-2026-09-24-c). It was a hand copy in the dialog
  * until PR #234's review; one rule cannot disagree with itself.

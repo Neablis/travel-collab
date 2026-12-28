@@ -1,6 +1,6 @@
 import { Page } from "@tc/contracts";
 import { requireTripAccess } from "@/server/access/trip-access";
-import { instantiateSavedNotebook } from "@/server/savedNotebooks";
+import { instantiateSavedNotebook } from "@/server/planning/savedNotebooks";
 
 const STATUS: Record<string, number> = {
   "not-found": 404,

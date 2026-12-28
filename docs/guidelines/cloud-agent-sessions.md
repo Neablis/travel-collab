@@ -168,7 +168,7 @@ box.)
 and console errors per path, and exits non-zero if a path fails, so it is usable
 as a check, not just as a look.
 
-**A signed-in walk needs no invite code.** `server/admission.ts` evaluates
+**A signed-in walk needs no invite code.** `server/identity/admission.ts` evaluates
 admission only for someone with **no `users` row**; an existing dev user is
 admitted as `returning-user`. So `/signin` → dev login as a username that has
 been here before is enough. `INVITE_SUPER_CODE` is a first-sign-in concern and

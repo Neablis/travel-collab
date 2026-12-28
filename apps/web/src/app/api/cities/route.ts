@@ -1,5 +1,5 @@
-import { auth } from "@/server/auth";
-import { searchCities } from "@/server/cities";
+import { auth } from "@/server/identity/auth";
+import { searchCities } from "@/server/library/cities";
 
 export const runtime = "nodejs";
 

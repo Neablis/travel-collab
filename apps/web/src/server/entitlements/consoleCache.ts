@@ -1,4 +1,4 @@
-import { cacheScope } from "@/server/libraryCache";
+import { cacheScope } from "@/server/platform/libraryCache";
 
 // **The operator console's one cached read** (M36 follow-up; Mitchell,
 // 2026-10-06: "use leverage cache, it's a admin dashboard, a delay is fine").
