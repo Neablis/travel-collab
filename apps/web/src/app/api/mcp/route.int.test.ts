@@ -386,12 +386,12 @@ describe("POST /api/mcp when a tool's own code throws", () => {
     try {
       const reply = await callWhoami[revision]!(access);
       expect(JSON.stringify(reply)).not.toContain("oauth_grants_secret");
+      // No structuredContent on an error: it would be validated against the
+      // success outputSchema and refused by a strict client (Inspector).
+      expect(JSON.stringify(reply)).not.toContain("structuredContent");
       expect(reply).toMatchObject({
         result: {
           content: [{ type: "text", text: "Something went wrong. The failure has been logged. (server-error)" }],
-          structuredContent: {
-            error: { code: "server-error", message: "Something went wrong. The failure has been logged." },
-          },
           isError: true,
         },
       });

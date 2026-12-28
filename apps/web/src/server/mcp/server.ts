@@ -35,8 +35,11 @@ import type { McpTool } from "./tools";
  * paste the fingerprint the failure printed into `MCP_TOOLS_FINGERPRINT`, and
  * add a line to `docs/contracts/CHANGELOG.md`. Change both in the same diff.
  * 1.1.0: `outputSchema`/`structuredContent`, grant-filtered `tools/list`.
+ * 1.1.1: error results drop `structuredContent` (it cannot conform to the
+ * success `outputSchema` a strict client validates it against); the tool
+ * table is unchanged, so the fingerprint does not move.
  */
-export const SERVER_INFO = { name: "caesura", title: "Caesura", version: "1.1.0" } as const;
+export const SERVER_INFO = { name: "caesura", title: "Caesura", version: "1.1.1" } as const;
 export const MCP_TOOLS_FINGERPRINT = "0a5d0bc84943c84bce0c9419ae99c62a15b102b62c2f63dca10b7332e7cb2d88";
 
 /**
@@ -140,11 +143,9 @@ export function buildServer(tools: readonly McpTool[], caller: McpCaller, instru
     const tool = tools.find((t) => t.name === params.name);
     if (tool === undefined) {
       const message = `No tool is called "${params.name}".`;
-      return {
-        content: [{ type: "text", text: `${message} (invalid-request)` }],
-        structuredContent: { error: { code: "invalid-request", message } },
-        isError: true,
-      };
+      // Text alone, as every tool error: `structuredContent` here would
+      // be validated against a success `outputSchema` and refused.
+      return { content: [{ type: "text", text: `${message} (invalid-request)` }], isError: true };
     }
     // The SDK answers a handler's throw in-band with the exception's message
     // and tells no `onerror`, so a fault here went unlogged while its text
@@ -154,11 +155,7 @@ export function buildServer(tools: readonly McpTool[], caller: McpCaller, instru
       return await callTool(tool, params.arguments ?? {}, caller);
     } catch (error) {
       console.error("mcp tool threw", { tool: tool.name, error });
-      return {
-        content: [{ type: "text", text: TOOL_FAILED }],
-        structuredContent: { error: { code: "server-error", message: SERVER_FAILED } },
-        isError: true,
-      };
+      return { content: [{ type: "text", text: TOOL_FAILED }], isError: true };
     }
   });
   return server;
