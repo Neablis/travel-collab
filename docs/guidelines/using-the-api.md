@@ -863,7 +863,8 @@ worked out from each Playbook's stops after the query, and cannot page.
 
 An endpoint that takes it says so in the reference (the `Idempotency-Key` header
 parameter); today that is `POST /v1/trips/{tripId}/playbook-applications`,
-`POST /v1/playbooks` and `POST /v1/playbooks/import`. Send
+`POST /v1/playbooks`, `POST /v1/playbooks/import` and
+`PATCH /v1/trips/{tripId}/guests/{guestId}`. Send
 any string of 1–255 characters, fresh per operation — a UUID is the obvious
 choice — and reuse it only to retry that same operation.
 
@@ -978,7 +979,7 @@ and pagination — once, for every endpoint that will ever exist.
 `v1/`**, and on a declaration that names a trip without a role. That is what
 makes "the directory is the registry" true rather than intended.
 
-**A `POST` that creates something can add `idempotent: true`** and get the
+**A `POST` that creates something, or a `PATCH` whose late repeat could undo a newer change, can add `idempotent: true`** and get the
 whole `Idempotency-Key` contract above — reservation, replay, mismatch, in
 flight, an unfinished or `retryable` answer not kept, 24-hour expiry — plus its header in the reference
 (ADR-051). `{ onReplay }` instead of `true` lets an endpoint that logs its

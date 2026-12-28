@@ -213,8 +213,7 @@ const READ_WAIT_MS = 30_000;
 /**
  * The longest a write that others wait behind may take, answer included: an optimistic one, one with a
  * place in the queue, a board unit, or one sent off the device. Sent again it changes nothing twice: its
- * route keeps the key it carries, or sets a plain value (which can still go over somebody's newer one,
- * KI-2026-12-27-c). Long enough that the server is all but surely done with it before a later write
+ * route keeps the key it carries, or sets a plain value. Long enough that the server is all but surely done with it before a later write
  * goes past. No other write is bounded: the assistant streams and uploads are legitimately slow, and
  * most other routes keep no key.
  */

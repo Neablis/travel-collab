@@ -117,7 +117,7 @@ interface BaseDef {
    * **The published error contract, declared where it is true.** Every
    * operation can answer the wrapper's own refusals (400, 401, 403, 429, 500,
    * 503), a Premium scope adds 402, a named trip or path id adds 404, and an
-   * idempotent POST adds the in-flight 409 — the generator derives those, so
+   * idempotent write adds the in-flight 409 — the generator derives those, so
    * they cannot drift from the gates that produce them. What it cannot derive
    * is a handler's own `PublicApiError`: a command write losing the append
    * race (409), a cover URL refused at set time (422). Those are declared
@@ -206,11 +206,12 @@ interface BaseDef {
   /** Response headers this endpoint may set, name → description, published in openapi.json. */
   readonly responseHeaders?: Readonly<Record<string, string>>;
   /**
-   * Honour an `Idempotency-Key` header (ADR-051). `POST` only.
+   * Honour an `Idempotency-Key` header (ADR-051). `POST` and `PATCH` only.
    *
    * **Opt-in, per endpoint**, because a replay answers with a stored body
    * rather than running the handler — right for a write that creates
-   * something, wrong for anything whose answer should be fresh. The contract
+   * something, or for a change a late repeat would put back over a newer one,
+   * wrong for anything whose answer should be fresh. The contract
    * (reservation, replay, mismatch, in flight, an unfinished or retryable
    * answer not kept, 24-hour expiry)
    * lives in `idempotency.ts` and is the same for every endpoint that sets this.
@@ -548,8 +549,8 @@ export function route<D extends RouteDefs>(defs: D): { [K in keyof D]: DeclaredH
 function declare(method: HttpMethod, def: MethodDef): DeclaredHandler {
   // A declaration error, thrown at import so `conformance.test.ts` and the
   // openapi generator both trip on it rather than a caller.
-  if (def.idempotent !== undefined && method !== "POST") {
-    throw new Error(`idempotent is declared on ${method}; it is only meaningful on POST`);
+  if (def.idempotent !== undefined && method !== "POST" && method !== "PATCH") {
+    throw new Error(`idempotent is declared on ${method}; it is only meaningful on POST and PATCH`);
   }
   if (def.signedOut === true && (method !== "GET" || def.trip !== undefined)) {
     throw new Error(`signedOut is declared on ${method}; it is only for a GET with no trip, a public read`);
