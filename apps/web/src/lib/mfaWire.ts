@@ -11,6 +11,8 @@ export interface MfaFactorView {
   kind: MfaFactorKind;
   createdAt: string;
   lastUsedAt: string | null;
+  /** Set on a passkey whose key a browser cannot check by itself, so it cannot open the installed app with no signal. */
+  needsSignal?: true;
 }
 
 /** `GET /api/account/mfa/factors`. */

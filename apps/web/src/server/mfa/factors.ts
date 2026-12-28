@@ -5,12 +5,22 @@ import { userFactors, userRecoveryCodes, users } from "@/server/db/schema";
 import type { MfaFactorView } from "@/lib/mfaWire";
 import { issueRecoveryCodes } from "./recoveryCodes";
 import { bumpSecurityEpoch, lockAccount } from "./state";
-import type { StoredPasskey, VerifiedRegistration } from "./passkey";
+import { devicePasskeyOf, type StoredPasskey, type VerifiedRegistration } from "./passkey";
 import { AUTHENTICATOR_NAME, type ConfirmedTotp } from "./totp";
+
+// A stored key that will not decode opens nothing, and must not take the list down with it.
+function opensAlone(passkey: StoredPasskey): boolean {
+  try {
+    return devicePasskeyOf(passkey) !== null;
+  } catch {
+    return false;
+  }
+}
 
 /** What the Security tab lists: names and times, never a key. */
 export async function listFactors(userId: string): Promise<MfaFactorView[]> {
-  const rows = await db
+  const [rows, passkeys] = await Promise.all([
+    db
     .select({
       id: userFactors.id,
       name: userFactors.name,
@@ -20,13 +30,17 @@ export async function listFactors(userId: string): Promise<MfaFactorView[]> {
     })
     .from(userFactors)
     .where(eq(userFactors.userId, userId))
-    .orderBy(asc(userFactors.createdAt));
+    .orderBy(asc(userFactors.createdAt)),
+    passkeysOf(userId),
+  ]);
+  const needsSignal = new Set(passkeys.filter((p) => !opensAlone(p)).map((p) => p.id));
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
     kind: r.kind,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
+    ...(needsSignal.has(r.id) ? { needsSignal: true as const } : {}),
   }));
 }
 
