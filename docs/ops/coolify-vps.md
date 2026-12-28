@@ -267,7 +267,14 @@ per-PR URL exists.
   new image is deployed (`apps/web/scripts/lib/build-steps.mjs`). The step refuses
   any database not named `caesura_preview`, and refuses to run without
   `PREVIEW_DB_IS_DISPOSABLE=true`, which the workflow sets. The role in
-  `PREVIEW_DATABASE_URL` owns that database only.
+  `PREVIEW_DATABASE_URL` owns that database only. Verified on the box,
+  2026-12-27: `postgres` is the only superuser; `caesura`, `caesura_preview`
+  and `umami` are plain roles (no superuser, createdb or createrole); each
+  database's `datacl` grants `CTc` to its owner only, with no PUBLIC entry;
+  and `has_database_privilege('caesura_preview','caesura','CONNECT')` and
+  `has_table_privilege('caesura_preview','public.users','SELECT')` both
+  return false. Preview code cannot reach production data at the role level,
+  not only by configuration.
 - **A preview cannot inherit production's `DATABASE_URL`**, because it is a
   separate application with its own variables (the KI-2026-09-06-h failure came
   from Coolify filling a preview scope from production's). Still check, when
