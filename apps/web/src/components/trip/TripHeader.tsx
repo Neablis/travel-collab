@@ -709,6 +709,8 @@ export function TripHeader({
                       history={history}
                       previewSeq={preview.seq}
                       readOnly={readOnly}
+                      // `preview.enter` cannot branch off a draft (KI-2026-10-03-d).
+                      noPreview={draft !== null && draft.count > 0 ? "Send or discard your suggestion to look back at an earlier version." : undefined}
                       onPreview={(seq) => void preview.enter(seq)}
                       onExitPreview={preview.exit}
                       onRevert={(toSeq) => void dispatch({ type: "RevertToState", tripId, toSeq })}

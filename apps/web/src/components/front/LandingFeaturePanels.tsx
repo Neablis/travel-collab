@@ -323,6 +323,8 @@ const ASSISTANT_SUGGESTIONS: BoardSuggestions = {
   days: new Map([[assistant.river.dayId, assistant.ghosts]]),
   stops: new Map(),
   newDays: [],
+  untimed: new Map(),
+  openList: () => {},
   review: (ghosts, trigger) => {
     const { variant, className, children, "aria-label": label } = (trigger as ReactElement<ComponentProps<typeof Button>>).props;
     const open = assistant.ghosts.at(-1);

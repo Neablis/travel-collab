@@ -44,6 +44,19 @@ describe("HistoryPanel", () => {
     expect(onPreview).toHaveBeenCalledWith(2);
   });
 
+  // KI-2026-10-03-d: over a suggester's draft a press did nothing at all, and nothing said why.
+  it("says why no earlier version can be opened, and opens none", () => {
+    const onPreview = vi.fn();
+    render(
+      <HistoryPanel history={history} previewSeq={null} noPreview="Send it first." onPreview={onPreview} onExitPreview={() => {}} onRevert={() => {}} />,
+    );
+    expect(screen.getByText("Send it first.")).toBeTruthy();
+    const entry = screen.getByRole("button", { name: /Added Day 1/ });
+    expect(entry.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(entry);
+    expect(onPreview).not.toHaveBeenCalled();
+  });
+
   it("bounds the entries list to a page size with a Show older affordance", () => {
     const manyEntries: TripHistory = {
       tripId: TRIP,
