@@ -407,9 +407,6 @@ describe("a trip the caller cannot read", () => {
       const moved = await call("move_trip_cover", { tripId, position: 15 });
       expect(moved.result).toEqual({
         content: [{ type: "text", text: "Something went wrong. The failure has been logged. (server-error)" }],
-        structuredContent: {
-          error: { code: "server-error", message: "Something went wrong. The failure has been logged." },
-        },
         isError: true,
       });
     } finally {

@@ -39,10 +39,7 @@ export async function callTool(tool: McpTool, input: Record<string, unknown>, ca
   for (const name of pathParams(tool)) {
     const value = input[name];
     if (typeof value !== "string" || value === "") {
-      return toolError(`"${name}" is required. (invalid-request)`, {
-        code: "invalid-request",
-        message: `"${name}" is required.`,
-      });
+      return toolError(`"${name}" is required. (invalid-request)`);
     }
     params[name] = value;
   }
@@ -100,15 +97,19 @@ export async function callTool(tool: McpTool, input: Record<string, unknown>, ca
       // never a throw out of the tool call.
       console.error("MCP trip re-check threw", { tool: tool.name, scope: declared.def.scope, tripId, error });
       const failed = { code: "server-error", message: SERVER_FAILED };
-      return toolError(refusalText(tool, input, 500, { error: failed }), failed);
+      return toolError(refusalText(tool, input, 500, { error: failed }));
     }
-    if (hidden) return toolError(`${NO_SUCH_TRIP} (not-found)`, { code: "not-found", message: NO_SUCH_TRIP });
-    return toolError(refusalText(tool, input, response.status, answer), refusalError(response.status, answer));
+    if (hidden) return toolError(`${NO_SUCH_TRIP} (not-found)`);
+    return toolError(refusalText(tool, input, response.status, answer));
   }
   const result = tool.answer === undefined ? answer : tool.answer(answer);
-  // Structured beside the text, the same value both ways: a client that
-  // validates against the advertised `outputSchema` reads one, a model
-  // reading only `content` reads the other. Every v1 success body is an
+  // Structured beside the text on success, the same value both ways: a
+  // client that validates against the advertised `outputSchema` reads
+  // one, a model reading only `content` reads the other. Errors ship
+  // text alone (`toolError`): that schema describes the success shape,
+  // and a strict client validates error results against it too, so an
+  // error envelope in `structuredContent` is refused before the model
+  // sees it (MCP Inspector, Dec 27 2026). Every v1 success body is an
   // object (a resource, or a collection envelope), which is the shape both
   // protocol revisions carry; a non-object would ship text alone rather
   // than wire-illegal bytes on the 2025 revision.
@@ -193,25 +194,15 @@ async function hidesTrip(
   return !access.ok && access.denial === "forbidden";
 }
 
-/** v1's error envelope, as `structuredContent` carries it: branch on `code`, not on prose. */
-interface ToolRefusal {
-  readonly code: string;
-  readonly message: string;
-  readonly details?: unknown;
-}
-
-function toolError(text: string, error: ToolRefusal): CallToolResult {
-  return { content: [{ type: "text", text }], structuredContent: { error }, isError: true };
-}
-
-/** The envelope inside a v1 refusal body, or the status spelled as one. */
-function refusalError(status: number, answer: unknown): ToolRefusal {
-  const error = (answer as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
-  return {
-    code: error?.code ?? "server-error",
-    message: error?.message ?? `The request failed (HTTP ${status}).`,
-    ...(error?.details === undefined ? {} : { details: error.details }),
-  };
+/**
+ * A tool error is text alone, never `structuredContent`: the advertised
+ * `outputSchema` is the success shape, and a strict client validates
+ * error results against it, so v1's error envelope there fails
+ * validation (required-property errors) instead of reaching the model.
+ * The text carries the code, and a 400's details, as it always has.
+ */
+function toolError(text: string): CallToolResult {
+  return { content: [{ type: "text", text }], isError: true };
 }
 
 /** v1's envelope, in words: its message, with its code so a model can branch on it. */
