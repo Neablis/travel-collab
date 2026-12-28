@@ -11,7 +11,7 @@ import { PersonChip } from "@/components/ui/person-chip";
 import { Popover } from "@/components/ui/popover";
 import { Text } from "@/components/ui/text";
 import { isProposalGhost } from "@/lib/proposalGhosts";
-import type { Ghost, SuggestionGhosts } from "@/lib/suggestionOverlay";
+import type { Ghost } from "@/lib/suggestionOverlay";
 import type { BoardSuggestions } from "./DayRiver";
 import { SuggestionReviewList } from "./SuggestionReviewList";
 import { openSuggestionsList } from "./suggestionsList";
@@ -195,25 +195,14 @@ export function useBoardSuggestions(): BoardSuggestions | undefined {
       movingTo,
       movingToProposal: new Set([...(proposal?.board.movingTo.keys() ?? [])].filter((id) => !own.movingTo.has(id))),
       newDays,
-      untimed: untimedByNewDay(ghosts),
+      // Not the proposal's: those are on its card, not in the list this opens.
+      untimed: new Map([...(ghosts?.untimed ?? [])].map(([dayId, stops]) => [dayId, stops.size])),
       openList: openSuggestionsList,
       draft: draftStops,
       review: (list, trigger) => <SuggestionReview ghosts={list} trigger={trigger} />,
       actions: (ghost) => <GhostActions ghost={ghost} />,
     };
   }, [ghosts, proposal, preview.seq, draftStops, days]);
-}
-
-// The header's list holds these under "Not on the board"; a proposal's are on
-// its card, so they are not counted.
-function untimedByNewDay(ghosts: SuggestionGhosts | null): Map<string, number> {
-  const count = new Map((ghosts?.newDays ?? []).map((g) => [g.dayId!, 0]));
-  for (const { dayId, activity } of ghosts?.offBoard ?? []) {
-    if (typeof dayId !== "string" || !activity || activity.timeWindow) continue;
-    const n = count.get(dayId);
-    if (n !== undefined) count.set(dayId, n + 1);
-  }
-  return count;
 }
 
 function mergeGhosts(a: ReadonlyMap<string, Ghost[]>, b: ReadonlyMap<string, Ghost[]> | undefined): Map<string, Ghost[]> {

@@ -59,7 +59,7 @@ import { moveCommands } from "./moveCommands";
 import { type CopyDestination, copyCommands } from "./copyActivity";
 import type { resolveCalendarDrop } from "@/components/lenses/calendarDrop";
 import { HOME_PATH } from "@/lib/homePath";
-import { NoTripAccess } from "@/components/trip/NoTripAccess";
+import { NoTripAccess, NoTripAccessBanner } from "@/components/no-access/NoTripAccess";
 
 type CalendarDropOutcome = NonNullable<ReturnType<typeof resolveCalendarDrop>>;
 import { rackDropWindow } from "./rackDropWindow";
@@ -323,7 +323,11 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
   const hydrated = useHydrated();
   const { settled: coverSettled } = useTripCover(tripId, abovePhone === true && !isDemoTripId(tripId), seed?.cover);
   const headerReady = (abovePhone !== undefined || seed !== null) && coverSettled;
-  const boardRenders = !accessLost && status === "ready" && trip !== null && activeTrip !== null && headerReady;
+  // The board stays up, under a banner, while it holds words saved nowhere: a
+  // suggester's draft, or a stop open in the editor.
+  const holdsWords = status === "ready" && ((draft?.count ?? 0) > 0 || editor.mode !== null);
+  const shutOut = accessLost && !holdsWords;
+  const boardRenders = !shutOut && status === "ready" && trip !== null && activeTrip !== null && headerReady;
   // Settled, past the skeleton, on a screen with no Ask: the error, the
   // sign-in prompt, or a demo's board. The tab bar draws the route's Ask
   // for this screen's before it registers, and must let it go.
@@ -578,7 +582,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               ]
             : []),
         ]
-      : status === "error" || accessLost
+      : status === "error" || shutOut
         ? []
         : null,
   );
@@ -1003,7 +1007,7 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
   // region whose shape does not depend on the trip, so it is drawn at its real
   // height (`TripHeaderSkeleton`) in the same `.trip-board-content` column;
   // the body below still waits for its data, as before.
-  if (accessLost) return <NoTripAccess removed={status === "ready"} />;
+  if (shutOut) return <NoTripAccess removed={status === "ready"} />;
   if (status === "loading" || (status === "ready" && !headerReady)) {
     return (
       <div className="flex items-start">
@@ -1624,6 +1628,11 @@ export function TripBoardScreen({ tripId }: { tripId: string }) {
               condition that renders no launcher below: `/api/trips/:id/ask`
               refuses the demo trip (KI-79), so there is nothing for it to
               open. */}
+          {accessLost && (
+            <PageContainer width="full" className="pt-3">
+              <NoTripAccessBanner />
+            </PageContainer>
+          )}
           <TripHeader
             tripId={tripId}
             assistantOpen={assistant.open}

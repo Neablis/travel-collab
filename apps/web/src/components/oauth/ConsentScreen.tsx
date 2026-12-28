@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { SCOPE_CATALOGUE, scopeRequiresPremium, type ApiScope } from "@tc/contracts";
 import { Badge } from "@/components/ui/badge";
@@ -125,6 +125,7 @@ export function ConsentScreen({
   const loopback = marking === "localhost-warning";
   const carried = loopback && (elsewhere ?? coarse);
   // Where Allow would have gone, held on screen for the person to copy.
+  const [denied, setDenied] = useState(false);
   const [handedOver, setHandedOver] = useState<{ code: string; address: string } | null>(null);
 
   async function decide(decision: "allow" | "deny") {
@@ -155,6 +156,10 @@ export function ConsentScreen({
           setHandedOver({ code, address: body.redirectTo });
           return;
         }
+        if (carried && decision === "deny") {
+          setDenied(true);
+          return;
+        }
         // Stays busy: the page is leaving.
         window.location.assign(body.redirectTo);
         return;
@@ -167,6 +172,17 @@ export function ConsentScreen({
   }
 
   if (handedOver !== null) return <CarryCode clientName={clientName} redirectHost={redirectHost} {...handedOver} />;
+
+  if (denied) {
+    return (
+      <PageContainer width="measure" as="main" className="py-10">
+        <Card className="flex flex-col gap-2 p-6">
+          <ArrivedHeading>Access denied</ArrivedHeading>
+          <Text>The app calling itself &quot;{clientName}&quot; got no access to your account. You can close this page.</Text>
+        </Card>
+      </PageContainer>
+    );
+  }
 
   const recognised = marking === "recognised";
   return (
@@ -325,6 +341,17 @@ export function ConsentScreen({
   );
 }
 
+// The button that led here has gone, and focus with it: a screen reader starts again from this heading.
+function ArrivedHeading({ children }: { children: string }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <Heading level={1} ref={ref} tabIndex={-1}>
+      {children}
+    </Heading>
+  );
+}
+
 // A pasted code is what an attacker who sent the link would ask for, so the
 // page says who may have it before it offers the copy.
 function CarryCode({ clientName, redirectHost, code, address }: { clientName: string; redirectHost: string; code: string; address: string }) {
@@ -341,7 +368,7 @@ function CarryCode({ clientName, redirectHost, code, address }: { clientName: st
     <PageContainer width="measure" as="main" className="py-10">
       <Card className="flex flex-col gap-5 p-6">
         <div className="flex flex-col gap-2">
-          <Heading level={1}>Copy this code back to the app</Heading>
+          <ArrivedHeading>Copy this code back to the app</ArrivedHeading>
           <Text>
             Paste it where the app calling itself &quot;{clientName}&quot; asks for it. It works once, for five minutes.
           </Text>

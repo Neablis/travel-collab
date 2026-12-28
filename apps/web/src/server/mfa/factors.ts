@@ -33,14 +33,14 @@ export async function listFactors(userId: string): Promise<MfaFactorView[]> {
     .orderBy(asc(userFactors.createdAt)),
     passkeysOf(userId),
   ]);
-  const needsSignal = new Set(passkeys.filter((p) => !opensAlone(p)).map((p) => p.id));
+  const openAlone = new Set(passkeys.filter(opensAlone).map((p) => p.id));
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
     kind: r.kind,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
-    ...(needsSignal.has(r.id) ? { needsSignal: true as const } : {}),
+    ...(r.kind === "passkey" && !openAlone.has(r.id) ? { needsSignal: true as const } : {}),
   }));
 }
 

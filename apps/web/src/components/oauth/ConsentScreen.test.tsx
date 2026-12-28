@@ -318,7 +318,7 @@ describe("a loopback app on another device", () => {
     await user.click(elsewhere());
     await user.click(screen.getByRole("button", { name: "Allow" }));
 
-    expect(await screen.findByRole("heading", { name: "Copy this code back to the app" })).toBeTruthy();
+    expect((await screen.findByRole("heading", { name: "Copy this code back to the app" })).matches(":focus")).toBe(true);
     expect(screen.getByText("tcc_abc")).toBeTruthy();
     expect(screen.getByText(/If a person or a website asked you for it, close this page/)).toBeTruthy();
     expect(assign).not.toHaveBeenCalled();
@@ -327,6 +327,15 @@ describe("a loopback app on another device", () => {
     expect(writeText).toHaveBeenLastCalledWith("tcc_abc");
     await user.click(screen.getByRole("button", { name: "Copy full address" }));
     expect(writeText).toHaveBeenLastCalledWith(back);
+  });
+
+  it("says so on Deny too, and goes nowhere", async () => {
+    const { assign } = answering();
+    render(<ConsentScreen {...loopback} />);
+    fireEvent.click(elsewhere());
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect((await screen.findByRole("heading", { name: "Access denied" })).matches(":focus")).toBe(true);
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("goes to the app as before when it is on this device", async () => {

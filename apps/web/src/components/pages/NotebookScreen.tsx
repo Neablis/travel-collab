@@ -31,7 +31,7 @@ import { useAskThread } from "@/components/assistant/useAskThread";
 import { suggestedWords } from "@/components/assistant/SuggestedNote";
 import { useIsPhone } from "@/lib/useIsPhone";
 import { HOME_PATH } from "@/lib/homePath";
-import { NoTripAccess } from "@/components/trip/NoTripAccess";
+import { NoTripAccess } from "@/components/no-access/NoTripAccess";
 import { isDemoTripId } from "@/lib/demoTrip";
 
 type Status = "loading" | "ready" | "error";

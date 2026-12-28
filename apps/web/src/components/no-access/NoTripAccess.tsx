@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Banner } from "@/components/ui/banner";
 import { buttonVariants } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
 import { PageContainer } from "@/components/ui/page-container";
@@ -28,9 +29,8 @@ export function NoTripAccess({
       <div role="alert" className="flex flex-col items-start gap-3 py-10">
         <Heading level={1}>{removed ? NO_ACCESS_LINE : "You don't have access to this trip"}</Heading>
         <Text as="p" variant="secondary">
-          {removed
-            ? "Someone took you off it. To get back in, ask the trip's owner to invite you again."
-            : "You may have been taken off it, or signed in with a different account. To get in, ask the trip's owner to invite you."}
+          You may have been taken off it, or be signed in with a different account. To get in, ask the trip&apos;s owner to
+          invite you.
         </Text>
         {children}
         <Link href={HOME_PATH} className={buttonVariants({ variant: "primary" })}>
@@ -38,5 +38,23 @@ export function NoTripAccess({
         </Link>
       </div>
     </PageContainer>
+  );
+}
+
+/** The same news over a page left standing, because it holds words of the reader's that are saved nowhere. */
+export function NoTripAccessBanner({ className }: { className?: string }) {
+  return (
+    <Banner
+      variant="warning"
+      role="alert"
+      className={className}
+      actions={
+        <Link href={HOME_PATH} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+          Back to your trips
+        </Link>
+      }
+    >
+      {NO_ACCESS_LINE}, so nothing you change here will be saved. Copy anything you want to keep.
+    </Banner>
   );
 }

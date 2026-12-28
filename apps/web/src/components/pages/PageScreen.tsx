@@ -15,7 +15,6 @@ import { usePreferences } from "@/components/account/PreferencesProvider";
 import { PageContainer } from "@/components/ui/page-container";
 import { Skeleton, SkeletonRegion } from "@/components/ui/skeleton";
 import { Heading } from "@/components/ui/heading";
-import { HOME_PATH } from "@/lib/homePath";
 import { publicNotebookLink } from "@/lib/publicNotebookLink";
 import { MakePublicDialog } from "./MakePublicDialog";
 import { PageTitle } from "./PageTitle";
@@ -29,7 +28,7 @@ import { WidgetSettings } from "@/components/pages/editor/WidgetSettings";
 import { winningReport, type SelectedWidget } from "@/components/pages/editor/MacroEditorContext";
 import { WidgetInsert, type InsertedNode } from "@/components/pages/WidgetInsert";
 import { NO_WIDGET_FILTER, type WidgetFilter } from "@/components/pages/WidgetPicker";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import type { Editor } from "@tiptap/react";
 import { ReadOnlyPageDoc } from "@/components/pages/editor/ReadOnlyPageDoc";
 import {
@@ -40,7 +39,7 @@ import {
 import { AssistantRail, type RailTab } from "@/components/assistant/AssistantRail";
 import { readLastRailTab, rememberRailTab } from "@/components/assistant/lastTab";
 import { ChatPanel } from "@/components/chat/ChatPanel";
-import { NO_ACCESS_LINE, NoTripAccess } from "@/components/trip/NoTripAccess";
+import { NoTripAccess, NoTripAccessBanner } from "@/components/no-access/NoTripAccess";
 import { hasTripChat, tripHasChat, tripIsSolo, useTripChat } from "@/components/chat/useTripChat";
 import { AssistantBubble } from "@/components/assistant/AssistantBubble";
 import { useDeclinePhoneAsk, usePhoneAskEntry } from "@/components/nav/phoneAsk";
@@ -629,6 +628,7 @@ export function PageScreen({
       setPublishable(viewResult.value.publishable);
       setStored(inspected);
       setTrip(tripResult.value);
+      setAccessLost(false);
       setStatus("ready");
     });
     return () => {
@@ -1029,6 +1029,7 @@ export function PageScreen({
     onAccessChanged: onAccessRevision,
     onChatChanged: setChatRev,
     onRefused: () => setAccessLost(true),
+    onAllowed: () => setAccessLost(false),
   });
   const openAsk = () => {
     chooseTab("ask");
@@ -1504,20 +1505,7 @@ export function PageScreen({
           Shaped like the library's sync-failure banner (`ReadStates.tsx`):
           `warning`, since what is on screen is still the reader's work. */}
       {/* Removed while it was open. The page stays: what was typed here can no longer be saved, only copied out. */}
-      {accessLost ? (
-        <Banner
-          variant="warning"
-          role="alert"
-          className="mb-3"
-          actions={
-            <Link href={HOME_PATH} className={buttonVariants({ variant: "secondary", size: "sm" })}>
-              Back to your trips
-            </Link>
-          }
-        >
-          {NO_ACCESS_LINE}, so nothing you change here will be saved. Copy anything you want to keep.
-        </Banner>
-      ) : null}
+      {accessLost ? <NoTripAccessBanner className="mb-3" /> : null}
       {/* A rename the server refused. The title is back to the saved one;
           this says why, in the server's words (e.g. `forbidden`). An
           alert, not the Banner's default status: it answers something the

@@ -871,7 +871,7 @@ choice — and reuse it only to retry that same operation.
 | You send the key again… | You get |
 |---|---|
 | with the same request, after the first finished | The first answer — same status, same body — with `Idempotent-Replayed: true`. Nothing runs again |
-| with the same request, while the first is still running | **409 `conflict`**. Wait and retry |
+| with the same request, while the first is still running | **409 `conflict`** with `Retry-After`. Wait and retry |
 | with a different method, path or body | **400 `invalid-request`**, "Idempotency-Key reused with a different request" |
 | more than 24 hours after it was first used | A fresh run: the key has expired |
 

@@ -257,6 +257,7 @@ export function TripProvider({
         setError(detailResult.error.message);
         return;
       }
+      setAccessLost(false);
       setOptimistic({
         confirmed: {
           detail: detailResult.value,
@@ -1062,6 +1063,7 @@ export function TripProvider({
     onAccessChanged: onAccessRevision,
     onChatChanged: setChatRev,
     onRefused: () => setAccessLost(true),
+    onAllowed: () => setAccessLost(false),
     onPresence,
   });
 

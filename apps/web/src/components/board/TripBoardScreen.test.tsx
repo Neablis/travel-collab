@@ -2122,6 +2122,11 @@ describe("assistant rail visibility", () => {
       expect(screen.queryByRole("heading", { name: "Rome 2027" })).toBeNull();
       expect(screen.queryByRole("complementary", { name: "Assistant" })).toBeNull();
       expect(screen.queryByTestId("ask-tab")).toBeNull();
+
+      // Invited back, or signed back in: the next answered poll brings the trip back.
+      server.use(http.get("/api/trips/:tripId/events", () => HttpResponse.json({ headSeq: 0, events: [], resync: false })));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(await screen.findByRole("heading", { name: "Rome 2027" })).toBeTruthy();
     });
 
     it("says a trip the reader is not on is one they have no access to, not a bare forbidden", async () => {

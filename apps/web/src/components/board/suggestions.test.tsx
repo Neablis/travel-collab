@@ -347,6 +347,16 @@ describe("what is not on the trip yet reads as a placeholder", () => {
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(await screen.findByText("Send or discard your suggestion to look back at an earlier version.")).toBeTruthy();
     expect(screen.queryByTestId("history-entry")).toBeNull();
+
+    // KI-2026-10-05-h: removed now, the board stays up while it holds a draft that is saved nowhere.
+    const polled = (answer: () => Response) => {
+      server.use(http.get("/api/trips/:tripId/events", answer));
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    polled(() => HttpResponse.json({ error: "forbidden" }, { status: 403 }));
+    expect(await screen.findByText(/You no longer have access to this trip, so nothing you change here will be saved/)).toBeTruthy();
+    polled(() => HttpResponse.json({ headSeq: 0, events: [], resync: false }));
+    await waitFor(() => expect(screen.queryByText(/You no longer have access/)).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "History", hidden: true }));
     const gelato = cardFor(/^Edit Gelato/);
     expect(gelato.getAttribute("data-provisional")).toBe("draft");

@@ -673,8 +673,10 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }
   if (write && !landed) {
-    const reason = options.inOrder === true && !retryable(res.status) ? await refusalReason(res) : undefined;
-    recordFailure({ path, ...init }, options, reason ?? (res.statusText || `Refused (${res.status})`), order, res.status);
+    // v1's 409 for a key whose first send is still running names a wait: that send may yet fail, so Retry stays.
+    const status = res.status === 409 && res.headers.has("Retry-After") ? null : res.status;
+    const reason = options.inOrder === true && !retryable(status) ? await refusalReason(res) : undefined;
+    recordFailure({ path, ...init }, options, reason ?? (res.statusText || `Refused (${res.status})`), order, status);
   }
   return res;
 }

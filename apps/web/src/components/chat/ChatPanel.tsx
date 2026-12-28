@@ -21,7 +21,7 @@ import { ChatMentionsProvider, type ChatMentions } from "./MessageChip";
 import { useTargetPicker } from "./TargetPicker";
 import type { ChatLine, TripChat } from "./useTripChat";
 import { HOME_PATH } from "@/lib/homePath";
-import { NO_ACCESS_LINE } from "@/components/trip/NoTripAccess";
+import { NO_ACCESS_LINE } from "@/components/no-access/NoTripAccess";
 
 /** The read-only line after the owner's lapse (M46 D2): why, not just that. */
 export const READ_ONLY_LINE = "This chat is read-only: the trip owner's plan no longer includes collaborators.";

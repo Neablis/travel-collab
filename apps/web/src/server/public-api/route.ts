@@ -936,7 +936,7 @@ async function idempotently(
     case "mismatch":
       return fail("invalid-request", "Idempotency-Key reused with a different request.", 400);
     case "in-flight":
-      return fail("conflict", "A request with this Idempotency-Key is still in progress.", 409);
+      return fail("conflict", "A request with this Idempotency-Key is still in progress.", 409, { headers: { "Retry-After": "1" } });
     case "replay": {
       if (typeof def.idempotent === "object") {
         def.idempotent.onReplay?.({
