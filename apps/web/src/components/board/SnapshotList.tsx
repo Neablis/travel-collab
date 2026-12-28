@@ -38,6 +38,7 @@ export function SnapshotList({
   canEdit,
   busy = false,
   previewSeq,
+  noPreview = false,
   onPreview,
   onExitPreview,
   onRestored,
@@ -46,6 +47,8 @@ export function SnapshotList({
   canEdit: boolean;
   busy?: boolean;
   previewSeq: number | null;
+  /** A snapshot cannot be opened now; `HistoryPanel` says why. */
+  noPreview?: boolean;
   onPreview: (seq: number) => void;
   onExitPreview: () => void;
   onRestored: (outcome: CommandOutcome) => void;
@@ -227,6 +230,7 @@ export function SnapshotList({
                 <div className="flex items-center justify-between gap-2">
                   <Button
                     variant="ghost"
+                    disabled={noPreview}
                     onClick={() => (previewSeq === snapshot.seq ? onExitPreview() : onPreview(snapshot.seq))}
                     className={cn("min-w-0 flex-1 justify-start", previewSeq === snapshot.seq && "font-bold")}
                   >

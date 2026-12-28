@@ -52,6 +52,14 @@ describe("optimistic state machine", () => {
   // AND everything queued behind it") and passed — that was the bug, written
   // down. The old behaviour discarded work the UI had already shown the user
   // as applied, telling them only about the single command the server named.
+  it("lists queued work in History, but not a suggester's draft, which is on its way nowhere (KI-2026-10-03-d)", () => {
+    const queued = enqueue(base(), "u1", [{ type: "AddDay", tripId, dayId: "d-a" }]);
+    if (!queued.ok) throw new Error("setup");
+    const confirmed = queued.state.confirmed.history.entries;
+    expect(activeHistory(queued.state).entries).toHaveLength(confirmed.length + 1);
+    expect(activeHistory(queued.state, true).entries).toEqual(confirmed);
+  });
+
   describe("failHead retains the queue and records the failure (KI-36)", () => {
     const twoQueued = (): OptimisticState => {
       let s = base();

@@ -477,6 +477,11 @@ describe("operationIds and error responses", () => {
       }
       expect(operation.responses["401"]!.headers, `${op} 401 challenge`).toHaveProperty("WWW-Authenticate");
       expect(operation.responses["429"]!.headers, `${op} 429 retry`).toHaveProperty("Retry-After");
+      // The in-flight Idempotency-Key 409 answers `Retry-After: 1` (`route.ts`);
+      // wherever a 409 is documented, the header it can carry is too.
+      if (operation.responses["409"] !== undefined) {
+        expect(operation.responses["409"]!.headers, `${op} 409 retry`).toHaveProperty("Retry-After");
+      }
     }
   });
 

@@ -356,7 +356,10 @@ export function RiverBlock({
   // → Tainan" in the slot a stop's own place takes, where the map's line was
   // the only thing that said where a leg went.
   const route = legRoute(activity);
-  const where = route ?? (activity.location ? displayPlace(activity.location) : null);
+  const place = route ?? (activity.location ? displayPlace(activity.location) : null);
+  // `Location.verified: false`: the Map lens's "Not confirmed", said on the card too.
+  const guessed = activity.location?.verified === false || activity.endLocation?.verified === false;
+  const where = place !== null && guessed ? `${place} (location not confirmed)` : place;
   const cost = activity.cost ? formatMoney(activity.cost.amountMinor, activity.cost.currency) : null;
   // M51 decision 8a. Nobody picked means everyone is going (ADR-060), which
   // is no news on a stop, so only a pick is drawn.

@@ -18,6 +18,8 @@ export const { PATCH, DELETE } = route({
     role: "editor",
     body: UpdateGuestInput,
     response: Guest,
+    // The app sends a rename again when its answer was lost; by then somebody may have renamed since (KI-2026-12-27-c).
+    idempotent: true,
     handle: async ({ actor, params, body }) => {
       const updated = await updateGuest(
         params["tripId"]!,

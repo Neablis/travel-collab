@@ -150,6 +150,15 @@ afterEach(() => {
 afterAll(() => server.close());
 
 describe("NotebookScreen", () => {
+  // KI-2026-10-05-h: it was a list that failed, headed "forbidden", over templates nobody here can use.
+  it("says a reader who is not on the trip has no access, with a way home", async () => {
+    server.use(http.get("/api/trips/:tripId/pages", () => HttpResponse.json({ error: "forbidden" }, { status: 403 })));
+    render(<NotebookScreen tripId={TRIP_ID} />);
+    expect(await screen.findByRole("heading", { name: "You don't have access to this trip" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to your trips" })).toBeTruthy();
+    expect(screen.queryByText("forbidden")).toBeNull();
+  });
+
   it("lists the trip's notebooks by title", async () => {
     const overview = pageFixture({ id: "11111111-1111-4111-8111-111111111111", title: "Trip Overview" });
     const daySheet = pageFixture({ id: "22222222-2222-4222-8222-222222222222", title: "Day Sheet" });

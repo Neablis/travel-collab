@@ -20,6 +20,15 @@ afterAll(() => server.close());
 const user = userEvent.setup({ delay: null });
 
 describe("LocationInput", () => {
+  // KI-2026-11-04.
+  it("says a location no geocoder confirmed is not confirmed, and nothing of one that was", () => {
+    const at = { name: "Cochon", lat: 29.94, lng: -90.07 };
+    const { rerender } = render(<LocationInput value={{ ...at, verified: false }} onChange={vi.fn()} />);
+    expect(screen.getByText("Location not confirmed")).toBeTruthy();
+    rerender(<LocationInput value={at} onChange={vi.fn()} />);
+    expect(screen.queryByText("Location not confirmed")).toBeNull();
+  });
+
   it("geocodes on search and emits the picked Location", async () => {
     const onChange = vi.fn();
     render(<LocationInput value={null} onChange={onChange} />);

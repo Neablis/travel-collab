@@ -55,10 +55,11 @@ function fold(text: string): string {
  * a stop that only said "Kyoto" would outrank a real venue across town.
  * Undefined precision counts as a real point — it is what every location
  * geocoded before precision existed carries, and those were venue lookups.
+ * `verified: false` is a guess nobody confirmed, so nothing is measured from it.
  */
 function pointOf(location: Location | null): { lat: number; lng: number } | null {
   if (location === null || location.lat === undefined || location.lng === undefined) return null;
-  if (location.precision === "city") return null;
+  if (location.precision === "city" || location.verified === false) return null;
   return { lat: location.lat, lng: location.lng };
 }
 

@@ -22,6 +22,12 @@ describe("directionsUrl", () => {
     expect(destination(url)).toBe("Tasca do Chico, Rua do Diário de Notícias 39, Lisboa");
   });
 
+  // KI-2026-11-04.
+  it("routes by name when no geocoder confirmed the coordinates", () => {
+    const url = directionsUrl({ name: "Tasca do Chico", city: "Lisbon", lat: 38.72, lng: -9.14, precision: "venue", verified: false });
+    expect(destination(url)).toBe("Tasca do Chico, Lisbon");
+  });
+
   it("routes by name when there are no coordinates at all", () => {
     expect(destination(directionsUrl({ name: "Tasca do Chico", city: "Lisbon" }))).toBe("Tasca do Chico, Lisbon");
   });

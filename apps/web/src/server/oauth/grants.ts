@@ -22,6 +22,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const GRANT_LIFETIME_MS = 365 * DAY_MS;
 /** ADR-083 §4: a code lives one minute. */
 export const CODE_LIFETIME_MS = 60 * 1000;
+/** Amendment N: a code the person carries to another device by hand lives five. */
+export const CARRIED_CODE_LIFETIME_MS = 5 * 60 * 1000;
 
 /** A fresh secret: the prefix, then 32 random bytes. */
 export function mintSecret(prefix: string): string {
@@ -80,6 +82,8 @@ export async function issueCode(input: {
   codeChallenge: string;
   redirectUri: string;
   resource: string | null;
+  /** The person will copy the code to the app themselves (amendment N). */
+  carried?: boolean;
   now: Date;
 }): Promise<string> {
   const secret = mintSecret(OAUTH_CODE_PREFIX);
@@ -93,7 +97,7 @@ export async function issueCode(input: {
     redirectUri: input.redirectUri,
     resource: input.resource,
     createdAt: input.now,
-    expiresAt: new Date(input.now.getTime() + CODE_LIFETIME_MS),
+    expiresAt: new Date(input.now.getTime() + (input.carried ? CARRIED_CODE_LIFETIME_MS : CODE_LIFETIME_MS)),
     usedAt: null,
   });
   return secret;

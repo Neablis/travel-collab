@@ -33,6 +33,8 @@ export type MapPoint = {
   lng: number;
   /** 0-based day, so a merged view can colour or group by it. */
   dayIndex: number;
+  /** The coordinate is a guess no geocoder confirmed (`Location.verified: false`): drawn hollow. */
+  unconfirmed?: true;
 };
 
 /** Two consecutive located stops **on the same day**. */
@@ -79,7 +81,7 @@ function hasCoords(stop: MapStop): stop is MapStop & { location: { lat: number; 
  * picture of a walk nobody took. They are drawn as a city instead
  * (`cityMarkers`).
  */
-function located(stop: MapStop): stop is MapStop & { location: { lat: number; lng: number } } {
+function located(stop: MapStop): stop is MapStop & { location: { lat: number; lng: number; verified?: false } } {
   return hasCoords(stop) && stop.location.precision !== "city";
 }
 
@@ -114,6 +116,7 @@ export function dayGeometry(
       lat: stop.location.lat,
       lng: stop.location.lng,
       dayIndex,
+      ...(stop.location.verified === false ? { unconfirmed: true as const } : {}),
     };
     const previous = points[points.length - 1];
     if (previous !== undefined) legs.push({ from: previous, to: point, contiguous: !skippedSinceLast });
@@ -168,7 +171,18 @@ export function worthDrawing(geometry: readonly DayGeometry[]): boolean {
 }
 
 /** A city the stops in view happen in, at the centre the backfill stored for it. */
-export type CityMarker = { city: string; lat: number; lng: number; stops: number };
+export type CityMarker = {
+  city: string;
+  lat: number;
+  lng: number;
+  stops: number;
+  /**
+   * At least one stop under the disc is a guess no geocoder confirmed
+   * (`Location.verified: false` at city precision): drawn hollow, as an
+   * unconfirmed pin is, so the disc does not vouch for a city nobody checked.
+   */
+  unconfirmed?: true;
+};
 
 /**
  * One marker per city among the in-scope stops that are placed only at city
@@ -189,8 +203,18 @@ export function cityMarkers(
       const city = stop.location.city ?? stop.location.name;
       const key = city.trim().toLowerCase();
       const marker = byCity.get(key);
-      if (marker) marker.stops += 1;
-      else byCity.set(key, { city, lat: stop.location.lat, lng: stop.location.lng, stops: 1 });
+      if (marker) {
+        marker.stops += 1;
+        if (stop.location.verified === false) marker.unconfirmed = true;
+      } else {
+        byCity.set(key, {
+          city,
+          lat: stop.location.lat,
+          lng: stop.location.lng,
+          stops: 1,
+          ...(stop.location.verified === false ? { unconfirmed: true as const } : {}),
+        });
+      }
     }
   }
   return [...byCity.values()];
@@ -227,11 +251,11 @@ export function geometryKey(
   cities: readonly CityMarker[] = [],
 ): string {
   const shape = allPoints(geometry)
-    .map((p) => `${p.number}@${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)
+    .map((p) => `${p.number}@${p.lat.toFixed(5)},${p.lng.toFixed(5)}${p.unconfirmed ? "u" : ""}`)
     .join("|");
   // The cities too, or a backfill that lands while the page is open — cities
   // arriving where there were none — would leave the empty frame standing.
-  const places = cities.map((c) => `${c.city}@${c.lat.toFixed(5)},${c.lng.toFixed(5)}`).join("|");
+  const places = cities.map((c) => `${c.city}@${c.lat.toFixed(5)},${c.lng.toFixed(5)}${c.unconfirmed ? "u" : ""}`).join("|");
   return `${savedDayId}:${scope}:${shape}:${places}`;
 }
 

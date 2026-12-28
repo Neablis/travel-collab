@@ -13,6 +13,13 @@ Format:
 - Breaking? yes/no — if yes, migration notes
 ```
 
+## 2026-12-28 — an invite's stops say when a place is unconfirmed; a guest rename takes `Idempotency-Key` (public API 2.18.0)
+- `PreviewPlace` (`invitePreview.ts`) gains optional `verified: false`, copied from `Location.verified`, so the invite's map draws a guess hollow as the board's does.
+- `PATCH /v1/trips/{tripId}/guests/{guestId}` honours `Idempotency-Key`: the same key again answers the first result and changes nothing. A key already used for another request is a 400, one still running a 409, which now carries `Retry-After` here and on every other keyed v1 endpoint — and `openapi.json` documents that header on every 409, as it already did on 429 and 503.
+- Why: KI-2026-11-04; KI-2026-12-27-c (a rename sent again after its answer was lost could go over somebody's newer one).
+- Consumers updated: `apps/web` (`server/access/invitePreview.ts`, `server/public-api/route.ts`, `openapi.json`).
+- Breaking? no: an optional field and an optional header. `PreviewPlace` is strict, so an invite page opened before the deploy cannot read a trip holding an unconfirmed place until it reloads.
+
 ## 2026-12-27 — MCP error results drop `structuredContent` (connector 1.1.1)
 - A tool error (`isError: true`) now answers its text block alone. 1.1.0 also carried v1's error envelope as `structuredContent: { error: { code, message, details? } }`; that cannot conform to the advertised `outputSchema`, which describes the success shape, and a strict client validates error results against it. MCP Inspector refused a bogus-id `get_trip` error with required-property validation errors (`-32602`) instead of showing the refusal. Success answers keep `structuredContent` beside the text, unchanged; every error text is byte-identical, code and 400 details included.
 - Why: the client walk owed by the 1.1.0 entry below, run Dec 27, 2026; the reviewer-flagged conformance risk was real.

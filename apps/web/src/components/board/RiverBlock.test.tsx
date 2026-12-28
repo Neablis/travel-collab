@@ -21,9 +21,9 @@ function stubClipboard() {
 // M44 decision 1: a booked stop says so on its card. The tap is the editor's
 // way to the code; below editor the server has already taken the code out
 // (part 3), so what is checked here is that nothing is offered without one.
-function renderBlock(booking: ActivityView["booking"], role: string | null = "owner") {
+function renderBlock(booking: ActivityView["booking"], role: string | null = "owner", over: Partial<ActivityView> = {}) {
   trip.myRole = role;
-  const stop = activityFactory.build({ title: "Hotel", booking, timeWindow: { start: "14:00", end: "16:00" } });
+  const stop = activityFactory.build({ title: "Hotel", booking, timeWindow: { start: "14:00", end: "16:00" }, ...over });
   render(
     <ul>
       <RiverBlock
@@ -109,5 +109,19 @@ describe("RiverBlock — the Booked chip", () => {
     expect(await screen.findByText("Confirmation copied")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open link" })).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+// KI-2026-11-04: the card read the same whether or not anyone had confirmed the place.
+describe("RiverBlock: a guessed location", () => {
+  const at = { name: "Cochon", lat: 29.94, lng: -90.07 };
+  it.each([
+    ["its own place", { location: { ...at, verified: false as const } }, true],
+    ["where a leg ends", { kind: "transit" as const, location: at, endLocation: { ...at, name: "Depot", verified: false as const } }, true],
+    ["neither", { location: at }, false],
+  ])("is said on the card and in its name when it is %s", (_, over, said) => {
+    renderBlock(null, "owner", over);
+    expect(screen.queryAllByText(/location not confirmed/).length > 0).toBe(said);
+    expect(screen.queryByRole("button", { name: /^Edit Hotel,.*location not confirmed/ }) !== null).toBe(said);
   });
 });

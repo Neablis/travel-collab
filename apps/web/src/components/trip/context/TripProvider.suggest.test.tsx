@@ -37,18 +37,13 @@ function commandRequests() {
 function Probe() {
   const { activeTrip, history, dispatch, draft, error } = useTrip();
   const tripId = activeTrip?.tripId ?? "";
-  const pending = history?.entries.filter((e) => "pending" in e && e.pending).reverse() ?? [];
   return (
     <div>
       <span data-testid="days">{activeTrip?.days.length ?? 0}</span>
       <span data-testid="count">{draft?.count ?? "none"}</span>
       <span data-testid="draft-error">{draft?.error ?? "none"}</span>
       <span data-testid="error">{error ?? "none"}</span>
-      <ol aria-label="Unsent">
-        {pending.map((e) => (
-          <li key={e.batchId}>{e.description}</li>
-        ))}
-      </ol>
+      <span data-testid="pending-rows">{history?.entries.filter((e) => "pending" in e && e.pending).length ?? "none"}</span>
       <button onClick={() => void dispatch({ type: "AddDay", tripId, dayId: DAY_A })}>add-a</button>
       <button onClick={() => void dispatch({ type: "AddDay", tripId, dayId: DAY_B })}>add-b</button>
       <button onClick={() => void draft?.send("Two more days?")}>send</button>
@@ -203,13 +198,12 @@ describe("TripProvider — a suggester's edits are a draft", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "add-a" }));
     fireEvent.click(screen.getByRole("button", { name: "add-b" }));
-    const second = screen.getAllByRole("listitem")[1]!.textContent!;
+    // The draft is not in History as work on its way (KI-2026-10-03-d).
+    expect(screen.getByTestId("pending-rows").textContent).toBe("0");
     fireEvent.click(screen.getByRole("button", { name: "send" }));
 
     await waitFor(() => expect(screen.getByTestId("draft-error").textContent).not.toBe("none"));
-    expect(screen.getByTestId("draft-error").textContent).toBe(
-      `“${second}” no longer applies to the trip as it is now. Nothing was sent.`,
-    );
+    expect(screen.getByTestId("draft-error").textContent).toBe("“Added Day 2” no longer applies to the trip as it is now. Nothing was sent.");
     expect(screen.getByTestId("count").textContent).toBe("2");
   });
 });

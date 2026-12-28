@@ -256,6 +256,16 @@ describe("a suggested new day", () => {
     expect(ghosts.board.stops.get(transfer)?.map((g) => g.changeId)).toEqual([changes[3]!.id]);
   });
 
+  // KI-2026-10-10-a: counted by stop, since one change can add the day and move several there.
+  it("names each untimed stop landing on a suggested day, however few changes carry them", () => {
+    const trip = tripDetailFactory.build();
+    const tripId = trip.tripId;
+    const [D, one, two] = [uuidFrom(8211, 7), uuidFrom(8212, 7), uuidFrom(8213, 7)];
+    const addStop = (activityId: string, title: string) => ({ type: "AddActivity" as const, tripId, activityId, dayId: D, title });
+    const ghosts = placeGhosts(trip, [change(trip, [{ type: "AddDay", tripId, dayId: D }, addStop(one, "Gelato"), addStop(two, "Museum")])]);
+    expect(ghosts.untimed).toEqual(new Map([[D, new Set([one, two])]]));
+  });
+
   // "The flight home isn't in the right place": change 5 retimes the flight
   // and depends on nothing, so on its own it is predicted on the confirmed
   // trip. Shown on the move from the same suggestion, it lands at its new time.

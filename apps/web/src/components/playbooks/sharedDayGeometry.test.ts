@@ -199,6 +199,19 @@ describe("what the map frame holds (M27 link 10)", () => {
     ]);
     expect(cityMarkers(days, 1).map((c) => c.city)).toEqual(["Nara"]);
   });
+
+  // A city-precision guess is still a guess: the disc must not vouch for a
+  // city no geocoder confirmed, alone or mixed under one disc with a
+  // confirmed stop.
+  it("marks a city unconfirmed when any stop under it is", () => {
+    const guessed = inCity("Kyoto", 35, 135.7, "a");
+    guessed.location = { ...guessed.location!, verified: false };
+    const days = [{ dayIndex: 0, stops: [guessed, inCity("Kyoto", 35, 135.7, "b"), inCity("Nara", 34.7, 135.8, "c")] }];
+    expect(cityMarkers(days, "all")).toEqual([
+      { city: "Kyoto", lat: 35, lng: 135.7, stops: 2, unconfirmed: true },
+      { city: "Nara", lat: 34.7, lng: 135.8, stops: 1 },
+    ]);
+  });
 });
 
 describe("the cache key", () => {

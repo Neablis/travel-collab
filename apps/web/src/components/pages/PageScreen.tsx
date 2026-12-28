@@ -39,6 +39,7 @@ import {
 import { AssistantRail, type RailTab } from "@/components/assistant/AssistantRail";
 import { readLastRailTab, rememberRailTab } from "@/components/assistant/lastTab";
 import { ChatPanel } from "@/components/chat/ChatPanel";
+import { NoTripAccess, NoTripAccessBanner } from "@/components/no-access/NoTripAccess";
 import { hasTripChat, tripHasChat, tripIsSolo, useTripChat } from "@/components/chat/useTripChat";
 import { AssistantBubble } from "@/components/assistant/AssistantBubble";
 import { useDeclinePhoneAsk, usePhoneAskEntry } from "@/components/nav/phoneAsk";
@@ -607,11 +608,13 @@ export function PageScreen({
       if (cancelled) return;
       if (!viewResult.ok) {
         setError(viewResult.error.message);
+        if (viewResult.error.status === 403) setAccessLost(true);
         setStatus("error");
         return;
       }
       if (!tripResult.ok) {
         setError(tripResult.error.message);
+        if (tripResult.error.status === 403) setAccessLost(true);
         setStatus("error");
         return;
       }
@@ -625,6 +628,7 @@ export function PageScreen({
       setPublishable(viewResult.value.publishable);
       setStored(inspected);
       setTrip(tripResult.value);
+      setAccessLost(false);
       setStatus("ready");
     });
     return () => {
@@ -1025,6 +1029,7 @@ export function PageScreen({
     onAccessChanged: onAccessRevision,
     onChatChanged: setChatRev,
     onRefused: () => setAccessLost(true),
+    onAllowed: () => setAccessLost(false),
   });
   const openAsk = () => {
     chooseTab("ask");
@@ -1181,6 +1186,9 @@ export function PageScreen({
   // crumb is the trip's name and every button acts on a page that is not here
   // yet, so the toolbar row is outlined too.
   if (status === "loading" || (status === "ready" && !globalsSettled)) return <NotebookSkeleton tripId={tripId} />;
+  if (accessLost && status === "error") {
+    return <NoTripAccess as="main">{conflictBar(false)}</NoTripAccess>;
+  }
   if (status === "error" || page === null || trip === null || stored === null) {
     return (
       <PageContainer as="main">
@@ -1496,6 +1504,8 @@ export function PageScreen({
           document and tries again on its own; Retry is the same send now.
           Shaped like the library's sync-failure banner (`ReadStates.tsx`):
           `warning`, since what is on screen is still the reader's work. */}
+      {/* Removed while it was open. The page stays: what was typed here can no longer be saved, only copied out. */}
+      {accessLost ? <NoTripAccessBanner className="mb-3" /> : null}
       {/* A rename the server refused. The title is back to the saved one;
           this says why, in the server's words (e.g. `forbidden`). An
           alert, not the Banner's default status: it answers something the

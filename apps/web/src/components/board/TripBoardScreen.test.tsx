@@ -2097,9 +2097,8 @@ describe("assistant rail visibility", () => {
       expect(within(panel).getByRole("tab", { name: "Chat" })).toBeTruthy();
     });
 
-    // PR 442 review, finding 3: a removed member's Chat tab kept its count
-    // while the button beside it said plain Ask.
-    it("clears the count on the button and the Chat tab once access is lost", async () => {
+    // KI-2026-10-05-h: only the chat said so, and the board went on looking like the trip.
+    it("replaces the trip with a way home once the reader is removed", async () => {
       setViewportMatches({ "(min-width: 1180px)": true });
       const addListener = vi.spyOn(document, "addEventListener");
       const fixture = shared();
@@ -2118,10 +2117,28 @@ describe("assistant rail visibility", () => {
       Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
       document.dispatchEvent(new Event("visibilitychange"));
 
-      // Plain Ask is named by its text, so the button's label goes.
-      await waitFor(() => expect(screen.getByTestId("ask-pill").hasAttribute("aria-label")).toBe(false));
-      expect(within(panel).queryByRole("tab", { name: /unread/ })).toBeNull();
-      expect(within(panel).getByRole("tab", { name: "Chat" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "You no longer have access to this trip" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Back to your trips" })).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "Rome 2027" })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: "Assistant" })).toBeNull();
+      expect(screen.queryByTestId("ask-tab")).toBeNull();
+
+      // Invited back, or signed back in: the next answered poll brings the trip back.
+      server.use(http.get("/api/trips/:tripId/events", () => HttpResponse.json({ headSeq: 0, events: [], resync: false })));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(await screen.findByRole("heading", { name: "Rome 2027" })).toBeTruthy();
+    });
+
+    it("says a trip the reader is not on is one they have no access to, not a bare forbidden", async () => {
+      const fixture = shared();
+      server.use(
+        http.get("/api/trips/:tripId", () => HttpResponse.json({ error: "forbidden" }, { status: 403 })),
+        ...makeTripHandlers(fixture),
+      );
+      renderWithTabBar(fixture.tripId);
+      expect(await screen.findByRole("heading", { name: "You don't have access to this trip" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Back to your trips" })).toBeTruthy();
+      expect(screen.queryByText("forbidden")).toBeNull();
     });
 
     // A solo trip has no chat anywhere (Mitchell on PR 537, reversing M46's

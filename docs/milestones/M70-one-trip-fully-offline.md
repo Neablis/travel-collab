@@ -305,11 +305,11 @@ CI run 51738586783 on `0b587c8e`, green, except where a box's evidence names ano
 - `KI-2026-12-25`: signing out with no signal leaves you signed in once it returns. Mitchell chose
   to file it.
 - `KI-2026-12-25-b`: an ES384 or ML-DSA passkey cannot unlock with no signal. New passkeys are
-  limited to ES256, EdDSA and RS256.
+  limited to ES256, EdDSA and RS256. The Security tab says so on such a passkey since 2026-12-28.
 - `KI-2026-12-25-c` and `-d`: two specs flaked once in CI, cause unknown.
 - `KI-2026-12-24-d`: a page whose body stalls is not answered with the saved trip.
-- Still open from the earlier parts: `KI-2026-12-24` (a refused live edit leaves no record) and
-  `KI-2026-12-24-b` (React 418 just after sign-in).
+- From the earlier parts: `KI-2026-12-24` (a refused live edit leaves no record), resolved in
+  PR 939, and `KI-2026-12-24-b` (React 418 just after sign-in).
 
 ## Spend
 <!-- session-metrics:milestone v1 -->
