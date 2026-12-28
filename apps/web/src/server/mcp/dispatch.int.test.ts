@@ -96,7 +96,13 @@ async function connectAs(scopes: ApiScope[] = ["library:read", "library:write"])
   const call = async (name: string, input: Record<string, unknown>) => {
     const tool = TOOLS.find((t) => t.name === name);
     if (tool === undefined) throw new Error(`There is no tool named ${name}.`);
-    const result = await callTool(tool, input, { request, userId: ownerId, grantId: grant.id });
+    const result = await callTool(tool, input, {
+      request,
+      userId: ownerId,
+      grantId: grant.id,
+      scopes: new Set(scopes),
+      premium: true,
+    });
     const text = (result.content[0] as { text: string }).text;
     return { isError: result.isError === true, text, json: () => JSON.parse(text), result };
   };
@@ -401,6 +407,9 @@ describe("a trip the caller cannot read", () => {
       const moved = await call("move_trip_cover", { tripId, position: 15 });
       expect(moved.result).toEqual({
         content: [{ type: "text", text: "Something went wrong. The failure has been logged. (server-error)" }],
+        structuredContent: {
+          error: { code: "server-error", message: "Something went wrong. The failure has been logged." },
+        },
         isError: true,
       });
     } finally {

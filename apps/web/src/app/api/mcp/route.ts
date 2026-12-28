@@ -74,7 +74,13 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const caller: McpCaller = { request, userId: resolution.actor.userId, grantId: resolution.actor.grantId };
+  const caller: McpCaller = {
+    request,
+    userId: resolution.actor.userId,
+    grantId: resolution.actor.grantId,
+    scopes: resolution.actor.scopes,
+    premium: resolution.actor.premium,
+  };
   const handler = createMcpHandler(() => buildServer(TOOLS, caller, agentDigest(deploymentOrigin())), {
     legacy: "stateless",
     onerror: reportMcpError,

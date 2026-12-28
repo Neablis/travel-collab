@@ -141,14 +141,17 @@ describe("POST /api/mcp before any MCP is read", () => {
 });
 
 describe("POST /api/mcp with a connected client's token", () => {
-  it("lists every tool with its annotations, statelessly", async () => {
-    const access = await connect(await entitled(), ["account:read"]);
+  it("lists the tools the grant can call, with annotations and output schemas, statelessly", async () => {
+    const access = await connect(await entitled(), ["library:write"]);
     const res = await mcp(rpc("tools/list", {}), bearer(access));
     expect(res.status).toBe(200);
     expect(res.headers.get("mcp-session-id")).toBeNull();
     const { result } = await oneEvent(res);
     const publish = result.tools.find((t: { name: string }) => t.name === "publish_playbook");
     expect(publish.annotations).toEqual(expect.objectContaining({ readOnlyHint: false, openWorldHint: true }));
+    expect(publish.outputSchema.type).toBe("object");
+    // No `trips:write` on this grant, so no trip writer is offered to fail on.
+    expect(result.tools.map((t: { name: string }) => t.name)).not.toContain("create_trip");
   });
 
   // A 2025-11-25 client may send 2026-07-28's `Mcp-Method` / `Mcp-Name` or
@@ -384,7 +387,13 @@ describe("POST /api/mcp when a tool's own code throws", () => {
       const reply = await callWhoami[revision]!(access);
       expect(JSON.stringify(reply)).not.toContain("oauth_grants_secret");
       expect(reply).toMatchObject({
-        result: { content: [{ type: "text", text: "Something went wrong. The failure has been logged. (server-error)" }], isError: true },
+        result: {
+          content: [{ type: "text", text: "Something went wrong. The failure has been logged. (server-error)" }],
+          structuredContent: {
+            error: { code: "server-error", message: "Something went wrong. The failure has been logged." },
+          },
+          isError: true,
+        },
       });
       expect(error).toHaveBeenCalledWith("mcp tool threw", { tool: "whoami", error: expect.objectContaining({ message: LEAKED }) });
     } finally {

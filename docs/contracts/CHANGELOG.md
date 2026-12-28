@@ -21,6 +21,14 @@ Format:
 - Consumers updated: `apps/web` (`server/public-api/openapi.ts` and `route.ts`, route declarations carrying overrides or `errors`, `openapi.json` regenerated, `API_VERSION` 2.17.0 with a new `API_FINGERPRINT`). `packages/contracts` is untouched; the envelope and codes already existed there.
 - Breaking? no: documentation only, additive in the document. Nothing on the wire changes — including the 409s and the one 422 that answer `invalid-request` today, which the narrowed enums now say out loud.
 
+## 2026-12-27 — MCP structured results and grant-filtered `tools/list` (connector 1.1.0)
+- Every MCP tool advertises an `outputSchema` derived from its v1 handler's response schema (a collection's `{ items, nextCursor }` envelope around its item schema), and a successful call answers `structuredContent` beside the text block, the same value both ways. A refusal answers `structuredContent: { error: { code, message, details? } }`, v1's envelope, beside its text.
+- `tools/list` is filtered by the caller's grant: only tools whose scope (or `orScope`) the grant holds and its plan allows are listed. A legacy grant that named no scope at consent holds every scope, so it lists everything its plan allows; a scopeless grant lists the public reads. Descriptions name the `orScope` twin and the Premium gate.
+- The connector version (`SERVER_INFO`, the server card) moves 1.0.0 → 1.1.0 and gains the REST reference's discipline: `MCP_TOOLS_FINGERPRINT` pins the served table, and a changed table fails `conformance.test.ts` until version and fingerprint move together.
+- Why: the Dec 27, 2026 review (`01-ai-and-api.md` item 5) — models parsed JSON out of text, clients could not validate, and a free read-only grant was offered all 17 writes to learn via 402/403.
+- Consumers updated: `apps/web` (`server/mcp/{server,schemas,dispatch}.ts`, `app/api/mcp/route.ts`); `packages/contracts` is untouched and no v1 shape changes.
+- Breaking? no for callers: text blocks are unchanged, and a tool a grant cannot call was never callable. A client that enumerated tools it could not call now sees fewer.
+
 ## 2026-12-27 — totals are per currency; a trip's prices follow its currency (public API 2.16.0)
 - `costSubtotal`, `unscheduledCostSubtotal`, `tripCostTotal` and `budgetRemaining` count the trip's own currency only. They added every price as if it were in it.
 - New optional `otherCosts: Money[]` (one sum per other currency, absent when there is none) on `TripDetail`, its days, `SharedTripView` and its days, `TripPreview`, `TripGlobalsDay` and `ListedTripSummary.spend`; `unscheduledOtherCosts` on `TripDetail` and `SharedTripView`.

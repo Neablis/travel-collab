@@ -23,6 +23,48 @@ export function toolSchemaOf(source: z.ZodType): Record<string, unknown> {
   return portable(z.toJSONSchema(source, { target: "draft-2020-12", io: "input" })) as Record<string, unknown>;
 }
 
+/**
+ * A declaration's response Zod as the JSON Schema a tool advertises: the
+ * output reading, so a defaulted field is `required` (the wrapper fills it
+ * before answering) where the input reading leaves it optional.
+ */
+function outputSchemaOf(source: z.ZodType): Record<string, unknown> {
+  return portable(z.toJSONSchema(source, { target: "draft-2020-12", io: "output" })) as Record<string, unknown>;
+}
+
+/**
+ * The output schema `tools/list` serves for `tool`: its route's own response
+ * schema, or a collection's `{ items, nextCursor }` envelope around its item
+ * schema. Derived, never written again, for the reason the input schema is.
+ *
+ * A tool whose `answer` adds to the v1 body (`withUrl`'s top-level `url`)
+ * says so here: the added field is named, optional, and nothing else about
+ * the route's shape is loosened.
+ */
+export function outputSchemaFor(tool: McpTool): InputSchema {
+  const def = tool.handler[DECLARED].def;
+  const schema: Record<string, unknown> =
+    "collection" in def
+      ? {
+          type: "object",
+          properties: {
+            items: { type: "array", items: outputSchemaOf(def.collection.item) },
+            nextCursor: {
+              anyOf: [{ type: "string" }, { type: "null" }],
+              description: "The cursor for the page after this one, or null at the end.",
+            },
+          },
+          required: ["items", "nextCursor"],
+        }
+      : outputSchemaOf(def.response);
+  if (tool.answer !== undefined && schema.type === "object") {
+    const properties = { ...((schema.properties ?? {}) as Record<string, object>) };
+    properties.url ??= { type: "string", description: "Where this Playbook lives on Caesura." };
+    return { ...schema, type: "object", properties } as InputSchema;
+  }
+  return schema as InputSchema;
+}
+
 /** The JSON Schema of what a declaration validates: its body, else its query. */
 function routeSchema(tool: McpTool): Record<string, unknown> | null {
   const def = tool.handler[DECLARED].def;

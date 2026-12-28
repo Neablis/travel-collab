@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import type { ApiScope } from "@tc/contracts";
 import { tripAccessFor } from "@/server/access/trip-access";
 import { getTripHistory } from "@/server/history";
 import { runInMcpDispatch } from "@/server/oauth/dispatchContext";
@@ -18,6 +19,10 @@ export interface McpCaller {
   readonly request: Request;
   readonly userId: string;
   readonly grantId: string;
+  /** The grant's scopes, so `tools/list` offers only what this caller can call. */
+  readonly scopes: ReadonlySet<ApiScope>;
+  /** The owner's Premium standing at verification, the other half of that filter. */
+  readonly premium: boolean;
   /**
    * The 401 or 402 a handler answered the bearer itself with, which the route
    * answers in place of the MCP response: a refused credential is HTTP, so the
@@ -33,7 +38,12 @@ export async function callTool(tool: McpTool, input: Record<string, unknown>, ca
   const params: Record<string, string> = {};
   for (const name of pathParams(tool)) {
     const value = input[name];
-    if (typeof value !== "string" || value === "") return toolError(`"${name}" is required.`);
+    if (typeof value !== "string" || value === "") {
+      return toolError(`"${name}" is required. (invalid-request)`, {
+        code: "invalid-request",
+        message: `"${name}" is required.`,
+      });
+    }
     params[name] = value;
   }
   // Only what the tool offers: `update_playbook` sharing PATCH with publish
@@ -89,13 +99,25 @@ export async function callTool(tool: McpTool, input: Record<string, unknown>, ca
       // A database that did not answer is v1's own gate's 500, in its words,
       // never a throw out of the tool call.
       console.error("MCP trip re-check threw", { tool: tool.name, scope: declared.def.scope, tripId, error });
-      return toolError(refusalText(tool, input, 500, { error: { code: "server-error", message: SERVER_FAILED } }));
+      const failed = { code: "server-error", message: SERVER_FAILED };
+      return toolError(refusalText(tool, input, 500, { error: failed }), failed);
     }
-    if (hidden) return toolError(`${NO_SUCH_TRIP} (not-found)`);
-    return toolError(refusalText(tool, input, response.status, answer));
+    if (hidden) return toolError(`${NO_SUCH_TRIP} (not-found)`, { code: "not-found", message: NO_SUCH_TRIP });
+    return toolError(refusalText(tool, input, response.status, answer), refusalError(response.status, answer));
   }
   const result = tool.answer === undefined ? answer : tool.answer(answer);
-  return { content: [{ type: "text", text: JSON.stringify(result) }] };
+  // Structured beside the text, the same value both ways: a client that
+  // validates against the advertised `outputSchema` reads one, a model
+  // reading only `content` reads the other. Every v1 success body is an
+  // object (a resource, or a collection envelope), which is the shape both
+  // protocol revisions carry; a non-object would ship text alone rather
+  // than wire-illegal bytes on the 2025 revision.
+  const structured = isRecord(result) ? { structuredContent: result } : {};
+  return { content: [{ type: "text", text: JSON.stringify(result) }], ...structured };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -171,8 +193,25 @@ async function hidesTrip(
   return !access.ok && access.denial === "forbidden";
 }
 
-function toolError(text: string): CallToolResult {
-  return { content: [{ type: "text", text }], isError: true };
+/** v1's error envelope, as `structuredContent` carries it: branch on `code`, not on prose. */
+interface ToolRefusal {
+  readonly code: string;
+  readonly message: string;
+  readonly details?: unknown;
+}
+
+function toolError(text: string, error: ToolRefusal): CallToolResult {
+  return { content: [{ type: "text", text }], structuredContent: { error }, isError: true };
+}
+
+/** The envelope inside a v1 refusal body, or the status spelled as one. */
+function refusalError(status: number, answer: unknown): ToolRefusal {
+  const error = (answer as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+  return {
+    code: error?.code ?? "server-error",
+    message: error?.message ?? `The request failed (HTTP ${status}).`,
+    ...(error?.details === undefined ? {} : { details: error.details }),
+  };
 }
 
 /** v1's envelope, in words: its message, with its code so a model can branch on it. */
