@@ -18,6 +18,9 @@ import { dayPath } from "@/lib/playbookUrls";
  * (`lib/pendingPlaybookAdd.ts`), so they need not find the button again: a
  * new account comes back to a trip made from the day, and a signed-in one to
  * the add dialog, since it may already have the trip (M50 decision 5).
+ *
+ * Banked as a link is followed, not when the dialog opens: opening it and
+ * closing it again is not a request to add anything when they next sign in.
  */
 export function SignInToAddDialog({
   open,
@@ -31,8 +34,6 @@ export function SignInToAddDialog({
   // The slugged path: the bare id answers with a 308 to it, one more hop for
   // the return to survive. `/signin` and `/signup` still pass it through `safeCallbackUrl`.
   const back = encodeURIComponent(dayPath(day));
-  // Banked on the click, not when the dialog opens: opening it and closing it
-  // again is not a request to add anything when they next sign in.
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Sign in to add this day">
       <Text variant="secondary">
