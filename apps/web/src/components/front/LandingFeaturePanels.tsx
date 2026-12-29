@@ -220,7 +220,7 @@ export function FindADayPanel({ phone = false }: { phone?: boolean }): React.Rea
           )}
         </div>
         {/* Gone under 390px, where the button leaves no room for it and the day's fourth stop both. */}
-        <ul className="flex flex-col gap-1.5 max-[389px]:hidden">
+        <ul className="flex flex-col gap-1.5 narrow-phone:hidden">
           {SAMPLE_REVIEWS.map((review) => (
             // One line on a phone, which leaves the day's fourth stop whole over the button.
             <li key={review.name} className="flex flex-col max-md:flex-row max-md:items-baseline max-md:gap-1.5" data-testid="find-a-day-review">
