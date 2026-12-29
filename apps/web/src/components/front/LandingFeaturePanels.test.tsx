@@ -135,6 +135,15 @@ describe("Make this your trip", () => {
     expect(takePlaybookAdd(shelf.savedDayId)).toBe("new-trip");
   });
 
+  it("banks it for a middle click's new tab, and not for a right click", () => {
+    render(<FindADayPanel />);
+    const link = screen.getByRole("link", { name: "Make this your trip" });
+    fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 2 }));
+    expect(pendingPlaybookAddDay()).toBeNull();
+    fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(pendingPlaybookAddDay()).toBe(shelf.savedDayId);
+  });
+
   it.each([
     [false, "landing-find-day"],
     [true, "phone-landing-find-day"],

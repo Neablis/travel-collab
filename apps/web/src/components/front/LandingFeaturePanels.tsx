@@ -23,7 +23,7 @@ import { POPOVER_SURFACE } from "@/components/ui/popover";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/cn";
 import { LANDING_DEMO, LANDING_FEATURES } from "@/lib/landingDemo";
-import { rememberPlaybookAdd } from "@/lib/pendingPlaybookAdd";
+import { bankPlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { dayPath } from "@/lib/playbookUrls";
 import { toClockLabel, toClockRange } from "@/lib/time";
 import { LANDING_ACCENTS, LandingRiver, snapshotAccents } from "./LandingRiver";
@@ -219,7 +219,8 @@ export function FindADayPanel({ phone = false }: { phone?: boolean }): React.Rea
             </span>
           )}
         </div>
-        <ul className="flex flex-col gap-1.5">
+        {/* Gone under 390px, where the button leaves no room for it and the day's fourth stop both. */}
+        <ul className="flex flex-col gap-1.5 max-[389px]:hidden">
           {SAMPLE_REVIEWS.map((review) => (
             // One line on a phone, which leaves the day's fourth stop whole over the button.
             <li key={review.name} className="flex flex-col max-md:flex-row max-md:items-baseline max-md:gap-1.5" data-testid="find-a-day-review">
@@ -248,7 +249,7 @@ export function FindADayPanel({ phone = false }: { phone?: boolean }): React.Rea
             where={phone ? "phone-landing-find-day" : "landing-find-day"}
             href={`/signup?callbackUrl=${encodeURIComponent(dayPath(shelf))}`}
             prefetch={false}
-            onClick={() => rememberPlaybookAdd(shelf.savedDayId, "new-trip")}
+            {...bankPlaybookAdd(shelf.savedDayId, "new-trip")}
             className={cn(buttonVariants({ variant: "primary", size: "sm" }), "relative no-underline max-md:w-full")}
           >
             Make this your trip

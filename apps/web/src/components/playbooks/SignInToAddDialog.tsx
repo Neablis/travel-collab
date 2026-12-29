@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/cn";
-import { type PlaybookAddIntent, rememberPlaybookAdd } from "@/lib/pendingPlaybookAdd";
+import { bankPlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { dayPath } from "@/lib/playbookUrls";
 
 /**
@@ -33,7 +33,6 @@ export function SignInToAddDialog({
   const back = encodeURIComponent(dayPath(day));
   // Banked on the click, not when the dialog opens: opening it and closing it
   // again is not a request to add anything when they next sign in.
-  const bank = (intent: PlaybookAddIntent) => () => rememberPlaybookAdd(day.savedDayId, intent);
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Sign in to add this day">
       <Text variant="secondary">
@@ -43,14 +42,14 @@ export function SignInToAddDialog({
       <DialogFooter>
         <Link
           href={`/signin?callbackUrl=${back}`}
-          onClick={bank("choose-trip")}
+          {...bankPlaybookAdd(day.savedDayId, "choose-trip")}
           className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
         >
           Sign in
         </Link>
         <Link
           href={`/signup?callbackUrl=${back}`}
-          onClick={bank("new-trip")}
+          {...bankPlaybookAdd(day.savedDayId, "new-trip")}
           className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
         >
           Create an account
