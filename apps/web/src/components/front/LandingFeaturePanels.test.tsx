@@ -1,10 +1,18 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LANDING_FEATURES } from "@/lib/landingDemo";
+import { pendingPlaybookAddDay, takePlaybookAdd } from "@/lib/pendingPlaybookAdd";
+import { dayPath } from "@/lib/playbookUrls";
 import { loadFeaturePanels } from "./LandingFeaturePanel";
 import { dayBlockOverflows, FindADayPanel } from "./LandingFeaturePanels";
 
+const trackMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ track: trackMock }));
+
 afterEach(() => {
   cleanup();
+  trackMock.mockClear();
+  localStorage.clear();
 });
 
 /**
@@ -111,6 +119,29 @@ describe("FindADayPanel trims", () => {
     expect(dayBlockOverflows(300, 400)).toBe(false);
     expect(dayBlockOverflows(401, 400)).toBe(false);
     expect(dayBlockOverflows(402, 400)).toBe(true);
+  });
+});
+
+// KI-2026-10-22-a. The day page's own return makes the trip (`SharedDayScreen`); this is the way in.
+describe("Make this your trip", () => {
+  const { shelf } = LANDING_FEATURES;
+
+  it("banks the day on the click, not before, and signs up on the way back to it", () => {
+    render(<FindADayPanel />);
+    const link = screen.getByRole("link", { name: "Make this your trip" });
+    expect(new URL(link.getAttribute("href")!, "https://x.test").searchParams.get("callbackUrl")).toBe(dayPath(shelf));
+    expect(pendingPlaybookAddDay()).toBeNull();
+    fireEvent.click(link);
+    expect(takePlaybookAdd(shelf.savedDayId)).toBe("new-trip");
+  });
+
+  it.each([
+    [false, "landing-find-day"],
+    [true, "phone-landing-find-day"],
+  ])("reports its click, the phone's apart (phone: %s)", (phone, where) => {
+    render(<FindADayPanel phone={phone} />);
+    fireEvent.click(screen.getByRole("link", { name: "Make this your trip" }));
+    expect(trackMock).toHaveBeenCalledWith("cta-click", { where });
   });
 });
 

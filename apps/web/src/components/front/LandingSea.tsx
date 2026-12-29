@@ -659,7 +659,7 @@ export function SeaPlaced({
         <Fragment key={id}>
           {aboveFirst && litFor(id, true)}
           <Moment id={id} heading={heading} at={stories[id]} bleed={bleed} inset={inset}>
-            <LandingFeaturePanel panel={panel}>{PANEL_PENDING}</LandingFeaturePanel>
+            <LandingFeaturePanel panel={panel} phone={inset !== undefined}>{PANEL_PENDING}</LandingFeaturePanel>
           </Moment>
           {litFor(id, aboveFirst ? false : null)}
         </Fragment>
