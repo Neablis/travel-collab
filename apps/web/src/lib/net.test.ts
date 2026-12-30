@@ -508,6 +508,18 @@ describe("a failed optimistic write", () => {
     expect(getSendFailures()).toEqual([]);
   });
 
+  // KI-2026-12-27-c: the first send of the same key is still running, and may yet fail.
+  it("keeps offering Retry on a 409 that names a wait", async () => {
+    primeCached(key, COVER);
+    fetchMock.mockResolvedValueOnce(refused(500));
+    await send(PATCH(80), AFFECTS_COVER);
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 409, headers: { "Retry-After": "1" } }));
+    retryFailedSends();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(getSendFailures()).toHaveLength(1));
+    expect(getSendFailures()[0]!.refused).toBeUndefined();
+  });
+
   it.each([500, 502, 408, 429])("lists a %i, which a second try can get past", async (status) => {
     primeCached(key, COVER);
     fetchMock.mockResolvedValueOnce(refused(status));

@@ -213,8 +213,7 @@ const READ_WAIT_MS = 30_000;
 /**
  * The longest a write that others wait behind may take, answer included: an optimistic one, one with a
  * place in the queue, a board unit, or one sent off the device. Sent again it changes nothing twice: its
- * route keeps the key it carries, or sets a plain value (which can still go over somebody's newer one,
- * KI-2026-12-27-c). Long enough that the server is all but surely done with it before a later write
+ * route keeps the key it carries, or sets a plain value. Long enough that the server is all but surely done with it before a later write
  * goes past. No other write is bounded: the assistant streams and uploads are legitimately slow, and
  * most other routes keep no key.
  */
@@ -674,8 +673,10 @@ export async function send(request: SendRequest, options: SendOptions = {}): Pro
     for (const entry of retryListeners) if (entry.scope === scope) entry.listener();
   }
   if (write && !landed) {
-    const reason = options.inOrder === true && !retryable(res.status) ? await refusalReason(res) : undefined;
-    recordFailure({ path, ...init }, options, reason ?? (res.statusText || `Refused (${res.status})`), order, res.status);
+    // v1's 409 for a key whose first send is still running names a wait: that send may yet fail, so Retry stays.
+    const status = res.status === 409 && res.headers.has("Retry-After") ? null : res.status;
+    const reason = options.inOrder === true && !retryable(status) ? await refusalReason(res) : undefined;
+    recordFailure({ path, ...init }, options, reason ?? (res.statusText || `Refused (${res.status})`), order, status);
   }
   return res;
 }

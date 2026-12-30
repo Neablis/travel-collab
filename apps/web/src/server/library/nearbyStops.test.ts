@@ -54,6 +54,18 @@ describe("rankNearbyStops", () => {
     expect(titles({ days })).toEqual(["Kinkaku-ji"]);
   });
 
+  // KI-2026-11-04: a guess is not a place to measure from.
+  it("ranks a stop whose coordinates nobody confirmed after one that can be measured, with no distance", () => {
+    const days = [
+      day([
+        stop({ title: "Guessed", location: { ...kyotoAt("Guessed", 0.1), verified: false } }),
+        stop({ title: "Kinkaku-ji", location: kyotoAt("Kinkaku-ji", 5) }),
+      ]),
+    ];
+    const ranked = rank({ days, anchor: KYOTO });
+    expect(ranked.map((s) => [s.title, s.distanceKm === null])).toEqual([["Kinkaku-ji", false], ["Guessed", true]]);
+  });
+
   // D7.
   it("does not offer a transit stop", () => {
     const days = [

@@ -441,6 +441,23 @@ describe("renaming a factor", () => {
     expect((await rename("not-a-uuid", "x")).status).toBe(404);
   });
 
+  // KI-2026-12-25-b: ES384 is a key no browser check here reads, kept from before registration refused it.
+  it("marks a passkey that cannot open the app with no signal, and only that one", async () => {
+    const { id } = await accountWithPasskey();
+    signedInAs(id);
+    const old = softAuthenticator({ alg: "ES384" });
+    await db.insert(userFactors).values({ id: randomUUID(), userId: id, kind: "passkey", name: "Old key", credentialId: old.credentialId, publicKey: old.publicKey, counter: 0, createdAt: new Date() });
+    await db.insert(userFactors).values({ id: randomUUID(), userId: id, kind: "passkey", name: "Broken key", credentialId: randomUUID(), publicKey: "pk", counter: 0, createdAt: new Date() });
+    const { factors } = (await json(await FACTORS())) as {
+      factors: { name: string; needsSignal?: true; broken?: true }[];
+    };
+    // The ES384 key still signs in, so it only needs signal; the undecodable
+    // one cannot sign in at all and is marked broken, not merely needsSignal.
+    expect(factors.filter((f) => f.needsSignal).map((f) => f.name)).toEqual(["Old key"]);
+    expect(factors.filter((f) => f.broken).map((f) => f.name)).toEqual(["Broken key"]);
+    expect(factors).toHaveLength(3);
+  });
+
   it("lists names and times and never a key", async () => {
     const { id } = await accountWithPasskey();
     signedInAs(id);

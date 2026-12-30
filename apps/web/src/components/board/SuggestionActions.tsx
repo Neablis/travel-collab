@@ -14,6 +14,7 @@ import { isProposalGhost } from "@/lib/proposalGhosts";
 import type { Ghost } from "@/lib/suggestionOverlay";
 import type { BoardSuggestions } from "./DayRiver";
 import { SuggestionReviewList } from "./SuggestionReviewList";
+import { openSuggestionsList } from "./suggestionsList";
 
 /**
  * Accept, Dismiss and Withdraw for one pending change (spec §2.4, §2.7).
@@ -194,6 +195,9 @@ export function useBoardSuggestions(): BoardSuggestions | undefined {
       movingTo,
       movingToProposal: new Set([...(proposal?.board.movingTo.keys() ?? [])].filter((id) => !own.movingTo.has(id))),
       newDays,
+      // Not the proposal's: those are on its card, not in the list this opens.
+      untimed: new Map([...(ghosts?.untimed ?? [])].map(([dayId, stops]) => [dayId, stops.size])),
+      openList: openSuggestionsList,
       draft: draftStops,
       review: (list, trigger) => <SuggestionReview ghosts={list} trigger={trigger} />,
       actions: (ghost) => <GhostActions ghost={ghost} />,

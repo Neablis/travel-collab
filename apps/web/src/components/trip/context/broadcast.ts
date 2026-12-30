@@ -132,6 +132,8 @@ type BroadcastArgs = {
    * (KI-2026-10-05-h).
    */
   onRefused?: () => void;
+  /** The poll was answered: this reader is on the trip, again if `onRefused` said otherwise (invited back, or signed back in). */
+  onAllowed?: () => void;
   /**
    * The page's `online` (M46 D7): who has the trip open, on every poll that
    * carries it. A poll without it (a failed presence read) calls nothing, so
@@ -171,6 +173,7 @@ export function useTripBroadcast({
   onAccessChanged,
   onChatChanged,
   onRefused,
+  onAllowed,
   onPresence,
 }: BroadcastArgs): void {
   // Held in refs so the effect below depends only on `tripId` and the gates.
@@ -182,6 +185,7 @@ export function useTripBroadcast({
   const onAccessChangedRef = useRef(onAccessChanged);
   const onChatChangedRef = useRef(onChatChanged);
   const onRefusedRef = useRef(onRefused);
+  const onAllowedRef = useRef(onAllowed);
   const onPresenceRef = useRef(onPresence);
   cursorRef.current = cursor;
   onChangedRef.current = onChanged;
@@ -189,6 +193,7 @@ export function useTripBroadcast({
   onAccessChangedRef.current = onAccessChanged;
   onChatChangedRef.current = onChatChanged;
   onRefusedRef.current = onRefused;
+  onAllowedRef.current = onAllowed;
   onPresenceRef.current = onPresence;
 
   useEffect(() => {
@@ -217,6 +222,7 @@ export function useTripBroadcast({
           if (result.error.status === 403) onRefusedRef.current?.();
           return;
         }
+        onAllowedRef.current?.();
         if (result.value.resync || result.value.headSeq > before) onChangedRef.current(result.value.headSeq);
         const rev = result.value.suggestionsRev;
         if (rev !== undefined) onSuggestionsChangedRef.current?.(rev);

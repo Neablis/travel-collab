@@ -1,4 +1,4 @@
-### KI-2026-10-03-d — a suggester's unsent draft reads as pending work in History: its edits show as saving rows, and the history preview silently does nothing
+### KI-2026-10-03-d — a suggester's unsent draft reads as pending work in History: its edits show as saving rows, and the history preview silently does nothing — RESOLVED
 
 - **Severity:** cosmetic (misleading rows, and a silent control). Nothing is written, lost or
   wrong. The rows belong to the optimistic queue and go when the draft is sent or discarded. The
@@ -32,3 +32,4 @@
   product rule); KI-2026-10-03-g (merged here on 2026-10-17, moved to `resolved/` as a duplicate).
 - **First noted:** 2026-10-03, while building the suggester role; moved here from the spec's §6
   in that branch's review.
+- **Resolved:** 2026-12-28, a draft adds no rows to History (`activeHistory`), and while one exists History says "Send or discard your suggestion to look back at an earlier version." over entries that are disabled. Tests in `optimistic.test.ts`, `HistoryPanel.test.tsx`, `TripProvider.suggest.test.tsx` and `suggestions.test.tsx`.

@@ -3,6 +3,7 @@
 import { useId } from "react";
 import type { ActivityView } from "@tc/contracts";
 import type { Overlap } from "@/components/lenses/overlapData";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { isProposalGhost } from "@/lib/proposalGhosts";
 import type { Ghost } from "@/lib/suggestionOverlay";
@@ -43,6 +44,7 @@ export function GhostDayColumn({
   fullWidth?: boolean;
 }) {
   const titleId = useId();
+  const untimed = suggestions.untimed.get(day.dayId!) ?? 0;
   return (
     <section
       aria-labelledby={titleId}
@@ -58,9 +60,23 @@ export function GhostDayColumn({
       style={fullWidth ? undefined : { width: DAY_COLUMN_WIDTH_PX }}
     >
       <header className="flex min-w-0 flex-col gap-1">
-        <span id={titleId} className="text-sm font-semibold text-brand-pressed">
-          {title}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span id={titleId} className="text-sm font-semibold text-brand-pressed">
+            {title}
+          </span>
+          {/* A day column's "N Unscheduled" (`Column`), for stops nobody has accepted: they are in the
+              header's list, not the rack (Mitchell, 2026-12-28; KI-2026-10-10-a). */}
+          {untimed > 0 && (
+            <Button
+              variant="ghost"
+              onClick={suggestions.openList}
+              aria-label={`${untimed} Unscheduled on ${title}`}
+              className="h-auto rounded-full border border-hairline bg-surface px-2 py-0.5 text-xs font-medium text-slate"
+            >
+              {untimed} Unscheduled
+            </Button>
+          )}
+        </div>
         {suggestions.actions(day)}
       </header>
       <DayRiver

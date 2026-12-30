@@ -546,6 +546,17 @@ describe("PageScreen: the trip moves under an open page", () => {
       expect(screen.getByText(expected)).toBeTruthy();
     });
 
+  // KI-2026-10-05-h: the page stays, for words that can now only be copied out, and says so.
+  it("tells a reader removed while it was open that nothing here will be saved, with a way home", async () => {
+    const { page, trip } = serve();
+    render(<PageScreen tripId={trip.tripId} pageId={page.id} />);
+    await screen.findByRole("heading", { level: 1, name: page.title });
+    server.use(http.get("/api/trips/:tripId/events", () => HttpResponse.json({ error: "forbidden" }, { status: 403 })));
+    await comeBack("Back to your trips");
+    expect(screen.getByText(/You no longer have access to this trip, so nothing you change here will be saved/)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: page.title })).toBeTruthy();
+  });
+
   it("re-resolves a widget in Reading without a reload", async () => {
     const { page, trip, pageReads, addDayElsewhere } = serve();
     render(<PageScreen tripId={trip.tripId} pageId={page.id} />);
@@ -2310,6 +2321,16 @@ describe("PageScreen — a draft kept in the browser", () => {
       const bar = await screen.findByTestId("conflict-bar");
       await vi.waitFor(() => expect(within(bar).getByRole("button", { name: "Discard" })).toBeTruthy());
       expect(screen.getByTestId("conflict-bar").textContent).toContain("my words");
+    });
+
+    it("shows them to somebody no longer on the trip, under the way home", async () => {
+      const store = serveRevisions(paragraph("base"));
+      server.use(http.get("/api/trips/:tripId/pages/:pageId", () => HttpResponse.json({ error: "forbidden" }, { status: 403 })));
+      await conflicts.record({ key: keyOf(store), kind: "refused", mine: { content: paragraph("my words") }, base: null, message: "forbidden", at: new Date().toISOString(), adopted: true });
+      render(<PageScreen tripId={store.trip.tripId} pageId={store.page.id} />);
+      expect(await screen.findByRole("heading", { name: "You don't have access to this trip" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Back to your trips" })).toBeTruthy();
+      await vi.waitFor(() => expect(screen.getByTestId("conflict-bar").textContent).toContain("my words"));
     });
 
     // IndexedDB answers a copy of what it holds, so the re-read `online` makes is a new record and the

@@ -7,6 +7,7 @@ import { accountCan } from "@/server/entitlements/resolver";
 import { parseAuthorizeRequest, redirectBack } from "@/server/oauth/authorizeRequest";
 import { createGrant, issueCode } from "@/server/oauth/grants";
 import { oauthIssuer } from "@/server/oauth/metadata";
+import { isLoopback } from "@/server/oauth/redirects";
 
 // **The consent decision: `POST /api/oauth/authorize`** (ADR-083 §6, *CSRF on
 // the consent decision*).
@@ -27,6 +28,8 @@ const Decision = z.object({
   scopes: z.array(ApiScope).default([]),
   /** The name the page showed, which Allow is bound to. */
   clientName: z.string().optional(),
+  /** The person will copy the code to an app on another device (amendment N). */
+  carried: z.boolean().default(false),
 });
 
 /** Record Allow or Deny for a signed-in person on this origin, answering where the browser goes next. */
@@ -91,6 +94,8 @@ export async function POST(request: Request) {
     codeChallenge: authorize.codeChallenge,
     redirectUri: authorize.redirectUri,
     resource: authorize.namedResource,
+    // Only a loopback app can be out of the browser's reach, so only its code may live longer.
+    carried: body.data.carried && isLoopback(authorize.redirectUri),
     now,
   });
   return Response.json({ redirectTo: redirectBack(authorize.redirectUri, authorize.state, { code }) });

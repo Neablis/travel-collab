@@ -616,11 +616,17 @@ export interface StopReadout {
   provider: string | null;
 }
 
+// Said in the answer rather than in the tool's description, which every step of
+// a turn pays for (`contextBudget.test.ts`).
+const UNCONFIRMED_PLACE = "a guess no map service confirmed; say so if you give it as where the stop is";
+
 type PlaceReadout = {
   name: string;
   city: string | null;
   countryCode: string | null;
   precision: LocationPrecision | null;
+  /** On a `Location.verified: false` place only. */
+  unconfirmed?: typeof UNCONFIRMED_PLACE;
 };
 
 function placeReadout(location: Location | null): PlaceReadout | null {
@@ -630,6 +636,7 @@ function placeReadout(location: Location | null): PlaceReadout | null {
         city: location.city ?? null,
         countryCode: location.countryCode ?? null,
         precision: location.precision ?? null,
+        ...(location.verified === false ? { unconfirmed: UNCONFIRMED_PLACE } : {}),
       }
     : null;
 }
@@ -639,6 +646,7 @@ const PlaceReadoutSchema = z.object({
   city: z.string().nullable(),
   countryCode: z.string().nullable(),
   precision: LocationPrecision.nullable(),
+  unconfirmed: z.literal(UNCONFIRMED_PLACE).optional(),
 });
 
 export interface DayReadout {

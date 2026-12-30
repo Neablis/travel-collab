@@ -97,9 +97,12 @@ export function activeDetail(state: OptimisticState): TripDetail {
 }
 
 // Confirmed entries (newest-first) with pending rows prepended (newest-first).
-export function activeHistory(state: OptimisticState): TripHistory & { entries: HistoryRow[] } {
+// `draft`: the queue is a suggester's draft, which is on its way nowhere until
+// they send it and reaches History only if accepted, so it adds no rows; the
+// tray lists it (KI-2026-10-03-d).
+export function activeHistory(state: OptimisticState, draft = false): TripHistory & { entries: HistoryRow[] } {
   const confirmedRows: HistoryRow[] = state.confirmed.history.entries;
-  const pendingRows: HistoryRow[] = state.pending
+  const pendingRows: HistoryRow[] = (draft ? [] : state.pending)
     .map((u): HistoryRow => ({
       batchId: u.id,
       fromSeq: Number.MAX_SAFE_INTEGER,

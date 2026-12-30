@@ -337,6 +337,8 @@ export type SuggestionGhosts = {
    * its header carrying that change's actions.
    */
   newDays: Ghost[];
+  /** The stops with no time that land on each of `newDays`. The river draws stops by time, so it draws none of these. */
+  untimed: Map<string, Set<string>>;
   /** Every pending change this reader may see. */
   pending: SuggestionChange[];
 };
@@ -375,6 +377,7 @@ export function placeGhosts(trip: TripDetail, changes: SuggestionChange[], shown
   const landedAt = new Map<string, string>();
   const dayOf = new Map(shown.days.flatMap((d) => d.activityIds.map((id) => [id, d.dayId] as const)));
   const movingTo = new Map<string, string>();
+  const untimed = new Map(overlay.newDays.map((g) => [g.dayId!, new Set<string>()]));
   for (const day of overlay.newDays) {
     drawn.add(day.changeId);
     if (!drawnBy.has(day.changeId)) drawnBy.set(day.changeId, day);
@@ -396,6 +399,9 @@ export function placeGhosts(trip: TripDetail, changes: SuggestionChange[], shown
           landedAt.set(`${ghost.changeId} ${activityId}`, ghost.dayId);
           if (dayOf.get(activityId) !== ghost.dayId && !movingTo.has(activityId)) movingTo.set(activityId, ghost.dayId);
         }
+      }
+      if ((ghost.kind === "add" || ghost.kind === "move") && !lands && typeof ghost.dayId === "string") {
+        untimed.get(ghost.dayId)?.add(activityId);
       }
       // An update shown on a move's block: reviewed there, listed by its day.
       const host = ghost.layeredOnto === undefined ? undefined : landedAt.get(`${ghost.layeredOnto} ${activityId}`);
@@ -426,6 +432,7 @@ export function placeGhosts(trip: TripDetail, changes: SuggestionChange[], shown
     offBoard,
     stale: overlay.stale,
     newDays: overlay.newDays,
+    untimed,
     pending: changes.filter((c) => c.status === "pending"),
   };
 }

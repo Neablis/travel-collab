@@ -304,6 +304,15 @@ export function TwoStepSection({ onRevoked }: { onRevoked?: () => void } = {}) {
                     <Text variant="muted">
                       {KIND_LABEL[factor.kind]} · {lastUsed(factor)}
                     </Text>
+                    {factor.broken || factor.needsSignal ? (
+                      <Text variant="muted">
+                        {factor.broken
+                          ? "This passkey can't sign you in, and can't unlock the installed app with no signal. "
+                          : "Can't unlock the installed app with no signal. "}
+                        To fix that, {status.factors.length === 1 ? "add an authenticator app, then " : ""}remove it and
+                        add it again.
+                      </Text>
+                    ) : null}
                     {status.factors.length === 1 ? (
                       <Text variant="muted">Your only second step. To remove it, use Turn off two-step sign-in below.</Text>
                     ) : null}

@@ -442,13 +442,14 @@ describe("the sea's moments", () => {
     expect(shared).toEqual([]);
   });
 
-  // Mitchell, 2026-10-21: M51 drops "Make this your trip" and the onboarding behind it.
-  it("offers no Make this your trip anywhere in the sea", async () => {
+  // M51 dropped it from the assistant's moment (Mitchell, 2026-10-21); KI-2026-10-22-a puts it on the find moment alone.
+  it("offers Make this your trip once in the sea, on the day it borrows", async () => {
     render(<LandingSea />);
     await within(screen.getByRole("region", { name: ASSISTANT })).findByRole("log", { name: "Conversation", hidden: true });
-    const sea = within(screen.getByTestId("landing-sea"));
     const named = { name: /make this your trip/i };
-    expect([...sea.queryAllByRole("link", named), ...sea.queryAllByRole("button", named)]).toEqual([]);
+    const find = await within(screen.getByRole("region", { name: "Find a day worth borrowing." })).findByRole("link", named);
+    const sea = within(screen.getByTestId("landing-sea"));
+    expect([...sea.queryAllByRole("link", named), ...sea.queryAllByRole("button", named)]).toEqual([find]);
   });
 
   it("puts the crew on the Greek trip's borrowed Day 2, with the Greek days lit around it", async () => {

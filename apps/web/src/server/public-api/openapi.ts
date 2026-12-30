@@ -40,8 +40,8 @@ import { IDEMPOTENCY_KEY_MAX_LENGTH, REPLAYED_HEADER } from "./idempotency";
  * fingerprint the failure printed into `API_FINGERPRINT`, and add a line to
  * `docs/contracts/CHANGELOG.md`. Change both constants in the same diff.
  */
-export const API_VERSION = "2.17.0";
-export const API_FINGERPRINT = "8799a6c2d6c84dd664ba326e9dfc9f9b4ffe2adb2dca2ece9d58d71c1ed90ed3";
+export const API_VERSION = "2.18.0";
+export const API_FINGERPRINT = "87ee2614ba29dfb07dbc71214331667253fb55f45ffd645289dcf804aa93cf93";
 
 /**
  * sha256 of the document with `info.version` left out, keys sorted at every
@@ -403,6 +403,7 @@ const ERROR_BY_STATUS: Record<
       "The resource moved under the request: a lost append race, a stale version or sequence pin, an " +
       "Idempotency-Key still in progress, or a state that must change first (a published Playbook's days). " +
       "Read again and retry against what is there now.",
+    headers: { "Retry-After": "Seconds to wait before retrying, where the refusal names one." },
   },
   422: {
     label: "Unprocessable content.",
@@ -465,7 +466,7 @@ function errorComponentSchemas(): Record<string, JsonSchema> {
  * refusal a 403, the rate limit a 429 with its fail-closed 503, and a caught
  * fault a 500 — so those are not the declaration's to repeat. A Premium scope
  * adds 402; a named trip (in the path or the body) or any path id adds 404; an
- * idempotent POST adds the in-flight 409. What remains is the handler's own
+ * idempotent write adds the in-flight 409. What remains is the handler's own
  * refusal, declared in `errors` beside the handler that throws it.
  *
  * The wrapper set is a superset on some operations: every operation

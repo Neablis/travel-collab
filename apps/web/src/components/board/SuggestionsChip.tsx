@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { Lightbulb } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover } from "@/components/ui/popover";
@@ -9,6 +9,7 @@ import { dayLabel } from "@/lib/dates";
 import type { Ghost } from "@/lib/suggestionOverlay";
 import { useTrip } from "@/components/trip/context/TripProvider";
 import { AuthorChip, SuggestionActions, useAuthorNames, withVia } from "./SuggestionActions";
+import { OPEN_SUGGESTIONS_EVENT } from "./suggestionsList";
 import { useAcceptAll } from "@/components/trip/context/useAcceptAll";
 
 /**
@@ -26,6 +27,11 @@ export function SuggestionsChip() {
   const [open, setOpen] = useState(false);
   const accept = useAcceptAll();
   const noteId = useId();
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(OPEN_SUGGESTIONS_EVENT, show);
+    return () => window.removeEventListener(OPEN_SUGGESTIONS_EVENT, show);
+  }, []);
   if (ghosts === null || ghosts.pending.length === 0) return null;
 
   const count = ghosts.pending.length;

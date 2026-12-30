@@ -5,10 +5,12 @@ import { newPageDoc } from "@tc/contracts";
 import { executeTripCommand } from "@/server/planning/commands";
 import { executePageCommand } from "@/server/planning/pageCommands";
 import { getPage } from "@/server/planning/pages";
+import { addGuest, listGuests } from "@/server/access/guests";
 import { acceptInvite, createInvite } from "@/server/access/invites";
 import { db } from "@/server/db/client";
 import { apiIdempotencyKeys } from "@/server/db/schema";
 import { requestHash, reserveKey } from "@/server/public-api/idempotency";
+import { getSavedDayCover } from "@/server/library/savedDayCovers";
 import { getTripCover } from "@/server/library/tripCovers";
 import { getTripDetail } from "@/server/planning/projections";
 import { entitleAccounts } from "@/server/test-support/entitledAccount";
@@ -33,6 +35,9 @@ const memberRoute = await import("@/app/api/trips/[tripId]/members/[userId]/rout
 const coverRoute = await import("@/app/api/trips/[tripId]/cover/route");
 const commandRoute = await import("@/app/api/trips/[tripId]/commands/route");
 const batchRoute = await import("@/app/api/trips/[tripId]/commands/batch/route");
+const guestRoute = await import("@/app/api/v1/trips/[tripId]/guests/[guestId]/route");
+const dayCoverRoute = await import("@/app/api/saved-days/[savedDayId]/cover/route");
+const saveDayRoute = await import("@/app/api/saved-days/route");
 const coverSearch = await import("@/app/api/trips/[tripId]/cover/search/route");
 
 let owner = "";
@@ -180,6 +185,52 @@ describe("a cover change sent twice", () => {
     await pick(0, randomUUID());
     expect((await clear()).status).toBe(200);
     expect(await getTripCover(tripId)).not.toBeNull();
+  });
+});
+
+// KI-2026-12-27-c: the two the app sends again that had no such check.
+describe("a guest rename sent twice", () => {
+  it("leaves a newer name standing", async () => {
+    const added = await addGuest(tripId, "Sam", owner);
+    if (!added.ok) throw new Error("no guest");
+    const { guestId } = added.value;
+    const rename = (name: string, key: string) =>
+      guestRoute.PATCH(request("PATCH", { name }, key), { params: Promise.resolve({ tripId, guestId }) });
+    const key = randomUUID();
+    expect((await rename("Samuel", key)).status).toBe(200);
+    expect((await rename("Samantha", randomUUID())).status).toBe(200);
+
+    expect((await rename("Samuel", key)).status).toBe(200);
+
+    expect((await listGuests(tripId)).map((g) => g.name)).toEqual(["Samantha"]);
+  });
+});
+
+describe("a playbook day's cover change sent twice", () => {
+  it("leaves a newer position and a newer cover standing", async () => {
+    const dayId = randomUUID();
+    await executeTripCommand({ type: "AddDay", tripId, dayId }, owner);
+    await executeTripCommand({ type: "AddActivity", tripId, activityId: randomUUID(), dayId, title: "Market" }, owner);
+    const saved = await saveDayRoute.POST(request("POST", { name: "Morning", tripId, dayIds: [dayId] }));
+    const { savedDay } = (await saved.json()) as { savedDay: { savedDayId: string } };
+    const params = () => ({ params: Promise.resolve({ savedDayId: savedDay.savedDayId }) });
+    const found = await coverSearch.GET(new Request("http://test/x?q=kyoto"), { params: Promise.resolve({ tripId }) });
+    const { results } = (await found.json()) as { results: unknown[] };
+    const pick = () => dayCoverRoute.PUT(request("PUT", { candidate: results[0] }, randomUUID()), params());
+    const move = (position: number, key: string) => dayCoverRoute.PATCH(request("PATCH", { position }, key), params());
+    const [moved, cleared] = [randomUUID(), randomUUID()];
+    expect((await pick()).status).toBe(200);
+
+    expect((await move(10, moved)).status).toBe(200);
+    await move(90, randomUUID());
+    expect((await move(10, moved)).status).toBe(200);
+    expect((await getSavedDayCover(savedDay.savedDayId))?.position).toBe(90);
+
+    const clear = () => dayCoverRoute.DELETE(request("DELETE", undefined, cleared), params());
+    expect((await clear()).status).toBe(200);
+    await pick();
+    expect((await clear()).status).toBe(200);
+    expect(await getSavedDayCover(savedDay.savedDayId)).not.toBeNull();
   });
 });
 

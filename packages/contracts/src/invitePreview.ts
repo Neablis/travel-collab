@@ -42,6 +42,8 @@ export const PreviewPlace = z
     lat: z.number().optional(),
     lng: z.number().optional(),
     precision: LocationPrecision.optional(),
+    // `Location.verified`: the map draws a guess hollow, here as on the board.
+    verified: z.literal(false).optional(),
   })
   .strict();
 export type PreviewPlace = z.infer<typeof PreviewPlace>;

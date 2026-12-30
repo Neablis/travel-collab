@@ -9,6 +9,7 @@ import type { BoardSuggestions } from "@/components/board/DayRiver";
 import { StopTagChips } from "@/components/board/StopTagChips";
 import { SuggestionReviewList } from "@/components/board/SuggestionReviewList";
 import { ratingLine } from "@/components/playbooks/DiscoverCard";
+import { TrackedLink } from "@/components/analytics/TrackedLink";
 import { ItineraryDayBlock } from "@/components/pages/blocks/ItineraryDayBlock";
 import { SunBlock } from "@/components/pages/blocks/SunBlock";
 import { TripPeopleBlock } from "@/components/pages/blocks/TripPeopleBlock";
@@ -22,6 +23,7 @@ import { POPOVER_SURFACE } from "@/components/ui/popover";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/cn";
 import { LANDING_DEMO, LANDING_FEATURES } from "@/lib/landingDemo";
+import { bankPlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { dayPath } from "@/lib/playbookUrls";
 import { toClockLabel, toClockRange } from "@/lib/time";
 import { LANDING_ACCENTS, LandingRiver, snapshotAccents } from "./LandingRiver";
@@ -98,8 +100,13 @@ export function dayBlockOverflows(scrollHeight: number, clientHeight: number): b
  * thing that clips. The day block's bottom fade is conditional — it
  * appears exactly when the timeline overflows its flexed height, never
  * when the rows fit whole.
+ *
+ * *Make this your trip* banks the day on the click and goes to sign up, as
+ * the day page's `SignInToAddDialog` does; that page makes the trip on the
+ * way back. Banked on the click and not on render, so `/` stays static.
+ * `phone` names the phone's front door in its `cta-click`.
  */
-export function FindADayPanel(): React.ReactElement {
+export function FindADayPanel({ phone = false }: { phone?: boolean }): React.ReactElement {
   const { shelf } = LANDING_FEATURES;
   const clock = useTimeFormat();
   const rated = ratingLine(shelf);
@@ -143,9 +150,8 @@ export function FindADayPanel(): React.ReactElement {
             it the two-line title's box center falls between its line boxes,
             so a tap (and the phone tap check) at that point misses the link —
             and the card stops being the door a tap opens, which is what the
-            find moment was before these tweaks. The panel's only interactive
-            element is this link (its tag chips render as plain text), so the
-            door covers nothing else. */}
+            find moment was before these tweaks. The panel's one other
+            control, *Make this your trip*, is `relative` to stand over it. */}
         <Link href={dayPath(shelf)} prefetch={false} className="landing-sea-door hover:underline">
           {shelf.name}
         </Link>
@@ -213,13 +219,15 @@ export function FindADayPanel(): React.ReactElement {
             </span>
           )}
         </div>
-        <ul className="flex flex-col gap-1.5">
+        {/* Gone under 390px, where the button leaves no room for it and the day's fourth stop both. */}
+        <ul className="flex flex-col gap-1.5 narrow-phone:hidden">
           {SAMPLE_REVIEWS.map((review) => (
-            <li key={review.name} className="flex flex-col" data-testid="find-a-day-review">
+            // One line on a phone, which leaves the day's fourth stop whole over the button.
+            <li key={review.name} className="flex flex-col max-md:flex-row max-md:items-baseline max-md:gap-1.5" data-testid="find-a-day-review">
               <Text as="span" className="line-clamp-1 text-sm leading-snug">
                 “{review.quote}”
               </Text>
-              <Text as="span" variant="muted" className="text-xs">
+              <Text as="span" variant="muted" className="shrink-0 text-xs">
                 — {review.name}
               </Text>
             </li>
@@ -233,9 +241,20 @@ export function FindADayPanel(): React.ReactElement {
             mid-panel). Day 1's four stops and the shortened tag list
             already fit phones 375px and up; hiding this line covers the
             350–366px band too. */}
-        <Text as="span" className="text-xs max-md:hidden">
-          By {shelf.ownerDisplayName}
-        </Text>
+        <div className="flex items-center justify-between gap-2">
+          <Text as="span" className="text-xs max-md:hidden">
+            By {shelf.ownerDisplayName}
+          </Text>
+          <TrackedLink
+            where={phone ? "phone-landing-find-day" : "landing-find-day"}
+            href={`/signup?callbackUrl=${encodeURIComponent(dayPath(shelf))}`}
+            prefetch={false}
+            {...bankPlaybookAdd(shelf.savedDayId, "new-trip")}
+            className={cn(buttonVariants({ variant: "primary", size: "sm" }), "relative no-underline max-md:w-full")}
+          >
+            Make this your trip
+          </TrackedLink>
+        </div>
       </div>
     </div>
   );
@@ -323,6 +342,8 @@ const ASSISTANT_SUGGESTIONS: BoardSuggestions = {
   days: new Map([[assistant.river.dayId, assistant.ghosts]]),
   stops: new Map(),
   newDays: [],
+  untimed: new Map(),
+  openList: () => {},
   review: (ghosts, trigger) => {
     const { variant, className, children, "aria-label": label } = (trigger as ReactElement<ComponentProps<typeof Button>>).props;
     const open = assistant.ghosts.at(-1);

@@ -1,6 +1,7 @@
 import { SetCoverPositionBody, TripCoverResponse } from "@tc/contracts";
 import { requireSavedDayAuthor } from "@/server/access/saved-day-access";
 import { coverPick } from "@/server/public-api/coverRoutes";
+import { writeOnce } from "@/server/public-api/repeatedWrite";
 import { getCoverPhotos } from "@/server/external/unsplash";
 import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
 import { readBody } from "@/server/platform/readBody";
@@ -49,16 +50,20 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sa
   if ("error" in author) return author.error;
   const body = await readBody(request, SetCoverPositionBody, "position is a whole number from 0 to 100");
   if ("error" in body) return body.error;
-  const cover = await setSavedDayCoverPosition(savedDayId, body.data.position);
-  if (cover === null) return Response.json({ error: "no-cover" }, { status: 404 });
-  return Response.json(TripCoverResponse.parse({ cover }));
+  return writeOnce(request, author.readerId, body.data, async () => {
+    const cover = await setSavedDayCoverPosition(savedDayId, body.data.position);
+    if (cover === null) return Response.json({ error: "no-cover" }, { status: 404 });
+    return Response.json(TripCoverResponse.parse({ cover }));
+  });
 }
 
 /** Removes the day's cover; answers `{ cover: null }`. */
-export async function DELETE(_request: Request, { params }: { params: Promise<{ savedDayId: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ savedDayId: string }> }) {
   const { savedDayId } = await params;
   const author = await requireSavedDayAuthor(savedDayId);
   if ("error" in author) return author.error;
-  await clearSavedDayCover(savedDayId);
-  return Response.json(TripCoverResponse.parse({ cover: null }));
+  return writeOnce(request, author.readerId, null, async () => {
+    await clearSavedDayCover(savedDayId);
+    return Response.json(TripCoverResponse.parse({ cover: null }));
+  });
 }

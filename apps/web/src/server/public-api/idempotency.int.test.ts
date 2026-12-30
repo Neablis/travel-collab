@@ -139,6 +139,8 @@ describe("Idempotency-Key in route()", () => {
     await running;
     const second = await endpoint.POST(post(secret, key), NO_PARAMS);
     expect(second.status).toBe(409);
+    // The app keeps offering Retry on this one alone (`net.ts`).
+    expect(second.headers.get("Retry-After")).toBe("1");
     expect((await second.json()).error.code).toBe("conflict");
 
     release();

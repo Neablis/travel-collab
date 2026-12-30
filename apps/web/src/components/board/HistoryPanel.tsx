@@ -54,6 +54,7 @@ export function HistoryPanel({
   onExitPreview,
   onRevert,
   snapshots,
+  noPreview,
 }: {
   history: TripHistory | null;
   previewSeq: number | null;
@@ -68,6 +69,8 @@ export function HistoryPanel({
   // Named snapshots (M40 part 2), listed above the scroll. Optional so a panel
   // with no trip to ask about (the demo, a test of the entries) shows none.
   snapshots?: { tripId: string; busy: boolean; onRestored: (outcome: CommandOutcome) => void };
+  // Why no earlier version can be opened now, said above the entries, which then open nothing.
+  noPreview?: string;
 }) {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   // Null names outside a `PeopleProvider` (TripHeader mounts one) or before
@@ -89,12 +92,18 @@ export function HistoryPanel({
 
   return (
     <div className="flex flex-col gap-2">
+      {noPreview !== undefined && (
+        <Text as="p" variant="muted">
+          {noPreview}
+        </Text>
+      )}
       {snapshots && (
         <SnapshotList
           tripId={snapshots.tripId}
           canEdit={!readOnly}
           busy={snapshots.busy}
           previewSeq={previewSeq}
+          noPreview={noPreview !== undefined}
           onPreview={onPreview}
           onExitPreview={onExitPreview}
           onRestored={snapshots.onRestored}
@@ -111,6 +120,7 @@ export function HistoryPanel({
                 pushing the date past the popover's right edge (#17). */}
             <Button
               variant="ghost"
+              disabled={noPreview !== undefined}
               onClick={() => (previewSeq === entry.toSeq ? onExitPreview() : onPreview(entry.toSeq))}
               className={cn(
                 "min-w-0 flex-1 justify-start",

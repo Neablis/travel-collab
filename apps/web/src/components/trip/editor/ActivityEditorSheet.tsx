@@ -13,6 +13,7 @@ import { addActivityCommand } from "@/components/board/activityCommands";
 import { editActivityCommands } from "@/components/board/editActivityCommands";
 import { ActivityConflicts } from "@/components/trip/editor/ActivityConflicts";
 import { useEditor } from "@/components/trip/context/EditorHost";
+import { NoTripAccessBanner } from "@/components/no-access/NoTripAccess";
 import { RECONNECT_TO_EDIT } from "@/lib/net";
 import { useTrip, type DispatchResult } from "@/components/trip/context/TripProvider";
 import { peopleNamesOf, personasOf } from "@/components/pages/people";
@@ -42,14 +43,16 @@ import { cn } from "@/lib/cn";
 // needs, and wiring dayId correctly into AddActivity/UpdateActivity.
 export function ActivityEditorSheet() {
   const { state, close, returnFocus } = useEditor();
-  const { activeTrip, dispatch, dispatchBatch, canEditBoard, boardMode, access, myRole } = useTrip();
+  const { activeTrip, dispatch, dispatchBatch, canEditBoard, boardMode, access, myRole, accessLost } = useTrip();
   const open = state.mode !== null;
   // A form already open stays, with Save held, when the board stops being editable for a reason
   // other than the role (the signal dropped): swapping it for the read-only view would unmount it
   // and lose what was typed. A role that now only reads does swap it.
   const [hadForm, setHadForm] = useState(false);
   if (hadForm !== (open && (hadForm || canEditBoard))) setHadForm(!hadForm);
-  const held = hadForm && !canEditBoard && boardMode !== "read";
+  // Held too for somebody no longer on the trip: the server would refuse the save, and the form
+  // closing on it would take the words with it (KI-2026-10-05-h).
+  const held = hadForm && (!canEditBoard || accessLost) && boardMode !== "read";
   // Opted in to suggest mode (W8): a suggester's save joins their draft, so
   // only a reader gets the read-only sheet.
   const readOnly = !canEditBoard && !held;
@@ -320,7 +323,8 @@ export function ActivityEditorSheet() {
           {refusal} Nothing was saved.
         </Banner>
       )}
-      {held && (
+      {held && accessLost && <NoTripAccessBanner className="mb-3" />}
+      {held && !accessLost && (
         <Banner variant="info" className="mb-3">
           {RECONNECT_TO_EDIT}
         </Banner>

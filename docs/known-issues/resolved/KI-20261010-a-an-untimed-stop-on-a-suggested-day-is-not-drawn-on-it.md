@@ -1,4 +1,4 @@
-### KI-2026-10-10-a — an untimed stop suggested onto a suggested new day is not drawn on that day
+### KI-2026-10-10-a — an untimed stop suggested onto a suggested new day is not drawn on that day — RESOLVED
 
 - **Severity:** minor. Nothing is lost or mis-applied; the change is only harder to see.
 - **Area:** `apps/web/src/lib/suggestionOverlay.ts` (`offBoard`: "trip fields, days, the rack,
@@ -23,3 +23,4 @@
   "N Unscheduled" chip on a ghost day's header that opens the suggestions chip, or untimed ghosts
   drawn in the Unscheduled rack under their day — not a fix to make unasked.
 - **First noted:** 2026-10-10, M40 (while fixing suggested-day ghosts, #381).
+- **Resolved:** 2026-12-28, a suggested day's header shows "N Unscheduled" for the untimed stops suggested onto it, which opens the header's list of suggestions (Mitchell, 2026-12-28). Test in `suggestions.test.tsx`. The Calendar view's half is KI-2026-12-28.

@@ -237,6 +237,37 @@ describe("suggestions on the board", () => {
     await waitFor(() => expect(resolved).toEqual([{ changeId: seeded[0]!.id, action: "accept" }]));
   });
 
+  // KI-2026-10-10-a: a river draws stops by time, so the day looked empty of these.
+  it("counts a suggested day's untimed stops on its header, and opens the list they are in", async () => {
+    const DAY_3 = uuidFrom(9105, 7);
+    const add = (tripId: string, n: number, title: string, timeWindow: { start: string; end: string } | null) =>
+      ({ type: "AddActivity", tripId, activityId: uuidFrom(n, 7), dayId: DAY_3, title, ...(timeWindow ? { timeWindow } : {}) }) as const;
+    await mount("owner", (tripId) => {
+      const addDay = change(tripId, "Added Day 3", [{ type: "AddDay", tripId, dayId: DAY_3 }]);
+      const after = { dependsOn: [addDay.id] };
+      return [
+        addDay,
+        change(tripId, "Added Gelato to Day 3", [add(tripId, 9110, "Gelato", { start: "14:00", end: "15:00" })], after),
+        change(tripId, "Added Souvenirs to Day 3", [add(tripId, 9111, "Souvenirs", null)], after),
+        change(tripId, "Added Museum to Day 3", [add(tripId, 9112, "Museum", null)], after),
+      ];
+    });
+
+    const day = await screen.findByRole("region", { name: /^Day 3\b.* · suggested$/ });
+    await userEvent.click(within(day).getByRole("button", { name: /^2 Unscheduled on Day 3/ }));
+
+    const list = await screen.findByRole("list", { name: "Suggestions not on the board" });
+    expect(within(list).getByText("Added Souvenirs to Day 3")).toBeTruthy();
+    expect(within(list).getByText("Added Museum to Day 3")).toBeTruthy();
+  });
+
+  it("puts no such count on a suggested day whose stops all have times", async () => {
+    const DAY_3 = uuidFrom(9105, 7);
+    await mount("owner", (tripId) => [change(tripId, "Added Day 3", [{ type: "AddDay", tripId, dayId: DAY_3 }])]);
+    const day = await screen.findByRole("region", { name: /^Day 3\b.* · suggested$/ });
+    expect(within(day).queryByRole("button", { name: /Unscheduled/ })).toBeNull();
+  });
+
   it("shows a viewer neither ghosts nor the chip", async () => {
     await mount("viewer", (tripId) => [addGelato(tripId), change(tripId, 'Renamed the trip to "Roma"', [{ type: "SetTripName", tripId, name: "Roma" }])]);
 
@@ -310,6 +341,23 @@ describe("what is not on the trip yet reads as a placeholder", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Add stop" }));
 
     await screen.findByRole("button", { name: /^Edit Gelato,.*, not sent$/ });
+
+    // KI-2026-10-03-d: History is the trip's record, which a draft is no part of, and nothing in it
+    // opens over one. It says so, where a press used to do nothing at all.
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText("Send or discard your suggestion to look back at an earlier version.")).toBeTruthy();
+    expect(screen.queryByTestId("history-entry")).toBeNull();
+
+    // KI-2026-10-05-h: removed now, the board stays up while it holds a draft that is saved nowhere.
+    const polled = (answer: () => Response) => {
+      server.use(http.get("/api/trips/:tripId/events", answer));
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    polled(() => HttpResponse.json({ error: "forbidden" }, { status: 403 }));
+    expect(await screen.findByText(/You no longer have access to this trip, so nothing you change here will be saved/)).toBeTruthy();
+    polled(() => HttpResponse.json({ headSeq: 0, events: [], resync: false }));
+    await waitFor(() => expect(screen.queryByText(/You no longer have access/)).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "History", hidden: true }));
     const gelato = cardFor(/^Edit Gelato/);
     expect(gelato.getAttribute("data-provisional")).toBe("draft");
     expect(within(gelato).getByText("Not sent")).toBeTruthy();
@@ -327,6 +375,25 @@ describe("what is not on the trip yet reads as a placeholder", () => {
     expect(edited.getAttribute("data-provisional")).toBe("draft-change");
     expect(within(edited).getByText("Not sent")).toBeTruthy();
   });
+});
+
+// KI-2026-10-05-h. Save would only close the form on a refusal, and take the words with it.
+it("keeps an open stop form up for somebody removed, saying so in it with Save held, until it is closed", async () => {
+  await mount("owner", () => []);
+  fireEvent.click(await screen.findByRole("button", { name: /^Edit Colosseum tour/ }));
+  const sheet = await screen.findByRole("dialog");
+  fireEvent.change(await within(sheet).findByLabelText("What or where"), { target: { value: "My words" } });
+
+  server.use(http.get("/api/trips/:tripId/events", () => HttpResponse.json({ error: "forbidden" }, { status: 403 })));
+  // On every retry: the listener attaches a tick after the board renders (KI-2026-09-22-e).
+  await waitFor(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(within(sheet).getByText(/nothing you change here will be saved/)).toBeTruthy();
+  });
+  expect((within(sheet).getByLabelText("What or where") as HTMLInputElement).value).toBe("My words");
+  expect(within(sheet).getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByRole("heading", { name: "You no longer have access to this trip" })).toBeTruthy();
 });
 
 describe("the suggestions chip", () => {

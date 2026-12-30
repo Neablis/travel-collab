@@ -82,6 +82,10 @@ export type BoardSuggestions = {
   days: ReadonlyMap<string, readonly SuggestionGhost[]>;
   stops: ReadonlyMap<string, readonly SuggestionGhost[]>;
   newDays: readonly SuggestionGhost[];
+  /** How many stops with no time are suggested for each day a change adds: the river cannot draw them. */
+  untimed: ReadonlyMap<string, number>;
+  /** Opens the list those are in. */
+  openList: () => void;
   /** A stop a pending change moves to another day: that day's name ("Day 16"). */
   movingTo?: ReadonlyMap<string, string>;
   /** The stops in `movingTo` that the assistant's proposal moves, as against a collaborator's suggestion. */

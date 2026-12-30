@@ -102,7 +102,7 @@ and every refresh, and Claude's token calls must answer within 10 seconds.
    tokens alive that were minted under the rule this replaces.
 4. **Lifetimes.** Access tokens (`tco_`) live 1 hour. Refresh tokens (`tcr_`) rotate on every use
    and live 90 days from their last use, capped at the grant's 365 days. Codes (`tcc_`) live 1
-   minute and are single-use. **A second use of a code revokes its grant** (OAuth 2.1 §4.1.3), and
+   minute (5 when the person carries it to another device, amendment N) and are single-use. **A second use of a code revokes its grant** (OAuth 2.1 §4.1.3), and
    so does presenting a refresh token that was already rotated away (reuse detection). All
    secrets are opaque random 32 bytes with the prefix, never JWTs: a JWT cannot be revoked before
    it expires, and the v1 route reads Postgres on every request anyway.
@@ -170,6 +170,16 @@ and every refresh, and Claude's token calls must answer within 10 seconds.
      URIs"*. So a client whose redirect is loopback, Claude Code's CIMD included, is shown with a
      warning that access goes to a program on this computer and to continue only if the person
      started the connection themselves. *This replaces recognising Claude Code's CIMD.*
+   - **A loopback app on another device gets its code by hand (amendment N, Mitchell, 2026-12-28).**
+     A person who allows an agent from their phone was sent to an address nothing on the phone
+     answers, and the code was lost (KI-2026-11-12-b). The page now asks whether the app is on
+     another device (assumed under a finger). If it is, Allow shows the code to copy, with a warning
+     to give it to no person or website, and that code lives five minutes instead of one (Claude's
+     choice, put to Mitchell in the PR). Only a
+     loopback redirect may ask for this. PKCE still binds the code to the app that began the
+     request; what it cannot stop is a person pasting a code to whoever sent them the link, which
+     the address bar allowed already and the warning is for. The device authorization grant
+     (RFC 8628) stays the better answer for agents, and is a later decision.
    - **Open redirect.** A redirect URI is matched **exactly** against the registered list, as a
      string, at authorize and at token exchange, with no normalisation: a difference in case,
      a trailing slash, percent-encoding or a default port is a mismatch. The one exception is a

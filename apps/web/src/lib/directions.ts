@@ -20,7 +20,8 @@ const TRAVEL_MODE: Record<ActivityMode, string | null> = {
  * Coordinates are the destination unless they are only the city's
  * (`precision: "city"`, a geocoder that found the town and not the venue):
  * those point at the middle of town, so the name and address go instead and
- * Maps finds the place itself.
+ * Maps finds the place itself. So too for a guess no geocoder confirmed
+ * (`verified: false`).
  */
 export function directionsUrl(location: Location, mode?: ActivityMode | null): string {
   const params = new URLSearchParams({ api: "1", destination: destinationOf(location) });
@@ -30,7 +31,12 @@ export function directionsUrl(location: Location, mode?: ActivityMode | null): s
 }
 
 function destinationOf(location: Location): string {
-  if (location.lat !== undefined && location.lng !== undefined && location.precision !== "city") {
+  if (
+    location.lat !== undefined &&
+    location.lng !== undefined &&
+    location.precision !== "city" &&
+    location.verified !== false
+  ) {
     return `${location.lat},${location.lng}`;
   }
   const { address } = location;
