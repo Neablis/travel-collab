@@ -1,4 +1,4 @@
-### KI-2026-10-22-a — The landing's "make it your trip" moment does not start the real signup → new-trip flow
+### KI-2026-10-22-a — The landing's "make it your trip" moment does not start the real signup → new-trip flow — RESOLVED
 
 - **Severity:** correctness. A promised conversion path is missing: the landing's day can't be
   carried through signup into a new trip.
@@ -26,3 +26,9 @@
 - **Cross-reference:** M51 (`docs/milestones/M51-the-front-door-tells-the-story.md`), decision
   10 and the gate box *Make it your trip*; M50 decisions 5 and 15; PR 497 (M50 part 4's flow).
 - **First noted:** 2026-10-22, M51's gate close.
+- **Resolved:** 2026-12-29. *Make this your trip* stands on the landing's find moment, the Rome day,
+  on the desktop and the phone. It banks the day on the click (`FindADayPanel`) and links to
+  `/signup?callbackUrl=<the day page>`, whose existing return makes the trip. A signed-in visitor is
+  sent from `/` to Home, so meets no button there; one who signs in from sign up is asked which trip.
+  Proof: `e2e/m51-landing-trip.spec.ts` goes from `/` through sign up to a trip holding the day;
+  without the banking it stayed on `/playbooks/day/…`.

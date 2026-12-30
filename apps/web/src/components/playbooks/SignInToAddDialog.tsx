@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/cn";
-import { type PlaybookAddIntent, rememberPlaybookAdd } from "@/lib/pendingPlaybookAdd";
+import { bankPlaybookAdd } from "@/lib/pendingPlaybookAdd";
 import { dayPath } from "@/lib/playbookUrls";
 
 /**
@@ -18,6 +18,9 @@ import { dayPath } from "@/lib/playbookUrls";
  * (`lib/pendingPlaybookAdd.ts`), so they need not find the button again: a
  * new account comes back to a trip made from the day, and a signed-in one to
  * the add dialog, since it may already have the trip (M50 decision 5).
+ *
+ * Banked as a link is followed, not when the dialog opens: opening it and
+ * closing it again is not a request to add anything when they next sign in.
  */
 export function SignInToAddDialog({
   open,
@@ -31,9 +34,6 @@ export function SignInToAddDialog({
   // The slugged path: the bare id answers with a 308 to it, one more hop for
   // the return to survive. `/signin` and `/signup` still pass it through `safeCallbackUrl`.
   const back = encodeURIComponent(dayPath(day));
-  // Banked on the click, not when the dialog opens: opening it and closing it
-  // again is not a request to add anything when they next sign in.
-  const bank = (intent: PlaybookAddIntent) => () => rememberPlaybookAdd(day.savedDayId, intent);
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Sign in to add this day">
       <Text variant="secondary">
@@ -43,14 +43,14 @@ export function SignInToAddDialog({
       <DialogFooter>
         <Link
           href={`/signin?callbackUrl=${back}`}
-          onClick={bank("choose-trip")}
+          {...bankPlaybookAdd(day.savedDayId, "choose-trip")}
           className={cn(buttonVariants({ variant: "secondary" }), "no-underline")}
         >
           Sign in
         </Link>
         <Link
           href={`/signup?callbackUrl=${back}`}
-          onClick={bank("new-trip")}
+          {...bankPlaybookAdd(day.savedDayId, "new-trip")}
           className={cn(buttonVariants({ variant: "primary" }), "no-underline")}
         >
           Create an account

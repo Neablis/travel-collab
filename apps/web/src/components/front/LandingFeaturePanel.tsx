@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, type ReactNode } from "react";
+import { type ComponentType, lazy, type LazyExoticComponent, Suspense, type ReactNode } from "react";
 // Named for its first user; it is a plain fallback-on-error boundary.
 import { ChartErrorBoundary } from "@/components/ui/chart";
 
@@ -23,20 +23,21 @@ export const loadFeaturePanels = () =>
     panels = undefined;
     throw e;
   }));
-const PANELS = {
+type PanelName = "find-a-day" | "assistant" | "crew" | "notebook-page";
+const PANELS: Record<PanelName, LazyExoticComponent<ComponentType<{ phone?: boolean }>>> = {
   "find-a-day": lazy(() => loadFeaturePanels().then((m) => ({ default: m.FindADayPanel }))),
   assistant: lazy(() => loadFeaturePanels().then((m) => ({ default: m.AssistantPanel }))),
   crew: lazy(() => loadFeaturePanels().then((m) => ({ default: m.CrewPanel }))),
   "notebook-page": lazy(() => loadFeaturePanels().then((m) => ({ default: m.NotebookPagePanel }))),
 };
 
-/** The real `panel`, with `children` — its drawing — while it loads or if it cannot. */
-export function LandingFeaturePanel({ panel, children }: { panel: keyof typeof PANELS; children: ReactNode }) {
+/** The real `panel`, with `children` — its drawing — while it loads or if it cannot. `phone` on the phone's front door. */
+export function LandingFeaturePanel({ panel, phone, children }: { panel: PanelName; phone?: boolean; children: ReactNode }) {
   const Panel = PANELS[panel];
   return (
     <ChartErrorBoundary fallback={children}>
       <Suspense fallback={children}>
-        <Panel />
+        <Panel phone={phone} />
       </Suspense>
     </ChartErrorBoundary>
   );

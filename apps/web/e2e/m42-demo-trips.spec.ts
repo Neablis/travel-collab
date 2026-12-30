@@ -308,8 +308,8 @@ test.describe("the front door, signed out (M42)", () => {
             .filter((card) => [...card.querySelectorAll("a")].some((link) => link.tabIndex >= 0))
             .map((card) => ({ id: card.getAttribute("data-saved-day-id") }));
           // The find moment's panel replaced its wide DiscoverCard, so the
-          // banner day's door is the panel's title link — the panel's only
-          // link — not a card. It counts like a card door.
+          // banner day's door is the panel's title link — its first; *Make
+          // this your trip* is no door — not a card. It counts like a card door.
           const panelLink = cell.querySelector<HTMLElement>("[data-testid=find-a-day-panel] a");
           if (panelLink !== null && panelLink.tabIndex >= 0) {
             doors.push({ id: panelLink.getAttribute("href") });

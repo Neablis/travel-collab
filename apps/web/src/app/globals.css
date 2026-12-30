@@ -29,6 +29,10 @@
   }
 }
 
+/* A phone narrower than 390px, where the landing's find moment has no room
+   for its sample review above *Make this your trip* (`FindADayPanel`). */
+@custom-variant narrow-phone (@media (width < 390px));
+
 /* Field Kit tokens — THE single source of truth (design-system.md is the
    human contract; the two change together). The only file in apps/web/src
    where raw color literals may appear. */

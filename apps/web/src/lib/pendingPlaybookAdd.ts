@@ -62,6 +62,19 @@ export function rememberPlaybookAdd(
 }
 
 /**
+ * A link's handlers that bank the add as it is followed. A middle click opens
+ * its new tab with an `auxclick` and no `click`; a right click is not following it.
+ */
+export function bankPlaybookAdd(savedDayId: string, intent: PlaybookAddIntent) {
+  return {
+    onClick: () => rememberPlaybookAdd(savedDayId, intent),
+    onAuxClick: (event: { button: number }) => {
+      if (event.button === 1) rememberPlaybookAdd(savedDayId, intent);
+    },
+  };
+}
+
+/**
  * Reads the marker, clears it, and names its intent if it was live and for
  * THIS day — `null` otherwise.
  *

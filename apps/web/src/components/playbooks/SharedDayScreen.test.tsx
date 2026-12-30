@@ -1331,6 +1331,11 @@ describe("a shared day, read with no account", () => {
     expect(window.localStorage.getItem(MARKER)).toBeNull();
     fireEvent.click(signIn);
     expect(JSON.parse(window.localStorage.getItem(MARKER) ?? "null")).toMatchObject({ savedDayId: DAY_ID });
+
+    // A middle click opens its tab with no `click` event.
+    window.localStorage.removeItem(MARKER);
+    fireEvent(within(dialog).getByRole("link", { name: "Create an account" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(JSON.parse(window.localStorage.getItem(MARKER) ?? "null")).toMatchObject({ savedDayId: DAY_ID, intent: "new-trip" });
   });
 
   it("offers no Report and no review form, and still lists what people said", async () => {
