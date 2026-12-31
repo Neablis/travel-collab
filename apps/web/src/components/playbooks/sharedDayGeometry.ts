@@ -243,6 +243,12 @@ export function mapShape(geometry: readonly DayGeometry[], cities: readonly City
  * **It includes the scope**, which is the whole point: without it, switching
  * from `All days` to `Day 2` leaves the previous line on screen, because the
  * points it is keyed on are a subset and nothing looks changed.
+ *
+ * **And everything the map draws, whole**: `SharedDayMap` keeps its map for as
+ * long as this stands, so a field left out is a change that never reaches the
+ * screen — a renamed stop's label, or the leg that goes when a stop moves to
+ * the next day under the same number. The cities too, or a backfill landing
+ * while the page is open would leave the empty frame standing.
  */
 export function geometryKey(
   savedDayId: string,
@@ -250,13 +256,7 @@ export function geometryKey(
   geometry: readonly DayGeometry[],
   cities: readonly CityMarker[] = [],
 ): string {
-  const shape = allPoints(geometry)
-    .map((p) => `${p.number}@${p.lat.toFixed(5)},${p.lng.toFixed(5)}${p.unconfirmed ? "u" : ""}`)
-    .join("|");
-  // The cities too, or a backfill that lands while the page is open — cities
-  // arriving where there were none — would leave the empty frame standing.
-  const places = cities.map((c) => `${c.city}@${c.lat.toFixed(5)},${c.lng.toFixed(5)}${c.unconfirmed ? "u" : ""}`).join("|");
-  return `${savedDayId}:${scope}:${shape}:${places}`;
+  return JSON.stringify([savedDayId, scope, geometry, cities]);
 }
 
 /**

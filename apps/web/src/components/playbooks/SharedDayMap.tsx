@@ -167,11 +167,22 @@ export function SharedDayMap({
   // failure `sharedDayGeometry.ts` was written to prevent, reintroduced by its
   // own consumer. Caught by CodeRabbit on PR 196; the test that should have
   // caught it was asserting the wrong numbers.
-  const scoped = useMemo(() => scopedGeometry(days, scope), [days, scope]);
-  const cities = useMemo(() => cityMarkers(days, scope), [days, scope]);
+  //
+  // **Held by content, not by identity.** `days` is a new array on every render
+  // of the page, and the effect below builds a MapLibre map from what this
+  // returns, so memoising on `days` tore the map down and built it again on
+  // every publish, new cover or opened dialog. `key` spells out everything
+  // drawn: while it stands, so do these two objects, and so does the map.
+  const freshGeometry = scopedGeometry(days, scope);
+  const freshCities = cityMarkers(days, scope);
+  const key = geometryKey(savedDayId, scope, freshGeometry, freshCities);
+  const { scoped, cities } = useMemo(
+    () => ({ scoped: freshGeometry, cities: freshCities }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key],
+  );
   const shape = mapShape(scoped, cities);
   const drawable = shape !== "none";
-  const key = geometryKey(savedDayId, scope, scoped, cities);
 
   // **The panel's words** — link 4b, `dc.html:7495-7527`. Up here with the
   // other hooks for the reason the file already gives twice: everything past
@@ -344,10 +355,9 @@ export function SharedDayMap({
       mapRef.current?.dispose();
       mapRef.current = null;
     };
-    // `key` carries the scope AND the points, so switching to a day the reader
-    // has already seen still redraws. Keying on `scoped` alone would compare a
-    // fresh array by identity and redraw on every render instead.
-  }, [key, drawable, failed, retryNonce, scoped, cities, shape, mounted, isPhone]);
+    // `scoped` and `cities` change identity only when `geometryKey` does, which
+    // carries the scope too, so switching days still redraws.
+  }, [drawable, failed, retryNonce, scoped, cities, shape, mounted, isPhone]);
 
   const pins = allPoints(scoped).length;
   // A key only to what is drawn: city discs stand only on a places map, so an
