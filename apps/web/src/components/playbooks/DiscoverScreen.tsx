@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Heading } from "@/components/ui/heading";
@@ -17,14 +18,13 @@ import type { BudgetBand, DiscoverResponse, DiscoverScope, DiscoverSort } from "
 import {
   FILTER_DEFS,
   activeFilterCount,
-  chipLabel,
   clearedFilters,
+  filterChips,
   filtersLabel,
-  rowFilters,
-  type FilterDef,
-  type FilterOption,
+  type FilterContext,
   type FilterState,
 } from "./discoverFilters";
+import { FilterChipButton, FilterGroups, OptionGroup, OptionTile, TILE_GRID } from "./DiscoverFilterControls";
 import { PlaceSearch, type PlacePick } from "@/components/places/PlaceSearch";
 import { track } from "@/lib/analytics";
 import { DISCOVER_URL_DEFAULTS, discoverQueryString, parseDiscoverQuery, type DiscoverUrlState } from "./discoverUrl";
@@ -118,67 +118,9 @@ const questionsOf = (f: Filters): FilterState => ({
   visibility: f.visibility,
   rating: f.rating,
   budget: f.budget,
-  length: f.length,
-  tag: f.tag,
+  lengths: f.lengths,
+  tags: f.tags,
 });
-
-/**
- * §35.5's chip: 32px, a full pill, 13px/600, and a trailing caret. Idle is a
- * hairline outline in slate; asking something is brand-tint with a brand edge
- * and `brand-pressed` ink. The *Filters* trigger and every set-filter chip wear
- * it, so the row reads as one kind of control.
- */
-const filterChipClass = (on: boolean) =>
-  cn(
-    "h-8 gap-1.75 rounded-full px-3.25 text-sm font-semibold whitespace-nowrap",
-    on
-      ? "border-brand bg-brand-tint text-brand-pressed hover:bg-brand-tint"
-      : "border-hairline bg-surface text-slate",
-  );
-
-/**
- * A set filter's chip menu: one row per option, the current one ticked.
- *
- * A list of buttons rather than a `NativeSelect` inside a popover — project
- * rule 3 bans a select inside a popover that itself opens from a menu, and the
- * artboard draws rows with a tick column.
- */
-function FilterMenu({
-  def,
-  options,
-  current,
-  onPick,
-}: {
-  def: FilterDef;
-  options: readonly FilterOption[];
-  current: string;
-  onPick: (value: string) => void;
-}) {
-  return (
-    <div className="flex flex-col">
-      {options.map((option) => {
-        const on = option.value === current;
-        return (
-          <Button
-            key={option.value}
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-pressed={on}
-            data-testid={`filter-${def.id}-${option.value}`}
-            className="h-auto justify-start gap-2 rounded-md px-2.5 py-2 text-sm font-normal"
-            onClick={() => onPick(option.value)}
-          >
-            <span aria-hidden className="w-3.5 text-brand">
-              {on ? "✓" : ""}
-            </span>
-            <span className={on ? "font-semibold" : undefined}>{option.label}</span>
-          </Button>
-        );
-      })}
-    </div>
-  );
-}
 
 /**
  * What a list on screen was asked for: the place, the order, and whether any
@@ -277,7 +219,7 @@ export function DiscoverScreen({
       }),
     [],
   );
-  const { cities, countries, sort, visibility, rating, budget, length, tag, after } = filters;
+  const { cities, countries, sort, visibility, rating, budget, lengths, tags, after } = filters;
   // **A reader with no account reads Everyone, whatever the URL says**
   // (ADR-061). *Yours* and *Saved* mean nothing without an account, so their
   // tabs are not drawn — and a pasted `?scope=saved` must not tell a stranger
@@ -318,11 +260,11 @@ export function DiscoverScreen({
   // Which search an answer is for, carried on the answer: while a new search
   // loads, or after it fails, the answer on screen is the last search's, and
   // its `nextCursor` is no next page of this one.
-  const searchKey = JSON.stringify([cities, countries, scope, sort, visibility, budget, length, rating, tag, after]);
+  const searchKey = JSON.stringify([cities, countries, scope, sort, visibility, budget, lengths, rating, tags, after]);
   // A reader changing the search is one `discover-search` (M65 decision 7), no
   // payload: what they typed is theirs. Not on arrival, and not for a page turn
   // (`after`), which is the same search.
-  const searchWithoutPage = JSON.stringify([cities, countries, scope, sort, visibility, budget, length, rating, tag]);
+  const searchWithoutPage = JSON.stringify([cities, countries, scope, sort, visibility, budget, lengths, rating, tags]);
   const lastSearch = useRef(searchWithoutPage);
   useEffect(() => {
     if (lastSearch.current === searchWithoutPage) return;
@@ -330,16 +272,16 @@ export function DiscoverScreen({
     track("discover-search");
   }, [searchWithoutPage]);
   const narrowed =
-    cities.length > 0 || countries.length > 0 || activeFilterCount({ visibility, rating, budget, length, tag }) > 0;
+    cities.length > 0 || countries.length > 0 || activeFilterCount({ visibility, rating, budget, lengths, tags }) > 0;
   const [seed] = useState<{ key: string; askedFor: AskedFor }>({ key: searchKey, askedFor: { scope, sort, narrowed } });
   const read = useCallback(async (): Promise<ApiResult<Answer>> => {
-    const result = await searchPlaybooks({ cities, countries, scope, sort, visibility, budget, length, rating, tag, after });
+    const result = await searchPlaybooks({ cities, countries, scope, sort, visibility, budget, lengths, rating, tags, after });
     return result.ok
       ? { ok: true, value: { ...result.value, forSearch: searchKey, askedFor: { scope, sort, narrowed } } }
       : result;
-  }, [cities, countries, scope, sort, visibility, budget, length, rating, tag, after, searchKey, narrowed]);
+  }, [cities, countries, scope, sort, visibility, budget, lengths, rating, tags, after, searchKey, narrowed]);
   // The search as a query string, for the pager's links: the search, then where in it.
-  const search = { cities, countries, scope, sort, length, rating, tag, visibility };
+  const search = { cities, countries, scope, sort, lengths, rating, tags, visibility };
   // The budget band is not in the URL (`discoverUrl.ts`), so a page link would
   // read a different list: with a band on, paging is a change of state.
   const pagesByLink = budget === "any";
@@ -359,7 +301,7 @@ export function DiscoverScreen({
       return;
     }
     const query = discoverQueryString({
-      ...{ cities, countries, scope, sort, length, rating, tag, visibility },
+      ...{ cities, countries, scope, sort, lengths, rating, tags, visibility },
       // A cursor read under a band the URL cannot carry would reload as a page of another list.
       after: pagesByLink ? after : null,
     });
@@ -368,7 +310,7 @@ export function DiscoverScreen({
     // and Next takes a write with it for its own and does not sync it, so
     // its router kept the old URL (`LensRouter.setView`, KI-2026-10-19-a).
     window.history.replaceState(null, "", url);
-  }, [cities, countries, scope, sort, length, rating, tag, visibility, after, pagesByLink]);
+  }, [cities, countries, scope, sort, lengths, rating, tags, visibility, after, pagesByLink]);
   // The conflict signal is the DAY LIST plus each day's adds — the two things a
   // reader is looking at that somebody else can move. Deliberately not the
   // whole payload: sibling chip counts shift constantly and a banner that fired
@@ -416,24 +358,9 @@ export function DiscoverScreen({
     results.current?.focus();
   };
 
-  // Each filter's own options, resolved once against the current context. A
-  // `null` means the filter cannot honestly be offered — Budget with no shared
-  // currency, or public / private off *Yours* — and it then appears nowhere:
-  // not as a chip, not in *More filters*, and not in the count.
-  const filterOptions = useMemo(() => {
-    const ctx = { budgetCurrency: feed.data?.budgetCurrency ?? null, scope };
-    return new Map(FILTER_DEFS.map((def) => [def.id, def.options(ctx)] as const));
-  }, [feed.data?.budgetCurrency, scope]);
-
-  const offerable = useCallback(
-    (def: FilterDef): readonly FilterOption[] | null => filterOptions.get(def.id) ?? null,
-    [filterOptions],
-  );
-
   // **A filter the context cannot offer is cleared from STATE, not merely
-  // hidden.** The comment above says an unofferable filter "appears nowhere:
-  // not as a chip, not in *More filters*, and not in the count" — but only the
-  // controls honoured that. A budget chosen while Kyoto's results shared a
+  // hidden.** An unofferable filter appears nowhere: not as a chip, not in the
+  // *Filters* panel, and not in the count. Once only the controls honoured that. A budget chosen while Kyoto's results shared a
   // currency stayed in `filters` after a scope change removed that shared
   // currency: still counted, still sent to `searchPlaybooks`, and with no
   // control left to see or clear it. Results were narrowed by something the
@@ -445,7 +372,7 @@ export function DiscoverScreen({
   // applied. So it does not depend on the budget value, and clearing the budget
   // cannot change the currency that caused the clear. No oscillation.
   //
-  // **Offerability is judged against `prev`, not this render's `filterOptions`.**
+  // **Offerability is judged against `prev`, not this render's scope.**
   // Back from a day restores this screen with the props it was first rendered
   // with (`scope: "everyone"` for a Discover entered as `/playbooks`), and the
   // URL read above queues *Yours, Private* in the same commit as this effect.
@@ -456,23 +383,31 @@ export function DiscoverScreen({
   useEffect(() => {
     setFilters((prev) => {
       const ctx = { budgetCurrency, scope: signedOut ? ("everyone" as const) : prev.scope };
-      const cleared = FILTER_DEFS.reduce(
-        (acc, def) => (def.options(ctx) == null ? def.apply(acc, def.none) : acc),
-        questionsOf(prev),
-      );
-      // Returning `prev` unchanged is what keeps this effect from looping:
-      // `def.apply` always builds a new object, so an identity comparison would
-      // re-set state on every render.
-      if (FILTER_DEFS.every((def) => def.value(cleared) === def.value(prev))) return prev;
-      return { ...prev, ...cleared };
+      const stale = FILTER_DEFS.filter((def) => def.options(ctx) === null && def.asked(prev).length > 0);
+      // Returning `prev` unchanged is what keeps this effect from looping.
+      if (stale.length === 0) return prev;
+      return { ...prev, ...clearedFilters(questionsOf(prev), stale) };
     });
   }, [budgetCurrency, scope, signedOut, setFilters]);
 
-  const questions: FilterState = { visibility, rating, budget, length, tag };
+  const questions: FilterState = { visibility, rating, budget, lengths, tags };
   const activeCount = activeFilterCount(questions);
 
-  const setQuestion = (def: FilterDef, value: string) =>
-    setFilters((prev) => ({ ...prev, ...def.apply(questionsOf(prev), value) }));
+  // What the filters can offer right now. One that cannot honestly be offered
+  // (Budget with no shared currency, public / private off *Yours*) appears
+  // nowhere: no control, no chip, and not in the count.
+  const filterContext: FilterContext = { budgetCurrency, scope };
+  const chips = filterChips(questions, filterContext);
+
+  const changeQuestions = (change: (state: FilterState) => FilterState) =>
+    setFilters((prev) => ({ ...prev, ...change(questionsOf(prev)) }));
+  const clearQuestions = () => changeQuestions((prev) => clearedFilters(prev));
+  // A pressed chip is gone, so focus goes to the bar it left, not to the document.
+  const filterBar = useRef<HTMLDivElement>(null);
+  const changeFromBar = (change: (state: FilterState) => FilterState) => {
+    changeQuestions(change);
+    filterBar.current?.focus();
+  };
 
   const addPlace = (place: PlacePick) =>
     setFilters((prev) =>
@@ -501,6 +436,28 @@ export function DiscoverScreen({
   // days, and the empty state speaks for the search as it stands.
   const shown: AskedFor = feed.data?.askedFor ?? { scope, sort, narrowed };
   const sortLabel = SORTS.find((o) => o.value === sort)?.label ?? "";
+
+  // The panel's and the sheet's last line: a way out, and how many days the
+  // picks leave, since either one covers the list it is narrowing.
+  const panelFoot = (clearTestId: string) => (
+    <div className="flex min-h-11 items-center justify-between gap-3">
+      <Button
+        type="button"
+        variant="ghost"
+        // Not `disabled`: pressing it empties the count, and a button that
+        // disables itself drops a keyboard's focus out of the open panel.
+        aria-disabled={activeCount === 0}
+        data-testid={clearTestId}
+        className="px-0 text-brand underline hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-slate aria-disabled:no-underline"
+        onClick={activeCount === 0 ? undefined : clearQuestions}
+      >
+        Clear all
+      </Button>
+      <Text as="span" variant="muted" role="status" className="text-sm">
+        {answer !== null ? resultsSentence(answer, scope) : feed.error === null ? "Updating…" : null}
+      </Text>
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -549,126 +506,97 @@ export function DiscoverScreen({
       <PlaceSearch selected={{ cities, countries }} onAdd={addPlace} onRemove={removePlace} />
       </div>
 
-      {/* §35.5: **the filter row is ONE *Filters* menu**, preceded by a chip
-          for each filter that is set, so it can be read and cleared in place.
-          No filter has a chip of its own until it is asking something. */}
-      {/* **The desktop row.** Hidden below
-          `md`, where project rule 3 forbids this shape outright — a popover
-          opening from a row of popovers, on a screen where each one covers the
-          list it is filtering. The phone gets ONE sheet instead, below.
+      {/* **The filter bar**: one *Filters* control, then a chip for each answer
+          that is set, so it can be read and dropped by itself without opening
+          anything. No filter has a chip until it is asking something (§35.5).
 
-          Both are rendered and one is hidden by CSS rather than switched on
-          `useIsPhone()`: that hook starts `false` on the server and on the
-          first client paint by design, so a JS-gated filter row would show the
-          desktop shape for one paint on a phone and then swap. They share one
-          `filters` state, so there is no second source of truth — only a second
-          set of controls over the same one. */}
-      <div className="hidden flex-wrap items-center gap-2 md:flex" data-testid="discover-filters">
-        {rowFilters(questions).map((def) => {
-          const options = offerable(def);
-          if (options === null) return null;
-          return (
-            <Popover
-              key={def.id}
-              open={openMenu === def.id}
-              onOpenChange={(open) => setOpenMenu(open ? def.id : null)}
-              align="start"
-              contentClassName="w-56 p-1"
-              collisionPadding={12}
-              trigger={
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  aria-label={def.label}
-                  data-testid={`filter-chip-${def.id}`}
-                  // §33.2: a set chip **shows its value**. One still reading
-                  // "Budget" once a budget is chosen makes the reader open it
-                  // to find out what they asked for.
-                  className={filterChipClass(true)}
-                >
-                  {chipLabel(def, questions, options)}
-                  <span aria-hidden>▾</span>
-                </Button>
-              }
-            >
-              <FilterMenu
-                def={def}
-                options={options}
-                current={def.value(questions)}
-                onPick={(value: string) => {
-                  setQuestion(def, value);
-                  setOpenMenu(null);
-                }}
-              />
-            </Popover>
-          );
-        })}
+          The control is first, so it stays put as chips come and go. It opens
+          a panel from `md` up and a sheet below it, where project rule 3
+          forbids a popover over the list it filters. Both are rendered and one
+          is hidden by CSS rather than switched on `useIsPhone()`, which starts
+          `false` on the server and would draw the desktop's for one paint on a
+          phone. One `filters` state is under both.
 
-        {/* Every filter the context can offer, grouped by label. */}
-        <Popover
-          open={openMenu === "more"}
-          onOpenChange={(open) => setOpenMenu(open ? "more" : null)}
-          align="start"
-          contentClassName="w-60 p-3"
-          collisionPadding={12}
-          trigger={
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              data-testid="filter-more"
-              className={filterChipClass(activeCount > 0)}
+          **One row on a phone, never a wrapped block**, as the city row below
+          is and for its reason: it scrolls sideways, and the days stay up. */}
+      <div
+        ref={filterBar}
+        tabIndex={-1}
+        role="group"
+        aria-label="Filters"
+        className="-mx-6 flex items-center gap-2 overflow-x-auto px-6 py-1 outline-none md:mx-0 md:flex-wrap md:overflow-visible md:px-0"
+        data-testid="discover-filters"
+      >
+        <div className="hidden shrink-0 md:block">
+          <Popover
+            open={openMenu === "more"}
+            onOpenChange={(open) => setOpenMenu(open ? "more" : null)}
+            align="start"
+            contentClassName="w-180 p-0"
+            collisionPadding={12}
+            trigger={
+              <Button
+                type="button"
+                variant={activeCount > 0 ? "primary" : "secondary"}
+                data-testid="filter-more"
+                className="h-10 rounded-full font-semibold"
+              >
+                <SlidersHorizontal className="size-4" aria-hidden />
+                {filtersLabel(questions)}
+              </Button>
+            }
+          >
+            <div
+              className="flex flex-col"
+              // eslint-disable-next-line no-restricted-syntax -- Radix measures --radix-popover-content-available-height per open against the live viewport; no static token can hold a per-open measurement
+              style={{ maxHeight: "calc(var(--radix-popover-content-available-height, 640px) - 2px)" }}
             >
-              {filtersLabel(questions)}
-              <span aria-hidden>▾</span>
-            </Button>
-          }
+              <div className="min-h-0 overflow-y-auto p-5">
+                <FilterGroups
+                  state={questions}
+                  ctx={filterContext}
+                  testIdPrefix="filter-more"
+                  onChange={changeQuestions}
+                />
+              </div>
+              <div className="border-t border-hairline px-5 py-2">{panelFoot("filter-more-clear")}</div>
+            </div>
+          </Popover>
+        </div>
+        <Button
+          type="button"
+          variant={activeCount > 0 ? "primary" : "secondary"}
+          size="touch"
+          data-testid="discover-phone-filters"
+          className="shrink-0 rounded-full font-semibold whitespace-nowrap md:hidden"
+          onClick={() => setPhoneFiltersOpen(true)}
         >
-          <div className="flex flex-col gap-3.5">
-            {FILTER_DEFS.map((def) => {
-              const options = offerable(def);
-              if (options === null) return null;
-              return (
-                <div key={def.id} className="flex flex-col gap-1.75">
-                  <Text as="span" variant="muted" className="font-mono text-xs tracking-wider uppercase">
-                    {def.label}
-                  </Text>
-                  <div className="flex flex-wrap gap-1.5">
-                    {options.map((option) => {
-                      const on = def.value(questions) === option.value;
-                      return (
-                        <Button
-                          key={option.value}
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          aria-pressed={on}
-                          data-testid={`filter-more-${def.id}-${option.value}`}
-                          // §35.5's option pill: hairline edge, ink text, and a
-                          // brand tick when on. 12.5px in the artboard; `text-xs`
-                          // is the nearer token.
-                          className={cn(
-                            "h-auto gap-1.25 rounded-full border-hairline px-2.75 py-1.25 text-xs text-ink",
-                            on && "bg-brand-tint font-semibold hover:bg-brand-tint",
-                          )}
-                          onClick={() => setQuestion(def, option.value)}
-                        >
-                          {on && (
-                            <span aria-hidden className="text-brand">
-                              ✓
-                            </span>
-                          )}
-                          {option.label}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Popover>
+          <SlidersHorizontal className="size-4" aria-hidden />
+          {filtersLabel(questions)}
+        </Button>
+
+        {chips.map((chip) => (
+          <FilterChipButton
+            key={`${chip.def.id}-${chip.value}`}
+            chip={chip}
+            onRemove={() => changeFromBar((prev) => chip.def.drop(prev, chip.value))}
+          />
+        ))}
+
+        {/* **Clear all drops the questions and nothing else** — not the
+            scope, which is a place (§33.2), and not the sort, which is a
+            property of the list. */}
+        {activeCount > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            data-testid="discover-clear-filters"
+            className="h-10 shrink-0 px-2 whitespace-nowrap text-brand underline"
+            onClick={() => changeFromBar((prev) => clearedFilters(prev))}
+          >
+            Clear all
+          </Button>
+        )}
       </div>
 
       {/* Sibling chips when a query is on, the "busy right now" row when it is
@@ -721,103 +649,39 @@ export function DiscoverScreen({
           **The sentence states the count only.** It used to end ", most added
           first" — beside a live Sort control that both duplicated it and could
           contradict it. */}
-      {/* **The phone's whole filter surface: one button, one sheet** (§16,
-          project rule 3). It carries filters AND sort — sort is a property of
-          the list and belongs with the questions when there is only one place
-          to put them — and **deliberately not scope**, which stays as the tabs
-          above the search. A place is not a sheet setting.
-
-          The count on the button is `activeFilterCount`, which excludes scope
-          and sort: the phone badge used to count "sorted by newest" as a
-          filter, which is the defect §33.2 names.
-
-          It reads `Filters · N`, the same words as the desktop's trigger
-          (§35.5), so the two surfaces of one state do not spell it two ways. */}
-      <div className="md:hidden">
-        <Button
-          type="button"
-          variant="secondary"
-          size="touch"
-          data-testid="discover-phone-filters"
-          onClick={() => setPhoneFiltersOpen(true)}
-        >
-          {filtersLabel(questions)}
-        </Button>
-      </div>
-
+      {/* **The phone's whole filter surface: one sheet** (§16, project rule 3).
+          It carries filters AND sort — sort is a property of the list and
+          belongs with the questions when there is only one place to put them —
+          and **deliberately not scope**, which stays as the tabs above the
+          search. A place is not a sheet setting. */}
       <Sheet
         open={phoneFiltersOpen}
         onOpenChange={setPhoneFiltersOpen}
         title="Filters"
         size="bottom"
       >
-        <div className="flex flex-col gap-5 pb-2" data-testid="discover-filter-sheet">
-          {FILTER_DEFS.map((def) => {
-            const options = offerable(def);
-            if (options === null) return null;
-            return (
-              <div key={def.id} className="flex flex-col gap-2">
-                <Text as="span" variant="muted" className="font-mono text-xs tracking-wider uppercase">
-                  {def.label}
-                </Text>
-                <div className="flex flex-wrap gap-2">
-                  {options.map((option) => {
-                    const on = def.value(questions) === option.value;
-                    return (
-                      <Button
-                        key={option.value}
-                        type="button"
-                        variant="secondary"
-                        size="touch"
-                        aria-pressed={on}
-                        data-testid={`sheet-${def.id}-${option.value}`}
-                        className={cn("rounded-full", on && "border-brand bg-brand-tint text-brand")}
-                        onClick={() => setQuestion(def, option.value)}
-                      >
-                        {option.label}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
+        <div className="flex flex-col gap-5" data-testid="discover-filter-sheet">
+          <FilterGroups state={questions} ctx={filterContext} testIdPrefix="sheet" onChange={changeQuestions} />
 
           {/* Sort, in the sheet with the filters and NOT counted as one. */}
-          <div className="flex flex-col gap-2">
-            <Text as="span" variant="muted" className="font-mono text-xs tracking-wider uppercase">
-              Sort
-            </Text>
-            <div className="flex flex-wrap gap-2">
+          <OptionGroup label="Sort">
+            <div className={TILE_GRID}>
               {SORTS.map((option) => (
-                <Button
+                <OptionTile
                   key={option.value}
-                  type="button"
-                  variant="secondary"
-                  size="touch"
-                  aria-pressed={sort === option.value}
+                  on={sort === option.value}
                   data-testid={`sheet-sort-${option.value}`}
-                  className={cn("rounded-full", sort === option.value && "border-brand bg-brand-tint text-brand")}
                   onClick={() => set("sort", option.value)}
                 >
                   {option.label}
-                </Button>
+                </OptionTile>
               ))}
             </div>
-          </div>
+          </OptionGroup>
 
-          {activeCount > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="touch"
-              data-testid="sheet-clear-filters"
-              className="self-start text-brand"
-              onClick={() => setFilters((prev) => ({ ...prev, ...clearedFilters(prev) }))}
-            >
-              Clear filters ({activeCount})
-            </Button>
-          )}
+          <div className="sticky bottom-0 z-2 border-t border-hairline bg-surface py-1">
+            {panelFoot("sheet-clear-filters")}
+          </div>
         </div>
       </Sheet>
 
@@ -886,24 +750,6 @@ export function DiscoverScreen({
             ))}
           </div>
         </Popover>
-
-        <div className="flex-1" />
-
-        {/* **Clear filters drops the questions and nothing else** — not the
-            scope, which is a place (§33.2), and not the sort, which is a
-            property of the list. */}
-        {activeCount > 0 && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="discover-clear-filters"
-            className="h-auto px-1 py-0 text-sm font-normal text-brand underline"
-            onClick={() => setFilters((prev) => ({ ...prev, ...clearedFilters(prev) }))}
-          >
-            Clear filters ({activeCount})
-          </Button>
-        )}
         </div>
       </div>
 
@@ -1022,7 +868,7 @@ export function DiscoverScreen({
       <PlaybookAssistant
         page={{
           kind: "discover",
-          search: { cities, countries, scope, sort, visibility, budget, length, rating, tag, after },
+          search: { cities, countries, scope, sort, visibility, budget, lengths, rating, tags, after },
         }}
         contextLine="Discover"
       />

@@ -62,6 +62,11 @@ export const TAG_CHIP_CLASS: Record<ActivityTag, string> = {
   sports: "bg-tag-sports-tint text-tag-sports-ink",
 };
 
+/** A tag's own ink without its tint, for an icon beside plain text. Read off `TAG_CHIP_CLASS`, so the two agree. */
+export function tagInkClass(tag: ActivityTag): string {
+  return TAG_CHIP_CLASS[tag].split(" ").find((name) => name.startsWith("text-")) ?? "";
+}
+
 /**
  * Add or drop one tag, always returning the whole set in contract order.
  *

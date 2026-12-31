@@ -1,14 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SavedStop, type ActivityTag } from "@tc/contracts";
+import { SavedStop, type ActivityTag, type ActivityTagDescribed } from "@tc/contracts";
 import {
   type BudgetBand,
   type DiscoverResponse,
   type DiscoverSort,
-  type LengthBand,
+  type NamedLengthBand,
   type RatingFloor,
-  type TagFilter,
 } from "@/lib/playbooks";
 import { db } from "../db/client";
 import { savedDayRanks, savedDays } from "../db/schema";
@@ -155,7 +154,7 @@ const PLACES: { cities: string[]; countries: string[] }[] = [
 /** The SQL's answer and the snapshot's, with the library-wide count set aside: other suites' days are in it. */
 async function bothDiscover(
   entries: LibraryEntry[],
-  search: { cities: string[]; countries: string[]; sort: DiscoverSort; budget: BudgetBand; length: LengthBand; rating: RatingFloor; tag: TagFilter },
+  search: { cities: string[]; countries: string[]; sort: DiscoverSort; budget: BudgetBand; lengths: NamedLengthBand[]; rating: RatingFloor; tags: ActivityTagDescribed[] },
   after: string | null,
 ): Promise<[DiscoverResponse, DiscoverResponse]> {
   const live = await discoverDays({ ...search, scope: "everyone", readerId: null }, after);
@@ -177,11 +176,13 @@ describe("the library snapshot", () => {
 
   it("answers every stranger's Discover search as the SQL does, page for page", async () => {
     const entries = await readLibrarySnapshot();
-    const filters: { budget: BudgetBand; length: LengthBand; rating: RatingFloor; tag: TagFilter }[] = [
-      { budget: "any", length: "any", rating: "any", tag: "any" },
-      { budget: "under200", length: "any", rating: "any", tag: "any" },
-      { budget: "any", length: "two-three", rating: "4", tag: "any" },
-      { budget: "any", length: "any", rating: "any", tag: "nightlife" },
+    const filters: { budget: BudgetBand; lengths: NamedLengthBand[]; rating: RatingFloor; tags: ActivityTagDescribed[] }[] = [
+      { budget: "any", lengths: [], rating: "any", tags: [] },
+      { budget: "under200", lengths: [], rating: "any", tags: [] },
+      { budget: "any", lengths: ["two-three"], rating: "4", tags: [] },
+      { budget: "any", lengths: [], rating: "any", tags: ["nightlife"] },
+      { budget: "any", lengths: ["one", "seven-plus"], rating: "any", tags: [] },
+      { budget: "any", lengths: [], rating: "any", tags: ["meal", "nightlife"] },
     ];
     let compared = 0;
     for (const sort of SORTS) {
@@ -206,7 +207,7 @@ describe("the library snapshot", () => {
 
   it("pages Discover by a cursor taken from any ranked day, as the SQL does", async () => {
     const entries = await readLibrarySnapshot();
-    const search = { cities: CITIES, countries: [], sort: "top" as const, budget: "any" as const, length: "any" as const, rating: "any" as const, tag: "any" as const };
+    const search = { cities: CITIES, countries: [], sort: "top" as const, budget: "any" as const, lengths: [], rating: "any" as const, tags: [] };
     // Every day in the library, the unreadable one too; not the three outside
     // it, which the snapshot reads as no cursor (`discoverFromSnapshot`).
     const inLibrary = new Set(entries.map((entry) => entry.id));

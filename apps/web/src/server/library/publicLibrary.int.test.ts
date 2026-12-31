@@ -154,7 +154,7 @@ describe("the day page's read", () => {
 });
 
 describe("a stranger's lists", () => {
-  const search: DiscoverInput = { cities: [CITY], scope: "saved", sort: "most-added", budget: "any", length: "any" };
+  const search: DiscoverInput = { cities: [CITY], scope: "saved", sort: "most-added", budget: "any" };
 
   // 2026-11-22: an entry per search, cursor and page let a crawler find a key
   // nobody had asked for almost every time, and each was a database read.

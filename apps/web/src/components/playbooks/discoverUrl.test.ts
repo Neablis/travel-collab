@@ -17,9 +17,9 @@ describe("Discover's state as a URL", () => {
       countries: ["MX", "JP"],
       scope: "yours" as const,
       sort: "highest-rated" as const,
-      length: "two-three" as const,
+      lengths: ["one" as const, "four-six" as const],
       rating: "4.5" as const,
-      tag: "nightlife" as const,
+      tags: ["nightlife" as const, "beach" as const],
       visibility: "private" as const,
       after: "0b0c3e5e-8f8a-4c39-9f64-2d1f1c1b9a77",
     };
@@ -42,12 +42,9 @@ describe("Discover's state as a URL", () => {
   // The place page (`placeCanonical`) canonicalises only a link that differs
   // from these defaults in no field but its places; a most-added link does.
   it("reads a most-added link as asking for something, so it stays off the place page", () => {
-    // The page's own test, over the fields it compares (everything but the places and tag).
+    // The page's own test, over the fields it compares (everything but the places).
     const asks = (query: string) => {
-      const state = fromQuery(query);
-      return (["scope", "sort", "length", "rating", "after"] as const).some(
-        (key) => state[key] !== DISCOVER_URL_DEFAULTS[key],
-      );
+      return discoverQueryString({ ...fromQuery(query), cities: [], countries: [] }) !== "";
     };
     expect(asks("city=Kyoto&sort=most-added")).toBe(true);
     expect(asks("city=Kyoto")).toBe(false);
@@ -66,9 +63,18 @@ describe("Discover's state as a URL", () => {
   // ADR-070 §2 and §4: Ticketed and Lodging are tags no description names, so
   // neither is a filter value, and a hand-typed one asks for nothing.
   it("reads no tag filter from a tag that has no page", () => {
-    expect(fromQuery("tag=ticketed").tag).toBe("any");
-    expect(fromQuery("tag=lodging").tag).toBe("any");
-    expect(fromQuery("tag=beach").tag).toBe("beach");
+    expect(fromQuery("tag=ticketed").tags).toEqual([]);
+    expect(fromQuery("tag=lodging").tags).toEqual([]);
+    expect(fromQuery("tag=beach").tags).toEqual(["beach"]);
+  });
+
+  // A link saved when each took one value still means what it did, and the
+  // same picks in any order are one URL, which is also one cache key.
+  it("reads several tags and lengths, in one order whatever the link's", () => {
+    expect(fromQuery("length=any&tag=any")).toEqual(DISCOVER_URL_DEFAULTS);
+    expect(discoverQueryString(fromQuery("length=four-six&length=one&length=one"))).toBe("length=one&length=four-six");
+    expect(discoverQueryString(fromQuery("tag=beach&tag=meal"))).toBe(discoverQueryString(fromQuery("tag=meal&tag=beach")));
+    expect(fromQuery("tag=beach&tag=meal").tags).toHaveLength(2);
   });
 
   // Yours' public / private question rides the URL, so a reload or a back

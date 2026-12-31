@@ -66,9 +66,9 @@ describe("readPlaybookList", () => {
       scope: "yours",
       sort: "newest",
       budget: "any",
-      length: "any",
       rating: "any",
-      tag: "any",
+      lengths: [],
+      tags: [],
       visibility: "all",
       after: null,
     };

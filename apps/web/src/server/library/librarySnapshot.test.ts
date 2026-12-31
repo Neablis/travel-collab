@@ -58,7 +58,6 @@ const QUERY = {
   countries: [] as string[],
   sort: "most-added" as const,
   budget: "any" as const,
-  length: "any" as const,
   authorId: null,
 };
 

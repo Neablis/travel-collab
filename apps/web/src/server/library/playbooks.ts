@@ -7,15 +7,13 @@ import {
   lengthBandOf,
   RATING_FLOOR_MIN,
   type BudgetBand,
-  type LengthBand,
-  type NamedLengthBand,
   type DiscoverDay,
   type DiscoverResponse,
   type DiscoverScope,
   type DiscoverSort,
+  type NamedLengthBand,
   type PublicAuthor,
   type RatingFloor,
-  type TagFilter,
   type YoursVisibility,
 } from "@/lib/playbooks";
 import { countryName } from "@/lib/place";
@@ -74,13 +72,13 @@ export type DiscoverQuery = {
   sort: DiscoverSort;
   budget: BudgetBand;
   /**
-   * How many days a Playbook must span (M23).
+   * How many days a Playbook must span (M23): any one of these bands, and none asks nothing.
    *
    * Unlike `budget`, this one IS a SQL predicate — `day_count` is a column, so
    * it filters before the candidate window is truncated and its chip counts
    * cannot disagree with the page below them.
    */
-  length: LengthBand;
+  lengths?: readonly NamedLengthBand[];
   /**
    * The minimum average rating (M12 D9), a SQL predicate for `length`'s
    * reason. Optional because only Discover's own route offers it: a profile
@@ -89,20 +87,20 @@ export type DiscoverQuery = {
    */
   rating?: RatingFloor;
   /**
-   * Days whose description names this tag (M42 D10, ADR-070 §4); absent or
-   * `any` asks nothing. Applied after the read, as the budget band is: a
-   * description is worked out from the stops, and `stops` is a value nothing
+   * Days whose card shows every one of these tags (M42 D10; ADR-070 §4 as
+   * amended 2026-12-31); absent or none asks nothing. Applied after the read, as the budget band is: a
+   * card's tags are worked out from the stops, and `stops` is a value nothing
    * queries into (ADR-029).
    *
    * Read time rather than a materialised column, because it is cheap at the
    * library's size: every row read here is parsed whole for its card anyway,
-   * and `describeByTags` is one pass over its stops. Production held 155
+   * and `describedTags` is one pass over its stops. Production held 155
    * published days on 2026-10-02, under one `CANDIDATE_LIMIT` window. When
    * the library outgrows the window often enough for a tag search's count
    * to be a floor, a column recomputed on every write becomes worth its
    * migration.
    */
-  tag?: TagFilter;
+  tags?: readonly DescribedTag[];
   /**
    * *Yours* narrowed to the days you have published, or the ones you have not
    * (`YoursVisibility`). A question about *Yours* only: under any other scope
@@ -312,7 +310,7 @@ function matchPredicate(query: DiscoverQuery): SQL {
       or d.countries && ${countries}
     )
     and (${query.authorId ?? null}::text is null or d.owner_id = ${query.authorId ?? null}::text)
-    ${lengthPredicate(query.length)}
+    ${lengthPredicate(query.lengths ?? [])}
     ${ratingPredicate(query.rating ?? "any")}
     ${visibilityPredicate(query.scope, query.visibility ?? "all")}
   `;
@@ -355,15 +353,17 @@ function ratingPredicate(floor: RatingFloor): SQL {
  * are counted from the same set. The budget band cannot have this and the
  * consequences are on record (KI-2026-08-31).
  *
- * `any` contributes nothing at all rather than a `true` term — one fewer thing
- * for the planner to look at on by far the most common query.
+ * No band contributes nothing at all rather than a `true` term — one fewer thing
+ * for the planner to look at on by far the most common query. Several are ORed:
+ * a day has one length.
  */
-function lengthPredicate(band: LengthBand): SQL {
-  if (band === "any") return sql``;
-  const [min, max] = LENGTH_BAND_RANGE[band];
-  return max === null
-    ? sql` and d.day_count >= ${min}`
-    : sql` and d.day_count between ${min} and ${max}`;
+function lengthPredicate(bands: readonly NamedLengthBand[]): SQL {
+  if (bands.length === 0) return sql``;
+  const inBand = bands.map((band) => {
+    const [min, max] = LENGTH_BAND_RANGE[band];
+    return max === null ? sql`d.day_count >= ${min}` : sql`d.day_count between ${min} and ${max}`;
+  });
+  return sql` and (${sql.join(inBand, sql` or `)})`;
 }
 
 /**
@@ -590,7 +590,7 @@ export async function discoverDays(query: DiscoverQuery, after: string | null = 
 /** What a Discover request asks for, before the reader is known. */
 export type DiscoverInput = Pick<
   DiscoverQuery,
-  "cities" | "countries" | "scope" | "sort" | "budget" | "length" | "rating" | "tag" | "visibility"
+  "cities" | "countries" | "scope" | "sort" | "budget" | "lengths" | "rating" | "tags" | "visibility"
 > & {
   /** The page's cursor: the last card of the page before, or absent for page one. */
   after?: string | null;
@@ -679,7 +679,7 @@ export async function discoverPage(
   const keys = rankKeys(full);
   // A filtered read drops rows, so it reads a window at a time rather than
   // one round trip per handful of survivors.
-  const batch = full.budget !== "any" || (full.tag ?? "any") !== "any" ? CANDIDATE_LIMIT : 0;
+  const batch = full.budget !== "any" || (full.tags ?? []).length > 0 ? CANDIDATE_LIMIT : 0;
   const out: DiscoverDay[] = [];
   let after = page.after !== null && isUuid(page.after) ? page.after : null;
   for (;;) {
@@ -1284,5 +1284,5 @@ export async function publishedDaysPage(
   // link — shared with the tag pages' nav through the cache.
   const pageTags = await globalPageTags();
   const cards = rows.rows.map((row) => discoverCard(row, query.cities, null, pageTags));
-  return pageOfPublishedDays(cards, query, filter.citiesWithin, page);
+  return pageOfPublishedDays(cards, query, filter, page);
 }

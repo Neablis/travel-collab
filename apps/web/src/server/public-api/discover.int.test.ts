@@ -234,7 +234,6 @@ describe("GET /v1/discover/playbooks", () => {
         scope: "everyone",
         sort,
         budget: "any",
-        length: "any",
         publishedOnly: true,
         readerId: owner,
       });
@@ -254,7 +253,7 @@ describe("GET /v1/discover/playbooks", () => {
   // `discoverPage`, which the API's pager does not use.
   it("pages top by keyset in the order the place pages list it", async () => {
     const { city, owner } = await rankedCity("top");
-    const query: Parameters<typeof discoverPage>[0] = { cities: [city], scope: "everyone", sort: "top", length: "any", publishedOnly: true, readerId: owner };
+    const query: Parameters<typeof discoverPage>[0] = { cities: [city], scope: "everyone", sort: "top", publishedOnly: true, readerId: owner };
     const paged: string[] = [];
     for (let after: string | null = null; ; ) {
       const page = await discoverPage(query, { limit: 4, after });

@@ -7,6 +7,7 @@ import {
   type DiscoverDay,
   type DiscoverResponse,
   type DiscoverSort,
+  type NamedLengthBand,
 } from "@/lib/playbooks";
 import { cityKey, DISCOVER_PAGE_SIZE } from "@/lib/playbookUrls";
 import type { DiscoverQuery } from "./playbooks";
@@ -76,17 +77,23 @@ export type LibraryEntry = {
 /** What the snapshot is asked for: a Discover query with no reader, as a stranger's always is. */
 type SnapshotQuery = Pick<
   DiscoverQuery,
-  "cities" | "countries" | "sort" | "budget" | "length" | "rating" | "tag" | "authorId"
+  "cities" | "countries" | "sort" | "budget" | "lengths" | "rating" | "tags" | "authorId"
 >;
 
 /**
  * Whether a card answers what the query asks after the read: the budget band
- * and the tag, which are both worked out from the stops.
+ * and the tags, which are both worked out from the stops.
+ *
+ * **Every tag asked for, among the ones the card shows**, not only the one or
+ * two its description names (Mitchell, 2026-12-31; ADR-070 §4 as amended). A
+ * description names two at most, so three tags could never match, and Food
+ * with Sight missed cards wearing both chips. The tag PAGES keep the stricter
+ * rule: `pageOfPublishedDays`.
  */
-export function keeps(query: Pick<DiscoverQuery, "budget" | "tag">, day: DiscoverDay): boolean {
-  const tag = query.tag ?? "any";
+export function keeps(query: Pick<DiscoverQuery, "budget" | "tags">, day: DiscoverDay): boolean {
   return (
-    inBudgetBand(query.budget, day.totalCost?.amountMinor ?? null) && (tag === "any" || day.namedTags.includes(tag))
+    inBudgetBand(query.budget, day.totalCost?.amountMinor ?? null) &&
+    (query.tags ?? []).every((tag) => day.tags.includes(tag))
   );
 }
 
@@ -177,7 +184,7 @@ export function siblingCities(days: DiscoverDay[], queryCities: string[]): CityM
  * Both spellings of `discoverDays` end here, so they cannot count differently.
  */
 export function summarizeDiscover(input: {
-  query: Pick<DiscoverQuery, "cities" | "budget" | "tag">;
+  query: Pick<DiscoverQuery, "cities" | "budget" | "tags">;
   window: readonly (DiscoverDay | null)[];
   totalCount: number;
   page: DiscoverDay[];
@@ -195,7 +202,7 @@ export function summarizeDiscover(input: {
   const budgetCurrency = currencies.size === 1 ? [...currencies][0]! : null;
 
   const filtered = candidates.filter((day) => keeps(query, day));
-  const askedAfterRead = query.budget !== "any" || (query.tag ?? "any") !== "any";
+  const askedAfterRead = query.budget !== "any" || (query.tags ?? []).length > 0;
   const days = page.slice(0, DISCOVER_PAGE_SIZE);
   const nextCursor = page.length > DISCOVER_PAGE_SIZE ? days.at(-1)!.savedDayId : null;
 
@@ -270,10 +277,12 @@ function matches(
     entry.countries.some((country) => countries.has(country));
   if (!placed) return false;
   if ((query.authorId ?? null) !== null && entry.ownerId !== query.authorId) return false;
-  if (query.length !== "any") {
-    const [min, max] = LENGTH_BAND_RANGE[query.length];
-    if (entry.dayCount < min || (max !== null && entry.dayCount > max)) return false;
-  }
+  const lengths = query.lengths ?? [];
+  const inBand = lengths.some((band) => {
+    const [min, max] = LENGTH_BAND_RANGE[band];
+    return entry.dayCount >= min && (max === null || entry.dayCount <= max);
+  });
+  if (lengths.length > 0 && !inBand) return false;
   const floor = query.rating ?? "any";
   // An unrated day is below every floor, as `null >= 4` is not true in SQL.
   return floor === "any" || (entry.rating !== null && entry.rating >= RATING_FLOOR_MIN[floor]);
@@ -398,7 +407,7 @@ export type PublishedDaysFilter = {
   authorId?: string;
   tag?: DescribedTag;
   /** Discover's length band, as its own predicate: a length page. */
-  length?: DiscoverQuery["length"];
+  length?: NamedLengthBand;
   sort?: DiscoverSort;
   /**
    * Additionally require the day to touch one of these city spellings —
@@ -423,8 +432,7 @@ export function publishedDaysQuery(filter: PublishedDaysFilter): DiscoverQuery {
     scope: "everyone",
     sort: filter.sort ?? "top",
     budget: "any",
-    length: filter.length ?? "any",
-    tag: filter.tag ?? "any",
+    lengths: filter.length === undefined ? [] : [filter.length],
     publishedOnly: true,
     readerId: null,
   };
@@ -438,13 +446,16 @@ export function publishedDaysQuery(filter: PublishedDaysFilter): DiscoverQuery {
 export function pageOfPublishedDays(
   cards: readonly (DiscoverDay | null)[],
   query: DiscoverQuery,
-  citiesWithin: readonly string[] | undefined,
+  { citiesWithin, tag }: Pick<PublishedDaysFilter, "citiesWithin" | "tag">,
   page: { limit: number; offset: number },
 ): { days: DiscoverDay[]; total: number } {
   const within = citiesWithin === undefined ? null : new Set(citiesWithin);
   const readable = cards.filter(
     (day): day is DiscoverDay =>
-      day !== null && keeps(query, day) && (within === null || day.cities.some((city) => within.has(city))),
+      day !== null &&
+      keeps(query, day) &&
+      (tag === undefined || day.namedTags.includes(tag)) &&
+      (within === null || day.cities.some((city) => within.has(city))),
   );
   return {
     days: readable.slice(page.offset, page.offset + page.limit),
@@ -461,5 +472,5 @@ export function publishedDaysFromSnapshot(
   const query = publishedDaysQuery(filter);
   const cityKeys = new Set(query.cities.map(cityKey));
   const cards = ranked(entries, query).map(({ entry }) => cardFor(entry, cityKeys));
-  return pageOfPublishedDays(cards, query, filter.citiesWithin, page);
+  return pageOfPublishedDays(cards, query, filter, page);
 }

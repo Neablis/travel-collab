@@ -92,20 +92,25 @@ test("signed out: a tag page, a city's tag page, and Discover's tag filter and n
     await expect(dinnerChips.getByRole("link", { name: "Food days" })).toHaveAttribute("href", "/playbooks/tag/meal");
     await expect(dinnerChips.getByRole("link", { name: "Nightlife days" })).toHaveAttribute("href", "/playbooks/tag/nightlife");
 
-    // Discover: the city's 26 days, then its 25 nightlife days, then their second page.
+    // Discover: the city's 26 days, then its nightlife days, the dinner's one bar among them
+    // (a card shows the tag; only the tag PAGES ask what a day is mostly about), then their second page.
     await visitor.goto(`/playbooks?city=${city}`);
     const results = visitor.getByTestId("discover-results-line");
     await expect(results).toHaveText(`24 of ${LATE_DAYS + 1} shared days`);
     await visitor.getByTestId("filter-more").click();
     await visitor.getByTestId("filter-more-tag-nightlife").click();
-    await expect(results).toHaveText(`24 of ${LATE_DAYS} shared days`);
     await expect(visitor).toHaveURL(/[?&]tag=nightlife/);
+    // A second tag narrows to the days with both, and its own chip drops only it.
+    await visitor.getByTestId("filter-more-tag-meal").click();
+    await expect(results).toHaveText("1 shared day");
+    await expect(dinner).toBeVisible();
     await visitor.keyboard.press("Escape");
+    await visitor.getByRole("button", { name: "Remove Food" }).click();
+    await expect(results).toHaveText(`24 of ${LATE_DAYS + 1} shared days`);
     await visitor.getByRole("link", { name: "Next page" }).click();
     await expect(visitor).toHaveURL(/[?&]after=[0-9a-f-]{36}/);
-    await expect(results).toHaveText(`1 of ${LATE_DAYS} shared days`);
-    await expect(visitor.getByTestId("discover-results").getByTestId("discover-card")).toHaveCount(1);
-    await expect(dinner).toHaveCount(0);
+    await expect(results).toHaveText(`2 of ${LATE_DAYS + 1} shared days`);
+    await expect(visitor.getByTestId("discover-results").getByTestId("discover-card")).toHaveCount(2);
     await expect(visitor.getByRole("link", { name: "First page" })).toBeVisible();
     await visitor.context().close();
   } finally {

@@ -188,7 +188,7 @@ describe("a URL cover on a Discover card", () => {
     const stored = await setSavedDayCoverFromUrl(savedDayId, { url }, OWNER, { fetchImage });
     if (stored.source !== "url") throw new Error("expected a URL cover");
     const { days } = await discoverDays({
-      cities: [], scope: "yours", sort: "newest", budget: "any", length: "any", readerId: OWNER,
+      cities: [], scope: "yours", sort: "newest", budget: "any", readerId: OWNER,
     });
     const card = days.find((d) => d.savedDayId === savedDayId);
     expect(card?.cover).toMatchObject({ source: "url", url, proxySrc: stored.proxySrc });

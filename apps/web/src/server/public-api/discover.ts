@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TripCover } from "@tc/contracts";
-import { DiscoverDay, DiscoverSort, LengthBand, RatingFloor } from "@/lib/playbooks";
+import { DiscoverDay, DiscoverSort, LengthBand, parseLengths, RatingFloor } from "@/lib/playbooks";
 import { discoverPage } from "@/server/library/playbooks";
 import type { CollectionDef } from "./route";
 
@@ -77,7 +77,7 @@ export const discoverPlaybooksDef: CollectionDef<ApiDiscoverDay> = {
         scope: "everyone",
         publishedOnly: true,
         sort: q.sort ?? "most-added",
-        length: q.length ?? "any",
+        lengths: parseLengths(q.length === undefined ? [] : [q.length]),
         rating: q.rating ?? "any",
         readerId: actor.via === "signed-out" ? null : actor.userId,
       },

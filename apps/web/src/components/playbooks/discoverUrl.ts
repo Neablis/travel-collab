@@ -1,12 +1,14 @@
 import { z } from "zod";
+import type { ActivityTagDescribed } from "@tc/contracts";
 import {
   DiscoverScope,
   DiscoverSort,
-  LengthBand,
   normalizeCities,
+  parseLengths,
+  parseTags,
   RatingFloor,
-  TagFilter,
   YoursVisibility,
+  type NamedLengthBand,
 } from "@/lib/playbooks";
 
 // Discover's state as a URL, both directions, in one place — so the page that
@@ -29,9 +31,11 @@ export type DiscoverUrlState = {
   countries: string[];
   scope: DiscoverScope;
   sort: DiscoverSort;
-  length: LengthBand;
+  /** Any of these; none asks nothing. Repeated in the URL, as the places are. */
+  lengths: readonly NamedLengthBand[];
   rating: RatingFloor;
-  tag: TagFilter;
+  /** All of these; none asks nothing. */
+  tags: readonly ActivityTagDescribed[];
   /** *Yours* narrowed to public or private days (`YoursVisibility`); only *Yours* offers it. */
   visibility: YoursVisibility;
   /**
@@ -75,10 +79,10 @@ const FIELDS: { [K in keyof DiscoverUrlState]: Field<DiscoverUrlState[K]> } = {
   },
   scope: one("scope", DiscoverScope, "everyone"),
   sort: one("sort", DiscoverSort, "top"),
-  length: one("length", LengthBand, "any"),
+  lengths: { param: "length", read: parseLengths, write: (lengths) => [...lengths] },
   rating: one("rating", RatingFloor, "any"),
-  // Ticketed and Lodging are no value of it (ADR-070 §2, §4), so they read as no filter.
-  tag: one("tag", TagFilter, "any"),
+  // Ticketed and Lodging are no value of it (ADR-070 §2, §4), so they are dropped.
+  tags: { param: "tag", read: parseTags, write: (tags) => [...tags] },
   visibility: one("visibility", YoursVisibility, "all"),
   // Last, so a page link reads as the search and then where in it.
   after: {

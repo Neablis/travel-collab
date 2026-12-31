@@ -72,7 +72,7 @@ import type { GeocodeResult, Geocoder } from "@/server/geocoding";
  */
 export const playbookLibrary: PlaybookLibrary = {
   discover: async ({ cities, readerId }) =>
-    (await discoverDays({ cities, scope: "everyone", sort: "top", budget: "any", length: "any", readerId }))
+    (await discoverDays({ cities, scope: "everyone", sort: "top", budget: "any", readerId }))
       .days,
 };
 

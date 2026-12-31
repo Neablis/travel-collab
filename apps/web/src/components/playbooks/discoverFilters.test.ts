@@ -2,17 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   FILTER_DEFS,
   activeFilterCount,
-  chipLabel,
   clearedFilters,
-  isFilterSet,
+  filterChips,
   filtersLabel,
-  rowFilters,
   type FilterState,
 } from "./discoverFilters";
 
-const NONE: FilterState = { visibility: "all", rating: "any", budget: "any", length: "any", tag: "any" };
+const NONE: FilterState = { visibility: "all", rating: "any", budget: "any", lengths: [], tags: [] };
 // On *Yours*, the one tab where every filter is offered.
 const USD = { budgetCurrency: "USD", scope: "yours" } as const;
+
+/** The bar's chips as `[filter, what the chip reads]`. */
+const chips = (state: FilterState, ctx: Parameters<typeof filterChips>[1] = USD) =>
+  filterChips(state, ctx).map((chip) => [chip.def.id, chip.label]);
 
 const def = (id: string) => FILTER_DEFS.find((d) => d.id === id)!;
 
@@ -22,9 +24,8 @@ describe("SPEC §33.2's rule, as a data structure", () => {
   // one belongs here.
   it("holds the questions, and neither the place nor the ordering", () => {
     const ids = FILTER_DEFS.map((d) => d.id);
-    // *Yours*' public / private first, then §35.5's three in its order:
-    // Rating, Budget, Length; then M42's tag.
-    expect(ids).toEqual(["visibility", "rating", "budget", "length", "tag"]);
+    // The panel's order: Length sits beside Rating, so the two short rows share a line.
+    expect(ids).toEqual(["visibility", "rating", "length", "budget", "tag"]);
     expect(ids).not.toContain("scope");
     expect(ids).not.toContain("sort");
   });
@@ -32,18 +33,18 @@ describe("SPEC §33.2's rule, as a data structure", () => {
   it("counts only what is being asked", () => {
     expect(activeFilterCount(NONE)).toBe(0);
     expect(activeFilterCount({ ...NONE, budget: "under200" })).toBe(1);
-    expect(activeFilterCount({ ...NONE, budget: "under200", length: "one" })).toBe(2);
+    expect(activeFilterCount({ ...NONE, budget: "under200", lengths: ["one"] })).toBe(2);
     expect(
-      activeFilterCount({ visibility: "private", rating: "4", budget: "under200", length: "one", tag: "beach" }),
+      activeFilterCount({ visibility: "private", rating: "4", budget: "under200", lengths: ["one"], tags: ["beach"] }),
     ).toBe(5);
   });
 
   it("clears every question and invents none", () => {
     expect(
-      clearedFilters({ visibility: "public", rating: "4.5", budget: "over1000", length: "seven-plus", tag: "beach" }),
+      clearedFilters({ visibility: "public", rating: "4.5", budget: "over1000", lengths: ["seven-plus"], tags: ["beach"] }),
     ).toEqual(NONE);
     expect(
-      activeFilterCount(clearedFilters({ visibility: "all", rating: "3", budget: "over1000", length: "one", tag: "any" })),
+      activeFilterCount(clearedFilters({ visibility: "all", rating: "3", budget: "over1000", lengths: ["one"], tags: [] })),
     ).toBe(0);
   });
 });
@@ -52,37 +53,35 @@ describe("what appears in the row", () => {
   // §35.5: no face chips. Every filter lives in the one menu, and a chip
   // appears only for a filter that is asking something, so it can be cleared
   // in place.
-  it("shows a chip only for a filter that is set", () => {
-    expect(rowFilters(NONE).map((d) => d.id)).toEqual([]);
-    expect(rowFilters({ ...NONE, length: "four-six" }).map((d) => d.id)).toEqual(["length"]);
-    expect(rowFilters({ ...NONE, budget: "under200", length: "four-six" }).map((d) => d.id)).toEqual([
-      "budget",
-      "length",
+  it("shows a chip only for an answer that is set, reading its value", () => {
+    expect(chips(NONE)).toEqual([]);
+    expect(chips({ ...NONE, rating: "4", budget: "under200" })).toEqual([
+      ["rating", "4+ stars"],
+      ["budget", "Under $200.00 each"],
     ]);
-    expect(rowFilters({ ...NONE, rating: "4" }).map((d) => d.id)).toEqual(["rating"]);
+  });
+
+  // Mitchell, 2026-12-31: one chip per pick, "not one dropdown for all of them".
+  it("shows each picked tag and length as its own chip, counted by itself", () => {
+    const picked: FilterState = { ...NONE, lengths: ["one", "four-six"], tags: ["meal", "beach"] };
+    expect(chips(picked)).toEqual([["length", "1 day"], ["length", "4-6 days"], ["tag", "Food"], ["tag", "Beach"]]);
+    expect(filtersLabel(picked)).toBe("Filters · 4");
+    const food = filterChips(picked, USD).find((chip) => chip.value === "meal")!;
+    expect(food.def.drop(picked, food.value)).toEqual({ ...picked, tags: ["beach"] });
   });
 
   // §35.5: the trigger says how many questions are asked, and nothing when none.
   it("labels the menu Filters, with the count once anything is asked", () => {
     expect(filtersLabel(NONE)).toBe("Filters");
-    expect(filtersLabel({ ...NONE, length: "one" })).toBe("Filters · 1");
-    expect(filtersLabel({ ...NONE, budget: "under200", length: "one" })).toBe("Filters · 2");
+    expect(filtersLabel({ ...NONE, lengths: ["one"] })).toBe("Filters · 1");
+    expect(filtersLabel({ ...NONE, budget: "under200", lengths: ["one"] })).toBe("Filters · 2");
   });
 
-  // §33.2: a set chip shows its VALUE. A chip still reading "Budget" once a
-  // budget is chosen makes the reader open it to find out what they asked for.
-  it("labels a chip with its value when set and its name when not", () => {
-    const budget = def("budget");
-    const options = budget.options(USD)!;
-    expect(chipLabel(budget, NONE, options)).toBe("Budget");
-    expect(chipLabel(budget, { ...NONE, budget: "under200" }, options)).toBe("Under $200.00 each");
-  });
-
-  // A value with no matching option — a band renamed under a stored filter —
-  // falls back to the group's name rather than rendering an empty chip.
+  // A value with no matching option falls back to the group's name rather
+  // than rendering an empty chip.
   it("falls back to the filter's name when the value has no option", () => {
-    const budget = def("budget");
-    expect(chipLabel(budget, { ...NONE, budget: "under200" }, [])).toBe("Budget");
+    const unknown = { ...NONE, budget: "renamed" } as unknown as FilterState;
+    expect(chips(unknown)).toEqual([["budget", "Budget"]]);
   });
 });
 
@@ -117,12 +116,10 @@ describe("what a filter can honestly offer", () => {
       def("rating").options({ ...USD, budgetCurrency })?.map((o) => o.label);
     expect(labels("USD")).toEqual(["Any rating", "3+ stars", "4+ stars", "4.5+ stars"]);
     expect(labels(null)).toEqual(labels("USD"));
-    expect(chipLabel(def("rating"), { ...NONE, rating: "4" }, def("rating").options(USD)!)).toBe("4+ stars");
   });
 
   it("offers the four length bands the design names", () => {
     expect(def("length").options(USD)!.map((o) => o.value)).toEqual([
-      "any",
       "one",
       "two-three",
       "four-six",
@@ -130,22 +127,23 @@ describe("what a filter can honestly offer", () => {
     ]);
   });
 
-  // ADR-070 §2 and §4: a tag filters by what a day's description names, which
-  // is never Ticketed (a modifier) or Lodging (every trip sleeps), so neither
+  // ADR-070 §2 and §4: a tag filters by the tags a day's card shows, which are
+  // never Ticketed (a modifier) or Lodging (every trip sleeps), so neither
   // is a value. The rest in the picker's order, Food first.
-  it("offers every category a description can name, and not Ticketed or Lodging", () => {
+  it("offers every category a card can show, and not Ticketed or Lodging", () => {
     const tags = def("tag").options(USD)!;
     expect(tags.map((o) => o.value)).toEqual([
-      "any", "meal", "drinks", "nightlife", "museum", "sight", "outdoors",
+      "meal", "drinks", "nightlife", "museum", "sight", "outdoors",
       "beach", "shopping", "show", "tour", "wellness", "sports",
     ]);
-    expect(chipLabel(def("tag"), { ...NONE, tag: "meal" }, tags)).toBe("Food");
   });
 
-  it("treats `any` as not asking", () => {
+  it("asks something once an option past its *Any* is pressed, and nothing before", () => {
     for (const d of FILTER_DEFS) {
-      expect(isFilterSet(d, NONE)).toBe(false);
-      expect(isFilterSet(d, d.apply(NONE, d.options(USD)![1]!.value))).toBe(true);
+      expect(d.asked(NONE)).toEqual([]);
+      const pressed = d.press(NONE, d.options(USD)![1]!.value);
+      expect(d.asked(pressed)).toHaveLength(1);
+      expect(d.drop(pressed, d.asked(pressed)[0]!)).toEqual(NONE);
     }
   });
 });
@@ -158,7 +156,6 @@ describe("Yours' public / private question", () => {
     const options = def("visibility").options(USD)!;
     expect(options.map((o) => o.value)).toEqual(["all", "public", "private"]);
     expect(options.map((o) => o.label)).toEqual(["All", "Public", "Private"]);
-    expect(chipLabel(def("visibility"), { ...NONE, visibility: "private" }, options)).toBe("Private");
   });
 
   // Under Everyone every day but yours is public, and under Saved every day is
@@ -169,8 +166,8 @@ describe("Yours' public / private question", () => {
   });
 
   it("asks nothing at All, and something at Public or Private", () => {
-    expect(rowFilters(NONE).map((d) => d.id)).toEqual([]);
-    expect(rowFilters({ ...NONE, visibility: "public" }).map((d) => d.id)).toEqual(["visibility"]);
+    expect(chips({ ...NONE, visibility: "public" })).toEqual([["visibility", "Public"]]);
+    expect(chips({ ...NONE, visibility: "public" }, { ...USD, scope: "everyone" })).toEqual([]);
     expect(filtersLabel({ ...NONE, visibility: "private" })).toBe("Filters · 1");
   });
 });

@@ -62,8 +62,8 @@ export function DiscoverDaysSkeleton() {
  */
 export function DiscoverLoading({ scopeTabs, action }: { scopeTabs: boolean; action?: React.ReactNode }) {
   // Row for row the screen's own column, at its measured heights (phone, then
-  // from `md` up): tabs 44/40px, search 52/44px, the phone's Filters button
-  // 44px, the desktop filter row 32px, the results line 28px. The search block
+  // from `md` up): tabs 44/40px, search 52/44px, the filter bar 52/48px
+  // (its button and the `py-1` around it), the results line 28px. The search block
   // keeps the phone's `py-1`, which the screen's sticky bar has there.
   return (
     <div className="flex flex-col gap-5">
@@ -73,8 +73,9 @@ export function DiscoverLoading({ scopeTabs, action }: { scopeTabs: boolean; act
           {scopeTabs && <Skeleton className="h-11 w-64 md:h-10" />}
           <Skeleton className="h-13 w-full md:h-11" />
         </span>
-        <Skeleton className="hidden h-8 w-20 md:block" delay={2} />
-        <Skeleton className="h-11 w-24 md:hidden" delay={2} />
+        <span className="block py-1">
+          <Skeleton className="h-11 w-24 md:h-10" delay={2} />
+        </span>
         <Skeleton className="h-7 w-48" delay={2} />
       </SkeletonRegion>
       <DiscoverDaysSkeleton />

@@ -452,7 +452,8 @@ describe("searchPlaybooks puts its filters on the wire", () => {
       scope: "everyone",
       sort: "newest",
       budget: "under200",
-      length: "two-three",
+      lengths: ["two-three", "four-six"],
+      tags: ["meal", "beach"],
       rating: "4.5",
       visibility: "private",
     });
@@ -463,7 +464,8 @@ describe("searchPlaybooks puts its filters on the wire", () => {
     expect(seen!.searchParams.get("scope")).toBe("everyone");
     expect(seen!.searchParams.get("sort")).toBe("newest");
     expect(seen!.searchParams.get("budget")).toBe("under200");
-    expect(seen!.searchParams.get("length")).toBe("two-three");
+    expect(seen!.searchParams.getAll("length")).toEqual(["two-three", "four-six"]);
+    expect(seen!.searchParams.getAll("tag")).toEqual(["meal", "beach"]);
     expect(seen!.searchParams.get("rating")).toBe("4.5");
     expect(seen!.searchParams.get("visibility")).toBe("private");
     // **No `season`.** M26 link 2 cut it (SPEC §33.2) — it filtered on the
