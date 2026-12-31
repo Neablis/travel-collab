@@ -17,11 +17,13 @@ import { setViewportMatches } from "../../../vitest.setup";
 
 type AddedLayer = { id: string; filter?: unknown };
 const added: {
+  maps: number;
   sources: Record<string, unknown>;
   layers: AddedLayer[];
   markers: HTMLElement[];
   handlers: Map<string, (event: unknown) => void>;
 } = {
+  maps: 0,
   sources: {},
   layers: [],
   markers: [],
@@ -38,6 +40,7 @@ vi.mock("maplibre-gl", () => {
         construction.failNext = false;
         throw new Error("Failed to initialize WebGL");
       }
+      added.maps += 1;
     }
     addSource(id: string, source: unknown) {
       added.sources[id] = source;
@@ -117,6 +120,7 @@ function located(lat: number, lng: number, over: Partial<SavedStop> = {}): Saved
 }
 
 beforeEach(() => {
+  added.maps = 0;
   added.sources = {};
   added.layers = [];
   added.markers = [];
@@ -444,6 +448,43 @@ describe("SharedDayMap", () => {
 // There are two ways in, and they are separate code: a LIVE map reporting a
 // fatal error (`onFatalError`), and a map that never got built because the
 // constructor threw (the effect's `.catch`).
+describe("SharedDayMap when the page around it re-renders", () => {
+  // `SharedDayScreen` hands over a new `days` array on every render, so each
+  // call here builds one too: the same stops, never the same objects.
+  const first = located(34.9671, 135.7727, { title: "Fushimi Inari" });
+  const second = located(35.0037, 135.7788, { title: "Gion" });
+  const days = (...perDay: SavedStop[][]) =>
+    perDay.map((stops, dayIndex) => ({ dayIndex, stops: stops.map((s) => ({ ...s })) }));
+  const map = (d: ReturnType<typeof days>) => <SharedDayMap savedDayId={DAY_ID} days={d} scope="all" />;
+  // Long enough for a rebuild to reach `new Map(...)`, which is behind an awaited import.
+  const settle = () => new Promise((done) => setTimeout(done, 20));
+
+  it("keeps the map it has when the same stops arrive as new objects, as a publish or a new cover sends them", async () => {
+    const { rerender } = render(map(days([first, second])));
+    await vi.waitFor(() => expect(added.maps).toBe(1));
+
+    rerender(map(days([first, second])));
+    await settle();
+    rerender(map(days([first, second])));
+    await settle();
+
+    expect(added.maps).toBe(1);
+  });
+
+  it.each([
+    ["a stop is renamed", days([first, { ...second, title: "Yasaka Shrine" }])],
+    // Same points, same numbers: only the leg across the night goes.
+    ["a stop moves to the next day", days([first], [second])],
+  ])("draws again when %s", async (_what, changed) => {
+    const { rerender } = render(map(days([first, second])));
+    await vi.waitFor(() => expect(added.maps).toBe(1));
+
+    rerender(map(changed));
+
+    await vi.waitFor(() => expect(added.maps).toBe(2));
+  });
+});
+
 describe("SharedDayMap when the map cannot load", () => {
   const placed = [{ dayIndex: 0, stops: [located(35.0, 135.7), located(35.02, 135.75)] }];
 
