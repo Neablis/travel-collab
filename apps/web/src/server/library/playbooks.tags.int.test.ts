@@ -8,8 +8,9 @@ import { savedDays } from "../db/schema";
 import { discoverDays, publishedDaysPage, publishedTagPages, type DiscoverQuery } from "./playbooks";
 import { newSavedDayRow } from "./savedDays";
 
-// Tag pages and Discover's tag filter (M42 D10, ADR-070 §4): a day belongs to
-// a tag when its description names the tag, not when a stop carries it.
+// Tag pages and Discover's tag filter (M42 D10, ADR-070 §4 as amended): a tag
+// PAGE lists a day when its description names the tag, and the filter when any
+// counted stop carries it, as its card's chips do.
 
 const OWNER = `tag-owner-${randomUUID().slice(0, 8)}`;
 const ids: string[] = [];

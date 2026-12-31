@@ -81,8 +81,8 @@ function response(over: Partial<DiscoverResponse> = {}): DiscoverResponse {
 
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 
-/** A filter chip's words, without the trailing caret every chip carries (§35.5). */
-const chipText = (el: HTMLElement) => el.textContent?.replace("▾", "");
+/** A filter chip's words, as a reader sees them. */
+const chipText = (el: HTMLElement) => el.textContent;
 
 beforeEach(() => {
   // Plan and referral reads a screen makes on the side (`useAiEntitled`, `useReferralLink`) go through
@@ -384,7 +384,7 @@ describe("Discover", () => {
 
   // §35.5: Rating is the first group in the one *Filters* menu. Set, it is a
   // question like any other — it reaches the endpoint, counts toward the
-  // badge, surfaces as a chip reading its value, and *Clear filters* drops it.
+  // badge, surfaces as a chip reading its value, and *Clear all* drops it.
   it("reaches the rating floor through the Filters menu, counts it, chips it and clears it", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<DiscoverScreen />);
@@ -586,7 +586,7 @@ describe("Discover", () => {
     await user.click(screen.getByTestId("discover-search-everywhere"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ cities: [], budget: "any" }),
+        expect.objectContaining({ cities: [], budget: "any", lengths: [], tags: [] }),
       ),
     );
   });
@@ -615,7 +615,7 @@ describe("Discover", () => {
     await user.click(await screen.findByTestId("discover-search-everywhere"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ scope: "saved", cities: [] }),
+        expect.objectContaining({ scope: "saved", cities: [], lengths: [], tags: [] }),
       ),
     );
   });
@@ -627,7 +627,7 @@ describe("Discover", () => {
     render(<DiscoverScreen />);
     // eslint-disable-next-line testing-library/prefer-find-by -- KI-2026-09-02-b: pre-existing, grandfathered. Do not add more.
     await waitFor(() => expect(screen.getByTestId("discover-results")).toBeTruthy());
-    // Nothing asked yet: no Clear filters at all.
+    // Nothing asked yet: no Clear all at all.
     expect(screen.queryByTestId("discover-clear-filters")).toBeNull();
 
     // A place and an ordering are not questions.
@@ -1118,7 +1118,7 @@ describe("Discover, for a Playbook that is more than one day", () => {
     render(<DiscoverScreen />);
     await screen.findByText(/4 stops/);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    // Length lives in *More filters* now (§33.2) — it is not a face chip.
+    // Length lives in the *Filters* panel (§33.2) — it is not a face chip.
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-length-two-three"));
     await waitFor(() =>
@@ -1126,10 +1126,24 @@ describe("Discover, for a Playbook that is more than one day", () => {
     );
   });
 
+  // A button that disabled itself would drop a keyboard's focus out of the panel.
+  it("keeps focus on the panel's Clear all once it has nothing left to clear", async () => {
+    render(<DiscoverScreen />);
+    await screen.findByText(/4 stops/);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByTestId("filter-more"));
+    await user.click(screen.getByTestId("filter-more-length-two-three"));
+    await user.click(screen.getByTestId("filter-more-clear"));
+    const clear = screen.getByTestId("filter-more-clear");
+    expect(clear.getAttribute("aria-disabled")).toBe("true");
+    expect(clear.hasAttribute("disabled")).toBe(false);
+    expect(clear.matches(":focus")).toBe(true);
+  });
+
   it("starts unfiltered by length", async () => {
     render(<DiscoverScreen />);
     await waitFor(() =>
-      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ })),
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ lengths: [] })),
     );
   });
 });

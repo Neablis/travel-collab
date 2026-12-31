@@ -89,12 +89,12 @@ export type DiscoverQuery = {
   /**
    * Days whose card shows every one of these tags (M42 D10; ADR-070 §4 as
    * amended 2026-12-31); absent or none asks nothing. Applied after the read, as the budget band is: a
-   * description is worked out from the stops, and `stops` is a value nothing
+   * card's tags are worked out from the stops, and `stops` is a value nothing
    * queries into (ADR-029).
    *
    * Read time rather than a materialised column, because it is cheap at the
    * library's size: every row read here is parsed whole for its card anyway,
-   * and `describeByTags` is one pass over its stops. Production held 155
+   * and `describedTags` is one pass over its stops. Production held 155
    * published days on 2026-10-02, under one `CANDIDATE_LIMIT` window. When
    * the library outgrows the window often enough for a tag search's count
    * to be a floor, a column recomputed on every write becomes worth its

@@ -127,10 +127,10 @@ describe("what a filter can honestly offer", () => {
     ]);
   });
 
-  // ADR-070 §2 and §4: a tag filters by what a day's description names, which
-  // is never Ticketed (a modifier) or Lodging (every trip sleeps), so neither
+  // ADR-070 §2 and §4: a tag filters by the tags a day's card shows, which are
+  // never Ticketed (a modifier) or Lodging (every trip sleeps), so neither
   // is a value. The rest in the picker's order, Food first.
-  it("offers every category a description can name, and not Ticketed or Lodging", () => {
+  it("offers every category a card can show, and not Ticketed or Lodging", () => {
     const tags = def("tag").options(USD)!;
     expect(tags.map((o) => o.value)).toEqual([
       "meal", "drinks", "nightlife", "museum", "sight", "outdoors",

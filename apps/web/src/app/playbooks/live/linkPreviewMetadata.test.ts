@@ -339,3 +339,17 @@ describe("the cached copy", () => {
     expect(dayPageViewMock).not.toHaveBeenCalled();
   });
 });
+
+// A tag's page lists the days a description names it in and `?tag=` the days
+// whose card shows it, so one is no canonical for the other (ADR-070 §4).
+describe("Discover's canonical", () => {
+  it("is the place's page for a place alone, and its own once a tag is asked for", async () => {
+    placeForMock.mockResolvedValue({ kind: "city", slug: "kyoto", name: "Kyoto", days: MIN_INDEXED_PLACE_DAYS });
+    stubMeta(new Response("{}", { status: 404 }));
+    const canonical = async (query: Record<string, string | string[]>) => (await discover(query)).alternates?.canonical;
+    expect(await canonical({ city: "Kyoto" })).toBe("/playbooks/city/kyoto");
+    expect(await canonical({ city: "Kyoto", tag: "meal" })).toBe("/playbooks");
+    expect(await canonical({ tag: "meal" })).toBe("/playbooks");
+    placeForMock.mockResolvedValue(null);
+  });
+});

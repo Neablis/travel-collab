@@ -359,9 +359,8 @@ export function DiscoverScreen({
   };
 
   // **A filter the context cannot offer is cleared from STATE, not merely
-  // hidden.** The comment above says an unofferable filter "appears nowhere:
-  // not as a chip, not in *More filters*, and not in the count" — but only the
-  // controls honoured that. A budget chosen while Kyoto's results shared a
+  // hidden.** An unofferable filter appears nowhere: not as a chip, not in the
+  // *Filters* panel, and not in the count. Once only the controls honoured that. A budget chosen while Kyoto's results shared a
   // currency stayed in `filters` after a scope change removed that shared
   // currency: still counted, still sent to `searchPlaybooks`, and with no
   // control left to see or clear it. Results were narrowed by something the
@@ -445,10 +444,12 @@ export function DiscoverScreen({
       <Button
         type="button"
         variant="ghost"
-        disabled={activeCount === 0}
+        // Not `disabled`: pressing it empties the count, and a button that
+        // disables itself drops a keyboard's focus out of the open panel.
+        aria-disabled={activeCount === 0}
         data-testid={clearTestId}
-        className="px-0 text-brand underline hover:bg-transparent"
-        onClick={clearQuestions}
+        className="px-0 text-brand underline hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-slate aria-disabled:no-underline"
+        onClick={activeCount === 0 ? undefined : clearQuestions}
       >
         Clear all
       </Button>

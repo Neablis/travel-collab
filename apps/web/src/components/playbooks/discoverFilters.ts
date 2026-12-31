@@ -21,12 +21,12 @@ import {
 //
 // One list, because four things have to agree about it and did not before: the
 // set-filter chips, the *Filters* menu, the active-filter count, and what
-// *Clear filters* resets. Keeping them as four hand-written places is how the phone
+// *Clear all* resets. Keeping them as four hand-written places is how the phone
 // badge came to count "sorted by newest" as a filter — sort is a property of
 // the list, not a question, and it is deliberately NOT in here.
 //
 // **Scope is not in here either.** `Everyone / Yours / Saved` is a PLACE: it
-// never counts toward the filter badge and *Clear filters* must not reset it
+// never counts toward the filter badge and *Clear all* must not reset it
 // (§33.2, and `DiscoverScreen`'s *Search everywhere* used to reset it).
 //
 // **These ids name what the group MEANS, not a domain enum member**
@@ -124,7 +124,7 @@ export const FILTER_DEFS: readonly FilterDef[] = [
     // not (Mitchell, 2026-11-16: "There should be a filter when on yours tab
     // to filter on public/private/all"). A question and not a tab: *Yours* is
     // still the place, and this narrows it, so it counts toward the badge and
-    // *Clear filters* drops it.
+    // *Clear all* drops it.
     //
     // **Offered on *Yours* only**, which is the one place both kinds of day
     // are listed. Under *Everyone* every day but yours is public, and under
