@@ -436,7 +436,7 @@ export const DiscoverDay = z.object({
   tags: z.array(ActivityTag).default([]),
   /**
    * The tags its description names (`describeByTags`), which are the tag
-   * pages and tag searches it is on (ADR-070 §4): the chips that link to a
+   * pages it is on (ADR-070 §4; Discover's tag filter reads `tags`): the chips that link to a
    * page. A chip outside this would lead to a page without the day on it,
    * or to none. **Not on the public API** — `public-api/discover.ts` drops it.
    */
@@ -530,11 +530,26 @@ export const DiscoverResponse = z.object({
 export type DiscoverResponse = z.infer<typeof DiscoverResponse>;
 
 /**
- * Discover's tag filter (M42 D10): one tag a description can name, or `any`,
- * the word its other filters use for not asking. Never Ticketed or Lodging.
+ * Discover's length filter from a query's repeated `?length=`: the bands
+ * asked for, a day in ANY of them matching (a day has one length). None is no
+ * filter, which is also what an unknown value, and the `any` older links
+ * carry, reads as.
+ *
+ * Always in one fixed order with repeats dropped, as `parseTags` is, so one
+ * search has one spelling: it is a cache key and a URL.
  */
-export const TagFilter = z.union([z.literal("any"), ActivityTagDescribed]);
-export type TagFilter = z.infer<typeof TagFilter>;
+export function parseLengths(values: readonly string[]): NamedLengthBand[] {
+  return NAMED_LENGTH_BANDS.filter((band) => values.includes(band));
+}
+
+/**
+ * Discover's tag filter (M42 D10) from a query's repeated `?tag=`: a day
+ * matches when its card shows ALL of them (Mitchell, 2026-12-31), so each one
+ * narrows the list. Never Ticketed or Lodging, which no card counts (ADR-070 §2).
+ */
+export function parseTags(values: readonly string[]): ActivityTagDescribed[] {
+  return ActivityTagDescribed.options.filter((tag) => values.includes(tag));
+}
 
 /**
  * One person, as the leaderboard and the author strip see them.

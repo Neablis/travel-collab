@@ -80,6 +80,14 @@ search engines get tag pages, and notebooks can chart the mix.
    with one bar on it is not a nightlife day. A tag page is indexed, and in the sitemap, only with
    at least `MIN_INDEXED_PLACE_DAYS` (3) days.
 
+   *Amended 2026-12-31 (Mitchell): the tag pages keep this rule, and Discover's tag filter no
+   longer does.* The filter takes several tags and a day must have all of them, but a description
+   names two at most, so three could never match: over the 160 bundled days, Food with Sight found
+   1 while 74 cards showed both chips. It now asks for the tags a card shows (`describedTags`).
+   The cost, accepted: one tag alone is looser (Food 37 days to 157), and a day with one bar does
+   answer Nightlife there. So `/playbooks?tag=` is no longer a tag page's list and no longer
+   canonicalises to one.
+
 5. **Only bundled content is re-tagged**, once and offline, reviewed as a JSON diff. Users' trips
    are not rewritten; the assistant's tools take the enum from the contract, so it tags new stops
    with the new vocabulary without a prompt change.

@@ -166,7 +166,7 @@ test("highest rated and most reviewed order by the reviews, and the floor narrow
   await bob.getByTestId("filter-more-rating-4").click();
   await bob.keyboard.press("Escape");
   await expect(cardTitles(bob)).toHaveText([high]);
-  await expect(bob.getByTestId("filter-chip-rating")).toContainText("4+ stars");
+  await expect(bob.getByTestId("filter-chip-rating-4")).toContainText("4+ stars");
   await expect(bob).toHaveURL(/[?&]rating=4(&|$)/);
 
   // It survives a reload — the URL is the state, not a copy of it.
@@ -175,7 +175,7 @@ test("highest rated and most reviewed order by the reviews, and the floor narrow
 
   await bob.getByTestId("discover-clear-filters").click();
   await expect(cardTitles(bob)).toHaveCount(3);
-  await expect(bob.getByTestId("filter-chip-rating")).toHaveCount(0);
+  await expect(bob.getByTestId("filter-chip-rating-4")).toHaveCount(0);
 
   for (const id of ids) await forget(page, id);
   await bob.context().close();

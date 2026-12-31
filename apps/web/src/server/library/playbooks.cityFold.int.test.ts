@@ -34,7 +34,7 @@ async function day(name: string, cities: string[]): Promise<string> {
 
 function search(cities: string[]): Promise<Awaited<ReturnType<typeof discoverDays>>> {
   const query: DiscoverQuery = {
-    cities, scope: "everyone", sort: "newest", budget: "any", length: "any", readerId: OWNER,
+    cities, scope: "everyone", sort: "newest", budget: "any", readerId: OWNER,
   };
   return discoverDays(query);
 }

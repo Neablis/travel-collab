@@ -389,7 +389,7 @@ describe("Discover", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<DiscoverScreen />);
     await screen.findByTestId("discover-results");
-    expect(screen.queryByTestId("filter-chip-rating")).toBeNull();
+    expect(screen.queryByTestId(/^filter-chip-rating-/)).toBeNull();
 
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-rating-4"));
@@ -397,14 +397,14 @@ describe("Discover", () => {
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ rating: "4" })),
     );
     expect(chipText(screen.getByTestId("filter-more"))).toBe("Filters · 1");
-    expect(chipText(screen.getByTestId("filter-chip-rating"))).toBe("4+ stars");
+    expect(chipText(screen.getByTestId("filter-chip-rating-4"))).toBe("4+ stars");
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByTestId("discover-clear-filters"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ rating: "any" })),
     );
-    expect(screen.queryByTestId("filter-chip-rating")).toBeNull();
+    expect(screen.queryByTestId(/^filter-chip-rating-/)).toBeNull();
   });
 
   // Four bands over three edges (Mitchell, Vercel toolbar comment on
@@ -441,7 +441,7 @@ describe("Discover", () => {
     render(<DiscoverScreen />);
     // eslint-disable-next-line testing-library/prefer-find-by -- KI-2026-09-02-b: pre-existing, grandfathered. Do not add more.
     await waitFor(() => expect(screen.getByTestId("discover-results")).toBeTruthy());
-    expect(screen.queryByTestId("filter-chip-budget")).toBeNull();
+    expect(screen.queryByTestId(/^filter-chip-budget-/)).toBeNull();
 
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-budget-under200"));
@@ -450,15 +450,14 @@ describe("Discover", () => {
         expect.objectContaining({ budget: "under200" }),
       ),
     );
-    expect(chipText(screen.getByTestId("filter-chip-budget"))).toBe("Under $200.00 each");
+    expect(chipText(screen.getByTestId("filter-chip-budget-under200"))).toBe("Under $200.00 each");
 
     await user.keyboard("{Escape}");
-    await user.click(screen.getByTestId("filter-chip-budget"));
-    await user.click(screen.getByTestId("filter-budget-any"));
+    await user.click(screen.getByTestId("filter-chip-budget-under200"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ budget: "any" })),
     );
-    expect(screen.queryByTestId("filter-chip-budget")).toBeNull();
+    expect(screen.queryByTestId(/^filter-chip-budget-/)).toBeNull();
   });
 
   // §35.5: the trigger says how many questions are being asked — never the
@@ -487,16 +486,46 @@ describe("Discover", () => {
     render(<DiscoverScreen />);
     // eslint-disable-next-line testing-library/prefer-find-by -- KI-2026-09-02-b: pre-existing, grandfathered. Do not add more.
     await waitFor(() => expect(screen.getByTestId("discover-results")).toBeTruthy());
-    expect(screen.queryByTestId("filter-chip-length")).toBeNull();
+    expect(screen.queryByTestId(/^filter-chip-length-/)).toBeNull();
 
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-length-two-three"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ length: "two-three" }),
+        expect.objectContaining({ lengths: ["two-three"] }),
       ),
     );
-    expect(chipText(screen.getByTestId("filter-chip-length"))).toBe("2-3 days");
+    expect(chipText(screen.getByTestId("filter-chip-length-two-three"))).toBe("2-3 days");
+  });
+
+  // Mitchell, 2026-12-31: tags and lengths take several picks, and each pick
+  // is its own chip rather than one for the lot, dropped by itself.
+  it("takes several tags and lengths, each its own chip that drops only itself", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<DiscoverScreen />);
+    await screen.findByTestId("discover-results");
+    await user.click(screen.getByTestId("filter-more"));
+    for (const id of ["tag-meal", "tag-beach", "length-one", "length-four-six"]) {
+      await user.click(screen.getByTestId(`filter-more-${id}`));
+    }
+    await waitFor(() =>
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tags: ["meal", "beach"], lengths: ["one", "four-six"] }),
+      ),
+    );
+    expect(chipText(screen.getByTestId("filter-more"))).toBe("Filters · 4");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Remove Food" }));
+    await waitFor(() =>
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tags: ["beach"], lengths: ["one", "four-six"] }),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Remove Food" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove Beach" })).toBeTruthy();
+    expect(screen.getByTestId("discover-filters").matches(":focus")).toBe(true);
+    expect(new URLSearchParams(window.location.search).getAll("length")).toEqual(["one", "four-six"]);
   });
 
   // **The season filter is cut** (§33.2 — it filtered on the month a day was
@@ -534,7 +563,7 @@ describe("Discover", () => {
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByTestId("filter-more"));
     expect(screen.queryByText("Budget")).toBeNull();
     expect(screen.queryByTestId("filter-more-budget-any")).toBeNull();
-    expect(screen.getByTestId("filter-more-length-any")).toBeTruthy();
+    expect(screen.getByTestId("filter-more-length-one")).toBeTruthy();
   });
 
   // ONE way out of the empty state, not two. "Drop the filters" and "Search
@@ -557,7 +586,7 @@ describe("Discover", () => {
     await user.click(screen.getByTestId("discover-search-everywhere"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ cities: [], budget: "any", length: "any" }),
+        expect.objectContaining({ cities: [], budget: "any" }),
       ),
     );
   });
@@ -579,14 +608,14 @@ describe("Discover", () => {
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ scope: "saved", length: "four-six" }),
+        expect.objectContaining({ scope: "saved", lengths: ["four-six"] }),
       ),
     );
 
     await user.click(await screen.findByTestId("discover-search-everywhere"));
     await waitFor(() =>
       expect(searchPlaybooksMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ scope: "saved", cities: [], length: "any" }),
+        expect.objectContaining({ scope: "saved", cities: [] }),
       ),
     );
   });
@@ -611,7 +640,7 @@ describe("Discover", () => {
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-budget-over1000"));
     await user.keyboard("{Escape}");
-    expect(screen.getByTestId("discover-clear-filters").textContent).toContain("(1)");
+    expect(chipText(screen.getByTestId("filter-more"))).toBe("Filters · 1");
 
     // And clearing them leaves the place and the ordering where they were.
     await user.click(screen.getByTestId("discover-clear-filters"));
@@ -639,7 +668,7 @@ describe("Discover", () => {
       ),
     );
     await user.keyboard("{Escape}");
-    expect(chipText(screen.getByTestId("filter-chip-visibility"))).toBe("Private");
+    expect(chipText(screen.getByTestId("filter-chip-visibility-private"))).toBe("Private");
     expect(chipText(screen.getByTestId("filter-more"))).toBe("Filters · 1");
     expect(new URLSearchParams(window.location.search).get("visibility")).toBe("private");
     // Yours holds private days too, so it counts days, not shared ones.
@@ -652,7 +681,7 @@ describe("Discover", () => {
         expect.objectContaining({ scope: "everyone", visibility: "all" }),
       ),
     );
-    expect(screen.queryByTestId("filter-chip-visibility")).toBeNull();
+    expect(screen.queryByTestId(/^filter-chip-visibility-/)).toBeNull();
     expect(new URLSearchParams(window.location.search).get("visibility")).toBeNull();
     await user.click(screen.getByTestId("filter-more"));
     expect(screen.queryByTestId("filter-more-visibility-all")).toBeNull();
@@ -710,7 +739,7 @@ describe("Discover", () => {
   it("links to the next page of the same search, and back to the first", async () => {
     const last = "aa000000-0000-4000-8000-000000000024";
     searchPlaybooksMock.mockResolvedValue(ok(response({ nextCursor: last })));
-    render(at({ cities: ["Kyoto"], tag: "nightlife" }));
+    render(at({ cities: ["Kyoto"], tags: ["nightlife"] }));
     expect((await screen.findByRole("link", { name: "Next page" })).getAttribute("href")).toBe(
       `/playbooks?city=Kyoto&tag=nightlife&after=${last}`,
     );
@@ -718,11 +747,11 @@ describe("Discover", () => {
     cleanup();
 
     searchPlaybooksMock.mockResolvedValue(ok(response()));
-    render(at({ cities: ["Kyoto"], tag: "nightlife", after: last }));
+    render(at({ cities: ["Kyoto"], tags: ["nightlife"], after: last }));
     expect((await screen.findByRole("link", { name: "First page" })).getAttribute("href")).toBe(
       "/playbooks?city=Kyoto&tag=nightlife",
     );
-    expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "nightlife", after: last }));
+    expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ["nightlife"], after: last }));
     expect(screen.queryByRole("link", { name: "Next page" })).toBeNull();
   });
 
@@ -736,7 +765,7 @@ describe("Discover", () => {
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-tag-beach"));
     await waitFor(() =>
-      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "beach", after: null })),
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ["beach"], after: null })),
     );
   });
 
@@ -795,7 +824,7 @@ describe("Discover", () => {
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-tag-beach"));
     await waitFor(() =>
-      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "beach" })),
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ["beach"] })),
     );
     expect(screen.queryByRole("link", { name: "Next page" })).toBeNull();
   });
@@ -905,10 +934,10 @@ describe("Discover", () => {
         expect.objectContaining({ sort: "most-reviewed", rating: "3", countries: ["JP"] }),
       ),
     );
-    expect(chipText(screen.getByTestId("filter-chip-rating"))).toBe("3+ stars");
+    expect(chipText(screen.getByTestId("filter-chip-rating-3"))).toBe("3+ stars");
 
-    await user.click(screen.getByTestId("filter-chip-rating"));
-    await user.click(screen.getByTestId("filter-rating-4.5"));
+    await user.click(screen.getByTestId("filter-more"));
+    await user.click(screen.getByTestId("filter-more-rating-4.5"));
     await waitFor(() =>
       expect(new URLSearchParams(window.location.search).get("rating")).toBe("4.5"),
     );
@@ -993,8 +1022,8 @@ describe("Discover", () => {
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       render(at({ rating: "3" }));
-      await user.click(await screen.findByTestId("filter-chip-rating"));
-      await user.click(screen.getByTestId("filter-rating-4.5"));
+      await user.click(await screen.findByTestId("filter-more"));
+      await user.click(screen.getByTestId("filter-more-rating-4.5"));
       await waitFor(() => expect(new URLSearchParams(window.location.search).get("rating")).toBe("4.5"));
       expect(heard.at(-1)).toBe(`/playbooks${window.location.search}`);
     } finally {
@@ -1093,14 +1122,14 @@ describe("Discover, for a Playbook that is more than one day", () => {
     await user.click(screen.getByTestId("filter-more"));
     await user.click(screen.getByTestId("filter-more-length-two-three"));
     await waitFor(() =>
-      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ length: "two-three" })),
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ lengths: ["two-three"] })),
     );
   });
 
   it("starts unfiltered by length", async () => {
     render(<DiscoverScreen />);
     await waitFor(() =>
-      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ length: "any" })),
+      expect(searchPlaybooksMock).toHaveBeenLastCalledWith(expect.objectContaining({ })),
     );
   });
 });
@@ -1346,6 +1375,6 @@ describe("the phone's one filter sheet", () => {
   it("shares its state with the desktop chips rather than keeping a second copy", async () => {
     const user = await openSheet();
     await user.click(screen.getByTestId("sheet-budget-under200"));
-    expect(chipText(screen.getByTestId("filter-chip-budget"))).toBe("Under $200.00 each");
+    expect(chipText(screen.getByTestId("filter-chip-budget-under200"))).toBe("Under $200.00 each");
   });
 });

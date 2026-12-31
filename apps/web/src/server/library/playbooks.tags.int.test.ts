@@ -61,7 +61,7 @@ const foodDayWithABar = (city: string, publishedAt?: Date) => day(city, FOOD_AND
 const ago = (minutes: number) => new Date(Date.UTC(2026, 0, 1, 12) - minutes * 60_000);
 
 const newestIn = (city: string): DiscoverQuery => ({
-  cities: [city], scope: "everyone", sort: "newest", budget: "any", length: "any", tag: "nightlife", readerId: null,
+  cities: [city], scope: "everyone", sort: "newest", budget: "any", tags: ["nightlife"], readerId: null,
 });
 
 afterAll(async () => {
@@ -101,11 +101,11 @@ describe("tag pages", () => {
 });
 
 describe("Discover's tag filter", () => {
-  it("keeps the days the tag describes, and pages them by cursor", async () => {
+  it("keeps the days tagged with it, and pages them by cursor", async () => {
     const city = `Tagpage${randomUUID().slice(0, 6)}`;
     const late: string[] = [];
     for (let i = 0; i <= DISCOVER_PAGE_SIZE; i += 1) late.push(await nightlifeDay(city));
-    await foodDayWithABar(city);
+    await day(city, stops(4, ["meal"]));
     const query = newestIn(city);
 
     const first = await discoverDays(query);
@@ -119,12 +119,24 @@ describe("Discover's tag filter", () => {
     expect(new Set([...first.days, ...second.days].map((d) => d.savedDayId))).toEqual(new Set(late));
   });
 
+  // Every tag asked for, not any of them: each pick narrows the list.
+  it("keeps only the days whose card shows every tag asked for, however few its stops", async () => {
+    const city = `Tagboth${randomUUID().slice(0, 6)}`;
+    // Its description names Food alone; the one beach stop is on its card.
+    const both = await day(city, [...stops(5, ["meal"]), ...stops(1, ["beach"])]);
+    await day(city, stops(4, ["meal"]));
+    await day(city, stops(4, ["beach"]));
+    const found = await discoverDays({ ...newestIn(city), tags: ["meal", "beach"] });
+    expect(found.days.map((d) => d.savedDayId)).toEqual([both]);
+    expect(found.matchCount).toBe(1);
+  });
+
   // The card says which of its chips are pages it is on: the meals-and-a-bar
   // day carries Nightlife and is on Food's page only.
   it("names on each card the tags its description names", async () => {
     const city = `Tagnamed${randomUUID().slice(0, 6)}`;
     const id = await foodDayWithABar(city);
-    const { days } = await discoverDays({ ...newestIn(city), tag: "any" });
+    const { days } = await discoverDays({ ...newestIn(city), tags: [] });
     const card = days.find((d) => d.savedDayId === id)!;
     expect([card.tags, card.namedTags]).toEqual([["meal", "nightlife"], ["meal"]]);
   });
@@ -136,7 +148,7 @@ describe("Discover's tag filter", () => {
     const city = `Taglinked${randomUUID().slice(0, 6)}`;
     const id = await day(city, [...stops(4, ["meal"]), ...stops(1, ["drinks"])]);
     await day(city, stops(4, ["drinks"]));
-    const { days } = await discoverDays({ ...newestIn(city), tag: "any" });
+    const { days } = await discoverDays({ ...newestIn(city), tags: [] });
     const card = days.find((d) => d.savedDayId === id)!;
     expect([card.tags, card.namedTags, card.linkedTags]).toEqual([
       ["meal", "drinks"],
@@ -151,7 +163,7 @@ describe("Discover's tag filter", () => {
     const city = `Tagprivate${randomUUID().slice(0, 6)}`;
     const row = { ...rowOf(city, LATE_NIGHT, new Date()), visibility: "private" as const, publishedAt: null };
     await db.insert(savedDays).values(row);
-    const { days } = await discoverDays({ ...newestIn(city), tag: "any", scope: "yours", readerId: OWNER });
+    const { days } = await discoverDays({ ...newestIn(city), tags: [], scope: "yours", readerId: OWNER });
     const card = days.find((d) => d.savedDayId === row.id)!;
     expect([card.description, card.namedTags, card.linkedTags]).toEqual(["Late-night", [], []]);
   });
@@ -162,7 +174,7 @@ describe("Discover's tag filter", () => {
     const city = `Tagedge${randomUUID().slice(0, 6)}`;
     const late: string[] = [];
     for (let i = 0; i < DISCOVER_PAGE_SIZE; i += 1) late.push(await nightlifeDay(city, ago(i)));
-    await foodDayWithABar(city, ago(DISCOVER_PAGE_SIZE));
+    await day(city, stops(4, ["meal"]), ago(DISCOVER_PAGE_SIZE));
     const first = await discoverDays(newestIn(city));
     // Twenty-four, then only the dinner: no next page, rather than an empty one.
     expect([first.days.map((d) => d.savedDayId), first.nextCursor]).toEqual([late, null]);
@@ -190,7 +202,7 @@ describe("Discover's tag filter", () => {
   it("past the candidate window, counts a tag search as a floor and still lists every match", async () => {
     const city = `Tagwindow${randomUUID().slice(0, 6)}`;
     // Two hundred newer dinners fill the window; the three late nights are past it.
-    await db.insert(savedDays).values(Array.from({ length: 200 }, (_, i) => rowOf(city, FOOD_AND_A_BAR, ago(i))));
+    await db.insert(savedDays).values(Array.from({ length: 200 }, (_, i) => rowOf(city, stops(4, ["meal"]), ago(i))));
     const late = [await nightlifeDay(city, ago(300)), await nightlifeDay(city, ago(301)), await nightlifeDay(city, ago(302))];
 
     const found = await discoverDays(newestIn(city));

@@ -79,7 +79,6 @@ describe("Yours' public / private question", () => {
       scope,
       sort: "newest",
       budget: "any",
-      length: "any",
       readerId: READER,
       ...(visibility === undefined ? {} : { visibility }),
     });

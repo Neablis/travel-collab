@@ -305,7 +305,7 @@ describe("the playbook pages' conversation names", () => {
   });
 
   it("keeps Discover's conversation as its filters and page change", () => {
-    expect(beyondTripThreadName({ kind: "playbook", page: { kind: "discover", search: { cities: ["Kyoto"], tag: "meal", sort: "newest", after: "x" } } })).toBe(
+    expect(beyondTripThreadName({ kind: "playbook", page: { kind: "discover", search: { cities: ["Kyoto"], tags: ["meal"], sort: "newest", after: "x" } } })).toBe(
       beyondTripThreadName({ kind: "playbook", page: { kind: "discover", search: {} } }),
     );
   });

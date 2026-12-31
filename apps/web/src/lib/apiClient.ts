@@ -100,11 +100,10 @@ import {
   LeaderboardResponse,
   PublicProfileResponse,
   type BudgetBand,
-  type LengthBand,
+  type NamedLengthBand,
   type DiscoverScope,
   type DiscoverSort,
   type RatingFloor,
-  type TagFilter,
   type YoursVisibility,
 } from "@/lib/playbooks";
 import {
@@ -1762,11 +1761,12 @@ export type DiscoverSearch = {
   scope?: DiscoverScope;
   sort?: DiscoverSort;
   budget?: BudgetBand;
-  length?: LengthBand;
+  /** Any of these lengths, repeated as `?length=`. */
+  lengths?: readonly NamedLengthBand[];
   /** The rating floor (M12 link 5). `"any"` is sent as nothing, like every other filter's default. */
   rating?: RatingFloor;
-  /** One tag the days' descriptions name (M42 D10); `"any"` is sent as nothing. */
-  tag?: TagFilter;
+  /** Tags the days' cards show, all of them (M42 D10), repeated as `?tag=`. */
+  tags?: readonly ActivityTagDescribed[];
   /** *Yours* narrowed to public or private days; `"all"` is sent as nothing. */
   visibility?: YoursVisibility;
   /** The last card of the page before, for the page after it; null or absent for page one. */
@@ -1787,9 +1787,9 @@ export async function searchPlaybooks(query: DiscoverSearch): Promise<ApiResult<
   if (query.scope) params.set("scope", query.scope);
   if (query.sort) params.set("sort", query.sort);
   if (query.budget) params.set("budget", query.budget);
-  if (query.length) params.set("length", query.length);
+  for (const length of query.lengths ?? []) params.append("length", length);
   if (query.rating && query.rating !== "any") params.set("rating", query.rating);
-  if (query.tag && query.tag !== "any") params.set("tag", query.tag);
+  for (const tag of query.tags ?? []) params.append("tag", tag);
   if (query.visibility && query.visibility !== "all") params.set("visibility", query.visibility);
   if (query.after) params.set("after", query.after);
   try {

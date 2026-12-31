@@ -10,28 +10,22 @@ import {
   type DiscoverUrlState,
 } from "@/components/playbooks/discoverUrl";
 import { linkPreviewMetadata } from "@/lib/linkPreview";
-import { countrySlug, placeIndexable, placePath, slugify, tagPath } from "@/lib/playbookUrls";
+import { countrySlug, placeIndexable, placePath, slugify } from "@/lib/playbookUrls";
 import { playbooksPageMetadata } from "@/lib/playbooksPreview";
 import { NOINDEX_FOLLOW } from "@/lib/siteMetadata";
 import { readerOf, queryFor } from "@/lib/playbooksPageReader";
 import { auth } from "@/server/identity/auth";
-import { discoverFor, placeFor, tagPageFor } from "@/server/library/publicLibrary";
+import { discoverFor, placeFor } from "@/server/library/publicLibrary";
 
 // One city or one country and nothing else is the list that place's page
 // shows, so the page is the canonical (SEO pass, D6). Only an indexed one: a
 // canonical naming a `noindex` page leaves neither URL in the index. Any other
-// search — a sort, a rating, a second place — is Discover's own. A tag alone,
-// or a tag and one city, is that tag page's list the same way (M42 D10).
-async function placeCanonical({ cities, countries, tag, ...rest }: DiscoverUrlState): Promise<string | null> {
-  const asked = (Object.keys(rest) as (keyof typeof rest)[]).some((key) => rest[key] !== DISCOVER_URL_DEFAULTS[key]);
-  if (asked) return null;
-  if (tag !== "any") {
-    if (countries.length > 0 || cities.length > 1) return null;
-    const citySlug = cities.length === 1 ? slugify(cities[0]!) : null;
-    if (citySlug === "") return null;
-    const page = await tagPageFor(tag, citySlug);
-    return page !== null && placeIndexable(page) ? tagPath(tag, citySlug) : null;
-  }
+// search — a sort, a rating, a second place — is Discover's own. So is a tag:
+// a tag page lists the days a description names it in, and this filter the days
+// whose card shows it, which is a longer list (ADR-070 §4).
+async function placeCanonical({ cities, countries, ...rest }: DiscoverUrlState): Promise<string | null> {
+  // As the URL writes it, not field by field: a list is a new array each read.
+  if (discoverQueryString({ ...DISCOVER_URL_DEFAULTS, ...rest }) !== "") return null;
   const wanted =
     cities.length === 1 && countries.length === 0
       ? { kind: "city" as const, slug: slugify(cities[0]!) }

@@ -98,7 +98,6 @@ describe("a Playbook written before M23 still reads, through BOTH parse sites", 
       scope: "everyone",
       sort: "newest",
       budget: "any",
-      length: "any",
       readerId: OWNER,
     });
     const card = found.days.find((d) => d.savedDayId === id);
@@ -112,12 +111,12 @@ describe("a Playbook written before M23 still reads, through BOTH parse sites", 
   it("is still found by the new length filter, as a one-day Playbook", async () => {
     const id = await rowInThePreMigrationShape();
     const one = await discoverDays({
-      cities: ["Kyoto"], scope: "everyone", sort: "newest", budget: "any", length: "one", readerId: OWNER,
+      cities: ["Kyoto"], scope: "everyone", sort: "newest", budget: "any", lengths: ["one"], readerId: OWNER,
     });
     expect(one.days.map((d) => d.savedDayId)).toContain(id);
 
     const longer = await discoverDays({
-      cities: ["Kyoto"], scope: "everyone", sort: "newest", budget: "any", length: "four-six", readerId: OWNER,
+      cities: ["Kyoto"], scope: "everyone", sort: "newest", budget: "any", lengths: ["four-six"], readerId: OWNER,
     });
     expect(longer.days.map((d) => d.savedDayId)).not.toContain(id);
   });
@@ -330,9 +329,9 @@ describe("Discover's length filter", () => {
     }
 
     const ids = { one: await playbookOf(1), three: await playbookOf(3), five: await playbookOf(5), eight: await playbookOf(8) };
-    async function inBand(length: "any" | "one" | "two-three" | "four-six" | "seven-plus") {
+    async function inBand(...lengths: ("one" | "two-three" | "four-six" | "seven-plus")[]) {
       const r = await discoverDays({
-        cities: [city], scope: "everyone", sort: "newest", budget: "any", length, readerId: OWNER,
+        cities: [city], scope: "everyone", sort: "newest", budget: "any", lengths, readerId: OWNER,
       });
       return r.days.map((d) => d.savedDayId).sort();
     }
@@ -341,9 +340,11 @@ describe("Discover's length filter", () => {
     expect(await inBand("two-three")).toEqual([ids.three]);
     expect(await inBand("four-six")).toEqual([ids.five]);
     expect(await inBand("seven-plus")).toEqual([ids.eight]);
+    // Several bands are any of them, gaps between them left out.
+    expect(await inBand("one", "four-six")).toEqual([ids.one, ids.five].sort());
     // Every Playbook lands in exactly one band, which is the property that made
     // "1 / 2-3 / 4-6 / 7+" the reading rather than four overlapping thresholds.
-    expect((await inBand("any")).length).toBe(4);
+    expect((await inBand()).length).toBe(4);
   });
 });
 
@@ -357,7 +358,7 @@ describe("a Discover card's stop preview", () => {
     const saved = await saveDay({ name: "Preview", dayIds }, (await getTripDetail(tripId))!, OWNER);
     if (!saved.ok) throw new Error(saved.error.message);
     const found = await discoverDays({
-      cities: [], scope: "yours", sort: "newest", budget: "any", length: "any", readerId: OWNER,
+      cities: [], scope: "yours", sort: "newest", budget: "any", readerId: OWNER,
     });
     return found.days.find((d) => d.savedDayId === saved.value.savedDayId)!;
   }
@@ -417,7 +418,7 @@ describe("a Discover card's description", () => {
     const saved = await saveDay({ name: "Coast", dayIds }, (await getTripDetail(tripId))!, OWNER);
     if (!saved.ok) throw new Error(saved.error.message);
     const found = await discoverDays({
-      cities: [], scope: "yours", sort: "newest", budget: "any", length: "any", readerId: OWNER,
+      cities: [], scope: "yours", sort: "newest", budget: "any", readerId: OWNER,
     });
     const card = found.days.find((d) => d.savedDayId === saved.value.savedDayId)!;
     // Three beach stops of the four non-Lodging ones, across both days.

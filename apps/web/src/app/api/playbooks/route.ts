@@ -2,13 +2,13 @@ import { publicLibraryReader } from "@/server/library/publicLibraryLimit";
 import { withDeprecatedDiscoverAlias } from "@/server/library/playbookWireAliases";
 import {
   BudgetBand,
-  LengthBand,
   normalizeCities,
   DiscoverResponse,
   DiscoverScope,
   DiscoverSort,
+  parseLengths,
+  parseTags,
   RatingFloor,
-  TagFilter,
   YoursVisibility,
 } from "@/lib/playbooks";
 import { discoverFor } from "@/server/library/playbooks";
@@ -65,13 +65,13 @@ export async function GET(request: Request) {
       scope: DiscoverScope.catch("everyone").parse(params.get("scope")),
       sort: DiscoverSort.catch("top").parse(params.get("sort")),
       budget: BudgetBand.catch("any").parse(params.get("budget")),
-      // `.catch("any")` for the reason every parameter here falls back rather
-      // than 400ing: an unrecognised or stale `?length=` stops narrowing instead
-      // of breaking the page.
-      length: LengthBand.catch("any").parse(params.get("length")),
+      // Repeated, as `?city=` is. An unrecognised or stale value is dropped,
+      // the fallback every parameter here takes: it stops narrowing instead of
+      // breaking the page.
+      lengths: parseLengths(params.getAll("length")),
       rating: RatingFloor.catch("any").parse(params.get("rating")),
       // Ticketed and Lodging are no value of it (ADR-070 §2, §4), so they ask nothing.
-      tag: TagFilter.catch("any").parse(params.get("tag")),
+      tags: parseTags(params.getAll("tag")),
       // *Yours*' public / private question; under any other scope the query ignores it.
       visibility: YoursVisibility.catch("all").parse(params.get("visibility")),
       // The last card of the page before; one that names no row is page one (`discoverPage`).

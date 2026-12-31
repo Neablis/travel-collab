@@ -141,8 +141,8 @@ function librarySnapshot(): Promise<LibrarySnapshot> {
 /** A stranger's Discover search, spelled field by field so one search is one key, whatever order the caller built it in. */
 function strangersSearch(input: live.DiscoverInput): live.DiscoverInput & { after: string | null } {
   // Scope is Everyone for anyone signed out.
-  const { cities, countries = [], sort, budget, length, rating = "any", tag = "any", after = null } = input;
-  return { cities, countries, sort, budget, length, rating, tag, after, scope: "everyone" as const };
+  const { cities, countries = [], sort, budget, lengths = [], rating = "any", tags = [], after = null } = input;
+  return { cities, countries, sort, budget, lengths, rating, tags, after, scope: "everyone" as const };
 }
 
 /**
